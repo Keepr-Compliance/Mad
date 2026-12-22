@@ -221,6 +221,10 @@ REVOKE ALL ON FUNCTION public.pm_decision_actor_label() FROM PUBLIC, anon, authe
 
 -- ---------------------------------------------------------------------------- tables
 
+-- One write-order key for comments and events: set by their guard triggers on insert, never by the caller.
+CREATE SEQUENCE public.pm_decision_thread_seq;
+REVOKE ALL ON SEQUENCE public.pm_decision_thread_seq FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE TABLE public.pm_decisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   decision_number bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
@@ -267,6 +271,7 @@ CREATE INDEX idx_pm_decisions_status_activity ON public.pm_decisions (status, la
 CREATE TABLE public.pm_decision_comments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   decision_id uuid NOT NULL REFERENCES public.pm_decisions(id) ON DELETE RESTRICT,
+  seq bigint NOT NULL UNIQUE DEFAULT nextval('public.pm_decision_thread_seq'),
   author_kind text NOT NULL DEFAULT 'agent' CHECK (author_kind IN ('owner', 'agent')),
   author_id uuid,
   author_label text NOT NULL DEFAULT 'agent' CHECK (length(btrim(author_label)) BETWEEN 1 AND 80),
@@ -274,11 +279,12 @@ CREATE TABLE public.pm_decision_comments (
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pm_decision_comments_author_ck CHECK (author_kind = 'owner' OR author_id IS NULL)
 );
-CREATE INDEX idx_pm_decision_comments_decision ON public.pm_decision_comments (decision_id, created_at);
+CREATE INDEX idx_pm_decision_comments_decision ON public.pm_decision_comments (decision_id, seq);
 
 CREATE TABLE public.pm_decision_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   decision_id uuid NOT NULL REFERENCES public.pm_decisions(id) ON DELETE RESTRICT,
+  seq bigint NOT NULL UNIQUE DEFAULT nextval('public.pm_decision_thread_seq'),
   event_type text NOT NULL
     CHECK (event_type IN ('created', 'edited', 'answered', 'answer_changed', 'reopened', 'withdrawn')),
   actor_kind text NOT NULL CHECK (actor_kind IN ('owner', 'agent')),
@@ -289,7 +295,7 @@ CREATE TABLE public.pm_decision_events (
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pm_decision_events_actor_ck CHECK (actor_kind = 'owner' OR actor_id IS NULL)
 );
-CREATE INDEX idx_pm_decision_events_decision ON public.pm_decision_events (decision_id, created_at);
+CREATE INDEX idx_pm_decision_events_decision ON public.pm_decision_events (decision_id, seq);
 
 CREATE TABLE public.pm_decision_item_holds (
   item_id uuid PRIMARY KEY REFERENCES public.pm_backlog_items(id) ON DELETE RESTRICT,
@@ -603,6 +609,7 @@ BEGIN
     END IF;
     NEW.author_kind := 'agent';
   END IF;
+  NEW.seq := pg_catalog.nextval('public.pm_decision_thread_seq');
   NEW.created_at := now();
   RETURN NEW;
 END
@@ -649,6 +656,7 @@ BEGIN
     IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN
       RAISE EXCEPTION 'pm_decision_events guard: owner-attributed event refused' USING ERRCODE = '42501';
     END IF;
+    NEW.seq := pg_catalog.nextval('public.pm_decision_thread_seq');
   END IF;
   IF TG_OP = 'DELETE' THEN
     RETURN OLD;

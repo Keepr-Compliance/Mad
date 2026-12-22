@@ -15,6 +15,7 @@ DROP TABLE public.pm_decision_item_holds;
 DROP TABLE public.pm_decision_events;
 DROP TABLE public.pm_decision_comments;
 DROP TABLE public.pm_decisions;
+DROP SEQUENCE public.pm_decision_thread_seq;
 DROP FUNCTION public.pm_decision_no_truncate();
 DROP FUNCTION public.pm_decision_trigger_only();
 DROP FUNCTION public.pm_decision_comments_after();

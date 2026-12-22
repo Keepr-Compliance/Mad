@@ -116,11 +116,11 @@ AS $fn$
                                           'title', i.title, 'status', i.status),
     'comment_count', (SELECT count(*) FROM public.pm_decision_comments c WHERE c.decision_id = d.id),
     'last_comments', coalesce((
-      SELECT pg_catalog.jsonb_agg(x.j ORDER BY x.created_at)
-      FROM (SELECT c.created_at, pg_catalog.jsonb_build_object('id', c.id, 'author_kind', c.author_kind, 'author_label', c.author_label,
-                                                               'body', c.body, 'created_at', c.created_at) AS j
+      SELECT pg_catalog.jsonb_agg(x.j ORDER BY x.seq)
+      FROM (SELECT c.seq, pg_catalog.jsonb_build_object('id', c.id, 'seq', c.seq, 'author_kind', c.author_kind, 'author_label', c.author_label,
+                                                        'body', c.body, 'created_at', c.created_at) AS j
             FROM public.pm_decision_comments c WHERE c.decision_id = d.id
-            ORDER BY c.created_at DESC, c.id DESC LIMIT 2) x), '[]'::jsonb))
+            ORDER BY c.seq DESC LIMIT 2) x), '[]'::jsonb))
   FROM public.pm_decisions d
   JOIN public.pm_backlog_items i ON i.id = d.item_id
   WHERE d.id = p_id;
@@ -209,11 +209,11 @@ BEGIN
   v := pg_catalog.jsonb_build_object(
     'decision', public.pm_decision_json(p_decision_id),
     'comments', coalesce((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', c.id, 'author_kind', c.author_kind,
-                   'author_id', c.author_id, 'author_label', c.author_label, 'body', c.body, 'created_at', c.created_at) ORDER BY c.created_at, c.id)
+                   'author_id', c.author_id, 'author_label', c.author_label, 'body', c.body, 'created_at', c.created_at, 'seq', c.seq) ORDER BY c.seq)
                  FROM public.pm_decision_comments c WHERE c.decision_id = p_decision_id), '[]'::jsonb),
     'events', coalesce((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', e.id, 'event_type', e.event_type,
                    'actor_kind', e.actor_kind, 'actor_id', e.actor_id, 'actor_label', e.actor_label, 'old_value', e.old_value, 'new_value', e.new_value,
-                   'created_at', e.created_at) ORDER BY e.created_at, e.id)
+                   'created_at', e.created_at, 'seq', e.seq) ORDER BY e.seq)
                  FROM public.pm_decision_events e WHERE e.decision_id = p_decision_id), '[]'::jsonb),
     'related', coalesce((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', d.id, 'decision_number', d.decision_number,
                    'title', d.title, 'status', d.status) ORDER BY d.decision_number)
@@ -309,7 +309,7 @@ BEGIN
   RETURNING id INTO v_id;
   PERFORM public.pm_decision_owner_call_end();
   RETURN (SELECT pg_catalog.jsonb_build_object('id', c.id, 'decision_id', c.decision_id, 'author_kind', c.author_kind,
-                   'author_label', c.author_label, 'body', c.body, 'created_at', c.created_at)
+                   'author_label', c.author_label, 'body', c.body, 'created_at', c.created_at, 'seq', c.seq)
           FROM public.pm_decision_comments c WHERE c.id = v_id);
 END
 $fn$;

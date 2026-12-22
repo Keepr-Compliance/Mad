@@ -127,7 +127,7 @@ OBS_D = ("(SELECT jsonb_build_object('status', d.status, 'choice', d.answer_choi
          "'by_owner', d.answered_by IS NOT DISTINCT FROM v_owner AND d.answered_by IS NOT NULL, 'created_by_kind', d.created_by_kind, "
          "'last_by', d.last_activity_by, 'last_kind', d.last_activity_kind, 'owner_act', d.last_owner_activity_at IS NOT NULL, "
          "'events', (SELECT count(*) FROM public.pm_decision_events e WHERE e.decision_id = d.id), "
-         "'last_event', (SELECT e.event_type || ':' || e.actor_kind FROM public.pm_decision_events e WHERE e.decision_id = d.id ORDER BY e.created_at DESC, e.id DESC LIMIT 1)) "
+         "'last_event', (SELECT e.event_type || ':' || e.actor_kind FROM public.pm_decision_events e WHERE e.decision_id = d.id ORDER BY e.seq DESC LIMIT 1)) "
          "FROM public.pm_decisions d WHERE d.id = {d})")
 OBS_I = ("(SELECT jsonb_build_object('status', i.status, 'hold', (SELECT h.prev_status FROM public.pm_decision_item_holds h WHERE h.item_id = i.id), "
          "'ev_owner', (SELECT count(*) FROM public.pm_events e WHERE e.item_id = i.id AND e.actor_id = v_owner)) "
@@ -171,7 +171,7 @@ UNITS = [
   v := jsonb_build_object('item', {obs_i('v_item_c')});
 """, ('ok', {'item.status': 'waiting_for_user', 'item.hold': None})),
     ('G5b', 'A', f"""  INSERT INTO public.pm_decision_comments (decision_id, body, author_label) VALUES (v_d1, 'agent note', 'fx lane');
-  v := jsonb_build_object('d', {obs_d('v_d1')}, 'kind', (SELECT c.author_kind FROM public.pm_decision_comments c WHERE c.decision_id = v_d1 ORDER BY c.created_at DESC LIMIT 1));
+  v := jsonb_build_object('d', {obs_d('v_d1')}, 'kind', (SELECT c.author_kind FROM public.pm_decision_comments c WHERE c.decision_id = v_d1 ORDER BY c.seq DESC LIMIT 1));
 """, ('ok', {'kind': 'agent', 'd.last_by': 'agent', 'd.last_kind': 'comment', 'd.owner_act': False, 'd.events': 1})),
     ('G5e', 'A', f"""  UPDATE public.pm_decisions SET options = {OPT3}, recommended_key = 'B' WHERE id = v_d1;
   v := jsonb_build_object('d', {obs_d('v_d1')});
@@ -194,9 +194,28 @@ UNITS = [
 """, ('ok', {'item.status': 'testing'})),
     ('G5j', 'A', f"  INSERT INTO public.pm_decisions (item_id, title, options) VALUES (v_item_d, 'fx4292 on a deleted item', {OPT2});\n",
      ('refused', 'missing or deleted')),
+    ('G5k', 'A', """  UPDATE public.pm_decisions SET title = 'tie 1' WHERE id = v_d3;
+  UPDATE public.pm_decisions SET title = 'tie 2' WHERE id = v_d3;
+  UPDATE public.pm_decisions SET title = 'tie 3' WHERE id = v_d3;
+  INSERT INTO public.pm_decision_comments (decision_id, body, author_label) VALUES (v_d3, 'tie c1', 'fx lane');
+  INSERT INTO public.pm_decision_comments (decision_id, body, author_label) VALUES (v_d3, 'tie c2', 'fx lane');
+  INSERT INTO public.pm_decision_comments (decision_id, body, author_label) VALUES (v_d3, 'tie c3', 'fx lane');
+  v := jsonb_build_object('same_time', (SELECT count(DISTINCT e.created_at) FROM public.pm_decision_events e WHERE e.decision_id = v_d3) = 1,
+                          'last_event_title', (SELECT e.new_value ->> 'title' FROM public.pm_decision_events e WHERE e.decision_id = v_d3 ORDER BY e.seq DESC LIMIT 1));
+""" + OWNER_CLAIMS + AS_AUTH + """  t := public.pm_get_decision_detail(v_d3)::text;
+  v := v || jsonb_build_object(
+    'detail_titles', (SELECT jsonb_agg(x -> 'new_value' ->> 'title' ORDER BY o) FROM jsonb_array_elements(t::jsonb -> 'events') WITH ORDINALITY AS a(x, o)),
+    'detail_comments', (SELECT jsonb_agg(x ->> 'body' ORDER BY o) FROM jsonb_array_elements(t::jsonb -> 'comments') WITH ORDINALITY AS a(x, o)),
+    'panel_last2', (SELECT jsonb_agg(x ->> 'body' ORDER BY o) FROM jsonb_array_elements(public.pm_list_item_decisions(v_item_c) -> 'decisions' -> 0 -> 'last_comments') WITH ORDINALITY AS a(x, o)),
+    'list_last2', (SELECT jsonb_agg(x ->> 'body' ORDER BY o) FROM jsonb_array_elements(public.pm_list_decisions(p_item_ids => ARRAY[v_item_c]) -> 'decisions' -> 0 -> 'last_comments') WITH ORDINALITY AS a(x, o)),
+    'detail_last_title', (public.pm_get_decision_detail(v_d3) -> 'decision' ->> 'title'));
+  RESET ROLE;
+""", ('ok', {'same_time': True, 'last_event_title': 'tie 3', 'detail_titles': ['fx4292 third', 'tie 1', 'tie 2', 'tie 3'],
+             'detail_comments': ['tie c1', 'tie c2', 'tie c3'], 'panel_last2': ['tie c2', 'tie c3'], 'list_last2': ['tie c2', 'tie c3'],
+             'detail_last_title': 'tie 3'})),
     ('G5i', 'A', """  v := jsonb_build_object('n', (SELECT count(*) FROM public.pm_decisions) + (SELECT count(*) FROM public.pm_decision_comments)
                             + (SELECT count(*) FROM public.pm_decision_events) + (SELECT count(*) FROM public.pm_decision_item_holds));
-""", ('ok', {'n': 3 + 1 + 5 + 1})),
+""", ('ok', {'n': 3 + (1 + 3) + (5 + 3) + 1})),   # G5k adds 3 comments and 3 edit events on decision 3
     # ---------------------------------------------------------------- G1: no owner answer from any non-owner path
     ('G1', 'A', FORGE_ANSWER + st1(), ('refused', 'owner answer refused')),
     ('G1b', 'A', "  UPDATE public.pm_decisions SET answer_choice = 'A' WHERE id = v_d1;\n", ('refused', 'owner answer refused')),
@@ -381,7 +400,7 @@ G6_SQL = {
     'anon_table', coalesce((SELECT jsonb_agg(tb || ':' || p ORDER BY tb || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) tb, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
                             WHERE has_table_privilege('anon', 'public.' || tb, p)), '[]'::jsonb),
     'anon_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('anon', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
-    'anon_seq', coalesce((SELECT jsonb_agg(p) FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) p WHERE has_sequence_privilege('anon', 'public.pm_decisions_decision_number_seq', p)), '[]'::jsonb));
+    'anon_seq', coalesce((SELECT jsonb_agg(p) FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) p, unnest(ARRAY['public.pm_decisions_decision_number_seq', 'public.pm_decision_thread_seq']) sq WHERE has_sequence_privilege('anon', sq, p)), '[]'::jsonb));
 """,
     'G6b': f"""  v := jsonb_build_object(
     'auth_table', coalesce((SELECT jsonb_agg(tb || ':' || p ORDER BY tb || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) tb, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
@@ -390,7 +409,7 @@ G6_SQL = {
                             WHERE has_table_privilege('service_role', 'public.' || tb, p)), '[]'::jsonb),
     'auth_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('authenticated', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
     'svc_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('service_role', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
-    'auth_seq', coalesce((SELECT jsonb_agg(p) FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) p WHERE has_sequence_privilege('authenticated', 'public.pm_decisions_decision_number_seq', p)), '[]'::jsonb),
+    'auth_seq', coalesce((SELECT jsonb_agg(p) FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) p, unnest(ARRAY['public.pm_decisions_decision_number_seq', 'public.pm_decision_thread_seq']) sq WHERE has_sequence_privilege('authenticated', sq, p)), '[]'::jsonb),
     'public_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f
                              WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                                            WHERE p.oid = ('public.' || f)::regprocedure AND a.grantee = 0 AND a.privilege_type = 'EXECUTE')), '[]'::jsonb));
@@ -715,6 +734,7 @@ END
 $pre4292rb1$;
 """
              + ''.join(f"DROP TABLE public.{t};\n" for t in reversed(ALL_TABLES))
+             + "DROP SEQUENCE public.pm_decision_thread_seq;\n"
              + ''.join(drop_fn(f) for f, _ in reversed(FUNCS_1))
              + f"DELETE FROM supabase_migrations.schema_migrations WHERE version = '{V1}';\n")
 
@@ -770,6 +790,7 @@ def static_problems(name, t):
         p.append(f'{name}: the answer RAISE is not the last statement')
     tail = t.split(rd(MIG2), 1)[-1] if rd(MIG2) in t else t
     p += name_clash_problems(name, tail, all_columns())
+    p += order_problems(name, tail)
     if 'harness-4292-s0' in name:
         return p
     mig = rd(MIG1) + '\n' + rd(MIG2) + '\n'
@@ -811,7 +832,7 @@ def mig_problems():
     p = []
     for mig in (MIG1, MIG2):
         t = strip_comments(rd(mig))
-        for m in re.finditer(r'\b(ALTER\s+TABLE|DROP\s+\w+|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|TRIGGER|TABLE|INDEX|POLICY))\s+("[^"]+"|\S+)', t, re.I):
+        for m in re.finditer(r'\b(ALTER\s+TABLE|DROP\s+\w+|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|TRIGGER|TABLE|INDEX|POLICY|SEQUENCE))\s+("[^"]+"|\S+)', t, re.I):
             tgt = m.group(2)
             if 'pm_decision' not in tgt and not tgt.replace('public.', '').strip('"').startswith(RPC_NAMES) \
                and not tgt.startswith('"Internal users can read pm_decision'):
@@ -850,6 +871,12 @@ def mig_problems():
     t1 = strip_comments(rd(MIG1))
     t2 = strip_comments(rd(MIG2))
     p += new_old_problems(rd(MIG1), MIG1)
+    p += order_problems(MIG1, rd(MIG1)) + order_problems(MIG2, rd(MIG2))
+    seq_set = "NEW.seq := pg_catalog.nextval('public.pm_decision_thread_seq');"
+    for fn in ('pm_decision_comments_guard', 'pm_decision_trigger_only'):
+        body = {n: b for n, _, _, b, _ in function_bodies(rd(MIG1))}.get(fn, '')
+        if seq_set not in body:
+            p.append(f'{MIG1}: {fn} does not set the write-order seq itself')
     p += name_clash_problems(MIG1, rd(MIG1), all_columns()) + name_clash_problems(MIG2, rd(MIG2), all_columns())
     owner_begin = t2.split('CREATE FUNCTION public.pm_decision_owner_call_begin()', 1)[-1].split('$fn$;', 1)[0] if 'pm_decision_owner_call_begin()' in t2 else ''
     if 'pm_decision_caller_is_owner()' not in owner_begin:
@@ -1076,6 +1103,44 @@ def name_clash_problems(where, text, columns):
             probs += clash_problems(f'{where} {name}', args, body, columns)
     for tag, body in do_blocks(text):
         probs += clash_problems(f'{where} DO {tag}', '', body, columns)
+    return probs
+
+
+TIMESTAMP_KEYS = re.compile(r'\b(?:\w+\.)?(created_at|updated_at|last_activity_at|last_owner_activity_at|answered_at|added_at)\b')
+UNIQUE_LAST = re.compile(r'(?:\b\w+\.)?(seq|decision_number|id|user_id|rn|o)(\s+(ASC|DESC))?\s*$', re.I)
+
+
+def order_lists(code):
+    """every ORDER BY key list: up to LIMIT/OFFSET/FILTER/';' or the closing parenthesis at its own depth"""
+    out = []
+    for m in re.finditer(r'\bORDER\s+BY\b', code, re.I):
+        i, depth, cur = m.end(), 0, ''
+        while i < len(code):
+            ch = code[i]
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0 and (ch == ';' or re.match(r'\s(LIMIT|OFFSET|FILTER|ROWS|RANGE)\b', code[i:i + 8], re.I)):
+                break
+            cur += ch
+            i += 1
+        out.append(cur.strip())
+    return out
+
+
+def order_problems(where, text):
+    """Rule 3: an ordering by a timestamp needs a unique last key (the write-order seq, decision_number, id, ...);
+    comments and events (aliases c, e) are ordered by seq only."""
+    probs = []
+    for ol in order_lists(strip_comments(text)):
+        keys = [k.strip() for k in top_split(ol)]
+        if any(re.search(r'\b[ce]\.(created_at|id)\b', k) for k in keys):
+            probs.append(f'{where}: comments/events ordered by created_at or id, not seq: ORDER BY {ol[:80]}')
+        elif any(TIMESTAMP_KEYS.search(k) for k in keys) and not UNIQUE_LAST.search(keys[-1]):
+            probs.append(f'{where}: timestamp ordering without a unique last key: ORDER BY {ol[:80]}')
     return probs
 
 
@@ -1387,6 +1452,13 @@ def selftest(control):
         'migration edited': c1.replace('BETWEEN 1 AND 300', 'BETWEEN 1 AND 301', 1),
         'internal_roles update': c1.replace('  INSERT INTO public.internal_roles (user_id, role_id)', '  UPDATE public.internal_roles SET role_id = role_id WHERE true;\n  INSERT INTO public.internal_roles (user_id, role_id)', 1),
     }
+    order_plants = {
+        'the old last_event read (created_at, id)': once(c1, "ORDER BY e.seq DESC LIMIT 1)", "ORDER BY e.created_at DESC, e.id DESC LIMIT 1)", c1.count("ORDER BY e.seq DESC LIMIT 1)")),
+        'activity sort without a tiebreak': once(c1, "  RAISE EXCEPTION 'D4292-ANSWER %', r::text;", "  PERFORM 1 FROM public.pm_decisions d ORDER BY d.last_activity_at DESC;\n  RAISE EXCEPTION 'D4292-ANSWER %', r::text;"),
+    }
+    for what, t in order_plants.items():
+        if not any('ordered by' in x or 'timestamp ordering' in x for x in static_problems('harness-4292-c1-controls', t)):
+            fails.append(f'order plant {what} not caught')
     plants['defect 2: alias t beside variable t'] = once(c1, ") tb, unnest(ARRAY['SELECT'", ") t, unnest(ARRAY['SELECT'", 3).replace(
         "jsonb_agg(tb || ':' || p ORDER BY tb || ':' || p", "jsonb_agg(t || ':' || p ORDER BY t || ':' || p")
     m7 = out[f'{REL}/harness-4292-m7-depth-check-off.sql']
@@ -1445,9 +1517,12 @@ def selftest(control):
         'bare auth.uid() in a policy': (MIG1, m1.replace('r.user_id = (SELECT auth.uid())));\nCREATE POLICY "Internal users can read pm_decision_comments"', 'r.user_id = auth.uid()));\nCREATE POLICY "Internal users can read pm_decision_comments"', 1)),
         'owner id literal': (MIG1, m1 + "\n-- x\nSELECT '12345678-1234-1234-1234-123456789abc'::uuid;\n"),
         'defect 1: NEW.actor_kind beside TG_TABLE_NAME (holds fire it)': (MIG1, once(m1,
-            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events' THEN\n    IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN\n      RAISE EXCEPTION 'pm_decision_events guard: owner-attributed event refused' USING ERRCODE = '42501';\n    END IF;\n  END IF;\n",
-            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events'\n     AND NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN\n    RAISE EXCEPTION 'pm_decision_events guard: owner-attributed event refused' USING ERRCODE = '42501';\n  END IF;\n")),
+            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events' THEN\n    IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN\n",
+            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events' AND NEW.actor_kind = 'owner' THEN\n    IF NOT public.pm_decision_owner_path() THEN\n")),
         'NEW column of another table in a guard': (MIG1, once(m1, "    IF NEW.author_kind = 'owner' OR NEW.author_id IS NOT NULL", "    IF NEW.actor_kind = 'owner' OR NEW.author_id IS NOT NULL")),
+        'events ordered by created_at, id (the old detail timeline)': (MIG2, once(m2, "'created_at', e.created_at, 'seq', e.seq) ORDER BY e.seq)", "'created_at', e.created_at, 'seq', e.seq) ORDER BY e.created_at, e.id)")),
+        'last comments by created_at': (MIG2, once(m2, "ORDER BY c.seq DESC LIMIT 2) x)", "ORDER BY c.created_at DESC, c.id DESC LIMIT 2) x)")),
+        'comment seq left to the caller': (MIG1, once(m1, "  NEW.seq := pg_catalog.nextval('public.pm_decision_thread_seq');\n  NEW.created_at := now();", "  NEW.created_at := now();")),
         'variable named like an alias in an RPC': (MIG2, once(m2, "DECLARE\n  v_q text :=", "DECLARE\n  d text;\n  v_q text :=")),
         'variable named like a column in an RPC': (MIG2, once(m2, "DECLARE v_status text;\nBEGIN\n  PERFORM public.pm_decision_writer_begin();", "DECLARE v_status text; status text;\nBEGIN\n  PERFORM public.pm_decision_writer_begin();")),
     }
