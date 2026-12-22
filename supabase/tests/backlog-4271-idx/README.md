@@ -13,7 +13,7 @@ Nothing is sent by the generator. The main session sends the calls one at a time
 ```
 python3 -I probe_idx.py                      write the six call files
 python3 -I probe_idx.py check                the files equal what probe_idx.py writes; the static rules, on the files on disk too
-python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1 ...] [--prod-links-pages N] [--prod-msgs-mib X]
+python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1|c2 ...] [--prod-links-pages N] [--prod-msgs-mib X]
 python3 -I probe_idx.py selftest [--control-green-ok]
 ```
 
@@ -141,7 +141,7 @@ Because 20261221100000 is kept on the test database, 130000's `CREATE OR REPLACE
 
 ## Calls, send order, expected time, size, locks
 
-Send **s0, m1, m2, b1, b2**, one at a time; **c1** on its own. Base: 169,678,515 bytes = 161.8 MiB.
+Send **s0, m1, m2, b1, b2**, one at a time; **c1** and **c2** each on its own. Base: 169,678,515 bytes = 161.8 MiB.
 
 | Call | File | Stages (links) | Expected | Peak | WAL | Locks on real tables |
 |---|---|---|---|---|---|---|
@@ -151,6 +151,7 @@ Send **s0, m1, m2, b1, b2**, one at a time; **c1** on its own. Base: 169,678,515
 | b1 | `probe-idx-b1-backfill-30k.sql` | 30,000: backfill, then window | 5-12 s | about 192 MiB | about 43 MiB | ACCESS SHARE only |
 | b2 | `probe-idx-b2-backfill-60k.sql` | 60,000: backfill, then window | 9-22 s | about 223 MiB | about 85 MiB | ACCESS SHARE only |
 | c1 | `probe-idx-c1-chunk-90k.sql` | 90,000 with 30,000 NULL, fillfactor 100: plain-state trace, one chunk, window, trace | 14-24 s | about 239 MiB | about 90-110 MiB | ACCESS SHARE only |
+| c2 | `probe-idx-c2-chunk7500-90k.sql` | c1 with only the chunk LIMIT and the planted NULL count at 7,500 (copy still 90,000): same trace, one chunk of 7,500, window | 11-20 s | about 229 MiB (c1: 243.5) | about 90-110 MiB | ACCESS SHARE only |
 
 Every call sets `statement_timeout 45s`, `lock_timeout 3s` and `idle_in_transaction_session_timeout 60s` first, and refuses
 inside the main block if the first two are not in force.
@@ -252,6 +253,17 @@ line. The BAND line above it (x1.2-x2.0 on the centre) is unchanged.
 - **Event triggers, possibly**: pg_graphql's DDL watch, if installed, may call `nextval` on its schema-version sequence.
   This is not verified; read the event trigger list once before s0.
 - The copies' rows count in `n_tup_ins` / `n_tup_upd` of tables that no longer exist after the call.
+
+## c2: the same copy, a chunk of 7,500
+
+c2 is c1 with two things changed: the chunk statement's LIMIT literal (30,000 to 7,500) and the planted NULL count (30,000 to 7,500),
+so the chunk still fills every NULL once and the zero-NULL check and SET NOT NULL still pass. The chunk statement is byte-equal to c1's
+apart from that literal (`check` enforces it: c1's statement is pinned by md5 `207ca0e739d3d920418d2484719198bc`). Also changed: the size
+guard's reserved chunk term, 7,500 x 640 B = 4,800,000 B (c1: 30,000 x 560 B = 16,800,000 B; c1 measured 624.7 B a chunk link on the
+database size). Time guard unchanged. Expected: peak about 229 MiB, in-database time about 14 s (the chunk statement about 1.25 s if linear in
+the chunk size; the check, the fixture and the window do not shrink by much).
+`judge <answers> c2` prints `CHUNK ESTIMATE at 7,500 of 153,386` and the 6 s verdict by the same rule as c1 (linear by links, band x1.2-x2.0).
+With both c1 and c2 answers it also prints a `CHUNK LINEARITY` line: ms per chunk link at each chunk size.
 
 ## Send conditions (SR row 1e95cb8d, C1-C5)
 

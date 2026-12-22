@@ -47,12 +47,13 @@ TEST_MARKER = '53a385187695375e2e8695625a20a77a'    # backlog-4271-sw/gen.py TES
 
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
-CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1']
+CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1', 'c2']
 PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql',
-         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-90k.sql'}
-EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24'}
+         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-90k.sql',
+         'c2': f'{REL}/probe-idx-c2-chunk7500-90k.sql'}
+EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24', 'c2': '11 to 20'}
 BACKFILL_CALLS = ('b1', 'b2')
-CHUNK_CALLS = ('c1',)       # one NULL-only chunk of the split 20261220120000 inside a larger copy, and the index-flag trace
+CHUNK_CALLS = ('c1', 'c2')   # one NULL-only chunk of the split 20261220120000 inside a larger copy, and the index-flag trace
 FIXTURE_CALLS = BACKFILL_CALLS + CHUNK_CALLS   # copies with production's five link indexes (b1/b2 at fillfactor 84, c1 at 100)
 C1_FILLFACTOR = 100         # c1: production's setting (reloptions NULL); full pages, so the chunk is close to 0% HOT
 C1_PAD = 48                 # c1: characters added to local_link_id so a link row takes about 320 B a page slot (25.5 a page
@@ -61,7 +62,10 @@ C1_LINKS = 90000            # c1: links in the copy (a 153,386 copy with five li
                             # at fillfactor 100 with no HOT the chunk adds about 560 B a chunk link: 95,000 would pass the size
                             # guard only below about 483 B a link)
 C1_NULL = 30000             # c1: links planted with sort_at NULL (the largest ids: the state the last chunk meets)
+CHUNK_N = {'c1': C1_NULL, 'c2': 7500}   # per chunk call: the chunk statement's LIMIT AND the planted NULL count (the chunk fills every NULL once)
+C1_CHUNK_MD5 = '207ca0e739d3d920418d2484719198bc'    # md5 of c1's chunk statement as sent (c1 file 7b0bff77); c2's must equal it apart from the LIMIT literal
 C1_LINKIDX_BPR = 145        # c1 size guard: bytes per link of the five link indexes (b2 measured 140)
+C1_CHUNK_BPR_BY = {'c1': 560, 'c2': 640}   # c2: c1 measured 624.7 B a chunk link on the database size (18,743,296 B / 30,000), over c1's 560
 C1_CHUNK_BPR = 560          # c1 size guard: bytes per chunk link the UPDATE adds (b1 measured 401 at 19% HOT; no HOT and
                             # 48 B wider rows here)
 C1_US = 100                 # c1 time guard: microseconds per link for everything after the growth
@@ -90,8 +94,9 @@ STAGES = {
     'b1': [('bf30k', '30000', False)],
     'b2': [('bf60k', '60000', False)],
     'c1': [(f'c1-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
+    'c2': [(f'c2-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
 }
-REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False}
+REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False, 'c2': False}
 CHUNK = 25000              # synthetic links added per grow step (one guard decision each)
 CAP_BYTES = 250 * 1048576  # the hard limit on the database size
 MARGIN_BYTES = 4 * 1048576
@@ -226,11 +231,16 @@ def bf_copy(tag):
 
 # the chunk statement proposed for the split entry 097 (lane row b4d463eb, granted fa593279): NULL-only, at most 30,000
 # links by id, re-runnable; the copy runs it with only the table names changed (links twice, messages once)
-CHUNK_SQL = ('UPDATE public.cloud_message_links l SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)\n'
-             '  FROM public.cloud_messages m\n'
-             ' WHERE m.id = l.cloud_message_id\n'
-             f'   AND l.id IN (SELECT id FROM public.cloud_message_links WHERE sort_at IS NULL ORDER BY id LIMIT {C1_NULL})\n'
-             '   AND l.sort_at IS NULL;\n')
+def chunk_sql(n):
+    return ('UPDATE public.cloud_message_links l SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)\n'
+            '  FROM public.cloud_messages m\n'
+            ' WHERE m.id = l.cloud_message_id\n'
+            f'   AND l.id IN (SELECT id FROM public.cloud_message_links WHERE sort_at IS NULL ORDER BY id LIMIT {n})\n'
+            '   AND l.sort_at IS NULL;\n')
+
+
+CHUNK_SQL = chunk_sql(C1_NULL)      # c1's (the proposed statement); a chunk call's own is CHUNK_SQL_BY[call]
+CHUNK_SQL_BY = {c: chunk_sql(n) for c, n in CHUNK_N.items()}
 CHUNK_NAMES = [(REAL_L, COPY_L, 2), (REAL_M, COPY_M, 1)]
 
 
@@ -242,7 +252,9 @@ def rename_n(text, pairs, reverse=False):
     return text
 
 
-CHUNK_COPY = rename_n(CHUNK_SQL, CHUNK_NAMES)
+CHUNK_COPY_BY = {c: rename_n(t, CHUNK_NAMES) for c, t in CHUNK_SQL_BY.items()}
+CHUNK_COPY = CHUNK_COPY_BY['c1']
+assert md5(CHUNK_COPY) == C1_CHUNK_MD5, ('c1 chunk statement drifted', md5(CHUNK_COPY))
 
 
 # the pre-check's lines that record the reader's settings for the post-check (run before the lock, as in 130000)
@@ -343,7 +355,7 @@ def manifest(call):
             if call in BACKFILL_CALLS or k != 'bq2':
                 m[k] = ('backfill', bf_copy(k))
         if call in CHUNK_CALLS:
-            m['cq'] = ('chunk', CHUNK_COPY)
+            m['cq'] = ('chunk', CHUNK_COPY_BY[call])
             m['cpi'] = ('copy', COPY_TEXT['index'])     # the sort index on the copy before its chunk (the plain state)
     else:
         m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS)')
@@ -389,13 +401,13 @@ def hash01(expr):
     return f"(('x' || substr(md5({expr}), 1, 8))::bit(32)::bigint::float8 / 4294967296.0)"
 
 
-def grow_sql(null_sort=False, chunk=False):
+def grow_sql(null_sort=False, chunk=0):
     """add x_k synthetic links (numbers x_syn+1 .. x_syn+x_k) and the messages they need; hash order. chunk: sort_at NULL
-    for the links whose id is at or above x_thr (the C1_NULL largest ids), the message's key for the others"""
+    for the links whose id is at or above x_thr (the `chunk` largest ids), the message's key for the others"""
     key = 'coalesce(m.sent_at, m.received_at, m.created_at)'
     sort_expr = (f"CASE WHEN md5('fx4271idx:l:' || c.j)::uuid >= x_thr THEN NULL::timestamptz ELSE {key} END" if chunk
                  else 'NULL::timestamptz' if null_sort else key)
-    sort_note = (f'NULL for the {C1_NULL:,} largest ids (the links the last chunk meets), else its message\'s key' if chunk
+    sort_note = (f'NULL for the {chunk:,} largest ids (the links the last chunk meets), else its message\'s key' if chunk
                  else 'NULL, as a link written before 20261220110000' if null_sort else "is its message's key, as the writer sets it")
     wb = lambda p: f"(width_bucket({hash01(chr(39) + 'fx4271idx:d:' + chr(39) + ' || a.g || ' + chr(39) + ':' + p + chr(39))}, {thresholds()}) + 1)"
     msgs = f"""      IF x_need > x_gm THEN
@@ -580,11 +592,11 @@ def window_sql(call):
 
 def grow_loop(call, target, bf):
     ck = call in CHUNK_CALLS
-    msgs, links = grow_sql(null_sort=bf, chunk=ck)
+    msgs, links = grow_sql(null_sort=bf, chunk=CHUNK_N[call] if ck else 0)
     if ck:
         # c1: the five link indexes and two sort indexes on every link, plus the chunk's growth; everything after the
         # growth at C1_US a link
-        pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {C1_LINKIDX_BPR + 2 * IDX_BPR} + {C1_NULL * C1_CHUNK_BPR}'
+        pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {C1_LINKIDX_BPR + 2 * IDX_BPR} + {CHUNK_N[call] * C1_CHUNK_BPR_BY[call]}'
         pred_ms = f'x_k * x_upl / 1000.0 + (x_nl + x_k) * {C1_US} / 1000.0'
         limit = C1_LIMIT_MS
     else:
@@ -674,16 +686,16 @@ IDX_FLAGS = (f"(SELECT jsonb_build_object('indcheckxmin', x.indcheckxmin, 'indis
 
 
 def chunk_stage_sql(call, label, target):
-    """c1: the copy grown with the C1_NULL largest ids NULL; production's five link indexes; the plain state (sort index
+    """c1, c2: the copy grown with the CHUNK_N[call] largest ids NULL; production's five link indexes; the plain state (sort index
     built on the INSERT-filled copy, its pg_index flags, the reader's page 1, the index dropped); the chunk statement and
     the zero-NULL check (20261220120000 lines 46-49), timed; then the 130000 window, the flags again, and the reader's
     page 1 before and after ANALYZE of the copies"""
     rd = lambda key, ind: (f"{ind}EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' || x_rq INTO x_pt;\n{ind}x_plan := x_pt::jsonb;\n"
                            f"{ind}x_s := x_s || jsonb_build_object('{key}', {plan_summary('x_plan')});\n")
-    return f"""    -- ---------------------------------------------------------------- stage {label}: the copy grown to {target} links, the {C1_NULL:,} largest ids with sort_at NULL;
+    return f"""    -- ---------------------------------------------------------------- stage {label}: the copy grown to {target} links, the {CHUNK_N[call]:,} largest ids with sort_at NULL;
     -- the plain state traced; one chunk of the split 20261220120000; the 130000 window and the trace again
     x_s := jsonb_build_object('label', '{label}', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
-    SELECT t.id INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, {target}) AS gs(j) ORDER BY 1 DESC LIMIT {C1_NULL}) t ORDER BY t.id LIMIT 1;
+    SELECT t.id INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, {target}) AS gs(j) ORDER BY 1 DESC LIMIT {CHUNK_N[call]}) t ORDER BY t.id LIMIT 1;
 {grow_loop(call, target, False)}    x_s := x_s || jsonb_build_object('grow', x_g, 'grow_ms', {ms('x_a')}, 'links', x_nl, 'synthetic_links', x_syn, 'synthetic_messages', x_gm);
     -- production's link indexes before 130000, built on the copy, and ANALYZE (part of the fixture)
     x_t := clock_timestamp();
@@ -1010,8 +1022,12 @@ def static_problems(text, call):
                 back = rename_n(body, CHUNK_NAMES, reverse=True)
             except AssertionError as e:
                 back = f'<rename failed {e}>'
-            if body != CHUNK_COPY or back != CHUNK_SQL:
+            if body != CHUNK_COPY_BY.get(call) or back != CHUNK_SQL_BY.get(call):
                 bad.append(f'{call}: the chunk statement is not the proposed statement with only the table names changed')
+            # c2 (and any later chunk call): c1's statement, byte for byte, apart from the LIMIT literal; c1's pinned by md5
+            lim = f'ORDER BY id LIMIT {CHUNK_N.get(call)})'
+            if body.count(lim) != 1 or md5(body.replace(lim, f'ORDER BY id LIMIT {C1_NULL})')) != C1_CHUNK_MD5:
+                bad.append(f"{call}: the chunk statement differs from c1's (md5 {C1_CHUNK_MD5}) in more than its LIMIT literal {CHUNK_N.get(call)}")
     for tag in man:
         want_n = len(STAGES[call]) if tag in STAGE_TAGS else 1
         if call in FIXTURE_CALLS and tag in ('can', 'cam'):
@@ -1260,6 +1276,18 @@ def chunk_lines(ans):
                          + f"; flags {json.dumps(s.get('idx_flags_analyzed'), sort_keys=True)}")
             traced, vals = chunk_trace(s)
             lines.append(('TRACED: ' if traced else 'UNTRACED: ') + vals)
+    # both chunk sizes measured: is the statement linear in the chunk size (the c2 extrapolation assumes it)?
+    lin = []
+    for c in CHUNK_CALLS:
+        for s in (ans.get(c) or {}).get('stages') or []:
+            k, upd, chk, n = fnum(s.get('bf_updated')), fnum(s.get('bf_update_ms')), fnum(s.get('bf_check_ms')), fnum(s.get('links'))
+            if k and upd is not None and chk is not None and n:
+                lin.append((int(k), upd, chk, n))
+                break
+    if len(lin) == len(CHUNK_CALLS) > 1:
+        lines.append('CHUNK LINEARITY, ms per chunk link (statement) and per link of the copy (statement + zero-NULL check): '
+                     + '; '.join(f'{k:,}: {u / k:.4f} ({u:.0f} ms) and {(u + ck) / n:.4f} ({u + ck:.0f} ms over {int(n):,})' for k, u, ck, n in lin)
+                     + f'; statement per chunk link, {lin[-1][0]:,} over {lin[0][0]:,}: x{(lin[-1][1] / lin[-1][0]) / (lin[0][1] / lin[0][0]):.2f}')
     return lines
 
 
@@ -1534,10 +1562,10 @@ def problems(c, a):
                 bad.append(f"{c} {s.get('label')}: the chunk was not measured ({s.get('why') or 'no bf_update_ms'})")
                 continue
             n0 = s.get('bf_null_before')
-            if s.get('links') != C1_LINKS or n0 != C1_NULL:
-                bad.append(f"{c} {s.get('label')}: the copy holds {s.get('links')} links with {n0} NULL, not {C1_LINKS:,} with {C1_NULL:,} "
+            if s.get('links') != C1_LINKS or n0 != CHUNK_N[c]:
+                bad.append(f"{c} {s.get('label')}: the copy holds {s.get('links')} links with {n0} NULL, not {C1_LINKS:,} with {CHUNK_N[c]:,} "
                            f"(the guard stopped the growth: the chunk is not the one the ruling asked for)")
-            if not (isinstance(n0, int) and 0 < n0 <= C1_NULL and s.get('bf_rows') == s.get('links') and s.get('bf_updated') == n0
+            if not (isinstance(n0, int) and 0 < n0 <= CHUNK_N[c] and s.get('bf_rows') == s.get('links') and s.get('bf_updated') == n0
                     and s.get('bf_tuples_updated') == n0 and s.get('bf_null_after') == 0 and s.get('bf_mismatched') == 0):
                 bad.append(f"{c} {s.get('label')}: the chunk did not fill every NULL link once: rows {s.get('bf_rows')} of {s.get('links')}, NULL before {n0}, "
                            f"updated {s.get('bf_updated')} ({s.get('bf_tuples_updated')} counted), NULL after {s.get('bf_null_after')}, mismatched {s.get('bf_mismatched')}")
@@ -1570,7 +1598,7 @@ def judge(text, want=tuple(CALLS), prod_msgs_mib=None, prod_links_pages=None):
     if any(c in got for c in CHUNK_CALLS):
         cl = chunk_lines(got)
         if not any(x.startswith('CHUNK ESTIMATE at ') for x in cl) or not any(x.startswith('CHUNK VERDICT: ') for x in cl):
-            bad.append('c1: no CHUNK ESTIMATE / CHUNK VERDICT line could be made from the answer')
+            bad.append(f"{'/'.join(c for c in CHUNK_CALLS if c in got)}: no CHUNK ESTIMATE / CHUNK VERDICT line could be made from the answer")
         lines += cl
     return lines, bad
 
@@ -1628,22 +1656,24 @@ def planted():
           'stages': [bfs('bf30k', 30000)], 'writes': writes, 'db_bytes_end': 205 * 1048576}
     b2 = {'meta': meta('b2'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [bfs('bf60k', 60000)], 'writes': writes, 'db_bytes_end': 237 * 1048576}
-    def c1s(n, k):
+    def c1s(n, k, call='c1', upd=1000.0):
         heap0 = n * 315
         rdr = lambda idx: {'nodes': ['Limit', 'Nested Loop', 'Index Scan'], 'indexes': idx, 'exec_ms': 0.6, 'rows': 51, 'hit': 200, 'read': 0}
         flags = lambda cx: {'indcheckxmin': cx, 'indisvalid': True, 'indisready': True, 'indislive': True, 'pg_index_xmin': '900', 'xact': '900'}
-        return stage(f'c1-{n // 1000}k', n, n, {'notnull': 0.0024 * n + 2, 'index': 0.006 * n + 5, 'recount': 0.0016 * n + 3}, {
+        return stage(f'{call}-{n // 1000}k', n, n, {'notnull': 0.0024 * n + 2, 'index': 0.006 * n + 5, 'recount': 0.0016 * n + 3}, {
             'link_indexes_ms': n * 0.012, 'analyze_before_ms': 60, 'plain_index_ms': n * 0.003, 'plain_flags': flags(False),
             'plain_reader': rdr([COPY_IDX, 'idxprobe4271_msgs_pkey']), 'bf_heap_before': heap0, 'bf_indexes_before': n * 140, 'bf_db_before': 220 * 1048576,
-            'bf_count_ms': n * 0.004, 'bf_rows': n, 'bf_null_before': k, 'bf_update_ms': 1000.0, 'bf_updated': k, 'bf_update_wal_bytes': k * 700,
-            'bf_check_ms': 600.0, 'bf_null_after': 0, 'bf_mismatched': 0, 'bf_ms': 1600.0, 'bf_wal_bytes': k * 720, 'bf_heap_after': heap0 + k * 140,
+            'bf_count_ms': n * 0.004, 'bf_rows': n, 'bf_null_before': k, 'bf_update_ms': upd, 'bf_updated': k, 'bf_update_wal_bytes': k * 700,
+            'bf_check_ms': 600.0, 'bf_null_after': 0, 'bf_mismatched': 0, 'bf_ms': upd + 600.0, 'bf_wal_bytes': k * 720, 'bf_heap_after': heap0 + k * 140,
             'bf_indexes_after': n * 140 + k * 60, 'bf_db_after': 228 * 1048576, 'bf_tuples_updated': k, 'bf_hot_updated': k // 2,
             'idx_flags': flags(True), 'idx_flags_analyzed': flags(True),
             'reader_before': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey']), 'reader': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey']),
             'links_width': {'sum_avg_width': 290, 'null_weighted': 280.4, 'columns': 19}, 'msgs_width': {'sum_avg_width': 330, 'null_weighted': 301.2, 'columns': 23}})
     c1 = {'meta': meta('c1'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [c1s(C1_LINKS, C1_NULL)], 'writes': writes, 'db_bytes_end': 240 * 1048576}
-    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1}
+    c2 = {'meta': meta('c2'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
+          'stages': [c1s(C1_LINKS, CHUNK_N['c2'], 'c2', 250.0)], 'writes': writes, 'db_bytes_end': 228 * 1048576}
+    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1, 'c2': c2}
 
 
 def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58.0, db0=169678515, min_prev=None,
@@ -1700,7 +1730,7 @@ def guard_walk_chunk(call, real, grow_us=80.0, db0=169711283, true_bpl=470.0, af
         tgt = int(target)
         while nl < tgt:
             k = min(CHUNK, tgt - nl)
-            if db + k * bpl + (nl + k) * (C1_LINKIDX_BPR + 2 * IDX_BPR) + C1_NULL * C1_CHUNK_BPR > CAP_BYTES - MARGIN_BYTES:
+            if db + k * bpl + (nl + k) * (C1_LINKIDX_BPR + 2 * IDX_BPR) + CHUNK_N[call] * C1_CHUNK_BPR_BY[call] > CAP_BYTES - MARGIN_BYTES:
                 break
             if elapsed + k * upl / 1000.0 + (nl + k) * C1_US / 1000.0 + RESERVE_MS > C1_LIMIT_MS:
                 break
@@ -1713,7 +1743,7 @@ def guard_walk_chunk(call, real, grow_us=80.0, db0=169711283, true_bpl=470.0, af
             out.append((label, nl, True))
             continue
         elapsed += nl * after_us / 1000.0
-        db += min(C1_NULL, nl) * (after_bytes if after_bytes is not None else 520.0)
+        db += min(CHUNK_N[call], nl) * (after_bytes if after_bytes is not None else 520.0)
         if db + nl * IDX_BPR > CAP_BYTES - MARGIN_BYTES:
             out.append((label, nl, True))
             continue
@@ -1823,6 +1853,30 @@ def selftest(green_ok=False):
         ('c1 the row-width line quotes production', good, ('c1',), False, None, 'production 278 / 232.2 B; copy messages 330 / 301.2 B, production 411 / 336.9 B'),
         ('c1 wrote a real table', mut(good, ['c1', 'writes', 'public.cloud_message_links'], {'ins': 0, 'upd': 1, 'del': 0}), ('c1',), True,
          ['c1', 'writes', 'public.cloud_message_links'], None),
+        # SR row 14ebbfaf S1: the production-pages case asserts the verdict number (5.52 s by pages, 5.45 s by links), and the width
+        # comparison is swept at and around production's null-weighted 232.2 B and between it and the summed 278 B
+        ('c1 production rows wider (copy 200 B): the verdict number is the pages factor', mut(good, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 200.0), ('c1',), False, ['c1', 'stages', 0, 'links_width', 'null_weighted'],
+         'CHUNK VERDICT: band top 5.52 s is under 6 s'),
+        ('c1 copy 232.1 B (just under production): pages', mut(good, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 232.1), ('c1',), False, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 'SCALED BY PRODUCTION PAGES (5,966 over the copy'),
+        ('c1 copy 232.2 B (equal to production): linear', mut(good, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 232.2), ('c1',), False, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 'EXTRAPOLATED linearly by links (90,000 to 153,386)'),
+        ('c1 copy 250 B (between 232.2 and 278): linear, label', mut(good, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 250.0), ('c1',), False, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 'EXTRAPOLATED linearly by links (90,000 to 153,386)'),
+        ('c1 copy 250 B (between 232.2 and 278): the verdict number is the links factor', mut(good, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 250.0), ('c1',), False, ['c1', 'stages', 0, 'links_width', 'null_weighted'],
+         'CHUNK VERDICT: band top 5.45 s is under 6 s'),
+        # c2: the chunk of 7,500 on the same 90,000 copy
+        ('c2 alone: the chunk estimate', {'c2': good['c2']}, ('c2',), False, None, f"CHUNK ESTIMATE at {CHUNK_N['c2']:,} of {PROD_LINKS:,}:"),
+        ('c2 alone: the verdict number', {'c2': good['c2']}, ('c2',), False, None, 'CHUNK VERDICT: band top 2.90 s is under 6 s'),
+        ('c2 alone: traced', {'c2': good['c2']}, ('c2',), False, None, 'TRACED: '),
+        ('c2 chunk slow: band top NOT under 6 s (reported, not a problem)', mut(good, ['c2', 'stages', 0, 'bf_update_ms'], 3000.0), ('c2',), False,
+         ['c2', 'stages', 0, 'bf_update_ms'], 'CHUNK VERDICT: band top 12.27 s is NOT under 6 s'),
+        ('c2 grown to 75,000 only (guard stop): a problem', mut(mut(mut(mut(mut(good, ['c2', 'stages', 0, 'links'], 75000), ['c2', 'stages', 0, 'bf_rows'], 75000),
+         ['c2', 'stages', 0, 'bf_null_before'], 5625), ['c2', 'stages', 0, 'bf_updated'], 5625), ['c2', 'stages', 0, 'bf_tuples_updated'], 5625), ('c2',), True,
+         ['c2', 'stages', 0, 'links'], None),
+        ("c2 planted c1's 30,000 NULL: a problem", mut(good, ['c2', 'stages', 0, 'bf_null_before'], C1_NULL), ('c2',), True, ['c2', 'stages', 0, 'bf_null_before'], None),
+        ('c2 chunk left a NULL', mut(good, ['c2', 'stages', 0, 'bf_null_after'], 1), ('c2',), True, ['c2', 'stages', 0, 'bf_null_after'], None),
+        ('c1 and c2: the chunk statement is linear in the chunk size', good, ('c1', 'c2'), False, None, 'CHUNK LINEARITY'),
+        ('c1 and c2: the ratio line reads x1.00 when linear', good, ('c1', 'c2'), False, None, 'x1.00'),
+        ('c1 and c2: the ratio line reads x2.00 when c2 costs twice a link', mut(good, ['c2', 'stages', 0, 'bf_update_ms'], 500.0), ('c1', 'c2'), False,
+         ['c2', 'stages', 0, 'bf_update_ms'], 'x2.00'),
     ]
     if green_ok:
         cases[1] = (cases[1][0] + ' (expected green: negative control)',) + cases[1][1:3] + (False,) + cases[1][4:]
@@ -1900,6 +1954,8 @@ def selftest(green_ok=False):
         'parallel maintenance workers 2': ('m2', 'SET LOCAL max_parallel_maintenance_workers = 0;', 'SET LOCAL max_parallel_maintenance_workers = 2;', 'serial-build'),
         'the timeout refusal removed': ('s0', TIMEOUT_REFUSAL, '', 'refusal unless lock_timeout'),
         'the chunk statement altered by one token': ('c1', 'ORDER BY id LIMIT 30000', 'ORDER BY id LIMIT 3000', 'chunk statement'),
+        'the c2 chunk statement altered by one token': ('c2', 'ORDER BY id LIMIT 7500', 'ORDER BY id LIMIT 7600', 'chunk statement'),
+        'the c2 chunk statement differs from c1 beyond its LIMIT': ('c2', 'WHERE sort_at IS NULL ORDER BY id LIMIT 7500', 'WHERE sort_at IS NULL ORDER BY l.id LIMIT 7500', "differs from c1's"),
         'the chunk statement lost its NULL-only guard': ('c1', 'WHERE sort_at IS NULL ORDER BY id', 'ORDER BY id', 'chunk statement'),
         'the plain-state index altered by one token': ('c1', "$cpi$CREATE INDEX idxprobe4271_deal_sort_idx ON public.idxprobe4271_links (cloud_deal_id, sort_at DESC,",
                                                        "$cpi$CREATE INDEX idxprobe4271_deal_sort_idx ON public.idxprobe4271_links (cloud_deal_id, sort_at ASC,", 'copy statement index'),
