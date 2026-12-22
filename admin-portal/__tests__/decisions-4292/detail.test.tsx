@@ -68,7 +68,7 @@ describe('decision detail page (BACKLOG-4292)', () => {
     });
     render(<DecisionDetailPage />);
     await screen.findByText('fx4292 page third edited', { selector: 'h1' });
-    fireEvent.click(screen.getByRole('button', { name: /X1\s*One/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /X1\s*One/ }));
     fireEvent.click(confirmButton());
     await waitFor(() => expect(callNames().filter((n) => n === 'pm_get_decision_detail')).toHaveLength(2));
     expect(rpcState.calls.find((c) => c.fn === 'pm_answer_decision')?.params).toEqual({
@@ -80,7 +80,7 @@ describe('decision detail page (BACKLOG-4292)', () => {
     expect(serverTouched.count).toBe(0);
   });
 
-  it('shows a refusal with the text the database returned, keeps the pick, refetches, and disables the controls for a non-owner', async () => {
+  it('not on the owner list: a plain sentence (database text kept as a detail), keeps the pick, refetches, disables the controls', async () => {
     route.id = id(17);
     resetRpc({
       pm_get_decision_detail: ok(fx.detailOpen),
@@ -89,17 +89,20 @@ describe('decision detail page (BACKLOG-4292)', () => {
     });
     render(<DecisionDetailPage />);
     await screen.findByText('fx4292 page third edited', { selector: 'h1' });
-    fireEvent.click(screen.getByRole('button', { name: /X2\s*Two/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /X2\s*Two/ }));
     fireEvent.click(confirmButton());
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe('Access denied: not on the decision owner list');
+    expect(alert.textContent).toBe(
+      'Only the owner can answer this decision.Access denied: not on the decision owner list'
+    );
+    expect(within(alert).getByText('Access denied: not on the decision owner list')).toBeTruthy();
     expect(screen.queryByText(/^Failed/)).toBeNull();
-    expect(screen.getByRole('button', { name: /X2\s*Two/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('radio', { name: /X2\s*Two/ }).getAttribute('aria-checked')).toBe('true');
     expect(callNames().filter((n) => n === 'pm_get_decision_detail')).toHaveLength(2);
     expect(confirmButton().disabled).toBe(true);
   });
 
-  it('shows the portal-session refusal as returned, and leaves the controls usable', async () => {
+  it('portal-session refusal: a plain sentence (database text kept as a detail), controls stay usable', async () => {
     route.id = id(17);
     resetRpc({
       pm_get_decision_detail: ok(fx.detailOpen),
@@ -108,10 +111,11 @@ describe('decision detail page (BACKLOG-4292)', () => {
     });
     render(<DecisionDetailPage />);
     await screen.findByText('fx4292 page third edited', { selector: 'h1' });
-    fireEvent.click(screen.getByRole('button', { name: /X1\s*One/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /X1\s*One/ }));
     fireEvent.click(confirmButton());
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Access denied: owner answers are accepted from the admin portal only'
+      'Answers can only be given from the admin portal while signed in.' +
+        'Access denied: owner answers are accepted from the admin portal only'
     );
     expect(confirmButton().disabled).toBe(false);
   });
@@ -193,7 +197,7 @@ describe('decision detail page (BACKLOG-4292)', () => {
     });
     render(<DecisionDetailPage />);
     await screen.findByText('fx4292 page third edited', { selector: 'h1' });
-    fireEvent.click(screen.getByRole('button', { name: /X2\s*Two/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /X2\s*Two/ }));
     fireEvent.click(confirmButton());
     await waitFor(() => expect(callNames()).toContain('pm_answer_decision'));
     const sent = rpcState.calls.find((c) => c.fn === 'pm_answer_decision')?.params ?? {};
@@ -206,7 +210,7 @@ describe('decision detail page (BACKLOG-4292)', () => {
     render(<DecisionDetailPage />);
     await screen.findByText('fx4292 page first', { selector: 'h1' });
     fireEvent.click(screen.getByRole('button', { name: /change answer/i }));
-    fireEvent.click(screen.getByRole('button', { name: /^B\s*Second/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^B\s*Second/ }));
     fireEvent.click(confirmButton());
     await waitFor(() => expect(callNames()).toContain('pm_answer_decision'));
     expect(rpcState.calls.find((c) => c.fn === 'pm_answer_decision')?.params).toEqual({
@@ -230,13 +234,13 @@ describe('decision detail page (BACKLOG-4292)', () => {
     });
     render(<DecisionDetailPage />);
     await screen.findByText('fx4292 page third edited', { selector: 'h1' });
-    fireEvent.click(screen.getByRole('button', { name: /^\+\s*Other/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^\+\s*Other/ }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: 'my pending answer' } });
     fireEvent.change(screen.getByPlaceholderText('Add a comment...'), { target: { value: 'a comment' } });
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
     expect((await screen.findByRole('status')).textContent).toBe(CONTENT_CHANGED_NOTICE);
     expect(screen.getByText('ctx, edited by an agent after the page loaded')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^\+\s*Other/ }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('radio', { name: /^\+\s*Other/ }).getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('textbox', { name: 'Your answer' })).toBeNull();
     expect(confirmButton().disabled).toBe(true);
   });
@@ -254,11 +258,11 @@ describe('decision detail page (BACKLOG-4292)', () => {
     });
     render(<DecisionDetailPage />);
     await screen.findByText('fx4292 page third edited', { selector: 'h1' });
-    fireEvent.click(screen.getByRole('button', { name: /X1\s*One/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /X1\s*One/ }));
     fireEvent.click(confirmButton());
     expect((await screen.findByRole('status')).textContent).toBe(staleRevisionError.message);
     await screen.findByText('ctx, edited by an agent after the page loaded');
-    expect(screen.getByRole('button', { name: /X1\s*One/ }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('radio', { name: /X1\s*One/ }).getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('alert')).toBeNull();
     await new Promise((r) => setTimeout(r, 50));
     expect(callNames().filter((n) => n === 'pm_answer_decision')).toHaveLength(1);

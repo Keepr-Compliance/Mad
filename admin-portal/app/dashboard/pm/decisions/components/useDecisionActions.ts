@@ -10,30 +10,38 @@
  * An answer carries the content revision that was on screen when the owner picked
  * (from DecisionOptions). If the database refuses it as stale, the decision is
  * refetched, the pending pick is cleared (resetToken) and a notice is shown. The
- * answer is never resubmitted automatically. Errors are shown with
- * the database's own text: supabase-js returns them as plain objects, so the message
- * is read from `.message`, never through `instanceof Error`.
+ * answer is never resubmitted automatically. Errors are shown with the database's
+ * own text, except the two access refusals, which get a plain sentence (the database's
+ * text stays in errorDetail / disabledDetail): supabase-js returns errors as plain
+ * objects, so code and message are read from the object, never through `instanceof Error`.
+ *
+ * A saved answer hands the decision the database returned to `onAnswered`, so the
+ * caller can show it even if the refetch that follows fails.
  */
 
 import { useCallback, useState } from 'react';
 import { addDecisionComment, answerDecision } from '@/lib/pm-queries';
-import { errorMessage, isNotOwnerRefusal } from '@/lib/pm-decision-display';
 import {
-  CONTENT_CHANGED_NOTICE,
-  isStaleRevisionRefusal,
-  type DecisionRevision,
-} from '@/lib/pm-decision-revision';
+  errorInfo,
+  errorMessage,
+  failureText,
+  isNotOwnerRefusal,
+  type Failure,
+  type FailureText,
+} from '@/lib/pm-decision-display';
+import { hasRevision, isStaleRevisionRefusal, type DecisionRevision } from '@/lib/pm-decision-revision';
+import type { PmDecision } from '@/lib/pm-types';
 
 /** Fired after any decision write, so counters elsewhere on the page can refetch. */
 export const DECISIONS_CHANGED_EVENT = 'pm-decisions-changed';
 
 // Once the database says this account is not on the owner list, keep the answer
 // controls disabled for the rest of the session.
-let notOwnerMessage: string | null = null;
+let notOwnerRefusal: FailureText | null = null;
 
 /** Test hook: forget the session's not-owner refusal. */
 export function resetDecisionSessionState(): void {
-  notOwnerMessage = null;
+  notOwnerRefusal = null;
 }
 
 function announceChange() {
@@ -42,54 +50,60 @@ function announceChange() {
   }
 }
 
-export function useDecisionActions(decisionId: string, onChanged: () => void | Promise<void>) {
+export function useDecisionActions(
+  decisionId: string,
+  onChanged: () => void | Promise<void>,
+  onAnswered?: (decision: PmDecision) => void
+) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [disabledReason, setDisabledReason] = useState<string | null>(notOwnerMessage);
-  /** Shown when the content changed under a pending pick. */
+  const [error, setError] = useState<FailureText | null>(null);
+  const [disabled, setDisabled] = useState<FailureText | null>(notOwnerRefusal);
+  /** Shown after a stale-revision refusal. */
   const [notice, setNotice] = useState<string | null>(null);
-  /** Bumped to clear the pending pick (part of DecisionOptions' key). */
+  /** Bumped to clear the pending pick (part of the DecisionOptions key). */
   const [resetToken, setResetToken] = useState(0);
 
-  /**
-   * The page saw different content on a refetch: show the notice. The pick itself
-   * is cleared by DecisionOptions' key, which includes the content.
-   */
-  const flagContentChanged = useCallback(() => {
-    setNotice(CONTENT_CHANGED_NOTICE);
-    setError(null);
-  }, []);
+  /** The refetch after a write. Its failure is the caller's to show; it never fails the write. */
+  const refetch = useCallback(async () => {
+    try {
+      await onChanged();
+    } catch {
+      /* shown by the caller */
+    }
+  }, [onChanged]);
 
   const answer = useCallback(
     async (choice: string, otherText: string | null, displayedRevision: DecisionRevision): Promise<boolean> => {
       setBusy(true);
       setError(null);
+      let saved: PmDecision;
       try {
-        await answerDecision(decisionId, choice, otherText, displayedRevision);
-        setNotice(null);
-        announceChange();
-        await onChanged();
-        return true;
+        saved = await answerDecision(decisionId, choice, otherText, displayedRevision);
       } catch (err) {
-        const message = errorMessage(err);
-        if (isStaleRevisionRefusal(message)) {
-          setNotice(message);
+        const failure: Failure = errorInfo(err);
+        if (isStaleRevisionRefusal(failure)) {
+          setNotice(failure.message);
           setResetToken((n) => n + 1);
-          await onChanged();
-          return false;
+        } else {
+          const shown = failureText(failure);
+          setError(shown);
+          if (isNotOwnerRefusal(failure)) {
+            notOwnerRefusal = shown;
+            setDisabled(shown);
+          }
         }
-        setError(message);
-        if (isNotOwnerRefusal(message)) {
-          notOwnerMessage = message;
-          setDisabledReason(message);
-        }
-        await onChanged();
-        return false;
-      } finally {
+        await refetch();
         setBusy(false);
+        return false;
       }
+      setNotice(null);
+      announceChange();
+      if (hasRevision(saved) && saved.id === decisionId) onAnswered?.(saved);
+      await refetch();
+      setBusy(false);
+      return true;
     },
-    [decisionId, onChanged]
+    [decisionId, onAnswered, refetch]
   );
 
   /** For TaskCommentComposer's onSubmit: rethrows an Error carrying the database's text. */
@@ -106,5 +120,15 @@ export function useDecisionActions(decisionId: string, onChanged: () => void | P
     [decisionId, onChanged]
   );
 
-  return { answer, comment, busy, error, disabledReason, notice, resetToken, flagContentChanged };
+  return {
+    answer,
+    comment,
+    busy,
+    error: error?.text ?? null,
+    errorDetail: error?.raw ?? null,
+    disabledReason: disabled?.text ?? null,
+    disabledDetail: disabled?.raw ?? null,
+    notice,
+    resetToken,
+  };
 }

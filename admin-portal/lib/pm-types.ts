@@ -690,7 +690,8 @@ export interface BulkUpdateFields {
 export type DecisionStatus = 'open' | 'answered' | 'withdrawn';
 
 /** Who acted: set by the database guard, never by the caller (T:242, :248, :275, :290). */
-export type DecisionActorKind = 'owner' | 'agent';
+export const KNOWN_KINDS = ['owner', 'agent'] as const;
+export type DecisionActorKind = (typeof KNOWN_KINDS)[number];
 
 /** T:247 */
 export type DecisionActivityKind =

@@ -12,19 +12,33 @@
  *   (the database records it as answer_changed).
  * - withdrawn: read-only, nothing to answer.
  *
- * Refusals come back from the database as text and are shown as returned.
+ * Refusals come back from the database as text; `error` / `disabledReason` carry what
+ * to show and `errorDetail` / `disabledDetail` the database's own text when a plain
+ * sentence replaced it.
  *
  * Confirm sends the content revision of the decision this component was rendered
- * with. The parent keys this component on the content (and a reset token), so new
- * content always starts from a cleared pick.
+ * with. The component itself notices when the decision it is given changes under a
+ * pending pick (new revision or text, or a new answer state): the pick and the Other
+ * text are cleared and, when the content changed, a notice is shown. Every consumer
+ * gets that by using this component.
+ *
+ * The options are a radio group: one tab stop (the picked option, else the first),
+ * arrow keys move the pick, Other is one of the radios. A notice or refusal takes
+ * focus when it appears (or when the component is remounted showing one).
  */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, Pencil } from 'lucide-react';
 import { Button } from '@keepr/design-system';
 import type { DecisionOption, PmDecision } from '@/lib/pm-types';
 import { answeredByOwner, formatDecisionTimestamp } from '@/lib/pm-decision-display';
-import { decisionRevision, type DecisionRevision } from '@/lib/pm-decision-revision';
+import {
+  CONTENT_CHANGED_NOTICE,
+  contentSignature,
+  contentTextSignature,
+  decisionRevision,
+  type DecisionRevision,
+} from '@/lib/pm-decision-revision';
 
 const PILL = 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium';
 const INPUT =
@@ -41,11 +55,33 @@ interface DecisionOptionsProps {
   error: string | null;
   /** When set, the controls stay disabled and this reason is shown. */
   disabledReason: string | null;
-  /** The content changed since it was displayed (shown above the options). */
+  /** The database's own text for `error`, when `error` is a plain sentence instead. */
+  errorDetail?: string | null;
+  /** The database's own text for `disabledReason`, likewise. */
+  disabledDetail?: string | null;
+  /** A notice from the caller (shown above the options), e.g. a stale-revision refusal. */
   notice?: string | null;
 }
 
-interface OptionButtonProps {
+function initialChoice(d: PmDecision): string | null {
+  return d.status === 'answered' ? d.answer_choice : null;
+}
+
+function initialOther(d: PmDecision): string {
+  return d.status === 'answered' && d.answer_choice === OTHER_KEY ? d.answer_text ?? '' : '';
+}
+
+/** What a pending pick was made against. */
+function snapshot(d: PmDecision) {
+  return {
+    id: d.id,
+    content: contentSignature(d),
+    text: contentTextSignature(d),
+    answerState: JSON.stringify([d.status, d.answer_choice, d.answer_text]),
+  };
+}
+
+interface OptionRadioProps {
   chip: string;
   label: string;
   detail?: string | null;
@@ -53,16 +89,20 @@ interface OptionButtonProps {
   selected: boolean;
   readOnly: boolean;
   dim: boolean;
+  /** The one radio of the group that is in the tab order. */
+  tabStop?: boolean;
   onPick?: () => void;
 }
 
-function OptionButton({ chip, label, detail, recommended, selected, readOnly, dim, onPick }: OptionButtonProps) {
+function OptionRadio({ chip, label, detail, recommended, selected, readOnly, dim, tabStop = false, onPick }: OptionRadioProps) {
   return (
     <button
       type="button"
+      role="radio"
       disabled={readOnly}
       onClick={readOnly ? undefined : onPick}
-      aria-pressed={selected}
+      aria-checked={selected}
+      tabIndex={tabStop ? 0 : -1}
       className={`w-full flex items-start gap-3 text-left rounded-md border px-3 py-2.5 min-h-[44px] transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 ${
         selected ? 'border-primary-300 bg-primary-50' : 'border-gray-300 bg-white'
       }${readOnly ? ' cursor-default' : ' hover:bg-gray-50'}${dim ? ' opacity-60' : ''}`}
@@ -97,14 +137,54 @@ export function canConfirm(choice: string | null, otherText: string): boolean {
   return true;
 }
 
-export function DecisionOptions({ decision, onConfirm, busy, error, disabledReason, notice = null }: DecisionOptionsProps) {
+const ALERT_FOCUS = 'focus:outline-none focus:ring-2 focus:ring-primary-500';
+
+function Detail({ text }: { text: string | null | undefined }) {
+  return text ? <span className="block text-xs text-gray-500 mt-0.5">{text}</span> : null;
+}
+
+export function DecisionOptions({
+  decision,
+  onConfirm,
+  busy,
+  error,
+  disabledReason,
+  errorDetail = null,
+  disabledDetail = null,
+  notice = null,
+}: DecisionOptionsProps) {
   const displayedRevision = decisionRevision(decision);
   const answered = decision.status === 'answered';
   const [editing, setEditing] = useState(false);
-  const [choice, setChoice] = useState<string | null>(answered ? decision.answer_choice : null);
-  const [otherText, setOtherText] = useState<string>(
-    answered && decision.answer_choice === OTHER_KEY ? decision.answer_text ?? '' : ''
-  );
+  const [choice, setChoice] = useState<string | null>(initialChoice(decision));
+  const [otherText, setOtherText] = useState<string>(initialOther(decision));
+  const [contentNotice, setContentNotice] = useState<string | null>(null);
+  const [seen, setSeen] = useState(() => snapshot(decision));
+
+  // The decision this was given changed (content or answer state): start over from a
+  // cleared pick. A change of what the owner reads is announced; the answer the owner
+  // just saved (answer state moved, only the revision with it) is not.
+  const now = snapshot(decision);
+  if (seen.id !== now.id || seen.content !== now.content || seen.answerState !== now.answerState) {
+    setSeen(now);
+    setEditing(false);
+    setChoice(initialChoice(decision));
+    setOtherText(initialOther(decision));
+    const contentChanged = seen.id === now.id && seen.content !== now.content;
+    if (contentChanged && (seen.text !== now.text || seen.answerState === now.answerState)) {
+      setContentNotice(CONTENT_CHANGED_NOTICE);
+    }
+  }
+
+  const shownNotice = notice ?? contentNotice;
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  // A notice or refusal takes focus once nothing is in flight.
+  useEffect(() => {
+    if (busy) return;
+    if (error) errorRef.current?.focus();
+    else if (shownNotice) noticeRef.current?.focus();
+  }, [busy, shownNotice, error]);
 
   const options: DecisionOption[] = decision.options;
 
@@ -118,9 +198,9 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
           <div className="bg-gray-50 border border-gray-200 rounded-md px-3 py-2 text-sm text-gray-600 mb-3">
             This decision was withdrawn. It no longer needs an answer.
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2" role="radiogroup" aria-label="Options">
             {options.map((o) => (
-              <OptionButton
+              <OptionRadio
                 key={o.key}
                 chip={o.key}
                 label={o.label}
@@ -148,9 +228,14 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-medium text-gray-700">Answer</h3>
           </div>
-          {notice && (
-            <div role="status" className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-sm text-amber-800 mb-3">
-              {notice}
+          {shownNotice && (
+            <div
+              ref={noticeRef}
+              role="status"
+              tabIndex={-1}
+              className={`bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-sm text-amber-800 mb-3 ${ALERT_FOCUS}`}
+            >
+              {shownNotice}
             </div>
           )}
           <div className="bg-green-50 border border-green-200 rounded-md px-3 py-2 text-sm text-green-800 mb-3 flex items-center gap-2">
@@ -166,9 +251,9 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
               {decision.answered_at ? ` · ${formatDecisionTimestamp(decision.answered_at)}` : ''}
             </span>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2" role="radiogroup" aria-label="Options">
             {options.map((o) => (
-              <OptionButton
+              <OptionRadio
                 key={o.key}
                 chip={o.key}
                 label={o.label}
@@ -179,7 +264,7 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
                 dim={chosen !== o.key}
               />
             ))}
-            <OptionButton
+            <OptionRadio
               chip="+"
               label="Other"
               detail={chosen === OTHER_KEY ? null : 'Write your own answer'}
@@ -193,7 +278,12 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
               {decision.answer_text}
             </div>
           )}
-          {disabledReason && <div className="mt-3 text-sm text-red-600">{disabledReason}</div>}
+          {disabledReason && (
+            <div className="mt-3 text-sm text-red-600">
+              {disabledReason}
+              <Detail text={disabledDetail} />
+            </div>
+          )}
           <div className="flex items-center justify-between mt-4 gap-3">
             <span className="text-xs text-gray-400">Changing the answer is recorded below.</span>
             <Button
@@ -216,8 +306,27 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
 
   const ok = canConfirm(choice, otherText) && !controlsDisabled;
 
+  // Radio group: one tab stop (the picked option, else the first); arrow keys move
+  // the pick and the focus, wrapping at the ends. Other is the last radio.
+  const radioKeys = [...options.map((o) => o.key), OTHER_KEY];
+  const tabStopKey = choice && radioKeys.includes(choice) ? choice : radioKeys[0];
+
+  function handleArrowKeys(e: KeyboardEvent<HTMLDivElement>) {
+    const step =
+      e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+    if (step === 0 || controlsDisabled) return;
+    const radios = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]'));
+    const at = radios.indexOf((e.target as HTMLElement).closest<HTMLElement>('[role="radio"]') as HTMLElement);
+    if (at < 0) return;
+    e.preventDefault();
+    const to = (at + step + radios.length) % radios.length;
+    setChoice(radioKeys[to]);
+    radios[to].focus();
+  }
+
   async function handleConfirm() {
     if (!choice || !canConfirm(choice, otherText)) return;
+    setContentNotice(null);
     const saved = await onConfirm(choice, choice === OTHER_KEY ? otherText.trim() : null, displayedRevision);
     if (saved) setEditing(false);
   }
@@ -229,14 +338,19 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
           <h3 className="text-sm font-medium text-gray-700">Your answer</h3>
           <span className="text-xs text-gray-400">Pick one, then confirm</span>
         </div>
-        {notice && (
-          <div role="status" className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-sm text-amber-800 mb-3">
-            {notice}
+        {shownNotice && (
+          <div
+            ref={noticeRef}
+            role="status"
+            tabIndex={-1}
+            className={`bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-sm text-amber-800 mb-3 ${ALERT_FOCUS}`}
+          >
+            {shownNotice}
           </div>
         )}
-        <div className="space-y-2" role="group" aria-label="Options">
+        <div className="space-y-2" role="radiogroup" aria-label="Options" onKeyDown={handleArrowKeys}>
           {options.map((o) => (
-            <OptionButton
+            <OptionRadio
               key={o.key}
               chip={o.key}
               label={o.label}
@@ -245,16 +359,18 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
               selected={choice === o.key}
               readOnly={controlsDisabled}
               dim={false}
+              tabStop={o.key === tabStopKey}
               onPick={() => setChoice(o.key)}
             />
           ))}
-          <OptionButton
+          <OptionRadio
             chip="+"
             label="Other"
             detail="Write your own answer"
             selected={choice === OTHER_KEY}
             readOnly={controlsDisabled}
             dim={false}
+            tabStop={OTHER_KEY === tabStopKey}
             onPick={() => setChoice(OTHER_KEY)}
           />
         </div>
@@ -273,8 +389,9 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
           </div>
         )}
         {(error || disabledReason) && (
-          <div role="alert" className="mt-3 text-sm text-red-600">
+          <div ref={errorRef} role="alert" tabIndex={-1} className={`mt-3 text-sm text-red-600 rounded ${ALERT_FOCUS}`}>
             {disabledReason ?? error}
+            <Detail text={disabledReason ? disabledDetail : errorDetail} />
           </div>
         )}
         <div className="flex items-center justify-between mt-4 gap-3">

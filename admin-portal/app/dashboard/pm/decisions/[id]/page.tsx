@@ -10,12 +10,12 @@
  * Every read and write goes through the signed-in browser client (lib/pm-queries).
  */
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, CircleHelp } from 'lucide-react';
 import { getDecisionDetail, listAssignableUsers } from '@/lib/pm-queries';
-import type { DecisionDetailResponse } from '@/lib/pm-types';
+import type { DecisionDetailResponse, PmDecision } from '@/lib/pm-types';
 import {
   answeredByOwner,
   DECISION_STATUS_COLORS,
@@ -25,7 +25,6 @@ import {
   itemRef,
   userName,
 } from '@/lib/pm-decision-display';
-import { contentSignature } from '@/lib/pm-decision-revision';
 import { TaskStatusBadge } from '../../components/TaskStatusBadge';
 import { TaskCommentComposer } from '../../components/TaskCommentComposer';
 import { DecisionStatusBadge } from '../components/DecisionStatusBadge';
@@ -80,16 +79,24 @@ function DecisionDetailContent() {
 
   const [detail, setDetail] = useState<DecisionDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  /** The page cannot be shown at all: nothing has loaded yet. */
   const [error, setError] = useState<string | null>(null);
+  /** A refresh failed while a decision is on screen: shown inline, the decision stays. */
+  const [reloadError, setReloadError] = useState<string | null>(null);
   const [users, setUsers] = useState<UserMap>(new Map());
+  const loadedFor = useRef<string | null>(null);
 
   const loadDetail = useCallback(async () => {
     try {
       const data = await getDecisionDetail(decisionId);
+      loadedFor.current = decisionId;
       setDetail(data);
       setError(null);
+      setReloadError(null);
     } catch (err) {
-      setError(errorMessage(err, 'Failed to load decision'));
+      const message = errorMessage(err, 'Failed to load decision');
+      if (loadedFor.current === decisionId) setReloadError(message);
+      else setError(message);
     } finally {
       setLoading(false);
     }
@@ -112,35 +119,17 @@ function DecisionDetailContent() {
     };
   }, []);
 
-  const actions = useDecisionActions(decisionId, loadDetail);
+  // An answer that was saved: show the decision the database returned right away, so
+  // "Answered by Owner" is on screen even if the refetch that follows fails.
+  const applyAnswered = useCallback((saved: PmDecision) => {
+    setDetail((prev) => (prev && prev.decision.id === saved.id ? { ...prev, decision: saved } : prev));
+  }, []);
 
-  // A refetch that brings different content than the owner was looking at clears
-  // the pending pick and shows a notice. An answer of the page's own changes the
-  // answer state, not the content, so it does not count.
-  const seen = useRef<{ id: string; content: string; answerState: string } | null>(null);
-  const { flagContentChanged } = actions;
-  useEffect(() => {
-    const d = detail?.decision;
-    if (!d) return;
-    const content = contentSignature(d);
-    const answerState = JSON.stringify([d.status, d.answer_choice, d.answer_text]);
-    const prev = seen.current;
-    seen.current = { id: d.id, content, answerState };
-    if (!prev || prev.id !== d.id || prev.content === content) return;
-    const before = JSON.parse(prev.content) as unknown[];
-    const after = JSON.parse(content) as unknown[];
-    const textChanged = JSON.stringify(before.slice(1)) !== JSON.stringify(after.slice(1));
-    if (textChanged || prev.answerState === answerState) flagContentChanged();
-  }, [detail, flagContentChanged]);
+  const actions = useDecisionActions(decisionId, loadDetail, applyAnswered);
 
-  // Keyed on the content (and the reset token): new content always starts from a
-  // cleared pick and an empty Other text.
-  const optionsKey = useMemo(() => {
-    const d = detail?.decision;
-    return d
-      ? `${d.id}:${d.status}:${d.answer_choice ?? ''}:${d.answer_text ?? ''}:${contentSignature(d)}:${actions.resetToken}`
-      : 'none';
-  }, [detail, actions.resetToken]);
+  // DecisionOptions clears a pending pick itself when the decision changes under it;
+  // the key only restarts it for another decision or after a refused (stale) answer.
+  const optionsKey = detail ? `${detail.decision.id}:${actions.resetToken}` : 'none';
 
   if (loading) return <LoadingSkeleton />;
 
@@ -196,6 +185,12 @@ function DecisionDetailContent() {
         </div>
       </div>
 
+      {reloadError && (
+        <div role="alert" className="mb-6 bg-red-50 border border-red-200 rounded-md px-3 py-2 text-sm text-red-700">
+          Could not refresh this decision: {reloadError}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         {/* Left: context, answer, discussion */}
         <div className="lg:col-span-3 space-y-6 min-w-0">
@@ -213,6 +208,8 @@ function DecisionDetailContent() {
             busy={actions.busy}
             error={actions.error}
             disabledReason={actions.disabledReason}
+            errorDetail={actions.errorDetail}
+            disabledDetail={actions.disabledDetail}
             notice={actions.notice}
           />
 
@@ -245,7 +242,7 @@ function DecisionDetailContent() {
             </SidebarRow>
             <SidebarRow label="Created by">
               <div className="flex items-center gap-2 text-sm text-gray-700">
-                <ActorBadge kind={d.created_by_kind} label={d.created_by_label} />
+                <ActorBadge kind={d.created_by_kind} label={d.created_by_label} variant="created" />
               </div>
             </SidebarRow>
             <SidebarRow label="Created">

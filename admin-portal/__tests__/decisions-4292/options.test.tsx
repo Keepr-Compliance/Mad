@@ -26,13 +26,13 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
   it('Confirm is disabled until something is picked', () => {
     renderOptions();
     expect(confirmButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /One/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /One/ }));
     expect(confirmButton().disabled).toBe(false);
   });
 
   it('Other with a blank or whitespace text keeps Confirm disabled', () => {
     const onConfirm = renderOptions();
-    fireEvent.click(screen.getByRole('button', { name: /^\+\s*Other/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^\+\s*Other/ }));
     expect(screen.getByText('Required when Other is selected')).toBeTruthy();
     expect(confirmButton().disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: '   ' } });
@@ -44,7 +44,7 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
 
   it('Other with a text confirms choice other and the trimmed text', async () => {
     const onConfirm = renderOptions();
-    fireEvent.click(screen.getByRole('button', { name: /^\+\s*Other/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^\+\s*Other/ }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: '  Free text answer.  ' } });
     fireEvent.click(confirmButton());
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('other', 'Free text answer.', rev(3)));
@@ -52,9 +52,9 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
 
   it('typing an Other text, then picking an option, confirms the option with no text', async () => {
     const onConfirm = renderOptions();
-    fireEvent.click(screen.getByRole('button', { name: /^\+\s*Other/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^\+\s*Other/ }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: 'typed first' } });
-    fireEvent.click(screen.getByRole('button', { name: /X2\s*Two/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /X2\s*Two/ }));
     fireEvent.click(confirmButton());
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('X2', null, rev(3)));
   });
@@ -66,8 +66,8 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
     fireEvent.click(screen.getByRole('button', { name: /change answer/i }));
     const box = screen.getByRole('textbox', { name: 'Your answer' }) as HTMLTextAreaElement;
     expect(box.value).toBe('Free text answer.');
-    expect(screen.getByRole('button', { name: /^\+\s*Other/ }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: /^A\s*First/ }));
+    expect(screen.getByRole('radio', { name: /^\+\s*Other/ }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: /^A\s*First/ }));
     fireEvent.click(confirmButton());
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('A', null, rev(1)));
   });
@@ -76,7 +76,7 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
     renderOptions(fx.detailWithdrawn.decision);
     expect(screen.getByText(/no longer needs an answer/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /confirm answer/i })).toBeNull();
-    for (const b of screen.getAllByRole('button')) expect((b as HTMLButtonElement).disabled).toBe(true);
+    for (const b of screen.getAllByRole('radio')) expect((b as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('a disabled reason is shown and blocks Confirm', () => {

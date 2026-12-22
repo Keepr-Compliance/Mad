@@ -31,18 +31,47 @@ export const UNKNOWN_USER = 'unknown user';
 
 /** Owner refusal from pm_decision_owner_call_begin (rpcs :59), as returned. */
 export const NOT_OWNER_MESSAGE = 'Access denied: not on the decision owner list';
+export const NOT_OWNER_CODE = '42501';
 
-/** Who acted, from the kind column only. The label is shown only for agents. */
+/** Refusal of an owner answer that did not come from a signed-in portal session. */
+export const NOT_PORTAL_MESSAGE = 'Access denied: owner answers are accepted from the admin portal only';
+export const NOT_PORTAL_CODE = '42501';
+
+/** Plain sentences for the two access refusals. */
+export const NOT_OWNER_TEXT = 'Only the owner can answer this decision.';
+export const NOT_PORTAL_TEXT = 'Answers can only be given from the admin portal while signed in.';
+
+/**
+ * Who acted, from the kind column only. The one place a rendering decides who acted:
+ * the thread, the byline, the event pills and the Created-by row all go through here.
+ * An unknown kind is neither Owner nor Agent.
+ */
+export type ActorMark = 'owner' | 'agent' | 'unknown';
+
 export interface ActorDisplay {
+  mark: ActorMark;
   isOwner: boolean;
-  /** Agent label as written (free text); null for the owner. */
+  /** Agent label as written (free text); null for the owner and for an unknown kind. */
   label: string | null;
 }
 
+export const UNKNOWN_ACTOR = 'unknown';
+
 export function actorDisplay(kind: DecisionActorKind, label: string | null | undefined): ActorDisplay {
-  if (kind === 'owner') return { isOwner: true, label: null };
-  const text = (label ?? '').trim();
-  return { isOwner: false, label: text.length > 0 ? text : 'agent' };
+  switch (kind) {
+    case 'owner':
+      return { mark: 'owner', isOwner: true, label: null };
+    case 'agent': {
+      const text = (label ?? '').trim();
+      return { mark: 'agent', isOwner: false, label: text.length > 0 ? text : 'agent' };
+    }
+    default: {
+      // Adding a kind to KNOWN_KINDS fails type-check here until it has a branch.
+      const unhandled: never = kind;
+      void unhandled;
+      return { mark: 'unknown', isOwner: false, label: null };
+    }
+  }
 }
 
 /** Name for a user id, or "unknown user". Never the raw id. */
@@ -70,8 +99,40 @@ export function errorMessage(err: unknown, fallback = 'Something went wrong'): s
   return fallback;
 }
 
-export function isNotOwnerRefusal(message: string | null): boolean {
-  return message === NOT_OWNER_MESSAGE;
+/** A failed call: the SQLSTATE (when the error carries one) and the database's text. */
+export interface Failure {
+  code: string | null;
+  message: string;
+}
+
+export function errorInfo(err: unknown, fallback = 'Something went wrong'): Failure {
+  const code =
+    err && typeof err === 'object' && 'code' in err && typeof (err as { code: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : null;
+  return { code, message: errorMessage(err, fallback) };
+}
+
+/** Matched on code AND text. */
+export function isNotOwnerRefusal(f: Failure | null): boolean {
+  return !!f && f.code === NOT_OWNER_CODE && f.message === NOT_OWNER_MESSAGE;
+}
+
+export function isNotPortalRefusal(f: Failure | null): boolean {
+  return !!f && f.code === NOT_PORTAL_CODE && f.message === NOT_PORTAL_MESSAGE;
+}
+
+/** What to show for a failure: a plain sentence for the two access refusals, else the database's text. */
+export interface FailureText {
+  text: string;
+  /** The database's own text, kept for support; null when `text` already is that text. */
+  raw: string | null;
+}
+
+export function failureText(f: Failure): FailureText {
+  if (isNotOwnerRefusal(f)) return { text: NOT_OWNER_TEXT, raw: f.message };
+  if (isNotPortalRefusal(f)) return { text: NOT_PORTAL_TEXT, raw: f.message };
+  return { text: f.message, raw: null };
 }
 
 /** "BACKLOG-123", or "#123" when the item has no legacy id. */
@@ -95,23 +156,35 @@ function answerText(v: unknown): string {
   return a.label ? `${a.choice}, ${a.label}` : a.choice;
 }
 
-/** One-line text for an event pill, without the actor. */
-export function eventDescription(e: PmDecisionEvent): string {
+/**
+ * An event pill's wording, as in the approved mock: "Created by <label>",
+ * "Owner answered: A, First", "Owner reopened the decision", "<label> withdrew the
+ * decision". The actor comes from actor_kind through actorDisplay; the text around
+ * it is `before` + actor + `after`.
+ */
+export interface EventParts {
+  actor: ActorDisplay;
+  before: string;
+  after: string;
+}
+
+export function eventParts(e: PmDecisionEvent): EventParts {
+  const actor = actorDisplay(e.actor_kind, e.actor_label);
   switch (e.event_type) {
     case 'created':
-      return 'Created';
+      return { actor, before: 'Created by ', after: '' };
     case 'edited':
-      return 'Edited';
+      return { actor, before: '', after: ' edited the decision' };
     case 'answered':
-      return `Answered: ${answerText(e.new_value)}`;
+      return { actor, before: '', after: ` answered: ${answerText(e.new_value)}` };
     case 'answer_changed':
-      return `Answer changed to ${answerText(e.new_value)}`;
+      return { actor, before: '', after: ` changed the answer to: ${answerText(e.new_value)}` };
     case 'reopened':
-      return 'Reopened';
+      return { actor, before: '', after: ' reopened the decision' };
     case 'withdrawn':
-      return 'Withdrawn';
+      return { actor, before: '', after: ' withdrew the decision' };
     default:
-      return e.event_type;
+      return { actor, before: '', after: ` recorded ${String(e.event_type)}` };
   }
 }
 

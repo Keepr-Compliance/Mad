@@ -11,12 +11,14 @@
 
 import type { PmDecisionComment, PmDecisionEvent } from '@/lib/pm-types';
 import {
-  eventDescription,
+  actorDisplay,
+  eventParts,
   eventSymbol,
+  UNKNOWN_ACTOR,
   formatDecisionEventTime,
   formatDecisionTimestamp,
 } from '@/lib/pm-decision-display';
-import { ActorBadge } from './ActorBadge';
+import { ActorBadge, AgentMark, UnknownPill } from './ActorBadge';
 
 export type DecisionThreadEntry =
   | { type: 'comment'; seq: number; data: PmDecisionComment }
@@ -35,7 +37,7 @@ export function buildDecisionThread(
 }
 
 function CommentCard({ comment }: { comment: PmDecisionComment }) {
-  const own = comment.author_kind === 'owner';
+  const own = actorDisplay(comment.author_kind, comment.author_label).mark === 'owner';
   return (
     <div
       data-testid="decision-comment"
@@ -53,17 +55,26 @@ function CommentCard({ comment }: { comment: PmDecisionComment }) {
 }
 
 function EventPill({ event }: { event: PmDecisionEvent }) {
-  const owner = event.actor_kind === 'owner';
+  const { actor, before, after } = eventParts(event);
   return (
     <div data-testid="decision-event" className="flex items-center justify-center py-1">
       <div className="flex items-center flex-wrap justify-center gap-2 px-3 py-1.5 bg-gray-50 rounded-full text-xs text-gray-500">
         <span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[10px] font-bold bg-gray-200 text-gray-600">
           {eventSymbol(event)}
         </span>
-        <span>{eventDescription(event)}</span>
-        <span className="text-gray-400">
-          by {owner ? 'Owner' : `${event.actor_label?.trim() || 'agent'} (agent)`}
+        <span data-testid="event-text">
+          {before}
+          {actor.mark === 'owner' ? (
+            <span data-testid="actor-owner">Owner</span>
+          ) : actor.mark === 'agent' ? (
+            actor.label
+          ) : (
+            UNKNOWN_ACTOR
+          )}
+          {after}
         </span>
+        {actor.mark === 'agent' && <AgentMark />}
+        {actor.mark === 'unknown' && <UnknownPill />}
         <span className="text-gray-400">&middot;</span>
         <span className="text-gray-400">{formatDecisionEventTime(event.created_at)}</span>
       </div>

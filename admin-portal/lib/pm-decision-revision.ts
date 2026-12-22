@@ -20,10 +20,18 @@ export const EXPECTED_REVISION_PARAM = 'p_expected_revision' as const;
 /** pm_answer_decision's refusal when the decision changed after it was displayed. */
 export const STALE_REVISION_MESSAGE = 'The decision changed, review it again';
 
+/** SQLSTATE of that refusal. DERIVED (like the other answer refusals, P0001) until the migration is captured. */
+export const STALE_REVISION_CODE = 'P0001';
+
 /** Shown when a refetch brings different content while the page is open. */
 export const CONTENT_CHANGED_NOTICE = 'The decision changed, review it again';
 
-export type DecisionRevision = string | number;
+/**
+ * Opaque. Read from the database as a string, sent back as the same string, never
+ * parsed, compared numerically or passed through Number(): a value beyond 2^53
+ * must come back unchanged. A JSON number is refused by hasRevision.
+ */
+export type DecisionRevision = string;
 
 export function decisionRevision(d: Pick<PmDecision, typeof DECISION_REVISION_FIELD>): DecisionRevision {
   return d[DECISION_REVISION_FIELD];
@@ -32,19 +40,24 @@ export function decisionRevision(d: Pick<PmDecision, typeof DECISION_REVISION_FI
 export function hasRevision(d: unknown): boolean {
   if (!d || typeof d !== 'object') return false;
   const v = (d as Record<string, unknown>)[DECISION_REVISION_FIELD];
-  return typeof v === 'string' || typeof v === 'number';
+  return typeof v === 'string' && v.length > 0;
 }
 
-export function isStaleRevisionRefusal(message: string | null): boolean {
-  return message === STALE_REVISION_MESSAGE;
+/** The stale-revision refusal: matched on the SQLSTATE AND the text, defined only here. */
+export function isStaleRevisionRefusal(failure: { code: string | null; message: string } | null): boolean {
+  return !!failure && failure.code === STALE_REVISION_CODE && failure.message === STALE_REVISION_MESSAGE;
+}
+
+type ContentFields = Pick<PmDecision, 'title' | 'context' | 'options' | 'recommended_key'>;
+
+/** What the owner reads, without the revision: title, context, options, recommended key. */
+export function contentTextSignature(d: ContentFields): string {
+  return JSON.stringify([d.title, d.context, d.options, d.recommended_key]);
 }
 
 /**
- * What the owner reads: revision, title, context, options and the recommended key.
- * A change here clears a pending pick.
+ * What the owner reads, with the revision. A change here clears a pending pick.
  */
-export function contentSignature(
-  d: Pick<PmDecision, typeof DECISION_REVISION_FIELD | 'title' | 'context' | 'options' | 'recommended_key'>
-): string {
-  return JSON.stringify([decisionRevision(d), d.title, d.context, d.options, d.recommended_key]);
+export function contentSignature(d: ContentFields & Pick<PmDecision, typeof DECISION_REVISION_FIELD>): string {
+  return JSON.stringify([decisionRevision(d), contentTextSignature(d)]);
 }
