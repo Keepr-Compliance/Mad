@@ -7,6 +7,12 @@
 
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllPages, type FetchAllResult } from './pm-paging';
+import {
+  DECISION_REVISION_FIELD,
+  EXPECTED_REVISION_PARAM,
+  hasRevision,
+  type DecisionRevision,
+} from './pm-decision-revision';
 import type {
   ItemListParams,
   ItemListResponse,
@@ -36,6 +42,11 @@ import type {
   SprintField,
   ProjectField,
   BulkUpdateFields,
+  PmDecision,
+  DecisionDetailResponse,
+  ItemDecisionsResponse,
+  DecisionAnswerResult,
+  DecisionCommentResult,
 } from './pm-types';
 
 // ---------------------------------------------------------------------------
@@ -1004,6 +1015,71 @@ export async function bulkDelete(
 }
 
 // ---------------------------------------------------------------------------
+// 45-48. Decisions (BACKLOG-4292)
+//
+// Every call goes through the signed-in browser client above, so PostgREST runs
+// it as the user. pm_answer_decision is not granted to service_role and refuses
+// any call that is not a signed-in portal session.
+// ---------------------------------------------------------------------------
+
+/** 45. pm_get_decision_detail -- one decision with its comments, events and related decisions. */
+export async function getDecisionDetail(decisionId: string): Promise<DecisionDetailResponse> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('pm_get_decision_detail', {
+    p_decision_id: decisionId,
+  });
+  if (error) throw error;
+  return validateDecisionDetailResponse(data);
+}
+
+/** 46. pm_list_item_decisions -- the decisions on one backlog item, and how many are open. */
+export async function listItemDecisions(itemId: string): Promise<ItemDecisionsResponse> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('pm_list_item_decisions', {
+    p_item_id: itemId,
+  });
+  if (error) throw error;
+  return validateItemDecisionsResponse(data);
+}
+
+/**
+ * 47. pm_answer_decision -- answer, or change the answer of, a decision.
+ * `otherText` is sent only with choice 'other'; an option key never carries text.
+ * `expectedRevision` is the content revision of the decision as it was displayed
+ * when the owner picked; the database refuses the answer if the content changed.
+ */
+export async function answerDecision(
+  decisionId: string,
+  choice: string,
+  otherText: string | null,
+  expectedRevision: DecisionRevision
+): Promise<DecisionAnswerResult> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('pm_answer_decision', {
+    p_decision_id: decisionId,
+    p_choice: choice,
+    p_other_text: choice === 'other' ? otherText : null,
+    [EXPECTED_REVISION_PARAM]: expectedRevision,
+  });
+  if (error) throw error;
+  return validateDecision(data, 'pm_answer_decision') as DecisionAnswerResult;
+}
+
+/** 48. pm_add_decision_comment -- add a comment. The database decides who it is attributed to. */
+export async function addDecisionComment(
+  decisionId: string,
+  body: string
+): Promise<DecisionCommentResult> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('pm_add_decision_comment', {
+    p_decision_id: decisionId,
+    p_body: body,
+  });
+  if (error) throw error;
+  return data as unknown as DecisionCommentResult;
+}
+
+// ---------------------------------------------------------------------------
 // Runtime validation helpers (BACKLOG-1061)
 // ---------------------------------------------------------------------------
 
@@ -1051,6 +1127,44 @@ function validateSprintDetailResponse(data: unknown): SprintDetailResponse {
     throw new Error('Invalid response from pm_get_sprint_detail: missing metrics object');
   }
   return d as unknown as SprintDetailResponse;
+}
+
+function validateDecision(data: unknown, rpc: string): PmDecision {
+  const d = data as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object') {
+    throw new Error(`Invalid response from ${rpc}: not an object`);
+  }
+  const item = d.item as Record<string, unknown> | undefined;
+  if (!d.id || !d.title || !d.status || !Array.isArray(d.options) || !item?.id) {
+    throw new Error(`Invalid response from ${rpc}: missing required fields (id, title, status, options, item)`);
+  }
+  return d as unknown as PmDecision;
+}
+
+function validateDecisionDetailResponse(data: unknown): DecisionDetailResponse {
+  const d = data as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object') {
+    throw new Error('Invalid response from pm_get_decision_detail: not an object');
+  }
+  validateDecision(d.decision, 'pm_get_decision_detail');
+  if (!hasRevision(d.decision)) {
+    throw new Error(`Invalid response from pm_get_decision_detail: missing ${DECISION_REVISION_FIELD}`);
+  }
+  if (!Array.isArray(d.comments) || !Array.isArray(d.events) || !Array.isArray(d.related)) {
+    throw new Error('Invalid response from pm_get_decision_detail: comments, events or related is not an array');
+  }
+  return d as unknown as DecisionDetailResponse;
+}
+
+function validateItemDecisionsResponse(data: unknown): ItemDecisionsResponse {
+  const d = data as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object') {
+    throw new Error('Invalid response from pm_list_item_decisions: not an object');
+  }
+  if (!Array.isArray(d.decisions) || typeof d.open !== 'number') {
+    throw new Error('Invalid response from pm_list_item_decisions: decisions is not an array or open is not a number');
+  }
+  return d as unknown as ItemDecisionsResponse;
 }
 
 // ---------------------------------------------------------------------------
