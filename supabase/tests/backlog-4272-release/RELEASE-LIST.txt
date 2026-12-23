@@ -78,3 +78,14 @@
 074|read|supabase/tests/backlog-4263-prod/postcheck-20261210100000.sql|39d9aaeaf3c4b11d7862273b5fc474bf|24546
 075|read|supabase/tests/backlog-4263-prod/postcheck-final-4268.sql|5d92fe7a58188dc60198d71af9fb3e16|185934
 076|read|supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql|6d36eb76b6afa488668b6d229c58fea2|11051
+# Entries 077-084 (BACKLOG-4284): migrations 20261217100000 and 20261217110000 only. See README.md in this folder.
+# md5 and bytes are of the git blob at commit 2631897adebbb061d96f87ad4ee0f0f12cabb7f9. Made by this one command (bash, repo root, at that commit):
+# f=supabase/tests/backlog-4263-prod/apply-order.txt; s=supabase/tests/backlog-4272-release/state-read-4284.sql; { echo read $s; echo read supabase/tests/backlog-4263-prod/postcheck-final-4268.sql; sed -n '47,48p' $f | while IFS='|' read -r v _ _ _ pc _; do v=${v// /}; pc=${pc#*postcheck: }; pc=${pc// /}; echo apply $(git ls-tree -r --name-only HEAD supabase/tests | grep -E "/apply-$v\.sql$"); echo read supabase/tests/backlog-4263-prod/$pc; done; echo read supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql; echo read $s; } | awk '{printf "%03d|%s|%s\n", NR+76, $1, $2}' | while IFS='|' read -r n k p; do echo "$n|$k|$p|$(git show HEAD:$p | md5 -q)|$(git show HEAD:$p | wc -c | tr -d ' ')"; done
+077|read|supabase/tests/backlog-4272-release/state-read-4284.sql|635e977f20474b0922ea433b60d1b396|4548
+078|read|supabase/tests/backlog-4263-prod/postcheck-final-4268.sql|5d92fe7a58188dc60198d71af9fb3e16|185934
+079|apply|supabase/tests/backlog-4284/apply-20261217100000.sql|b2ed61b5be13696ac58ab01fc35a8ebb|27148
+080|read|supabase/tests/backlog-4263-prod/postcheck-20261217100000.sql|8ac559c96a5ad6fdf5111bd1673d0404|26149
+081|apply|supabase/tests/backlog-4284/apply-20261217110000.sql|10b4cc6f5462d2f9546fff73ec7bdf84|78967
+082|read|supabase/tests/backlog-4263-prod/postcheck-20261217110000.sql|9c931910c4e26636dd5252f87b9b7da3|24052
+083|read|supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql|c3a31ac91dcfbf3058a15c5816c3f1c0|197248
+084|read|supabase/tests/backlog-4272-release/state-read-4284.sql|635e977f20474b0922ea433b60d1b396|4548

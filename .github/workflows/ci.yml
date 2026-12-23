@@ -1579,6 +1579,11 @@ jobs:
               gate "$T/backlog-4271-sw/gen.py" check
               gate "$T/backlog-4271-sw/gen.py" selftest
               negative "$T/backlog-4271-sw/gen.py" selftest --control-green-ok
+              # BACKLOG-4271 lock timing probe of 20261220130000: the call files match probe_idx.py; its static rules and its judge
+              # on planted answers; negative control
+              gate "$T/backlog-4271-idx/probe_idx.py" check
+              gate "$T/backlog-4271-idx/probe_idx.py" selftest
+              negative "$T/backlog-4271-idx/probe_idx.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

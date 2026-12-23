@@ -662,7 +662,7 @@ describe('BACKLOG-4276 PR-3: approval page version 4 (team wording)', () => {
     expect(screen.queryByTestId('consent-team-scope')).toBeNull();
   });
 
-  it('version 4 is version 3 plus the team block; the team texts are the registry drafts, not approved', () => {
+  it('version 4 is version 3 plus the team block; the team texts are the registry texts, approved', () => {
     expect(NOTICE_TEXT[4]).toBe(CONSENT_V4);
     for (const k of Object.keys(CONSENT_V3) as Array<keyof typeof CONSENT_V3>) expect(CONSENT_V4[k]).toBe(CONSENT_V3[k]);
     expect(Object.keys(CONSENT_V4).sort()).toEqual([...Object.keys(CONSENT_V3), 'team'].sort());
@@ -672,6 +672,6 @@ describe('BACKLOG-4276 PR-3: approval page version 4 (team wording)', () => {
     expect(team.scope).toBe(PENDING_WORDING.consent_v4_team_scope.text);
     expect(team.lead('X')).toBe(PENDING_WORDING.consent_v4_team_lead.text.replace('{provider}', 'X'));
     expect(team.agreement('X')).not.toContain('{provider}');
-    for (const k of ['consent_v4_team_lead', 'consent_v4_team_scope', 'consent_v4_team_agreement'] as const) expect(PENDING_WORDING[k].approved).toBe(false);
+    for (const k of ['consent_v4_team_lead', 'consent_v4_team_scope', 'consent_v4_team_agreement'] as const) expect(PENDING_WORDING[k].approved).toBe(true);
   });
 });

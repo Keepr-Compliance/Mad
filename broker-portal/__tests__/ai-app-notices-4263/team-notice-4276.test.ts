@@ -57,8 +57,8 @@ describe('the team connect e-mail', () => {
     }
   });
 
-  it('the team line is a draft in the registry, not approved', () => {
-    expect(PENDING_WORDING.connect_email_team.approved).toBe(false);
+  it('the team line is approved in the registry', () => {
+    expect(PENDING_WORDING.connect_email_team.approved).toBe(true);
   });
 });
 
