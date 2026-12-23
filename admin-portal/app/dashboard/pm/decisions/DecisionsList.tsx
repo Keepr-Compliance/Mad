@@ -191,6 +191,37 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
   const first = total === 0 ? 0 : (page - 1) * DECISIONS_PAGE_SIZE + 1;
   const last = Math.min(page * DECISIONS_PAGE_SIZE, total);
 
+  const expandButtons = (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        className={BAR_BUTTON}
+        onClick={() =>
+          setExpanded((prev) => {
+            const next = { ...prev };
+            for (const d of decisions) next[d.id] = true;
+            return next;
+          })
+        }
+      >
+        Expand all
+      </button>
+      <button
+        type="button"
+        className={BAR_BUTTON}
+        onClick={() =>
+          setExpanded((prev) => {
+            const next = { ...prev };
+            for (const d of decisions) next[d.id] = false;
+            return next;
+          })
+        }
+      >
+        Collapse all
+      </button>
+    </div>
+  );
+
   const cardList = (
     <div className="max-w-[860px] space-y-4">
       {decisions.map((d) => (
@@ -248,34 +279,10 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
               className="inline-flex"
             />
           </div>
-          {view === 'cards' && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className={BAR_BUTTON}
-                onClick={() =>
-                  setExpanded((prev) => {
-                    const next = { ...prev };
-                    for (const d of decisions) next[d.id] = true;
-                    return next;
-                  })
-                }
-              >
-                Expand all
-              </button>
-              <button
-                type="button"
-                className={BAR_BUTTON}
-                onClick={() =>
-                  setExpanded((prev) => {
-                    const next = { ...prev };
-                    for (const d of decisions) next[d.id] = false;
-                    return next;
-                  })
-                }
-              >
-                Collapse all
-              </button>
+          {view === 'cards' && expandButtons}
+          {view === 'table' && (
+            <div data-testid="narrow-expand-buttons" className="md:hidden">
+              {expandButtons}
             </div>
           )}
         </div>
