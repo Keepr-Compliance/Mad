@@ -191,6 +191,22 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
   const first = total === 0 ? 0 : (page - 1) * DECISIONS_PAGE_SIZE + 1;
   const last = Math.min(page * DECISIONS_PAGE_SIZE, total);
 
+  const cardList = (
+    <div className="max-w-[860px] space-y-4">
+      {decisions.map((d) => (
+        <DecisionCard
+          key={d.id}
+          decision={d}
+          expanded={!!expanded[d.id]}
+          viewerId={viewerId}
+          viewerOwner={viewerOwner}
+          onToggle={toggle}
+          onChanged={load}
+          onAnswered={applyAnswered}
+        />
+      ))}
+    </div>
+  );
   return (
     <DecisionUsersContext.Provider value={users}>
       <div className="max-w-7xl mx-auto">
@@ -221,14 +237,17 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
         </div>
 
         <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
-          <SegmentedTabs
-            items={VIEW_ITEMS}
-            value={view}
-            onValueChange={onViewChange}
-            ariaLabel="List view"
-            panelId={DECISIONS_LIST_PANEL_ID}
-            className="inline-flex"
-          />
+          {/* Narrow screens (below md, where the table already stacks) show cards only: no selector. */}
+          <div data-testid="view-selector" className="hidden md:block">
+            <SegmentedTabs
+              items={VIEW_ITEMS}
+              value={view}
+              onValueChange={onViewChange}
+              ariaLabel="List view"
+              panelId={DECISIONS_LIST_PANEL_ID}
+              className="inline-flex"
+            />
+          </div>
           {view === 'cards' && (
             <div className="flex items-center gap-2">
               <button
@@ -313,29 +332,24 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
                   <p className="text-gray-500 text-sm">No decisions found.</p>
                 </div>
               ) : view === 'cards' ? (
-                <div className="max-w-[860px] space-y-4">
-                  {decisions.map((d) => (
-                    <DecisionCard
-                      key={d.id}
-                      decision={d}
-                      expanded={!!expanded[d.id]}
-                      viewerId={viewerId}
-                      viewerOwner={viewerOwner}
-                      onToggle={toggle}
-                      onChanged={load}
-                      onAnswered={applyAnswered}
-                    />
-                  ))}
-                </div>
+                cardList
               ) : (
-                <DecisionTable
-                  decisions={decisions}
-                  sort={sort}
-                  onSort={(s) => {
-                    setSort(s);
-                    resetPage();
-                  }}
-                />
+                <>
+                  {/* Table preference on a narrow screen: cards (the stored preference is untouched). */}
+                  <div data-testid="narrow-cards" className="md:hidden">
+                    {cardList}
+                  </div>
+                  <div data-testid="wide-table" className="hidden md:block">
+                    <DecisionTable
+                      decisions={decisions}
+                      sort={sort}
+                      onSort={(s) => {
+                        setSort(s);
+                        resetPage();
+                      }}
+                    />
+                  </div>
+                </>
               )}
               {total > 0 && (
                 <div className="mt-3 flex items-center justify-between gap-3 flex-wrap">

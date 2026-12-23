@@ -133,7 +133,56 @@ describe('layout choice (BACKLOG-4292 PR-3)', () => {
     expect(document.cookie).toContain('decisions-list-view=table');
     expect(new URL(window.location.href).searchParams.get('view')).toBe('table');
     expect(screen.getAllByTestId('decision-row')).toHaveLength(4);
-    expect(screen.queryByTestId('decision-card')).toBeNull();
+    // cards exist only inside the narrow-screen wrapper (hidden from md up)
+    for (const c of screen.getAllByTestId('decision-card')) expect(c.closest('[data-testid="narrow-cards"]')).toBeTruthy();
+  });
+
+  describe('narrow screens: cards only, no selector (CSS breakpoint md, where the table already stacks)', () => {
+    const hiddenBelowMd = (el: Element | null) => {
+      const cls = el?.className ?? '';
+      return /(^|\s)hidden(\s|$)/.test(cls) && /(^|\s)md:block(\s|$)/.test(cls);
+    };
+
+    it('the view selector is hidden below md and shown from md up', async () => {
+      await openList({ pm_list_decisions: listHandler([listCaptured]) });
+      expect(hiddenBelowMd(screen.getByTestId('view-selector'))).toBe(true);
+      expect(within(screen.getByTestId('view-selector')).getByRole('tab', { name: 'Table' })).toBeTruthy();
+    });
+
+    it('stored preference table: cards are shown below md, the table from md up', async () => {
+      await openList({ pm_list_decisions: listHandler([listCaptured]) }, 'table');
+      const narrow = screen.getByTestId('narrow-cards');
+      expect(narrow.className).toContain('md:hidden');
+      expect(within(narrow).getAllByTestId('decision-card')).toHaveLength(4);
+      const wide = screen.getByTestId('wide-table');
+      expect(hiddenBelowMd(wide)).toBe(true);
+      expect(within(wide).getAllByTestId('decision-row')).toHaveLength(4);
+      expect(narrow.contains(wide)).toBe(false);
+    });
+
+    it('preference table is honoured on a wide screen (table view, Table tab selected)', async () => {
+      await openList({ pm_list_decisions: listHandler([listCaptured]) }, 'table');
+      expect(document.getElementById('decisions-list-panel')?.getAttribute('data-view')).toBe('table');
+      expect(screen.getByRole('tab', { name: 'Table' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('rendering narrow with preference table does not rewrite the cookie or ?view', async () => {
+      document.cookie = 'decisions-list-view=table; path=/dashboard/pm/decisions';
+      window.history.replaceState(null, '', '/dashboard/pm/decisions?view=table');
+      const writes: string[] = [];
+      const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+      const spy = vi.spyOn(document, 'cookie', 'set').mockImplementation((v: string) => {
+        writes.push(v);
+      });
+      try {
+        await openList({ pm_list_decisions: listHandler([listCaptured]) }, 'table');
+      } finally {
+        spy.mockRestore();
+      }
+      expect(desc).toBeTruthy();
+      expect(writes).toEqual([]);
+      expect(new URL(window.location.href).searchParams.get('view')).toBe('table');
+    });
   });
 
   it('?item accepts ids only', () => {
