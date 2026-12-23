@@ -88,54 +88,54 @@ export const PENDING_WORDING: {
     text: 'This notice is late: it could not be sent when it happened.',
     approved: true,
   },
-  // BACKLOG-4284 PR-3: served by list_checklist_templates and attach_template. Pending the owner's approval.
+  // BACKLOG-4284 PR-3: served by list_checklist_templates and attach_template. Approved by the owner on 2026-12-23 (q21).
   reconnect_needed: {
     id: 'T-1',
     servedAt: 'lib/mcp/tools/text.ts TOOL_MESSAGES.reconnect_needed (list_checklist_templates and attach_template refused for a connection approved on an older approval-page version)',
     text: 'This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app.',
-    approved: false,
+    approved: true,
   },
   template_list_invalid_input: {
     id: 'T-2',
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.list_invalid_input (list_checklist_templates: arguments refused)',
     text: 'That request was not valid. Check the cursor and include_items in the tool description.',
-    approved: false,
+    approved: true,
   },
   template_list_too_large: {
     id: 'T-3',
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.list_too_large (list_checklist_templates: answer too large)',
     text: 'That answer is too large. Call it again without include_items.',
-    approved: false,
+    approved: true,
   },
   template_attach_invalid_input: {
     id: 'T-4',
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.attach_invalid_input (attach_template: arguments refused, or a template with no items)',
     text: 'That request was not valid. Check the deal_id and the template_id.',
-    approved: false,
+    approved: true,
   },
   template_attach_not_found: {
     id: 'T-5',
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.attach_not_found (attach_template: deal or template unknown or not usable)',
     text: 'No saved deal or checklist template with that id.',
-    approved: false,
+    approved: true,
   },
   template_attach_too_large: {
     id: 'T-6',
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.attach_too_large (attach_template: more items than can be added)',
     text: 'That checklist template has more items than can be added here. Nothing was added.',
-    approved: false,
+    approved: true,
   },
   template_read_only: {
     id: 'T-7',
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.read_only (both template tools on a connection that cannot change todos)',
     text: 'This connection can only read from Keepr. It cannot add checklists.',
-    approved: false,
+    approved: true,
   },
   template_busy: {
     id: 'T-8',
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.busy (attach_template: the deal is busy)',
     text: 'Keepr is saving other changes to this deal right now. Try again in a few seconds.',
-    approved: false,
+    approved: true,
   },
   // BACKLOG-4284 PR-5: added to the approval page's write wording (version 3), right after the todo sentence. Approved by
   // the owner on 2026-12-20.
