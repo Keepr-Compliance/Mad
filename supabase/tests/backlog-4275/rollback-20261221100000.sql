@@ -52,8 +52,9 @@ BEGIN
   IF v IS DISTINCT FROM 'a6a0eb87c6a475ac1eb701eb427de503' THEN
     bad := bad || ('_cloud_file_quota_mb is ' || coalesce(v, 'missing') || ', expected a6a0eb87c6a475ac1eb701eb427de503');
   END IF;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000'));
+  -- a later version of THIS item (the same day; BACKLOG-4275 S4 5556af96): other items' later versions do not depend on it
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000') THEN
+    bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000'));
   END IF;
   -- bodies first: a database without 20261221100000 (its columns absent) is refused above, before any statement names them
   IF cardinality(bad) = 0 THEN

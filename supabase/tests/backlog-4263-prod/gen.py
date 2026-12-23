@@ -599,9 +599,9 @@ STORAGE_POLICY_VERSIONS = ('20261221115000',)
 _STO_WC = ("(SELECT p.with_check FROM pg_catalog.pg_policies p WHERE p.schemaname = 'storage' AND p.tablename = 'objects'"
            " AND p.policyname = 'Cloud deal files: owner uploads registered blob' AND p.cmd = 'INSERT' AND p.roles = ARRAY['authenticated']::name[])")
 DATA_SET['20261221115000'] = [('storage policy Cloud deal files: owner uploads registered blob', 'helper')]
+# strpos, not LIKE: '_' is a LIKE wildcard and the folder holds no backslash (no escapes)
 DATA_EXPR['storage policy Cloud deal files: owner uploads registered blob'] = (
-    f"(SELECT CASE WHEN x.w LIKE '%bucket\\_id = ''cloud-deal-files''%' AND x.w LIKE '%split\\_part(%' AND x.w LIKE '%cloud\\_autosave\\_entitled()%'"
-    " AND x.w LIKE '%b.uploaded\\_at IS NULL%' AND x.w LIKE '%b.purge\\_requested\\_at IS NULL%' AND x.w LIKE '%\\_cloud\\_files\\_upload\\_open(objects.name)%'"
+    "(SELECT CASE WHEN strpos(x.w, 'bucket_id = ''cloud-deal-files''') > 0 AND strpos(x.w, 'split_part(') > 0 AND strpos(x.w, 'cloud_autosave_entitled()') > 0 AND strpos(x.w, 'b.uploaded_at IS NULL') > 0 AND strpos(x.w, 'b.purge_requested_at IS NULL') > 0 AND strpos(x.w, '_cloud_files_upload_open(objects.name)') > 0"
     f" THEN 'helper' ELSE coalesce(x.w, '(none)') END FROM (SELECT {_STO_WC} AS w) x)")
 per = {}          # version -> what the migration touched
 default_dep = {}  # assertion id -> why it rests on a default or on state from before the lane

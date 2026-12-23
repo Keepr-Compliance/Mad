@@ -1078,14 +1078,14 @@ ok supabase/tests/backlog-4275/apply-20261221100000.sql:322 _mcp_r_get_message o
 ok supabase/tests/backlog-4275/apply-20261221100000.sql:323 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4275/apply-20261221100000.sql:470 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4275/apply-20261221100000.sql:471 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4275/rollback-20261221100000.sql:84 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4275/rollback-20261221100000.sql:85 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4275/rollback-20261221100000.sql:183 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4275/rollback-20261221100000.sql:86 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4275/rollback-20261221100000.sql:184 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4275/rollback-20261221100000.sql:185 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4275/rollback-20261221100000.sql:185 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4275/rollback-20261221100000.sql:186 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4275/rollback-20261221100000.sql:332 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4275/rollback-20261221100000.sql:187 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4275/rollback-20261221100000.sql:333 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4275/rollback-20261221100000.sql:334 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4276/apply-20261220160000.sql:250 _mcp_r_team_brokerages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4276/apply-20261220160000.sql:262 _mcp_r_team_brokerages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4276/apply-20261220160000.sql:263 _mcp_r_team_brokerages owner mcp_reader role mcp_reader
@@ -1411,14 +1411,14 @@ input 8f4fccaf3b55b87f1594397bcd8a86c2 supabase/tests/backlog-4263-prod/postchec
 input 184c4f664438eb791a2b6fff34f4d3ea supabase/tests/backlog-4263-prod/postcheck-20261220190000.sql
 input 097ede6ee632a7b744c3511bf6aa0d56 supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql
 input e5b325f0370458b667feaa3f8431a175 supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql
-input 70efb3dc5ec6e022414c0a40d23024bd supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql
+input 25734e56ee60f68c5c6b8f12f4f19130 supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql
 input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postcheck-final-249.sql
 input 5d92fe7a58188dc60198d71af9fb3e16 supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
 input a9f1301c4323db4afd2be9a7b96c4c0a supabase/tests/backlog-4263-prod/postcheck-final-4271sw.sql
 input 56a66fc967dd610b9b32d32f069efddf supabase/tests/backlog-4263-prod/postcheck-final-4273r.sql
 input 6eac8f2f66e716c9b19187963a241a4d supabase/tests/backlog-4263-prod/postcheck-final-4275f1.sql
 input e3855b9d357a1184ebc61c19ce89074e supabase/tests/backlog-4263-prod/postcheck-final-4275f2.sql
-input 88a1d637f11b52379412a9c51a1f590f supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql
+input 0ac48323ec256ddce2cabb8c59d17c16 supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql
 input a6afccbbe18fbb5c92355c0e40f3c091 supabase/tests/backlog-4263-prod/postcheck-final-4276t1.sql
 input 7152fe365578ec1761e32402c23ba796 supabase/tests/backlog-4263-prod/postcheck-final-4276t2.sql
 input cdb8dc1c4a59f4247ada808611b9d97b supabase/tests/backlog-4263-prod/postcheck-final-4276t3.sql
@@ -2078,34 +2078,34 @@ input e53a8613a36350ac2b2d0cbc43208545 supabase/tests/backlog-4273-req/harness-r
 input 9ccc05877a8531960b7e9752146dad82 supabase/tests/backlog-4273-req/rollback-20261207100000.sql
 input cb7781c63fae7f9ae04466a5b439fa1c supabase/tests/backlog-4275/apply-20261221100000.sql
 input 87f582e34c058e61db6034e616d36236 supabase/tests/backlog-4275/apply-20261221110000.sql
-input 0b90dd87f0988c9da8d44b856fcada57 supabase/tests/backlog-4275/apply-20261221115000.sql
-input 98faf9e04bdbfd3d1837988ad90d74f6 supabase/tests/backlog-4275/harness-4275f1-controls-1.sql
-input 4a78ea99beb2a4085119422b33822048 supabase/tests/backlog-4275/harness-4275f1-controls-2.sql
-input 67aa0c2dc6bb5a80eb9cc21405d946ef supabase/tests/backlog-4275/harness-4275f1-controls-3.sql
-input 3b5034c54cf43eef7e6c71e58e9ae1a7 supabase/tests/backlog-4275/harness-4275f1-s0-structure.sql
-input f45144fe6e159f9f9de53c42b7b465c7 supabase/tests/backlog-4275/harness-4275f2-controls-1.sql
-input b00cb93e9cfb3788aabdb7dbf50b37d3 supabase/tests/backlog-4275/harness-4275f2-controls-2.sql
-input f7304019a9c6251047fcff9606e0d4a7 supabase/tests/backlog-4275/harness-4275f2-controls-3.sql
-input c0f8a66755dc39d152221baed05ee822 supabase/tests/backlog-4275/harness-4275f2-controls-4.sql
-input 5cbf020b7a6861d481f993de3daa175e supabase/tests/backlog-4275/harness-4275f2-controls-5.sql
-input 85d96d02749aa642d5aa43630ff55649 supabase/tests/backlog-4275/harness-4275f2-controls-6.sql
-input 286b2b9433db0cbab1c50740ed56a0c2 supabase/tests/backlog-4275/harness-4275f2-controls-7.sql
-input 37038fcb168211e989848e78d5cebc72 supabase/tests/backlog-4275/harness-4275f2-controls-8.sql
-input 177449e1760ee86abdfc1d977dbf538f supabase/tests/backlog-4275/harness-4275f2-s0-structure.sql
-input e718fe94b4330e3bc27d2e9b4e29715c supabase/tests/backlog-4275/harness-4275f3-controls-1.sql
-input 3a889a7f4ff1dd2c26246152350fa9e7 supabase/tests/backlog-4275/harness-4275f3-controls-2.sql
-input 0031c5516659fafaad0068f260c39a08 supabase/tests/backlog-4275/harness-4275f3-controls-3.sql
-input 1dd64e027ccd7ba5322b694f98cc18ed supabase/tests/backlog-4275/harness-4275f3-controls-4.sql
-input dae39cd718b22c69d28947ab305f58b1 supabase/tests/backlog-4275/harness-4275f3-controls-5.sql
-input 516ba98bc3873f052da869acd351d22f supabase/tests/backlog-4275/harness-4275f3-s0-structure.sql
+input deb0410d21314ae161d20a0c00393681 supabase/tests/backlog-4275/apply-20261221115000.sql
+input 0f0a10fb1cc4807a2a52bea88fcb5b3a supabase/tests/backlog-4275/harness-4275f1-controls-1.sql
+input 210a213dba06dbc2da3af2c5e5da1316 supabase/tests/backlog-4275/harness-4275f1-controls-2.sql
+input 183d112666fc6936e23b55213a3db924 supabase/tests/backlog-4275/harness-4275f1-controls-3.sql
+input 3ee067404f7a39ca7f5e8ce676e3de80 supabase/tests/backlog-4275/harness-4275f1-s0-structure.sql
+input 4ba00563d0fa377aa93b6f2d653f8e1e supabase/tests/backlog-4275/harness-4275f2-controls-1.sql
+input 1515f94e1b01ae88d4d6dd2c732a11f9 supabase/tests/backlog-4275/harness-4275f2-controls-2.sql
+input 888c926e6ea9e5c2f9b86f823020e21c supabase/tests/backlog-4275/harness-4275f2-controls-3.sql
+input c54aea5dc5f3eb25a054fab29611daf7 supabase/tests/backlog-4275/harness-4275f2-controls-4.sql
+input 426b80d43da66bc4d63c991865eba85d supabase/tests/backlog-4275/harness-4275f2-controls-5.sql
+input e00c310f06e19a76f0f12876226edf25 supabase/tests/backlog-4275/harness-4275f2-controls-6.sql
+input 86fb98689b6e646078734ba3b75b15ff supabase/tests/backlog-4275/harness-4275f2-controls-7.sql
+input ca50ebdbc8a1f56db4e7a738c8fcac5f supabase/tests/backlog-4275/harness-4275f2-controls-8.sql
+input 6c458b3bfe6497eabd2a47e5d233b74a supabase/tests/backlog-4275/harness-4275f2-s0-structure.sql
+input 4019be3c0a0bac303a0be4d70cb24d3e supabase/tests/backlog-4275/harness-4275f3-controls-1.sql
+input abb0148d75319b098ef10c638ef8abb5 supabase/tests/backlog-4275/harness-4275f3-controls-2.sql
+input f0731c85b269c3e435ab60dfecdf149d supabase/tests/backlog-4275/harness-4275f3-controls-3.sql
+input 3dd07e43b95e27c6c3075a2066ec7241 supabase/tests/backlog-4275/harness-4275f3-controls-4.sql
+input 0f8c115ccd4a6b6286fb60472b13cde6 supabase/tests/backlog-4275/harness-4275f3-controls-5.sql
+input 59c30f92dd1dbddf14e387dd698d95cd supabase/tests/backlog-4275/harness-4275f3-s0-structure.sql
 input 147e1323671d86dfa3ba32b3e48b194b supabase/tests/backlog-4275/probe-4275-f0-structure.sql
 input 2d72d9db8bb12d44517346bde9e46135 supabase/tests/backlog-4275/probe-4275-f1-readers.sql
 input f0fc1c0f2386539bea4147491b8c68c4 supabase/tests/backlog-4275/probe-4275-f2-removal.sql
 input 42f3bbfa054b798da1ecfdd3b39228d4 supabase/tests/backlog-4275/probe-4275-f3-size.sql
 input 5d56e8479ee167ddbfded47c9b09fe1e supabase/tests/backlog-4275/race-4275f2-a-holds.sql
 input 13fe714acb2ce9e0daac48f246883a6e supabase/tests/backlog-4275/race-4275f2-b-waits.sql
-input b21731dbbb15dcfe407b87621e97a71b supabase/tests/backlog-4275/rollback-20261221100000.sql
-input 13d335025f781d5d76105b0e0d5e2564 supabase/tests/backlog-4275/rollback-20261221110000.sql
+input 810f8eb6f61abced25d4cc7fe6bc6db4 supabase/tests/backlog-4275/rollback-20261221100000.sql
+input 7822d051650fd7116da1f7d3ee80a076 supabase/tests/backlog-4275/rollback-20261221110000.sql
 input 84cd0d32df948c69c88d741852e7e126 supabase/tests/backlog-4275/rollback-20261221115000.sql
 input eda816d7f1a43cf6b9b3e1659348d154 supabase/tests/backlog-4276/apply-20261220150000.sql
 input ae1370112b2b87a4adebadd0f87bcdcb supabase/tests/backlog-4276/apply-20261220160000.sql

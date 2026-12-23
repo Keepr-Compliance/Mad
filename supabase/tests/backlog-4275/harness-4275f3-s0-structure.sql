@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- F3 controls, call s0 (send order s0, c1, c2, c3, c4, c5; stop unless s0 is OK). Expected 3 to 10 s.
 -- Needs: 20261221110000 APPLIED, 20261221115000 NOT applied, the five functions and the storage INSERT policy as pinned. Test database only.
--- Units: clean, M_grant_open_anon. Migration 20261221115000 md5 a0819c73cc7051c9819bd0e96ab8cfc5.
+-- Units: clean, M_grant_open_anon. Migration 20261221115000 md5 51980008237076732ff5d391eebe99b3.
 -- Answer: ERROR P0001 F3-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4275/gen_f3.py judge <saved answers> [s0]
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
@@ -261,6 +261,14 @@ BEGIN
     'table_auth', coalesce(pg_catalog.to_regclass('public.cloud_file_purges') IS NOT NULL
                            AND has_table_privilege('authenticated', 'public.cloud_file_purges', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE'), false),
     'open_anon', coalesce(has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_files_upload_open(text)'), 'EXECUTE'), false));
+END $h$;
+-- the lock modes this session holds on auth.users and storage.objects (measurement, not a check)
+CREATE FUNCTION pg_temp.f3_locks() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN (SELECT jsonb_object_agg(x.t, x.m) FROM (
+            SELECT r.t, coalesce((SELECT string_agg(DISTINCT l.mode, ',' ORDER BY l.mode) FROM pg_catalog.pg_locks l
+                                   WHERE l.pid = pg_catalog.pg_backend_pid() AND l.locktype = 'relation' AND l.relation = r.t::regclass AND l.granted), '-') AS m
+              FROM unnest(ARRAY['auth.users', 'storage.objects']) r(t)) x);
 END $h$;
 -- the storage INSERT policy's check (NULL when absent)
 CREATE FUNCTION pg_temp.f3_policy() RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
@@ -1829,6 +1837,7 @@ BEGIN
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f3_live() = '{"open_anon": false, "policy_open": true, "public._cloud_files_gate(uuid,uuid)": "71426e9812b4686bbe005aa3f50ce86b:false", "public._cloud_files_quota(uuid,text,bigint)": "165d6ea61a34772b8aa2d7a8a2b8242b:false", "public._cloud_files_upload_open(text)": "0afb3af56873c733163f19919d2514c8:true", "public.cloud_confirm_blob(uuid,uuid,uuid)": "6bf0fa84103846edfe15a6c063a229a5:true", "public.cloud_off_purge(uuid,boolean,integer)": "f828b460421a4b723333076aeea2b345:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.set_my_cloud_autosave(uuid,boolean,integer,uuid)": "2acec8dc173cef2f8ed646aab5236bf8:true", "public.set_my_cloud_files(uuid,uuid,boolean)": "099762d1f0638ee6a6e2b3e2012d6422:true", "table_auth": false, "table_rls": true}'::jsonb, left((pg_temp.f3_live())::text, 900)));
+  res := res || jsonb_build_object('I_locks', pg_temp.f3_locks());
   -- the catalogue facts of the five functions against the base, and of the two new ones
   x := pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)'); b := (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:gate');
   fa := fa || jsonb_build_object('gate', x - 'md5');
@@ -1911,6 +1920,7 @@ BEGIN
   -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fix') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok', left((t)::text, 900)));
+  res := res || jsonb_build_object('I_locks_rb', pg_temp.f3_locks());
   res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:gate') AND pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:quota') AND pg_temp.f2_fp('public.cloud_confirm_blob(uuid,uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:confirm') AND pg_temp.f2_fp('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:set') AND pg_temp.f2_fp('public.cloud_off_purge(uuid,boolean,integer)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:purge') AND pg_catalog.to_regprocedure('public._cloud_files_upload_open(text)') IS NULL AND pg_catalog.to_regprocedure('public.set_my_cloud_files(uuid,uuid,boolean)') IS NULL AND pg_catalog.to_regclass('public.cloud_file_purges') IS NULL AND pg_temp.f3_policy() = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'policy') #>> '{}' AND NOT pg_temp.f2_ledger('20261221115000'), left((jsonb_build_object('gate', pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:gate'), 'quota', pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:quota'), 'confirm', pg_temp.f2_fp('public.cloud_confirm_blob(uuid,uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:confirm'), 'set', pg_temp.f2_fp('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:set'), 'purge', pg_temp.f2_fp('public.cloud_off_purge(uuid,boolean,integer)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:purge'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_upload_open(text)') IS NULL AND pg_catalog.to_regprocedure('public.set_my_cloud_files(uuid,uuid,boolean)') IS NULL, 'policy', pg_temp.f3_policy()))::text, 900)));
   RETURN res;
 END $h$;
@@ -1937,6 +1947,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_upload_open(text) FROM P
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f3_live() = '{"open_anon": true, "policy_open": true, "public._cloud_files_gate(uuid,uuid)": "71426e9812b4686bbe005aa3f50ce86b:false", "public._cloud_files_quota(uuid,text,bigint)": "165d6ea61a34772b8aa2d7a8a2b8242b:false", "public._cloud_files_upload_open(text)": "0afb3af56873c733163f19919d2514c8:true", "public.cloud_confirm_blob(uuid,uuid,uuid)": "6bf0fa84103846edfe15a6c063a229a5:true", "public.cloud_off_purge(uuid,boolean,integer)": "f828b460421a4b723333076aeea2b345:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.set_my_cloud_autosave(uuid,boolean,integer,uuid)": "2acec8dc173cef2f8ed646aab5236bf8:true", "public.set_my_cloud_files(uuid,uuid,boolean)": "099762d1f0638ee6a6e2b3e2012d6422:true", "table_auth": false, "table_rls": true}'::jsonb, left((pg_temp.f3_live())::text, 900)));
+  res := res || jsonb_build_object('I_locks', pg_temp.f3_locks());
   -- the catalogue facts of the five functions against the base, and of the two new ones
   x := pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)'); b := (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:gate');
   fa := fa || jsonb_build_object('gate', x - 'md5');
@@ -2019,6 +2030,7 @@ BEGIN
   -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fix') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok', left((t)::text, 900)));
+  res := res || jsonb_build_object('I_locks_rb', pg_temp.f3_locks());
   res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:gate') AND pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:quota') AND pg_temp.f2_fp('public.cloud_confirm_blob(uuid,uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:confirm') AND pg_temp.f2_fp('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:set') AND pg_temp.f2_fp('public.cloud_off_purge(uuid,boolean,integer)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:purge') AND pg_catalog.to_regprocedure('public._cloud_files_upload_open(text)') IS NULL AND pg_catalog.to_regprocedure('public.set_my_cloud_files(uuid,uuid,boolean)') IS NULL AND pg_catalog.to_regclass('public.cloud_file_purges') IS NULL AND pg_temp.f3_policy() = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'policy') #>> '{}' AND NOT pg_temp.f2_ledger('20261221115000'), left((jsonb_build_object('gate', pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:gate'), 'quota', pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:quota'), 'confirm', pg_temp.f2_fp('public.cloud_confirm_blob(uuid,uuid,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:confirm'), 'set', pg_temp.f2_fp('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:set'), 'purge', pg_temp.f2_fp('public.cloud_off_purge(uuid,boolean,integer)') = (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:purge'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_upload_open(text)') IS NULL AND pg_catalog.to_regprocedure('public.set_my_cloud_files(uuid,uuid,boolean)') IS NULL, 'policy', pg_temp.f3_policy()))::text, 900)));
   RETURN res;
 END $h$;
@@ -2027,7 +2039,7 @@ DECLARE res jsonb := '{}'; base jsonb := '{}'; um jsonb := '{}'; meta jsonb; mai
   t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 's0', 'migration_md5', 'a0819c73cc7051c9819bd0e96ab8cfc5', 'rollback_md5', '84cd0d32df948c69c88d741852e7e126',
+  meta := jsonb_build_object('call', 's0', 'migration_md5', '51980008237076732ff5d391eebe99b3', 'rollback_md5', '84cd0d32df948c69c88d741852e7e126',
     'live', (SELECT jsonb_object_agg(x.sig, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.sig)))
                FROM unnest(ARRAY['public._cloud_files_gate(uuid,uuid)', 'public._cloud_files_quota(uuid,text,bigint)', 'public.cloud_confirm_blob(uuid,uuid,uuid)', 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'public.cloud_off_purge(uuid,boolean,integer)']) x(sig)),
     'setup_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0') - started) * 1000, 2),

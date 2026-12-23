@@ -27,7 +27,12 @@
 --   owed record) and the fences. The purge batch locks its owed row SKIP LOCKED, so turning attachments on waits for a
 --   running batch and is refused while anything is owed.
 -- Locks until commit: the pg_proc rows of the five functions; ACCESS EXCLUSIVE on storage.objects (the policy is
---   dropped and created). lock_timeout 3s first: a lock not obtained in 3 seconds fails the migration, nothing applied.
+--   dropped and created: every bucket's Storage reads and writes wait); SHARE ROW EXCLUSIVE on auth.users (the new
+--   table's foreign key to it: sign-ups and sign-in updates of auth.users wait). The foreign key is kept on purpose:
+--   cloud_off_purges (20261209100000) has the same one, and it removes an owed purge with the account. The rollback's
+--   DROP TABLE takes ACCESS EXCLUSIVE on auth.users (the foreign key's triggers go): every auth read waits until it
+--   commits. lock_timeout 3s first: a lock not obtained in 3 seconds fails the migration, nothing applied. The staged
+--   calls report the modes held on both tables (I_locks, I_locks_rb).
 -- Pre-check: 20261221110000 in the ledger, no version of this item after it; the five functions at their pinned bodies, owners
 --   and settings; the policy at its 20261112190000 definition; no object of this migration present. Post-check: the five
 --   new bodies with the owners, settings and ACLs read by the pre-check; EXECUTE per role (members with inherit

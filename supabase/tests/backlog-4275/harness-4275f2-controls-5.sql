@@ -1518,8 +1518,9 @@ BEGIN
   IF v IS DISTINCT FROM '87c869ae8c7a17d045fca7416203edf8' THEN
     bad := bad || ('_cloud_files_quota is ' || coalesce(v, 'missing') || ', expected 87c869ae8c7a17d045fca7416203edf8');
   END IF;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000'));
+  -- a later version of THIS item (the same day; BACKLOG-4275 S4 5556af96): other items' later versions do not depend on it
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000' AND m.version < '20261222000000') THEN
+    bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000' AND m.version < '20261222000000'));
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261221110000 REFUSED, nothing changed: %', bad;
@@ -2828,7 +2829,7 @@ DECLARE res jsonb := '{}'; base jsonb := '{}'; um jsonb := '{}'; meta jsonb; mai
   t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'c5', 'migration_md5', '13ddd1f415b67a842933665d6a8d09e3', 'rollback_md5', '13d335025f781d5d76105b0e0d5e2564',
+  meta := jsonb_build_object('call', 'c5', 'migration_md5', '13ddd1f415b67a842933665d6a8d09e3', 'rollback_md5', '7822d051650fd7116da1f7d3ee80a076',
     'live', (SELECT jsonb_object_agg(x.sig, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.sig)))
                FROM unnest(ARRAY['public.cloud_register_blob(uuid,uuid,text,bigint,text)', 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'public.cloud_tombstone(uuid,uuid,text,uuid[])', 'public.get_my_cloud_autosave_state()', 'public._cloud_message_file_text_clear()', 'public._cloud_todo_purge_deal(uuid,uuid)']) x(sig)),
     'setup_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0') - started) * 1000, 2),

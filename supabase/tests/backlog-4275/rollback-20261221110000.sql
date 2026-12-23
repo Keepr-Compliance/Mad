@@ -44,8 +44,9 @@ BEGIN
   IF v IS DISTINCT FROM '87c869ae8c7a17d045fca7416203edf8' THEN
     bad := bad || ('_cloud_files_quota is ' || coalesce(v, 'missing') || ', expected 87c869ae8c7a17d045fca7416203edf8');
   END IF;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000'));
+  -- a later version of THIS item (the same day; BACKLOG-4275 S4 5556af96): other items' later versions do not depend on it
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000' AND m.version < '20261222000000') THEN
+    bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000' AND m.version < '20261222000000'));
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261221110000 REFUSED, nothing changed: %', bad;

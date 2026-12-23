@@ -281,7 +281,7 @@ wherever the admin or portal lists the feature definitions (`is_built` false): c
 
 ## Rollback order
 
-`rollback-20261221100000.sql` first (it refuses while a later version is in the ledger, while any file row holds text
+`rollback-20261221100000.sql` first (it refuses while a later version of this item is in the ledger, while any file row holds text
 or a text state, a person changed the setting, `files_upload` is on, or an override or edited plan row names the quota
 key), then `rollback-20261220190000.sql` (refuses while 20261221100000 is in the ledger). The older rollbacks that
 restore the readers or the tools (m2 110000, sw 130000, sync2-t 140000, sync2-w 180000, m1 100000) pin those bodies by
@@ -585,10 +585,10 @@ and `pg_stat_xact` count as assumed, and the race pair.
 
 ## Rollback order
 
-1. `rollback-20261221110000.sql` (refuses while a later version is in the ledger or a body differs from what
+1. `rollback-20261221110000.sql` (refuses while a later version of this item is in the ledger or a body differs from what
    20261221110000 wrote). It puts the five statements and the trigger back byte for byte and drops the CHECK and the
    two new functions; file rows and blobs written meanwhile stay (the readers stay gated by 20261221100000).
-2. Then `rollback-20261221100000.sql`: its pre-check refuses while any later version is in the ledger, so it cannot run
+2. Then `rollback-20261221100000.sql`: its pre-check refuses while any later version of this item (before 20261222000000) is in the ledger, so it cannot run
    first.
 3. The older rollbacks that restore a function this migration replaces read the bodies they wrote and refuse otherwise
    (read, not run): `backlog-4263-sync2-s2/rollback-20261123130000.sql` (register), `backlog-4271-m1/rollback-20261203100000.sql`
@@ -701,9 +701,16 @@ later version of this item is in the ledger; the read lets the sitting stop befo
 As PR-2a (the same fixture), plus: `storage.objects` (mechanism 1), `impersonation_sessions` (3), `cloud_file_purges`
 (new table; the setter, the purge, Keepr Cloud off, one fixture-keyed INSERT), `cloud_off_purges` (Keepr Cloud off and
 the purge, this call's owner only), `cloud_messages` (the purge's message batch, fixture rows only), the switch row's
-`one_computer` (inside units). Locks per unit: **ACCESS EXCLUSIVE on `storage.objects`** (the policy DROP/CREATE) for the
-unit's length (about 1 s): every bucket's Storage reads and writes wait for it; `pg_proc` rows of the replaced
-functions; the fixture person's settings row; the switch row. `python3 -I gen_f3.py footprint` prints the list. The
+`one_computer` (inside units). Locks per unit, each held for the unit's length (about 1 s; every unit runs the whole
+migration and its rollback): **ACCESS EXCLUSIVE on `storage.objects`** (the policy DROP/CREATE: every bucket's Storage
+reads and writes wait); **SHARE ROW EXCLUSIVE on `auth.users`** (the new table's foreign key: sign-ups and sign-in
+updates wait); **ACCESS EXCLUSIVE on `auth.users`** expected from the rollback's DROP TABLE (the foreign key's triggers
+go: every auth read waits) — expected from PostgreSQL's rules, measured by the calls themselves: every unit reports
+`I_locks` (after the migration) and `I_locks_rb` (after the rollback), and the judge prints both; `pg_proc` rows of the
+replaced functions; the fixture person's settings row; the switch row. The foreign key is kept (as `cloud_off_purges`,
+20261209100000): it removes an owed purge with the account. Not cut per unit (S1 of 5556af96 not done: the committed
+rollback restores the policy in every unit, so stripping the migration's policy statements alone would not remove the
+lock); the sitting is timed around other users of the test database instead. `python3 -I gen_f3.py footprint` prints the list. The
 judge fails on any table `pg_stat_xact_user_tables` shows outside it.
 
 ## Checks (26 per unit) and mutants
@@ -793,5 +800,8 @@ subtransaction, every check and mutant, the timings, the footprint, and the depa
 1. `rollback-20261221115000.sql`: refuses while a later version of this item is in the ledger, a body differs from what
    20261221115000 wrote, or an attachments purge is owed (the table would be dropped with it). Puts the policy back
    first (it names the helper), then the five statements, then drops the helper, the setter and the table.
-2. Then `rollback-20261221110000.sql`. Note: its pre-check refuses on ANY later version in the ledger, and keepr-test
-   now holds 20261222100000 to 20261222130000 (BACKLOG-4292), so it would refuse there as written.
+2. Then `rollback-20261221110000.sql`, then `rollback-20261221100000.sql`. Both now refuse only on a later version of
+   this item (after their own and before `20261222000000`), like this one, so BACKLOG-4292's later versions
+   (20261222100000 to 20261222130000) do not block them; each still refuses while a later version of this item is
+   applied. The rule is a date range: an unrelated item's version inside `20261221xxxxxx` would also block, and a later
+   item that depended on these objects would not be seen (none does: 4292 names no cloud_ or storage object).

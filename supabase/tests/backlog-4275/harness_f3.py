@@ -92,6 +92,14 @@ BEGIN
                            AND has_table_privilege('authenticated', 'public.cloud_file_purges', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE'), false),
     'open_anon', coalesce(has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_files_upload_open(text)'), 'EXECUTE'), false));
 END $h$;
+-- the lock modes this session holds on auth.users and storage.objects (measurement, not a check)
+CREATE FUNCTION pg_temp.f3_locks() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN (SELECT jsonb_object_agg(x.t, x.m) FROM (
+            SELECT r.t, coalesce((SELECT string_agg(DISTINCT l.mode, ',' ORDER BY l.mode) FROM pg_catalog.pg_locks l
+                                   WHERE l.pid = pg_catalog.pg_backend_pid() AND l.locktype = 'relation' AND l.relation = r.t::regclass AND l.granted), '-') AS m
+              FROM unnest(ARRAY['auth.users', 'storage.objects']) r(t)) x);
+END $h$;
 -- the storage INSERT policy's check (NULL when absent)
 CREATE FUNCTION pg_temp.f3_policy() RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
@@ -516,6 +524,7 @@ def part_a(g):
         + P_('T_applied', "applied = 'ok'", "applied")
         + "  IF applied <> 'ok' THEN RETURN res; END IF;\n"
         + P_('T_live', "pg_temp.f3_live() = '{{LIVE}}'::jsonb", "pg_temp.f3_live()")
+        + "  res := res || jsonb_build_object('I_locks', pg_temp.f3_locks());\n"
         + "  -- the catalogue facts of the five functions against the base, and of the two new ones\n"
         + cat
         + P_('C_acl_exact', 'ok_acl', 'fa')
@@ -591,6 +600,7 @@ def part_b(g):
     s += ("  -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)\n"
           "  t := pg_temp.run({{COMMITTED_FIX}} || {{RB}});\n")
     s += P_('C_rb_runs', "t = 'ok'", 't')
+    s += "  res := res || jsonb_build_object('I_locks_rb', pg_temp.f3_locks());\n"
     rb = ' AND '.join(f"pg_temp.f2_fp('{g.OLD[k][2]}') = {base_k('fp:' + k)}" for k in g.OLD)
     gone = ' AND '.join(f"pg_catalog.to_regprocedure('{sg}') IS NULL" for sg, _, _ in g.FN.values())
     s += P_('C_rb_restored', f"{rb} AND {gone} AND pg_catalog.to_regclass('public.{g.TABLE}') IS NULL AND pg_temp.f3_policy() = {base_k('policy')} #>> '{{}}'"
@@ -1016,6 +1026,7 @@ def judge(text, g, want=None, green_ok=False):
             if not isinstance(got, dict):
                 bad.append(f'{c} {u}: {str(got)[:200]}')
                 continue
+            lines.append(f"{c} {u}: locks after the migration {json.dumps(got.get('I_locks'))}, after the rollback {json.dumps(got.get('I_locks_rb'))}")
             lines.append(f"{c} {u}: " + ('all checks' if u == 'clean' else ', '.join(f'{k} red' for k in names if k in got and got[k] != 'PASS') or 'none red'))
             if u == 'clean':
                 bad += [f'{c} clean: {k} missing' for k in names if k not in got]
