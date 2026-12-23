@@ -71,7 +71,7 @@ describe('the pending-wording registry', () => {
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
   });
 
-  // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272) and CONSENT-3 on 2026-12-20 (BACKLOG-4284).
+  // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20 and T-1..T-8 on 2026-12-23 (BACKLOG-4284).
   // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
@@ -81,6 +81,15 @@ describe('the pending-wording registry', () => {
     ['move_email_if_you', 'If you chose this, you do not need to do anything.'],
     ['move_email_if_not_you', 'If you did not, contact Keepr support now.'],
     ['notice_late', 'This notice is late: it could not be sent when it happened.'],
+    // BACKLOG-4284 T-1..T-8: approved by the owner on 2026-12-23 (q21)
+    ['reconnect_needed', 'This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app.'],
+    ['template_list_invalid_input', 'That request was not valid. Check the cursor and include_items in the tool description.'],
+    ['template_list_too_large', 'That answer is too large. Call it again without include_items.'],
+    ['template_attach_invalid_input', 'That request was not valid. Check the deal_id and the template_id.'],
+    ['template_attach_not_found', 'No saved deal or checklist template with that id.'],
+    ['template_attach_too_large', 'That checklist template has more items than can be added here. Nothing was added.'],
+    ['template_read_only', 'This connection can only read from Keepr. It cannot add checklists.'],
+    ['template_busy', 'Keepr is saving other changes to this deal right now. Try again in a few seconds.'],
     // BACKLOG-4284 PR-5: approved by the owner on 2026-12-20
     ['consent_v3_templates', 'It can see the checklist templates you can use and add one to a deal as a new checklist.'],
   ];
@@ -116,10 +125,6 @@ describe('the pending-wording registry', () => {
     ['consent_v3_templates', 'lib/mcp/account/messages.ts'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
-  });
-
-  it('the BACKLOG-4284 tool texts (T-1..T-8) are not approved yet', () => {
-    for (const k of ["reconnect_needed", "template_list_invalid_input", "template_list_too_large", "template_attach_invalid_input", "template_attach_not_found", "template_attach_too_large", "template_read_only", "template_busy"]) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(false);
   });
 
   it('the served texts are the registry texts', () => {

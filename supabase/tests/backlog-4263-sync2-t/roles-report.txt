@@ -2,8 +2,8 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220130000
-files 855
-statements 1217
+files 865
+statements 1223
 wrong_role 0
 migration_wrong_role 0
 ok supabase/tests/backlog-4271-m2/lib/reader-get.sql (fragment, role mcp_reader):6 _mcp_r_get_message owner mcp_reader role mcp_reader
@@ -435,6 +435,12 @@ ok supabase/tests/backlog-4263/apply-20261118100000.sql:131 _mcp_r_list_all_deal
 ok supabase/tests/backlog-4263/apply-20261118100000.sql:132 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4263/rollback-4263.sql:25 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4265/harness-4265.sql:2764 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:106 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:207 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:211 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:106 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:207 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:211 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/apply-20261203110000.sql:102 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/apply-20261203110000.sql:200 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/apply-20261203110000.sql:201 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
@@ -1463,7 +1469,7 @@ input 978139c74773915298bb4cacf4623abf supabase/tests/backlog-4263-sync2-t/harne
 input 8994df1f09f5807a65a0c6f9f01351bb supabase/tests/backlog-4263-sync2-t/lib/controls.sql
 input aa730c67c67fe7a2209af7b5286838c9 supabase/tests/backlog-4263-sync2-t/lib/fixtures.sql
 input a0cae17c45c61bdcf1198c84f3c4dd61 supabase/tests/backlog-4263-sync2-t/lib/helpers.sql
-input cc3532fe59ac9b0a9a12cff62bf2549b supabase/tests/backlog-4263-sync2-t/roles.py
+input 08e5a829a6daccd9e0f9b3ca038360a2 supabase/tests/backlog-4263-sync2-t/roles.py
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
@@ -1579,6 +1585,16 @@ input 3514e0c857fb14e7953c79866c093eb5 supabase/tests/backlog-4268/two-session/t
 input e7c05605e0ecc26932a83626554d95ae supabase/tests/backlog-4268/two-session/ts-reset.sql
 input 408ece850261633663a418ffbf908a7b supabase/tests/backlog-4268/two-session/ts-setup.sql
 input f79fa8ac58638fc5df454edf3b04e9b4 supabase/tests/backlog-4268/two-session/ts-teardown.sql
+input 568ca2ba5c256ae7c71f0add3f85c03b supabase/tests/backlog-4271-idx/probe-idx-b1-backfill-30k.sql
+input 4793d5f1a5a47c45ebd720b32044fb35 supabase/tests/backlog-4271-idx/probe-idx-b2-backfill-60k.sql
+input 7b0bff77a0c65e1134715311a4664cdb supabase/tests/backlog-4271-idx/probe-idx-c1-chunk-90k.sql
+input b9713ca79211e8c1df712ca5bbd458fa supabase/tests/backlog-4271-idx/probe-idx-c2-chunk7500-90k.sql
+input 99a98a2a6423da514455bbda80aa6433 supabase/tests/backlog-4271-idx/probe-idx-c3-shapes7500-90k.sql
+input 60ee549b7dc056456d4d8c100baa1209 supabase/tests/backlog-4271-idx/probe-idx-c4-chunks-b-90k.sql
+input 870885ca5d6081a5cc720fc6f420a823 supabase/tests/backlog-4271-idx/probe-idx-c5-chunks-b2500-90k.sql
+input b43a23c7481a297ad6d781a4d8cfb119 supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql
+input 4b12a2c2868997d073cfd8647bd4bcd0 supabase/tests/backlog-4271-idx/probe-idx-m2-production.sql
+input 219b06e89873eadbff34df3ded34eb04 supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql
 input 9851b5458859cf3d1081818b8f54d6a7 supabase/tests/backlog-4271-m1/apply-20261203100000.sql
 input 4e44c970b4c3ceaf2275bc6fee197f34 supabase/tests/backlog-4271-m1/desktop-pass/dp-newids.sql
 input d25a6688f7fff4e04fe632561070e84d supabase/tests/backlog-4271-m1/desktop-pass/dp-real.sql
