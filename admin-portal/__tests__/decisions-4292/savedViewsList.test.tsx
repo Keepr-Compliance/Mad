@@ -72,7 +72,8 @@ async function openList(user: string | null = USER_A) {
   });
 }
 
-const trigger = () => screen.getByRole('button', { name: /Saved views/ });
+// Both toolbars mount (CSS hides one); these tests drive the desktop menu.
+const trigger = () => within(screen.getByTestId('desktop-toolbar')).getByRole('button', { name: /Saved views/ });
 const panel = () => screen.getByRole('region', { name: 'Saved views' });
 const openMenu = () => {
   fireEvent.click(trigger());

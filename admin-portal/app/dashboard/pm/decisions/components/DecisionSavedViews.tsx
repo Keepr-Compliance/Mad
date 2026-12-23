@@ -39,9 +39,22 @@ interface DecisionSavedViewsProps {
   userId: string | null;
   currentFilters: DecisionViewFilters;
   onLoadView: (view: DecisionSavedView) => void;
+  /**
+   * Phone row (below md, BACKLOG-4292): a 44px icon trigger (the name stays "Saved views")
+   * and a panel anchored right that never exceeds the screen. Default: the desktop menu.
+   */
+  compact?: boolean;
+  /** id of the panel; give each mounted menu its own. */
+  panelId?: string;
 }
 
-export function DecisionSavedViews({ userId, currentFilters, onLoadView }: DecisionSavedViewsProps) {
+export function DecisionSavedViews({
+  userId,
+  currentFilters,
+  onLoadView,
+  compact = false,
+  panelId = PANEL_ID,
+}: DecisionSavedViewsProps) {
   const [open, setOpen] = useState(false);
   const [views, setViews] = useState<DecisionSavedView[]>([]);
   const [saving, setSaving] = useState(false);
@@ -147,26 +160,30 @@ export function DecisionSavedViews({ userId, currentFilters, onLoadView }: Decis
   };
 
   return (
-    <div className="relative max-sm:w-full" ref={containerRef}>
+    <div className={compact ? 'relative' : 'relative max-sm:w-full'} ref={containerRef}>
       <button
         ref={triggerRef}
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        aria-controls={open ? PANEL_ID : undefined}
-        className="inline-flex items-center justify-center gap-2 px-3 py-1.5 text-sm border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 max-sm:w-full"
+        aria-controls={open ? panelId : undefined}
+        className={
+          compact
+            ? 'inline-flex h-11 w-11 items-center justify-center border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500'
+            : 'inline-flex items-center justify-center gap-2 px-3 py-1.5 text-sm border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 max-sm:w-full'
+        }
       >
-        <Bookmark className="h-4 w-4" />
-        Saved views
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <Bookmark className="h-4 w-4" aria-hidden={compact || undefined} />
+        {compact ? <span className="sr-only">Saved views</span> : 'Saved views'}
+        {!compact && <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />}
       </button>
 
       {open && (
         <div
-          id={PANEL_ID}
+          id={panelId}
           role="region"
           aria-label="Saved views"
-          className="absolute right-0 mt-1 w-72 max-sm:w-full bg-white rounded-lg border border-gray-200 shadow-lg z-20"
+          className={`absolute right-0 mt-1 w-72 ${compact ? 'max-w-[calc(100vw-2rem)]' : 'max-sm:w-full'} bg-white rounded-lg border border-gray-200 shadow-lg z-20`}
         >
           <div className="p-2 border-b border-gray-100">
             <p className="text-xs font-medium text-gray-500 uppercase px-2 py-1">Saved views</p>

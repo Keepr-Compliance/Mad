@@ -13,6 +13,9 @@
  *
  * Every call goes through the signed-in browser client (lib/pm-queries).
  * Saved views (filters only) are kept in this browser: decisionsSavedViews.ts.
+ *
+ * Below md the controls are the phone kit toolbar (DecisionPhoneFilters); from md up the
+ * desktop rows. CSS hides one of the two; both read and write the state held here.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,9 +38,10 @@ import { TaskSearchBar } from '../components/TaskSearchBar';
 import { DecisionCard } from './components/DecisionCard';
 import { DecisionTable } from './components/DecisionTable';
 import { DecisionFilters } from './components/DecisionFilters';
+import { DecisionPhoneFilters } from './components/DecisionPhoneFilters';
 import { DecisionUsersContext, type DecisionUserMap } from './components/DecisionUsers';
 import { DecisionSavedViews } from './components/DecisionSavedViews';
-import { sanitizeViewFilters } from './decisionsSavedViews';
+import { sanitizeViewFilters, type DecisionSavedView } from './decisionsSavedViews';
 import {
   DECISIONS_LIST_PANEL_ID,
   DECISIONS_VIEW_PARAM,
@@ -73,6 +77,9 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
   const [itemIds, setItemIds] = useState<string[]>(initialItemIds);
   const [lastBy, setLastBy] = useState<DecisionActorKind[]>([]);
   const [search, setSearch] = useState('');
+  // The text in the search box, shared by the desktop bar and the phone field. The desktop
+  // bar (always mounted, hidden below md) debounces it into `search`.
+  const [searchText, setSearchText] = useState('');
   const [sort, setSort] = useState<DecisionSort>('default');
   const [page, setPage] = useState(1);
 
@@ -191,39 +198,57 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
   const first = total === 0 ? 0 : (page - 1) * DECISIONS_PAGE_SIZE + 1;
   const last = Math.min(page * DECISIONS_PAGE_SIZE, total);
 
+  const setAllExpanded = (open: boolean) =>
+    setExpanded((prev) => {
+      const next = { ...prev };
+      for (const d of decisions) next[d.id] = open;
+      return next;
+    });
+  const allExpanded = decisions.length > 0 && decisions.every((d) => expanded[d.id]);
+
   const expandButtons = (
     <div className="flex items-center gap-2">
-      <button
-        type="button"
-        className={BAR_BUTTON}
-        onClick={() =>
-          setExpanded((prev) => {
-            const next = { ...prev };
-            for (const d of decisions) next[d.id] = true;
-            return next;
-          })
-        }
-      >
+      <button type="button" className={BAR_BUTTON} onClick={() => setAllExpanded(true)}>
         Expand all
       </button>
-      <button
-        type="button"
-        className={BAR_BUTTON}
-        onClick={() =>
-          setExpanded((prev) => {
-            const next = { ...prev };
-            for (const d of decisions) next[d.id] = false;
-            return next;
-          })
-        }
-      >
+      <button type="button" className={BAR_BUTTON} onClick={() => setAllExpanded(false)}>
         Collapse all
       </button>
     </div>
   );
 
+  const onStatusesChange = (v: DecisionStatus[]) => {
+    setStatuses(v);
+    resetPage();
+  };
+  const onItemIdsChange = (v: string[]) => {
+    setItemIds(v);
+    resetPage();
+  };
+  const onLastByChange = (v: DecisionActorKind[]) => {
+    setLastBy(v);
+    resetPage();
+  };
+  const onSortChange = (v: DecisionSort) => {
+    setSort(v);
+    resetPage();
+  };
+  const savedViewsProps = {
+    userId: viewerId,
+    currentFilters: { statuses, itemIds, lastBy },
+    onLoadView: (v: DecisionSavedView) => {
+      const f = sanitizeViewFilters(v);
+      setStatuses(f.statuses);
+      setItemIds(f.itemIds);
+      setLastBy(f.lastBy);
+      resetPage();
+    },
+  };
+  const itemCapNote = itemOptionsCapped ? `Showing items from the first ${ITEM_OPTIONS_LIMIT} decisions` : null;
+
+  // Full content width, one card per row (as the table). Long prose is capped inside the card.
   const cardList = (
-    <div className="max-w-[860px] space-y-4">
+    <div data-testid="card-list" className="space-y-4">
       {decisions.map((d) => (
         <DecisionCard
           key={d.id}
@@ -250,72 +275,76 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
           }
         />
 
-        <div className="flex items-center gap-x-4 gap-y-2 mb-4 flex-wrap">
-          <div className="flex-1 min-w-[200px]">
-            <TaskSearchBar placeholder="Search decisions..." onSearch={onSearch} />
-          </div>
-          <DecisionSavedViews
-            userId={viewerId}
-            currentFilters={{ statuses, itemIds, lastBy }}
-            onLoadView={(view) => {
-              const f = sanitizeViewFilters(view);
-              setStatuses(f.statuses);
-              setItemIds(f.itemIds);
-              setLastBy(f.lastBy);
-              resetPage();
-            }}
-          />
-        </div>
-
-        <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
-          {/* Narrow screens (below md, where the table already stacks) show cards only: no selector. */}
-          <div data-testid="view-selector" className="hidden md:block">
-            <SegmentedTabs
-              items={VIEW_ITEMS}
-              value={view}
-              onValueChange={onViewChange}
-              ariaLabel="List view"
-              panelId={DECISIONS_LIST_PANEL_ID}
-              className="inline-flex"
-            />
-          </div>
-          {view === 'cards' && expandButtons}
-          {view === 'table' && (
-            <div data-testid="narrow-expand-buttons" className="md:hidden">
-              {expandButtons}
-            </div>
-          )}
-        </div>
-
-        <div className="mb-4">
-          <DecisionFilters
+        {/* Below md: the phone kit toolbar. From md up: the desktop controls. Same state. */}
+        <div data-testid="phone-toolbar" className="md:hidden mb-3">
+          <DecisionPhoneFilters
+            searchText={searchText}
+            onSearchTextChange={setSearchText}
             statuses={statuses}
             itemIds={itemIds}
             lastBy={lastBy}
             sort={sort}
             itemOptions={itemOptions}
-            onStatusesChange={(v) => {
-              setStatuses(v);
-              resetPage();
-            }}
-            onItemIdsChange={(v) => {
-              setItemIds(v);
-              resetPage();
-            }}
-            onLastByChange={(v) => {
-              setLastBy(v);
-              resetPage();
-            }}
-            onSortChange={(v) => {
-              setSort(v);
-              resetPage();
-            }}
+            itemOptionsNote={itemCapNote}
+            onStatusesChange={onStatusesChange}
+            onItemIdsChange={onItemIdsChange}
+            onLastByChange={onLastByChange}
+            onSortChange={onSortChange}
+            shown={decisions.length}
+            total={total}
+            savedViews={<DecisionSavedViews {...savedViewsProps} compact panelId="decision-saved-views-panel-phone" />}
+            allExpanded={allExpanded}
+            onExpandAll={() => setAllExpanded(true)}
+            onCollapseAll={() => setAllExpanded(false)}
           />
-          {itemOptionsCapped && (
-            <p data-testid="item-filter-cap-note" className="mt-1.5 text-xs text-gray-500">
-              Showing items from the first {ITEM_OPTIONS_LIMIT} decisions
-            </p>
-          )}
+        </div>
+
+        <div data-testid="desktop-toolbar" className="hidden md:block">
+          <div className="flex items-center gap-x-4 gap-y-2 mb-4 flex-wrap">
+            <div className="flex-1 min-w-[200px]">
+              <TaskSearchBar
+                placeholder="Search decisions..."
+                onSearch={onSearch}
+                value={searchText}
+                onValueChange={setSearchText}
+              />
+            </div>
+            <DecisionSavedViews {...savedViewsProps} />
+          </div>
+
+          <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
+            {/* Narrow screens show cards only: no selector (the whole block is also hidden below md). */}
+            <div data-testid="view-selector" className="hidden md:block">
+              <SegmentedTabs
+                items={VIEW_ITEMS}
+                value={view}
+                onValueChange={onViewChange}
+                ariaLabel="List view"
+                panelId={DECISIONS_LIST_PANEL_ID}
+                className="inline-flex"
+              />
+            </div>
+            {view === 'cards' && expandButtons}
+          </div>
+
+          <div className="mb-4">
+            <DecisionFilters
+              statuses={statuses}
+              itemIds={itemIds}
+              lastBy={lastBy}
+              sort={sort}
+              itemOptions={itemOptions}
+              onStatusesChange={onStatusesChange}
+              onItemIdsChange={onItemIdsChange}
+              onLastByChange={onLastByChange}
+              onSortChange={onSortChange}
+            />
+            {itemCapNote && (
+              <p data-testid="item-filter-cap-note" className="mt-1.5 text-xs text-gray-500">
+                {itemCapNote}
+              </p>
+            )}
+          </div>
         </div>
 
         <div id={DECISIONS_LIST_PANEL_ID} role="tabpanel" data-view={view}>
@@ -347,14 +376,7 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
                     {cardList}
                   </div>
                   <div data-testid="wide-table" className="hidden md:block">
-                    <DecisionTable
-                      decisions={decisions}
-                      sort={sort}
-                      onSort={(s) => {
-                        setSort(s);
-                        resetPage();
-                      }}
-                    />
+                    <DecisionTable decisions={decisions} sort={sort} onSort={onSortChange} />
                   </div>
                 </>
               )}

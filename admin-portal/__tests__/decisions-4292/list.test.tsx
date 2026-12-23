@@ -160,23 +160,23 @@ describe('layout choice (BACKLOG-4292 PR-3)', () => {
       expect(narrow.contains(wide)).toBe(false);
     });
 
-    it('table preference: Expand all / Collapse all sit in an md:hidden wrapper and act on the narrow cards', async () => {
+    it('table preference: the one phone expand control (md:hidden toolbar) acts on the narrow cards', async () => {
       await openList({ pm_list_decisions: listHandler([listCaptured]) }, 'table');
-      const wrap = screen.getByTestId('narrow-expand-buttons');
-      expect(wrap.className).toContain('md:hidden');
+      const phone = screen.getByTestId('phone-toolbar');
+      expect(phone.className).toContain('md:hidden');
       const narrow = screen.getByTestId('narrow-cards');
       const toggles = () => within(narrow).getAllByTestId('card-chevron').map((b) => b.getAttribute('aria-expanded'));
       expect(toggles()).toEqual(['false', 'false', 'false', 'false']);
-      fireEvent.click(within(wrap).getByRole('button', { name: 'Expand all' }));
+      fireEvent.click(within(phone).getByRole('button', { name: 'Expand all cards' }));
       expect(toggles()).toEqual(['true', 'true', 'true', 'true']);
-      fireEvent.click(within(wrap).getByRole('button', { name: 'Collapse all' }));
+      fireEvent.click(within(phone).getByRole('button', { name: 'Collapse all cards' }));
       expect(toggles()).toEqual(['false', 'false', 'false', 'false']);
     });
 
-    it('cards view keeps the buttons unwrapped; no narrow wrapper exists', async () => {
+    it('the old narrow expand wrapper is gone; desktop Expand all sits in the desktop toolbar', async () => {
       await openList({ pm_list_decisions: listHandler([listCaptured]) });
       expect(screen.queryByTestId('narrow-expand-buttons')).toBeNull();
-      expect(screen.getByRole('button', { name: 'Expand all' })).toBeTruthy();
+      expect(within(screen.getByTestId('desktop-toolbar')).getByRole('button', { name: 'Expand all' })).toBeTruthy();
     });
 
     it('preference table is honoured on a wide screen (table view, Table tab selected)', async () => {
