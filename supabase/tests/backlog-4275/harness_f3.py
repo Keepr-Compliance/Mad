@@ -848,6 +848,10 @@ PRODUCT_WRITES.update({
     'pg_catalog/DDL': 'the two threshold constant functions replaced inside a unit (undone with it)',
 })
 DB_WRITES = OWN_WRITES | set(PRODUCT_WRITES) | {'storage.objects'}
+# written ONLY by a mutation unit, so allowed only in a call that contains that unit. meta.writes is per call, not per unit
+# (pg_stat_xact counts the whole call), so the clean unit cannot be separated here: C_no_notice (clean unit PASS) holds it.
+MUTANT_WRITE_MAX = 3  # inserts M_files_notice alone can make in a call; more means another unit (the clean one) writes too
+MUTANT_WRITES = {'public.cloud_account_notices': 'M_files_notice'}  # 3 inserts in c5: the three off calls (inline, batched, not live)
 F2_OWN_RE = re.compile(r'\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+' + H1.TABLE)
 STORAGE_WRITE_RE = re.compile(r'\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+storage\.(\w+)', re.I)
 
@@ -960,6 +964,7 @@ def footprint(g):
         'harness writes directly (INSERT): ' + ', '.join(ins) + ', storage.objects (as authenticated, through the INSERT policies, no bytes)',
         'harness writes directly (UPDATE): ' + (', '.join(upd) or 'none'),
         'harness writes directly (DELETE): ' + (', '.join(dele) or 'none'),
+        'by one mutation unit only (allowed in a call that contains it): ' + '; '.join(f'{t} ({u})' for t, u in sorted(MUTANT_WRITES.items())),
         'through product functions: ' + '; '.join(f'{t} ({w})' for t, w in sorted(PRODUCT_WRITES.items())),
         "DDL per unit, undone with the unit: the migration under test (ACCESS EXCLUSIVE on storage.objects for the policy, every bucket, "
         "for the unit's length; CREATE TABLE cloud_file_purges), the unit's statement, the two threshold constants, the rollback under test",
@@ -1019,7 +1024,12 @@ def judge(text, g, want=None, green_ok=False):
         if not isinstance(writes, dict) or not writes:
             bad.append(f'{c}: no write counts (the footprint is unmeasured)')
         else:
-            extra = sorted(set(writes) - DB_WRITES)
+            allowed = DB_WRITES | {t for t, u in MUTANT_WRITES.items() if u in CALLS[c][0]}
+            extra = sorted(set(writes) - allowed)
+            for t, u in MUTANT_WRITES.items():
+                n = (writes.get(t) or {}).get('ins', 0)
+                if t in writes and (n > MUTANT_WRITE_MAX or any((writes[t].get(k) or 0) for k in ('upd', 'del'))):
+                    bad.append(f'{c}: {t} written more than {u} alone can ({writes[t]}): another unit writes it')
             if extra:
                 bad.append(f'{c}: wrote tables outside the listed footprint: {extra}')
             lines.append(f"{c}: tables written (rolled back): {', '.join(sorted(writes))}")
@@ -1164,6 +1174,9 @@ def selftest(g, green_ok=False):
         ('the erase job was live before the call', mutate(good, ['c1', 'base', 'erase_live'], True), None, True),
         ('the fixture files differ', mutate(good, ['c3', 'base', 'files_u'], 6), None, True),
         ('a write outside the footprint', mutate(good, ['s0', 'meta', 'writes', 'public.org_deals'], {'ins': 1}), None, True),
+        ('c5 writes the notice table (the mutant that inserts it is in c5)', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 3}), None, False),
+        ('c5 notice writes beyond what the one mutant makes (the clean unit writes too)', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 4}), None, True),
+        ('c4 writes the notice table (no unit there may)', mutate(good, ['c4', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 3}), None, True),
         ('no write counts', mutate(good, ['s0', 'meta', 'writes'], KeyError), None, True),
         ('a missing call', mutate(good, ['c4'], KeyError), None, True),
         ('no answer', None, None, True),
