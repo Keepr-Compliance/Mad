@@ -20,13 +20,13 @@ export const SORT_OPTIONS: { value: DecisionSort; label: string }[] = [
   { value: 'item', label: 'Backlog item' },
 ];
 
-const STATUS_OPTIONS: MultiSelectOption[] = [
+export const STATUS_OPTIONS: MultiSelectOption[] = [
   { value: 'open', label: 'Open' },
   { value: 'answered', label: 'Answered' },
   { value: 'withdrawn', label: 'Withdrawn' },
 ];
 
-const LAST_BY_OPTIONS: MultiSelectOption[] = [
+export const LAST_BY_OPTIONS: MultiSelectOption[] = [
   { value: 'owner', label: 'Owner' },
   { value: 'agent', label: 'Others' },
 ];
