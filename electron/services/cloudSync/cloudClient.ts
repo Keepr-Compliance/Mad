@@ -308,4 +308,47 @@ export class CloudClient {
       p_cloud_deal_id: cloudDealId,
     });
   }
+
+  // ==================================================================== BACKLOG-4275 PR-5: attachment files (begin)
+  // The three calls of the Mac attachment uploader (files.ts). Shapes transcribed from the migration text; codes only.
+
+  /**
+   * cloud_register_blob (migration 20261221110000 :190-222): {ok, blob_id, storage_path, state new|pending|uploaded};
+   * refused not_entitled, wrong_account, invalid_input, the files gate (:101-127: install_removed, computer_not_active,
+   * feature_off, files_off), too_large (:209), quota_exceeded | too_many_pending (:211-213, with quota_bytes,
+   * counted_bytes, pending).
+   */
+  registerBlob(expectedUserId: string, installId: string, sha256: string, sizeBytes: number, mimeType: string | null): Promise<CallResult> {
+    return this.call("cloud_register_blob", {
+      p_expected_user_id: expectedUserId,
+      p_source_install_id: installId,
+      p_sha256: sha256,
+      p_size_bytes: sizeBytes,
+      p_mime_type: mimeType,
+    });
+  }
+
+  /**
+   * cloud_confirm_blob (migration 20261123100000, the 3-argument body): {ok, state:'uploaded'}; refused not_found,
+   * wrong_account, invalid_input, computer_not_active, object_missing (marker CONFIRM:exists), size_mismatch
+   * (marker CONFIRM:size; the blob is fenced).
+   */
+  confirmBlob(expectedUserId: string, installId: string, blobId: string): Promise<CallResult> {
+    return this.call("cloud_confirm_blob", { p_expected_user_id: expectedUserId, p_source_install_id: installId, p_blob_id: blobId });
+  }
+
+  /**
+   * cloud_upsert_files (migration 20261221110000 :227-344), deal-keyed: {ok, results[{local_id, cloud_id, version,
+   * content_hash, status}] | [{local_id, status:'rejected', reason, field?}]}; refused not_entitled, wrong_account, the
+   * files gate, not_found (the deal), invalid_input, batch_too_large (500 rows / 16 MB).
+   */
+  upsertFiles(expectedUserId: string, installId: string, cloudDealId: string, rows: JsonValue[]): Promise<CallResult> {
+    return this.call("cloud_upsert_files", {
+      p_expected_user_id: expectedUserId,
+      p_source_install_id: installId,
+      p_cloud_deal_id: cloudDealId,
+      p_rows: rows,
+    });
+  }
+  // ==================================================================== BACKLOG-4275 PR-5: attachment files (end)
 }
