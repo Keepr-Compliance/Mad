@@ -114,12 +114,18 @@ describe('phone toolbar (below md)', () => {
     expect(within(phone()).getByRole('button', { name: 'Status: 2 selected' })).toBeTruthy();
   });
 
-  it('Filters count: 0, then 1 (Last written by), then 2 (a backlog item); a desktop change counts too', async () => {
+  it('Filters count: 0, then 1 (two Last written by values), then 2 (a backlog item); a desktop change counts too', async () => {
     await openList();
     fireEvent.click(within(phone()).getByRole('button', { name: 'Filters: None' }));
     const lastBy = within(sheet()).getByRole('listbox', { name: 'Last written by' });
     fireEvent.click(within(lastBy).getByRole('option', { name: 'Others' }));
     await waitFor(() => expect(lastParams()?.p_last_by).toEqual(['agent']));
+    fireEvent.click(within(lastBy).getByRole('option', { name: 'Owner' }));
+    await waitFor(() => expect(lastParams()?.p_last_by).toEqual(['agent', 'owner']));
+    await closeSheet();
+    // two values in ONE filter still count as one active filter
+    expect(within(phone()).getByRole('button', { name: 'Filters: 1 active' })).toBeTruthy();
+    fireEvent.click(within(phone()).getByRole('button', { name: 'Filters: 1 active' }));
     const items = within(sheet()).getByRole('listbox', { name: 'Backlog items' });
     fireEvent.click(within(items).getAllByRole('option')[0]);
     await waitFor(() => expect((lastParams()?.p_item_ids as string[] | null)?.length).toBe(1));
