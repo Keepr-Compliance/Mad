@@ -715,8 +715,8 @@ judge fails on any table `pg_stat_xact_user_tables` shows outside it.
 
 One table is allowed by a mutation unit only: `cloud_account_notices`, which `M_files_notice` inserts into on purpose (one row per
 off call: inline, batched, not live = 3). `meta.writes` is per call, not per unit, so the judge cannot attribute the rows to a unit.
-It allows the table only in a call that contains `M_files_notice` (c5), only with at most 3 inserts and no updates or deletes
-(more means another unit, the clean one included, writes it), and the clean unit's `C_no_notice` (counts notice rows of the two
+It allows the table only in a call that contains `M_files_notice` (c5), only with exactly 3 inserts and no updates or deletes
+(fewer means the mutant did not write, more that another unit, the clean one included, does), and the clean unit's `C_no_notice` (counts notice rows of the two
 fixture people after the off calls against the base) must stay PASS. A write in any other call fails the judge.
 
 ## Checks (26 per unit) and mutants

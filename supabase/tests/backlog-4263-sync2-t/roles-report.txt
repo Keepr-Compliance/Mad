@@ -2094,7 +2094,7 @@ input ca50ebdbc8a1f56db4e7a738c8fcac5f supabase/tests/backlog-4275/harness-4275f
 input 6c458b3bfe6497eabd2a47e5d233b74a supabase/tests/backlog-4275/harness-4275f2-s0-structure.sql
 input 4019be3c0a0bac303a0be4d70cb24d3e supabase/tests/backlog-4275/harness-4275f3-controls-1.sql
 input abb0148d75319b098ef10c638ef8abb5 supabase/tests/backlog-4275/harness-4275f3-controls-2.sql
-input f0731c85b269c3e435ab60dfecdf149d supabase/tests/backlog-4275/harness-4275f3-controls-3.sql
+input 5e3e0935d2d3c8cce464ffbf5891dd76 supabase/tests/backlog-4275/harness-4275f3-controls-3.sql
 input 3dd07e43b95e27c6c3075a2066ec7241 supabase/tests/backlog-4275/harness-4275f3-controls-4.sql
 input 0f8c115ccd4a6b6286fb60472b13cde6 supabase/tests/backlog-4275/harness-4275f3-controls-5.sql
 input 59c30f92dd1dbddf14e387dd698d95cd supabase/tests/backlog-4275/harness-4275f3-s0-structure.sql

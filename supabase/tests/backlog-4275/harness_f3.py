@@ -850,7 +850,7 @@ PRODUCT_WRITES.update({
 DB_WRITES = OWN_WRITES | set(PRODUCT_WRITES) | {'storage.objects'}
 # written ONLY by a mutation unit, so allowed only in a call that contains that unit. meta.writes is per call, not per unit
 # (pg_stat_xact counts the whole call), so the clean unit cannot be separated here: C_no_notice (clean unit PASS) holds it.
-MUTANT_WRITE_MAX = 3  # inserts M_files_notice alone can make in a call; more means another unit (the clean one) writes too
+MUTANT_WRITE_INS = 3  # inserts M_files_notice makes in its call, exactly: fewer = it did not write, more = another unit (the clean one) writes too
 MUTANT_WRITES = {'public.cloud_account_notices': 'M_files_notice'}  # 3 inserts in c5: the three off calls (inline, batched, not live)
 F2_OWN_RE = re.compile(r'\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+' + H1.TABLE)
 STORAGE_WRITE_RE = re.compile(r'\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+storage\.(\w+)', re.I)
@@ -1027,9 +1027,11 @@ def judge(text, g, want=None, green_ok=False):
             allowed = DB_WRITES | {t for t, u in MUTANT_WRITES.items() if u in CALLS[c][0]}
             extra = sorted(set(writes) - allowed)
             for t, u in MUTANT_WRITES.items():
-                n = (writes.get(t) or {}).get('ins', 0)
-                if t in writes and (n > MUTANT_WRITE_MAX or any((writes[t].get(k) or 0) for k in ('upd', 'del'))):
-                    bad.append(f'{c}: {t} written more than {u} alone can ({writes[t]}): another unit writes it')
+                w = writes.get(t) or {}
+                if t in writes and (w.get('upd') or w.get('del')):
+                    bad.append(f'{c}: {t} updated or deleted ({w}): another unit writes it')
+                if u in CALLS[c][0] and w.get('ins') != MUTANT_WRITE_INS:
+                    bad.append(f"{c}: {t} got {w.get('ins')} inserts, {u} makes exactly {MUTANT_WRITE_INS} (three off calls): a unit did not write, or another unit does")
             if extra:
                 bad.append(f'{c}: wrote tables outside the listed footprint: {extra}')
             lines.append(f"{c}: tables written (rolled back): {', '.join(sorted(writes))}")
@@ -1068,7 +1070,8 @@ def planted(g):
             units[u] = {k: ('FAIL: x' if k in muts[u][2] else 'PASS') for k in names}
         base = {'files_u': FIX_FILES, 'erase_live': False, 'policy_today': 'x', 'base_ms': 900}
         out[c] = {'meta': {'call': c, 'migration_md5': g.MIG_MD5, 'live': {g.OLD[k][2]: g.OLD_PIN[k] for k in g.OLD},
-                           'total_s': 12, 'writes': {t: {'ins': 1} for t in sorted(DB_WRITES)}},
+                           'total_s': 12, 'writes': {**{t: {'ins': 1} for t in sorted(DB_WRITES)},
+                                                     **({t: {'ins': MUTANT_WRITE_INS} for t, u in MUTANT_WRITES.items() if u in us})}},
                   'main_err': None, 'base': base, 'units': units}
     return out
 
@@ -1174,7 +1177,10 @@ def selftest(g, green_ok=False):
         ('the erase job was live before the call', mutate(good, ['c1', 'base', 'erase_live'], True), None, True),
         ('the fixture files differ', mutate(good, ['c3', 'base', 'files_u'], 6), None, True),
         ('a write outside the footprint', mutate(good, ['s0', 'meta', 'writes', 'public.org_deals'], {'ins': 1}), None, True),
-        ('c5 writes the notice table (the mutant that inserts it is in c5)', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 3}), None, False),
+        ('c5 writes the notice table (the mutant that inserts it is in c5)', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 3, 'upd': 0, 'del': 0}), None, False),
+        ('c5 notice writes: 2 inserts (one off call did not write)', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 2}), None, True),
+        ('c5 notice writes: none (the mutant did not write)', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], KeyError), None, True),
+        ('c5 notice writes: 3 updates as well', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 3, 'upd': 1}), None, True),
         ('c5 notice writes beyond what the one mutant makes (the clean unit writes too)', mutate(good, ['c5', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 4}), None, True),
         ('c4 writes the notice table (no unit there may)', mutate(good, ['c4', 'meta', 'writes', 'public.cloud_account_notices'], {'ins': 3}), None, True),
         ('no write counts', mutate(good, ['s0', 'meta', 'writes'], KeyError), None, True),
