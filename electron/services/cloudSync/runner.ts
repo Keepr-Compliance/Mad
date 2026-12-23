@@ -255,6 +255,8 @@ export class CloudSyncRunner {
   constructor(private readonly deps: RunnerDeps) {
     deps.identity.onCleared(() => {
       this.stopRequested = true;
+      // BACKLOG-4275 PR-5: a hung attachment upload never holds the slot past a sign-out.
+      deps.files?.reset?.();
     });
   }
 

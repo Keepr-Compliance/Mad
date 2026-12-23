@@ -29,6 +29,7 @@ export interface FakeFileRow {
   hash: string;
   version: number;
   blobId: string | null;
+  removed: boolean;
   row: Record<string, JsonValue>;
 }
 
@@ -62,8 +63,38 @@ export class FakeFiles {
         if (i !== undefined) return i as never;
         return { data: this.handle(fn, args), error: null, status: 200 };
       }
+      if (fn === "cloud_tombstone" && args.p_kind === "message") {
+        // The message tombstone, then _cloud_message_orphans for messages no live link holds (20261221110000:466-467
+        // -> 20261203100000:325-334): their file rows are removed (blob_id NULL) and the blobs no row holds are fenced.
+        const data = this.server.respond(fn, args);
+        this.orphanFiles();
+        return { data, error: null, status: 200 };
+      }
       return prev?.(fn, args);
     };
+  }
+
+  private orphanFiles(): void {
+    const freed: string[] = [];
+    for (const row of this.rows) {
+      if (row.removed) continue;
+      const live = this.server.messages.some((m) => `${m.channelKind}|${m.localId}` === row.messageKey && !m.removed);
+      if (live) continue;
+      row.removed = true;
+      row.version += 1;
+      if (row.blobId) freed.push(row.blobId);
+      row.blobId = null;
+    }
+    this.fenceUnreferenced(freed);
+  }
+
+  private fenceUnreferenced(ids: string[]): void {
+    for (const id of ids) {
+      if (!this.rows.some((x) => x.blobId === id)) {
+        const b = this.blobs.find((x) => x.id === id);
+        if (b) b.fenced = true;
+      }
+    }
   }
 
   private gate(uid: string, install: unknown): string | null {
@@ -180,28 +211,24 @@ export class FakeFiles {
       const key = `${msg.channelKind}|${msg.localId}`;
       let cur = this.rows.find((x) => x.messageKey === key && x.localId === r.local_id); // FILE:key
       if (!cur) {
-        cur = { id: randomUUID(), owner: uid, messageKey: key, localId: r.local_id as string, hash: r.content_hash as string, version: 0, blobId: null, row: {} };
+        cur = { id: randomUUID(), owner: uid, messageKey: key, localId: r.local_id as string, hash: r.content_hash as string, version: 0, blobId: null, removed: false, row: {} };
         this.rows.push(cur);
       }
-      const status = cur.version > 0 && cur.hash === r.content_hash ? "unchanged" : "applied"; // FILE:status (_cloud_row_status, no base_version)
+      const status = cur.version > 0 && !cur.removed && cur.hash === r.content_hash ? "unchanged" : "applied"; // FILE:status (_cloud_row_status, no base_version)
       if (status === "applied") {
         const oldBlob = cur.blobId;
         cur.hash = r.content_hash as string;
         cur.version += 1;
         cur.blobId = blobId;
         cur.row = { ...r };
+        cur.removed = false;
         if (oldBlob !== null && oldBlob !== blobId) oldBlobs.push(oldBlob);
       }
       out.push({ local_id: r.local_id, cloud_id: cur.id, version: cur.version, content_hash: cur.hash, status });
     }
     // FILE:fence -> _cloud_fence_unreferenced: a replaced blob no file row references any more is fenced (the erase
     // job then deletes its bytes).
-    for (const id of oldBlobs) {
-      if (!this.rows.some((x) => x.blobId === id)) {
-        const b = this.blobs.find((x) => x.id === id);
-        if (b) b.fenced = true;
-      }
-    }
+    this.fenceUnreferenced(oldBlobs);
     return { ok: true, results: out };
   }
 }
@@ -216,6 +243,9 @@ export class FakeDisk implements FileIo {
   onRead: ((p: string) => void) | null = null;
   /** Runs inside an upload, before it answers. */
   onUpload: ((p: string) => void) | null = null;
+  /** reset() calls (sign-out), and the slot answer the step reads before register. */
+  resets = 0;
+  slotFree = true;
   constructor(readonly fakeFiles: FakeFiles) {}
 
   async open(p: string): Promise<OpenedFile | null> {
@@ -232,6 +262,12 @@ export class FakeDisk implements FileIo {
       },
       close: async () => undefined,
     };
+  }
+  uploadSlotFree(): boolean {
+    return this.slotFree;
+  }
+  reset(): void {
+    this.resets++;
   }
   async upload(objectPath: string, bytes: Buffer, contentType: string) {
     this.onUpload?.(objectPath);

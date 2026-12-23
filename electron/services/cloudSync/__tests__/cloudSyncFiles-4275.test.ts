@@ -18,7 +18,7 @@ import { makeEngine, pass, startAndPass, type Engine } from "./helpers/engine";
 import { FakeServer } from "./helpers/fakeServer";
 import { FakeDisk, FakeFiles, sha256 } from "./helpers/fakeFiles";
 import { addEmail, addText, fz, hideText, linkEmail, linkText, unlink } from "./helpers/messageFixtures";
-import { FILE_RETRY_BASE_MS, selectFileCandidates } from "../../db/cloudSyncFilesDb";
+import { AUDIO_VIDEO_REASON, FILE_RETRY_BASE_MS, QUOTA_RETRY_MS, selectFileCandidates } from "../../db/cloudSyncFilesDb";
 import { boundedUpload } from "../boundedUpload";
 import { SET_ATTACHMENT_TEXT_IF_NULL_SQL } from "../../db/attachmentTextExtractionSql";
 import {
@@ -211,46 +211,76 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     }
   });
 
-  it("F-4b: sniffAudioVideo boundary sweep (content)", () => {
-    const pad = (head: number[] | string, n = 512) => {
-      const h = typeof head === "string" ? Buffer.from(head, "latin1") : Buffer.from(head);
-      return Buffer.concat([h, Buffer.alloc(Math.max(0, n - h.length), 0x20)]);
-    };
-    const ts = Buffer.alloc(600, 0x20);
-    ts[0] = 0x47; ts[188] = 0x47; ts[376] = 0x47;
-    const tsNear = Buffer.from(ts);
-    tsNear[376] = 0x46;
+  /** Real-shaped byte prefixes for the content table. */
+  const bytesOf = (...parts: Array<string | number[] | Buffer>) =>
+    Buffer.concat(parts.map((p) => (typeof p === "string" ? Buffer.from(p, "latin1") : Buffer.isBuffer(p) ? p : Buffer.from(p))));
+  const ftyp = (major: string, compat: string[] = []) => {
+    const size = 16 + 4 * compat.length;
+    const h = Buffer.alloc(4);
+    h.writeUInt32BE(size);
+    return bytesOf(h, "ftyp", major, [0, 0, 0, 0], ...compat, Buffer.alloc(200, 0));
+  };
+  /** MPEG-1 Layer III, 128 kbps, 44.1 kHz, no padding: 417-byte frames. */
+  const mp3Frames = (n: number) => Buffer.concat(Array.from({ length: n }, () => bytesOf([0xff, 0xfb, 0x90, 0x00], Buffer.alloc(413, 0x11))));
+  /** AAC ADTS frames of 100 bytes. */
+  const adts = (n: number) => {
+    const f = Buffer.alloc(100, 0x22);
+    f[0] = 0xff; f[1] = 0xf1; f[2] = 0x50; f[3] = 0x80 | ((100 >> 11) & 3); f[4] = (100 >> 3) & 0xff; f[5] = ((100 & 7) << 5) | 0x1f; f[6] = 0xfc;
+    return Buffer.concat(Array.from({ length: n }, () => f));
+  };
+  const tsStream = (size: number, offset: number) => {
+    const b = Buffer.alloc(offset + size * 6, 0xff);
+    for (let k = 0; k < 6; k++) { const i = offset + k * size; b[i] = 0x47; b[i + 1] = 0x40; b[i + 2] = 0x00; b[i + 3] = 0x10 | (k & 0x0f); }
+    return b;
+  };
+  const textWithG = () => {
+    const b = Buffer.alloc(1200, 0x61); // "aaaa..."
+    for (let k = 0; k < 6; k++) b[k * 188] = 0x47;
+    return b;
+  };
+
+  it("F-4b: sniffAudioVideo content table: real positives, and the known false positives stay negative", () => {
     const yes: Array<[string, Buffer]> = [
-      ["mp4 isom", pad("\0\0\0\x18ftypisom")],
-      ["mov qt", pad("\0\0\0\x14ftypqt  ")],
-      ["m4a", pad("\0\0\0\x20ftypM4A ")],
-      ["webm/mkv", pad([0x1a, 0x45, 0xdf, 0xa3])],
-      ["avi", pad("RIFF\0\0\0\0AVI ")],
-      ["wav", pad("RIFF\0\0\0\0WAVE")],
-      ["aiff", pad("FORM\0\0\0\0AIFF")],
-      ["ogg", pad("OggS")],
-      ["flac", pad("fLaC")],
-      ["mp3 id3", pad("ID3")],
-      ["mp3 sync", pad([0xff, 0xfb])],
-      ["aac adts", pad([0xff, 0xf1])],
-      ["flv", pad("FLV")],
-      ["amr", pad("#!AMR")],
-      ["caf", pad("caff")],
-      ["mpeg-ps", pad([0, 0, 1, 0xba])],
-      ["asf", pad([0x30, 0x26, 0xb2, 0x75])],
-      ["mpeg-ts", ts],
+      ["mp4 isom", ftyp("isom", ["isom", "avc1"])],
+      ["mov qt", ftyp("qt  ")],
+      ["m4a", ftyp("M4A ", ["M4A ", "mp42"])],
+      ["3gp", ftyp("3gp5")],
+      ["webm/mkv", bytesOf([0x1a, 0x45, 0xdf, 0xa3], Buffer.alloc(50))],
+      ["avi", bytesOf("RIFF", [0, 0, 0, 0], "AVI LIST")],
+      ["wav", bytesOf("RIFF", [0, 0, 0, 0], "WAVEfmt ")],
+      ["aiff", bytesOf("FORM", [0, 0, 0, 0], "AIFFCOMM")],
+      ["ogg", bytesOf("OggS", [0, 2], Buffer.alloc(30))],
+      ["flac", bytesOf("fLaC", [0, 0, 0, 0x22], Buffer.alloc(40))],
+      ["mp3 id3", bytesOf("ID3", [4, 0, 0, 0, 0, 0x02, 0x01], Buffer.alloc(300))],
+      ["mp3 frames", mp3Frames(3)],
+      ["aac adts", adts(3)],
+      ["flv", bytesOf("FLV", [1, 5, 0, 0, 0, 9], Buffer.alloc(20))],
+      ["amr", bytesOf("#!AMR\n", Buffer.alloc(20))],
+      ["caf", bytesOf("caff", [0, 1, 0, 0], Buffer.alloc(20))],
+      ["midi", bytesOf("MThd", [0, 0, 0, 6, 0, 1, 0, 2, 0, 96])],
+      ["mpeg-ps", bytesOf([0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xc3, 0xf8])],
+      ["asf", bytesOf(Buffer.from("3026b2758e66cf11a6d900aa0062ce6c", "hex"), Buffer.alloc(20))],
+      ["mpeg-ts", tsStream(188, 0)],
+      ["m2ts", tsStream(192, 4)],
     ];
     const no: Array<[string, Buffer]> = [
-      ["pdf", pad("%PDF-1.7")],
-      ["jpeg", pad([0xff, 0xd8, 0xff, 0xe0])],
-      ["png", pad([0x89, 0x50, 0x4e, 0x47])],
-      ["heic", pad("\0\0\0\x18ftypheic")],
-      ["avif", pad("\0\0\0\x18ftypavif")],
-      ["webp", pad("RIFF\0\0\0\0WEBP")],
-      ["zip/docx", pad("PK\x03\x04")],
-      ["typescript source", pad("export const x = 1;\n")],
-      ["ts sync broken at 376", tsNear],
-      ["short ftyp", Buffer.from("\0\0\0\x18fty", "latin1")],
+      ["UTF-16LE text with BOM", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Name,Amount\r\nSmith,100\r\n".repeat(30), "utf16le")])],
+      ["UTF-16BE text with BOM", Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from("Name,Amount".repeat(30), "latin1")])],
+      ["csv starting FLV", Buffer.from("FLV,Unit,Price\nA,1,2\n".repeat(20), "latin1")],
+      ["csv starting ID3", Buffer.from("ID3,Value\nx,1\n".repeat(20), "latin1")],
+      ["text with G at 0/188/376/...", textWithG()],
+      ["Canon CR3 (ftyp crx)", ftyp("crx ", ["crx ", "isom"])],
+      ["heic", ftyp("heic", ["mif1", "heic"])],
+      ["avif", ftyp("avif", ["avif", "mif1"])],
+      ["jpeg 2000", ftyp("jp2 ", ["jp2 "])],
+      ["pdf", Buffer.from("%PDF-1.7\n%\xe2\xe3", "latin1")],
+      ["jpeg", bytesOf([0xff, 0xd8, 0xff, 0xe0], Buffer.alloc(50))],
+      ["png", bytesOf([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      ["webp", bytesOf("RIFF", [0, 0, 0, 0], "WEBPVP8 ")],
+      ["zip/docx", bytesOf("PK", [3, 4], Buffer.alloc(30))],
+      ["typescript source", Buffer.from("export const x = 1;\n".repeat(30), "latin1")],
+      ["one mp3 frame header, no second frame", bytesOf([0xff, 0xfb, 0x90, 0x00], Buffer.alloc(600, 0x41))],
+      ["ts syncs without valid headers", (() => { const b = tsStream(188, 0); b[188 * 2 + 3] = 0x00; return b; })()],
       ["empty", Buffer.alloc(0)],
     ];
     for (const [name, b] of yes) expect([name, sniffAudioVideo(b)]).toEqual([name, true]);
@@ -259,15 +289,36 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
 
   it("F-4c: a video with a generic type and no telling name is found by its content after the read: no register, no row, not read again", async () => {
     const r = setup();
-    const head = Buffer.concat([Buffer.from("\0\0\0\x18ftypisom", "latin1"), Buffer.alloc(100, 1)]);
-    emailWithFile(r, 1, head, { name: "clip", mime: "application/octet-stream" });
+    emailWithFile(r, 1, ftyp("isom", ["isom", "avc1"]), { name: "clip", mime: "application/octet-stream" });
     await startAndPass(r.e);
     expect(r.disk.reads).toHaveLength(1);
     expect(calls(r.e, "cloud_register_blob")).toBe(0);
     expect(sentRows(r.e)).toHaveLength(0);
-    expect(records(r.db)).toEqual([expect.objectContaining({ cloud_id: null, last_error_code: "audio_video" })]);
+    expect(records(r.db)).toEqual([expect.objectContaining({ cloud_id: null, last_error_code: AUDIO_VIDEO_REASON })]);
     await pass(r.e);
     expect(r.disk.reads).toHaveLength(1);
+  });
+
+  it("F-4d: a declared document or image is never content-checked: a UTF-16 CSV (FF FE BOM) goes up", async () => {
+    const r = setup();
+    const csv = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("a,b\r\n".repeat(200), "utf16le")]);
+    emailWithFile(r, 1, csv, { name: "export.csv", mime: "text/csv" });
+    emailWithFile(r, 2, ftyp("isom", ["isom"]), { name: "scan.pdf", mime: "application/pdf" }); // odd bytes, declared PDF
+    await startAndPass(r.e);
+    expect(r.ff.rows).toHaveLength(2);
+    expect(r.ff.uploads).toHaveLength(2);
+  });
+
+  it("F-4e: a file skipped under an older content rule is looked at again", async () => {
+    const r = setup();
+    const att = emailWithFile(r, 1, Buffer.from("plain bytes"), { name: "note", mime: null });
+    await startAndPass(r.e);
+    expect(r.ff.rows).toHaveLength(1);
+    // as if an older rule had flagged it
+    r.db.prepare("UPDATE cloud_sync_state SET last_status = 'rejected:' || substr(last_status, 7, 32), last_error_code = 'audio_video', cloud_id = NULL WHERE entity = 'file' AND local_id = ?").run(att);
+    r.ff.rows.length = 0;
+    await pass(r.e);
+    expect(r.ff.rows).toHaveLength(1);
   });
 
   it("F-5: an audio and a video attachment: no row, no read, no register; the PDF beside them goes", async () => {
@@ -365,20 +416,24 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
   });
 
   // ================================================================ refusals
-  it("F-12: quota_exceeded: one register per pass, the rest go as quota_exceeded rows with their text; over_quota in the state: no register", async () => {
+  it("F-12: quota_exceeded: every new file is registered (only a real refusal makes a quota_exceeded row); refused files wait QUOTA_RETRY_MS; over_quota in the state: nothing re-sent", async () => {
     const r = setup();
     r.ff.quotaBytes = 4;
     for (let i = 1; i <= 3; i++) emailWithFile(r, i, Buffer.from(`too-big-${i}`), { text: `text ${i}` });
     await startAndPass(r.e);
-    expect(calls(r.e, "cloud_register_blob")).toBe(1);
+    expect(calls(r.e, "cloud_register_blob")).toBe(3);
     expect(sentRows(r.e)).toHaveLength(3);
     expect(sentRows(r.e).every((x) => x.not_saved_reason === "quota_exceeded" && typeof x.text_content === "string")).toBe(true);
     expect(r.ff.uploads).toHaveLength(0);
-    // the next pass tries once more (there may be room now), and again stops at the first refusal
+    // no retry storm: the next pass registers nothing (each refused file waits QUOTA_RETRY_MS)
     await pass(r.e);
-    expect(calls(r.e, "cloud_register_blob")).toBe(2);
-    // the server says the account is over its limit: no register at all, nothing re-sent
+    expect(calls(r.e, "cloud_register_blob")).toBe(3);
+    advance(r.e, QUOTA_RETRY_MS);
+    await pass(r.e);
+    expect(calls(r.e, "cloud_register_blob")).toBe(6);
+    // the server says the account is over its limit: nothing re-sent, no register
     stateStorage(r.e, { used_bytes: 10, quota_bytes: 4, counted_bytes: 10, over_quota: true });
+    advance(r.e, QUOTA_RETRY_MS);
     const before = fileCalls(r.e).length;
     await pass(r.e);
     expect(fileCalls(r.e).length).toBe(before);
@@ -597,6 +652,123 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     });
   });
 
+  // ================================================================ N1, N2, D2: more paths that must not lose online bytes
+  describe("N1/N2/D2: a file stays online across relink, deal reject/eligible, lost answers and parent_missing", () => {
+    const liveBlob = (r: Rig, att: string) => {
+      const row = r.ff.rows.find((x) => x.localId === att && !x.removed);
+      const blob = row?.blobId ? r.ff.blobs.find((b) => b.id === row.blobId) : undefined;
+      return blob && !blob.fenced && blob.uploaded ? blob : null;
+    };
+
+    it("P1 (N1): unlink, then relink the same email: the attachment is online again with its bytes", async () => {
+      const r = setup();
+      const att = emailWithFile(r, 1, Buffer.from("%PDF relink"));
+      await startAndPass(r.e);
+      expect(liveBlob(r, att)).not.toBeNull();
+      unlink(r.db, fz(2, 1));
+      await pass(r.e);
+      expect(r.ff.rows[0].removed).toBe(true); // the server removed the file row and fenced its blob
+      expect(r.ff.blobs[0].fenced).toBe(true);
+      linkEmail(r.db, fz(2, 9), r.deal, fz(1, 1));
+      await pass(r.e); // message re-sent (new version); the file is re-sent with its old blob -> blob_unavailable
+      await pass(r.e); // no back-off: registered again, uploaded, attached
+      expect(liveBlob(r, att)).not.toBeNull();
+      expect(records(r.db)[0]).toMatchObject({ last_error_code: null });
+    });
+
+    it("N1: a deal rejected, then eligible again: its attachment is online with its bytes", async () => {
+      const r = setup();
+      const att = emailWithFile(r, 1, Buffer.from("%PDF reject"));
+      await startAndPass(r.e);
+      r.db.prepare("UPDATE transactions SET status = 'rejected' WHERE id = ?").run(r.deal);
+      await pass(r.e);
+      r.db.prepare("UPDATE transactions SET status = 'active' WHERE id = ?").run(r.deal);
+      await pass(r.e);
+      await pass(r.e);
+      expect(liveBlob(r, att)).not.toBeNull();
+      expect(sentRows(r.e).filter((x) => x.local_id === att).length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("L1 (N2): an upsert answer lost after the server saved the row; next pass the quota is full and a new file comes first: the blob is kept", async () => {
+      const r = setup();
+      const a = emailWithFile(r, 1, Buffer.from("%PD"));
+      let commitThenLose = true;
+      r.ff.intercept = (fn, args) => {
+        if (fn === "cloud_upsert_files" && commitThenLose) {
+          commitThenLose = false;
+          (r.ff as unknown as { handle(f: string, x: unknown): unknown }).handle(fn, args);
+          return new Error("socket hang up");
+        }
+        return undefined;
+      };
+      await startAndPass(r.e);
+      const blob = r.ff.rows[0].blobId;
+      expect(blob).toBeTruthy();
+      expect(records(r.db)).toHaveLength(0);
+      r.ff.quotaBytes = r.ff.countedBytes(USER_A);
+      addEmailAttachment(r.db, fz(5, 0), fz(1, 1), { size: 4, path: `/fake/attachments/${fz(5, 0)}.bin` });
+      r.disk.files.set(`/fake/attachments/${fz(5, 0)}.bin`, Buffer.from("bbbb"));
+      await pass(r.e);
+      expect(r.ff.rows.find((x) => x.localId === fz(5, 0))!.row.not_saved_reason).toBe("quota_exceeded");
+      expect(r.ff.rows.find((x) => x.localId === a)!.blobId).toBe(blob);
+      expect(r.ff.blobs.find((b) => b.id === blob)!.fenced).toBe(false);
+    });
+
+    it("L1b (N2): the same lost answer, then the state says over_quota: the file is registered (same content), its blob kept", async () => {
+      const r = setup();
+      const a = emailWithFile(r, 1, Buffer.from("%PD"));
+      let commitThenLose = true;
+      r.ff.intercept = (fn, args) => {
+        if (fn === "cloud_upsert_files" && commitThenLose) {
+          commitThenLose = false;
+          (r.ff as unknown as { handle(f: string, x: unknown): unknown }).handle(fn, args);
+          return new Error("socket hang up");
+        }
+        return undefined;
+      };
+      await startAndPass(r.e);
+      const blob = r.ff.rows[0].blobId;
+      stateStorage(r.e, { used_bytes: 9, quota_bytes: 3, counted_bytes: 9, over_quota: true });
+      await pass(r.e);
+      expect(r.ff.rows.find((x) => x.localId === a)!.blobId).toBe(blob);
+      expect(r.ff.blobs.find((b) => b.id === blob)!.fenced).toBe(false);
+      expect(records(r.db)[0]).toMatchObject({ last_error_code: null });
+    });
+
+    it("N2: a stored path whose file is gone and no saved blob: no row at all (it may be online), tried again later", async () => {
+      const r = setup();
+      const a = emailWithFile(r, 1, Buffer.from("%PD"));
+      r.disk.files.delete(`/fake/attachments/${a}.bin`);
+      await startAndPass(r.e);
+      expect(sentRows(r.e)).toHaveLength(0);
+      expect(records(r.db)[0]).toMatchObject({ last_error_code: "missing", cloud_id: null });
+    });
+
+    it("D2: after parent_missing a saved file keeps its blob sha: the retry sends it with no re-read and no register", async () => {
+      const r = setup();
+      const att = emailWithFile(r, 1, Buffer.from("%PDF d2"));
+      await startAndPass(r.e);
+      const sha = r.ff.blobs[0].sha256;
+      setText(r.db, att, "late text");
+      let rejectOnce = true;
+      r.ff.intercept = (fn, args) => {
+        if (fn !== "cloud_upsert_files" || !rejectOnce) return undefined;
+        rejectOnce = false;
+        const rows = args.p_rows as Array<Record<string, unknown>>;
+        return { data: { ok: true, results: rows.map((x) => ({ local_id: x.local_id, status: "rejected", reason: "parent_missing" })) }, error: null, status: 200 };
+      };
+      await pass(r.e);
+      expect(records(r.db)[0]).toMatchObject({ last_error_code: "parent_missing" });
+      const reads = r.disk.reads.length;
+      const regs = calls(r.e, "cloud_register_blob");
+      advance(r.e, FILE_RETRY_BASE_MS);
+      await pass(r.e);
+      expect(r.disk.reads.length).toBe(reads);
+      expect(calls(r.e, "cloud_register_blob")).toBe(regs);
+      expect(r.ff.rows[0].row).toMatchObject({ blob_sha256: sha, text_content: "late text" });
+    });
+  });
+
   // ================================================================ B2: eligibility per file and per call
   describe("B2: eligibility is checked per file before its read and per row right before the upsert", () => {
     async function twoSaved() {
@@ -675,25 +847,58 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     expect(r.disk.reads).toHaveLength(2);
   });
 
-  it("S2: at most one upload in flight; a timed-out one still running makes the next answer busy at once", async () => {
+  it("S2/N4: one upload slot per user: busy while held, released by sign-out (reset), by another user, and after the ceiling", async () => {
+    let clock = 0;
     let release: () => void = () => undefined;
     const sends: string[] = [];
-    const upload = boundedUpload(async (p) => {
-      sends.push(p);
-      if (sends.length === 1) await new Promise<void>((res) => (release = res));
-      return { error: null };
-    }, 20);
-    expect(await upload("a", Buffer.from("1"), "application/pdf")).toEqual({ failed: "timeout" });
-    expect(await upload("b", Buffer.from("2"), "application/pdf")).toEqual({ failed: "busy" });
-    expect(sends).toEqual(["a"]);
+    const slot = boundedUpload(
+      async (p) => {
+        sends.push(p);
+        if (sends.length === 1) await new Promise<void>((res) => (release = res));
+        if (p.startsWith("hang")) await new Promise<void>(() => undefined);
+        return { error: null };
+      },
+      20,
+      1_000,
+      () => clock,
+    );
+    expect(await slot.upload("u1/a", Buffer.from("1"), "application/pdf")).toEqual({ failed: "timeout" });
+    expect(slot.isFree("u1")).toBe(false);
+    expect(await slot.upload("u1/b", Buffer.from("2"), "application/pdf")).toEqual({ failed: "busy" });
+    expect(sends).toEqual(["u1/a"]);
     release();
     await new Promise((res) => setTimeout(res, 0));
-    expect(await upload("c", Buffer.from("3"), "application/pdf")).toBe("ok");
-    expect(await upload("d", Buffer.from("4"), "x")).toBe("ok");
+    expect(await slot.upload("u1/c", Buffer.from("3"), "application/pdf")).toBe("ok");
+    // a hung upload: sign-out releases the slot
+    expect(await slot.upload("hang/1", Buffer.from("4"), "x")).toEqual({ failed: "timeout" });
+    expect(slot.isFree("hang")).toBe(false);
+    slot.reset();
+    expect(slot.isFree("hang")).toBe(true);
+    // another user never waits on it
+    expect(await slot.upload("hang/2", Buffer.from("5"), "x")).toEqual({ failed: "timeout" });
+    expect(slot.isFree("u2")).toBe(true);
+    // the ceiling releases a hung slot
+    expect(await slot.upload("hang/3", Buffer.from("6"), "x")).toEqual({ failed: "timeout" });
+    expect(slot.isFree("hang")).toBe(false);
+    clock += 1_000;
+    expect(slot.isFree("hang")).toBe(true);
     const exists = boundedUpload(async () => ({ error: { statusCode: "409", message: "The resource already exists at /secret/path" } }));
-    expect(await exists("e", Buffer.from("5"), "x")).toBe("exists");
+    expect(await exists.upload("e/1", Buffer.from("5"), "x")).toBe("exists");
     const failed = boundedUpload(async () => ({ error: { statusCode: "500", message: "/secret/path failed" } }));
-    expect(await failed("f", Buffer.from("6"), "x")).toEqual({ failed: "http_500" });
+    expect(await failed.upload("f/1", Buffer.from("6"), "x")).toEqual({ failed: "http_500" });
+  });
+
+  it("N4: a sign-out resets the upload slot; a busy slot means no register (no pending blob left)", async () => {
+    const r = setup();
+    emailWithFile(r, 1, Buffer.from("one"));
+    r.disk.slotFree = false;
+    await startAndPass(r.e);
+    expect(calls(r.e, "cloud_register_blob")).toBe(0);
+    expect(r.ff.blobs).toHaveLength(0);
+    expect(records(r.db)[0]).toMatchObject({ last_error_code: "busy" });
+    const before = r.disk.resets;
+    r.e.emit("cleared", null);
+    expect(r.disk.resets).toBe(before + 1);
   });
 
   it("T1 (S3): an unexpected error in the step fails the step, not the pass: the pass finishes and reports it", async () => {
@@ -737,6 +942,7 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
       expect(r.e.server.messages.filter((m) => !m.removed)).toHaveLength(2);
       addEmailAttachment(r.db, fz(5, 1), fz(1, 1), { path: null });
       addTextAttachment(r.db, fz(5, 2), fz(3, 1));
+      r.disk.files.set(`/fake/message-attachments/${fz(5, 2)}.jpg`, Buffer.from([1, 2, 3]));
       r.db.exec("DELETE FROM cloud_sync_dirty");
       return r;
     }

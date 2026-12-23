@@ -46,13 +46,22 @@ export const FILE_HASH_VERSION = 1;
 /** A failed try waits 15 min, doubling per failure in a row, at most a day. */
 export const FILE_RETRY_BASE_MS = 15 * 60 * 1000;
 export const FILE_RETRY_MAX_MS = 24 * 60 * 60 * 1000;
+/** A file answered quota_exceeded by register is registered again no sooner than this (unless the state says over). */
+export const QUOTA_RETRY_MS = 60 * 60 * 1000;
+/**
+ * The version of the content rule (files.ts sniffAudioVideo). A file recorded skipped as audio/video under another
+ * version is looked at again, so a corrected rule is never stuck behind an old verdict.
+ */
+export const SNIFF_RULE_VERSION = 2;
+export const AUDIO_VIDEO_REASON = `audio_video:v${SNIFF_RULE_VERSION}`;
 
 export function fileRetryDelayMs(attempts: number): number {
+  if (attempts <= 0) return 0;
   return Math.min(FILE_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), FILE_RETRY_MAX_MS);
 }
 
 /** This user's message records the server holds on a deal. */
-export const SELECT_SAVED_MESSAGE_RECORDS_SQL = `SELECT local_id, transaction_id, cloud_id, cloud_deal_id
+export const SELECT_SAVED_MESSAGE_RECORDS_SQL = `SELECT local_id, transaction_id, cloud_id, cloud_deal_id, cloud_version
   FROM cloud_sync_state
  WHERE project_ref = ? AND owner_user_id = ? AND entity = 'message' AND removed = 0
    AND cloud_id IS NOT NULL AND cloud_deal_id IS NOT NULL AND content_hash IS NOT NULL
@@ -115,6 +124,12 @@ export interface FileCandidate {
   cloudDealId: string;
   /** The message record's cloud id (its online link row). */
   messageCloudId: string;
+  /**
+   * The message record's online version. A message removed online and sent again (unlink then relink, a deal rejected
+   * then eligible again) comes back with a new version, and the server removed its file rows and fenced their blobs
+   * when it went (20261221110000:466-467 -> 20261203100000:325-334): a new version makes every file of it a candidate.
+   */
+  messageVersion: number | null;
   channelKind: "email" | "text";
   wireId: string;
   /** Recorded before (a change), or never sent. */
@@ -143,12 +158,13 @@ export type FileKind = "blob" | "too_large" | "no_local_file" | "quota_exceeded"
  * The fingerprint of what this computer would send for an attachment now (local metadata only). `kind` is what the
  * row says about the bytes: a file recorded as quota_exceeded is a candidate again once the account is under quota.
  */
-export function fingerprint(c: Pick<FileCandidate, "attachment" | "cloudDealId" | "messageCloudId">, kind: FileKind): string {
+export function fingerprint(c: Pick<FileCandidate, "attachment" | "cloudDealId" | "messageCloudId" | "messageVersion">, kind: FileKind): string {
   const a = c.attachment;
   return contentHash({
     v: FILE_HASH_VERSION,
     deal: c.cloudDealId,
     parent: c.messageCloudId,
+    parent_version: c.messageVersion,
     name: a.filename,
     mime: a.mime_type,
     size: a.file_size_bytes,
@@ -180,10 +196,19 @@ export function recordedBlob(r: FileRecord | undefined): string | null {
 
 /** A failed record still waiting out its back-off. */
 export function inBackoff(r: FileRecord | undefined, now: Date): boolean {
-  if (statusParts(r).state !== "failed") return false;
+  const state = statusParts(r).state;
   const at = Date.parse(r?.updated_at ?? "");
   if (!Number.isFinite(at)) return false;
-  return now.getTime() < at + fileRetryDelayMs(r?.cloud_version ?? 1);
+  if (state === "failed") return now.getTime() < at + fileRetryDelayMs(r?.cloud_version ?? 1);
+  // a row saved as quota_exceeded after a real register refusal: registered again no sooner than QUOTA_RETRY_MS
+  if (state === "saved" && r?.last_error_code === "quota_exceeded") return now.getTime() < at + QUOTA_RETRY_MS;
+  return false;
+}
+
+/** A file recorded skipped as audio/video under an older content rule: looked at again. */
+export function staleSniffVerdict(r: FileRecord | undefined): boolean {
+  const code = r?.last_error_code ?? "";
+  return statusParts(r).state === "rejected" && code.startsWith("audio_video") && code !== AUDIO_VIDEO_REASON;
 }
 
 /**
@@ -213,19 +238,21 @@ export function selectFileCandidates(
   desiredKind: (a: AttachmentMeta) => FileKind | "skip",
   now: Date,
 ): FileCandidate[] {
-  const messages = new Map<string, Array<{ transactionId: string; cloudDealId: string; cloudId: string }>>();
+  type MsgRec = { transactionId: string; cloudDealId: string; cloudId: string; version: number | null };
+  const messages = new Map<string, MsgRec[]>();
   const recs = db.prepare(SELECT_SAVED_MESSAGE_RECORDS_SQL).all(projectRef, userId) as Array<{
     local_id: string;
     transaction_id: string;
     cloud_id: string;
     cloud_deal_id: string;
+    cloud_version: number | null;
   }>;
   for (const r of recs) {
     const tx = r.transaction_id;
     if (!r.local_id.startsWith(`${tx}|`)) continue;
     const rest = r.local_id.slice(tx.length + 1);
     const list = messages.get(rest) ?? [];
-    list.push({ transactionId: tx, cloudDealId: r.cloud_deal_id, cloudId: r.cloud_id });
+    list.push({ transactionId: tx, cloudDealId: r.cloud_deal_id, cloudId: r.cloud_id, version: typeof r.cloud_version === "number" ? r.cloud_version : null });
     messages.set(rest, list);
   }
   if (messages.size === 0) return [];
@@ -247,11 +274,12 @@ export function selectFileCandidates(
     if (inBackoff(rec, now)) continue;
     const savedBlobSha = recordedBlob(rec);
     const kind: FileKind = savedBlobSha ? "blob" : want;
-    const baseOf = (m: { transactionId: string; cloudDealId: string; cloudId: string }) => ({
+    const baseOf = (m: MsgRec) => ({
       attachment: a,
       transactionId: m.transactionId,
       cloudDealId: m.cloudDealId,
       messageCloudId: m.cloudId,
+      messageVersion: m.version,
       channelKind,
       wireId,
     });
@@ -259,6 +287,7 @@ export function selectFileCandidates(
     if (
       rec &&
       statusParts(rec).state !== "failed" &&
+      !staleSniffVerdict(rec) &&
       rec.hash_version === FILE_HASH_VERSION &&
       msgs.some((m) => recordedFingerprint(rec) === fingerprint(baseOf(m), kind))
     ) {
@@ -310,7 +339,7 @@ export function recordFileAnswer(db: SqlDb, projectRef: string, userId: string, 
         FILE_HASH_VERSION,
         r.saved ? r.saved.version : r.failed ? r.failed.attempts : null,
         status,
-        r.saved ? null : r.reason,
+        r.reason,
         now.toISOString(),
       );
     }

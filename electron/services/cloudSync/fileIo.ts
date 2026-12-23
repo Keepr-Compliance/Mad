@@ -10,10 +10,8 @@
  * the way supabaseStorageService.isAlreadyExistsError does (status 409 or the message), and only a code leaves here:
  * a storage error message can hold a path, so it is never returned or logged.
  *
- * The storage client's upload() takes no AbortSignal, so a timed-out upload cannot be cancelled: it keeps running, and
- * keeps its buffer, until the request ends on its own. The damage is bounded here: at most ONE upload is in flight;
- * while a timed-out one is still running, every new upload answers { failed: "busy" } at once (the step records that
- * file as failed and moves on), and the step drops its own reference to the bytes as soon as the call returns.
+ * The upload's bounds (one slot per signed-in user, released on sign-out and after a hard ceiling; a timed-out request
+ * cannot be cancelled) are in boundedUpload.ts.
  */
 import fs from "fs";
 import { readOpenAttachment, statOpenAttachment } from "../atRest/attachmentReader";
@@ -39,9 +37,13 @@ async function openStored(storagePath: string): Promise<OpenedFile | null> {
   }
 }
 
+const slot = boundedUpload((objectPath, bytes, contentType) =>
+  supabaseService.getClient().storage.from(ATTACHMENTS_BUCKET).upload(objectPath, bytes, { upsert: false, contentType }),
+);
+
 export const desktopFileIo: FileIo = {
   open: openStored,
-  upload: boundedUpload((objectPath, bytes, contentType) =>
-    supabaseService.getClient().storage.from(ATTACHMENTS_BUCKET).upload(objectPath, bytes, { upsert: false, contentType }),
-  ),
+  upload: slot.upload,
+  uploadSlotFree: (owner) => slot.isFree(owner),
+  reset: () => slot.reset(),
 };

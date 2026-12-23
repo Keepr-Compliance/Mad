@@ -5,18 +5,21 @@
  * server holds on a deal (cloudSyncFilesDb.selectFileCandidates), at most FILES_PER_PASS files and FILE_BYTES_PER_PASS
  * bytes per pass:
  *   audio or video                        skipped: no row, no call. By type and name before any read
- *                                         (isSkippedType); by content after the read (sniffAudioVideo), recorded so the
- *                                         file is not read again until it changes;
+ *                                         (isSkippedType); by content after the read (sniffAudioVideo, only when the
+ *                                         type or name does not already say document or image), recorded under the rule
+ *                                         version so the file is not read again until it or the rule changes;
  *   bytes already online for the row      the row is sent with the same blob_sha256 (no read, no register): NEVER a
  *                                         row that drops a saved blob (see SAVED BLOBS below);
- *   no bytes on this computer             a row with not_saved_reason no_local_file;
+ *   no stored path on this computer       a row with not_saved_reason no_local_file;
+ *   a stored path whose file is gone      no row (an earlier upload may be online): tried again after the back-off;
  *   larger than MAX_FILE_BYTES            a row with not_saved_reason too_large;
  *   0 bytes                               a row with no blob and no reason (register refuses size 0, :206-208);
- *   the account over its storage limit    a row with not_saved_reason quota_exceeded (no register);
- *   otherwise                             the plaintext is read (one open handle: size and bytes from it, decrypted, in
+ *   otherwise (over the limit or not)                                 the plaintext is read (one open handle: size and bytes from it, decrypted, in
  *                                         memory), hashed (sha256 of the plaintext, never of the sealed file) and
  *                                         registered (cloud_register_blob); new|pending -> confirm; object_missing ->
- *                                         upload (upsert false, to the server's storage_path) -> confirm.
+ *                                         upload (upsert false, to the server's storage_path) -> confirm. Only a real
+ *                                         quota_exceeded ANSWER from register makes a quota_exceeded row (the same
+ *                                         content adds nothing, so a file already online answers "uploaded").
  * Every row carries the text the Mac extracted (cut to TEXT_MAX_CODE_POINTS) and its text_state. Rows go per cloud deal
  * through cloud_upsert_files (deal-keyed, migration 20261221110000 :227-344), at most FILE_ROWS_PER_CALL rows and
  * FILE_CALL_MAX_BYTES per call.
@@ -34,7 +37,8 @@
  *
  * Refusals (no retry storm): feature_off, files_off, too_many_pending -> the step stops for this pass and the runner
  * waits FILES_RETRY_MS (files_off also forgets every local file record, so a later turn-on sends them again);
- * quota_exceeded -> no more registers this pass, the rest go as quota_exceeded rows (saved blobs kept); not_entitled,
+ * quota_exceeded -> that file goes as a quota_exceeded row and is registered again no sooner than QUOTA_RETRY_MS (or
+ * when the state no longer says over the limit); not_entitled,
  * install_removed, computer_not_active, wrong_account -> the pass's own stop (stopOn); a transport failure of a call ->
  * the step stops for this pass. A failure of ONE file (it cannot be read, its upload failed or timed out, its row was
  * answered parent_missing or blob_unavailable) is recorded against that file with a back-off
@@ -115,35 +119,145 @@ export const SKIPPED_FILE_TYPES = {
   nonMediaMimePrefixes: ["image/", "text/"],
 } as const;
 
+/** Names that identify a document or image (the content check is not run for them). `.ts` is deliberately absent. */
+export const NON_MEDIA_EXTENSIONS = [
+  ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".rtf", ".txt", ".csv", ".tsv", ".json", ".xml", ".html",
+  ".htm", ".eml", ".msg", ".zip", ".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp",
+  ".avif", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".raf", ".rw2", ".pages", ".numbers", ".key",
+] as const;
+
+function knownNonMediaMime(mime: string): boolean {
+  return (SKIPPED_FILE_TYPES.nonMediaMimes as readonly string[]).includes(mime) || SKIPPED_FILE_TYPES.nonMediaMimePrefixes.some((p) => mime.startsWith(p));
+}
+
+/** The type or the name already says document or image: the content check is not run (its verdict could only be wrong). */
+export function isKnownNonMedia(mimeType: string | null, filename: string | null): boolean {
+  const mime = (mimeType ?? "").trim().toLowerCase();
+  if (knownNonMediaMime(mime)) return true;
+  const name = (filename ?? "").trim().toLowerCase();
+  return NON_MEDIA_EXTENSIONS.some((e) => name.endsWith(e));
+}
+
 export function isSkippedType(mimeType: string | null, filename: string | null): boolean {
   const mime = (mimeType ?? "").trim().toLowerCase();
   if (SKIPPED_FILE_TYPES.mimePrefixes.some((p) => mime.startsWith(p))) return true;
   if ((SKIPPED_FILE_TYPES.mimeTypes as readonly string[]).includes(mime)) return true;
-  const knownNonMedia =
-    (SKIPPED_FILE_TYPES.nonMediaMimes as readonly string[]).includes(mime) || SKIPPED_FILE_TYPES.nonMediaMimePrefixes.some((p) => mime.startsWith(p));
-  if (knownNonMedia) return false;
+  if (knownNonMediaMime(mime)) return false;
   const name = (filename ?? "").trim().toLowerCase();
   return SKIPPED_FILE_TYPES.extensions.some((e) => name.endsWith(e));
 }
 
-/** ISO-BMFF brands that are still images (HEIC/HEIF/AVIF): `ftyp` with one of these is not audio/video. */
-export const IMAGE_FTYP_BRANDS = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "avif", "avis"];
+/**
+ * ISO-BMFF major or compatible brands of audio and video (an allowlist: any other brand, HEIC/AVIF/CR3 photos and JPEG
+ * 2000 among them, is not audio/video).
+ */
+export const AV_FTYP_BRANDS = [
+  "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "mp71", "avc1", "M4V ", "M4VH", "M4VP", "M4A ", "M4B ",
+  "M4P ", "qt  ", "f4v ", "f4a ", "f4b ", "f4p ", "dash", "msnv", "MSNV", "NDAS", "mmp4", "XAVC", "MQT ",
+] as const;
 
-/** True when the first bytes are a common audio or video container. */
+/** ISO-BMFF major brands of still images (HEIC/HEIF, AVIF, JPEG 2000, Canon CR3). */
+export const STILL_FTYP_BRANDS = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "avif", "avis", "jp2 ", "jpx ", "jpm ", "crx "] as const;
+
+const MPEG_BITRATES: Record<string, number[]> = {
+  "1-1": [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+  "1-2": [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+  "1-3": [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  "2-1": [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+  "2-2": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+  "2-3": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+};
+const MPEG_RATES: Record<number, number[]> = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+
+/** The length of an MPEG audio frame whose header starts at `i`, or 0 when it is not a valid header. */
+function mpegFrameLength(b: Buffer, i: number): number {
+  if (i + 4 > b.length || b[i] !== 0xff || (b[i + 1] & 0xe0) !== 0xe0) return 0;
+  const version = (b[i + 1] >> 3) & 3; // 0 = 2.5, 1 = reserved, 2 = 2, 3 = 1
+  const layer = (b[i + 1] >> 1) & 3; // 1 = III, 2 = II, 3 = I, 0 = reserved
+  const bitrateIndex = b[i + 2] >> 4;
+  const rateIndex = (b[i + 2] >> 2) & 3;
+  if (version === 1 || layer === 0 || bitrateIndex === 0 || bitrateIndex === 15 || rateIndex === 3) return 0;
+  const layerNo = 4 - layer;
+  const kbps = MPEG_BITRATES[`${version === 3 ? 1 : 2}-${layerNo}`][bitrateIndex];
+  const rate = MPEG_RATES[version][rateIndex];
+  const pad = (b[i + 2] >> 1) & 1;
+  if (layerNo === 1) return Math.floor((12 * kbps * 1000) / rate + pad) * 4;
+  if (layerNo === 3 && version !== 3) return Math.floor((72 * kbps * 1000) / rate) + pad;
+  return Math.floor((144 * kbps * 1000) / rate) + pad;
+}
+
+/** The length of an AAC ADTS frame at `i`, or 0. */
+function adtsFrameLength(b: Buffer, i: number): number {
+  if (i + 7 > b.length || b[i] !== 0xff || (b[i + 1] & 0xf6) !== 0xf0) return 0;
+  if (((b[i + 2] >> 2) & 0xf) > 12) return 0; // sampling frequency index
+  const len = ((b[i + 3] & 0x03) << 11) | (b[i + 4] << 3) | (b[i + 5] >> 5);
+  return len >= 7 ? len : 0;
+}
+
+/** Two consecutive valid frames: the first header, and another one exactly where its length says. */
+function twoFrames(b: Buffer, lengthAt: (b: Buffer, i: number) => number): boolean {
+  const n = lengthAt(b, 0);
+  return n > 0 && lengthAt(b, n) > 0;
+}
+
+/**
+ * Transport-stream packets of `size` bytes (sync at `offset`): five syncs, a valid header on each, and the continuity
+ * counter of each PID that carries a payload stepping by one (text that happens to hold 'G' every 188 bytes repeats the
+ * same "counter").
+ */
+function tsPackets(b: Buffer, size: number, offset: number): boolean {
+  if (b.length < offset + size * 4 + 4) return false;
+  const lastCounter = new Map<number, number>();
+  for (let k = 0; k < 5; k++) {
+    const i = offset + k * size;
+    if (b[i] !== 0x47) return false;
+    if ((b[i + 1] & 0x80) !== 0) return false; // transport error indicator
+    const afc = (b[i + 3] >> 4) & 3;
+    if (afc === 0) return false; // adaptation field control 00 is reserved
+    if (afc === 2 && b[i + 4] !== 183) return false; // adaptation field only: it fills the 188-byte packet
+    if (afc === 3 && b[i + 4] > 182) return false; // adaptation field and payload
+    if (afc & 1) {
+      const pid = ((b[i + 1] & 0x1f) << 8) | b[i + 2];
+      const cc = b[i + 3] & 0x0f;
+      const prev = lastCounter.get(pid);
+      if (prev !== undefined && cc !== ((prev + 1) & 0x0f)) return false;
+      lastCounter.set(pid, cc);
+    }
+  }
+  return true;
+}
+
+/** True when the first bytes are a common audio or video container, each by a structural check (not one magic). */
 export function sniffAudioVideo(b: Buffer): boolean {
   const ascii = (from: number, to: number) => (b.length >= to ? b.toString("latin1", from, to) : "");
-  if (ascii(4, 8) === "ftyp") return !IMAGE_FTYP_BRANDS.includes(ascii(8, 12).toLowerCase()); // MP4, MOV, M4A, 3GP
-  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return true; // Matroska, WebM
-  if (ascii(0, 4) === "RIFF" && ["AVI ", "WAVE", "RMID"].includes(ascii(8, 12))) return true; // RIFF AVI, WAV (not WEBP)
+  const be32 = (i: number) => (b.length >= i + 4 ? b.readUInt32BE(i) : -1);
+  if (ascii(4, 8) === "ftyp") {
+    const size = be32(0);
+    if (size < 16 || size > 4096) return false;
+    const isAv = (x: string) => (AV_FTYP_BRANDS as readonly string[]).includes(x) || /^3g[p2]/.test(x);
+    const major = ascii(8, 12);
+    if (isAv(major)) return true;
+    // A still-image major brand decides, whatever it lists as compatible (Canon CR3 lists "isom").
+    if ((STILL_FTYP_BRANDS as readonly string[]).includes(major.toLowerCase())) return false;
+    const compatible: string[] = [];
+    for (let i = 16; i + 4 <= Math.min(size, b.length); i += 4) compatible.push(ascii(i, i + 4));
+    return compatible.some(isAv);
+  }
+  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return true; // EBML: Matroska, WebM
+  if (ascii(0, 4) === "RIFF" && ["AVI ", "WAVE", "RMID"].includes(ascii(8, 12))) return true; // not WEBP
   if (ascii(0, 4) === "FORM" && ["AIFF", "AIFC"].includes(ascii(8, 12))) return true;
-  if (["OggS", "fLaC", "caff", ".snd", ".RMF", "MThd"].includes(ascii(0, 4))) return true;
-  if (ascii(0, 3) === "ID3" || ascii(0, 3) === "FLV" || ascii(0, 5) === "#!AMR") return true;
-  if (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return true; // MPEG audio / AAC ADTS frame sync
-  if (b.length >= 4 && b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x01 && (b[3] === 0xba || b[3] === 0xb3)) return true; // MPEG-PS
-  if (b.length >= 4 && b[0] === 0x30 && b[1] === 0x26 && b[2] === 0xb2 && b[3] === 0x75) return true; // ASF, WMV, WMA
-  if (b.length > 376 && b[0] === 0x47 && b[188] === 0x47 && b[376] === 0x47) return true; // MPEG-TS
-  if (b.length > 384 && b[4] === 0x47 && b[196] === 0x47 && b[388] === 0x47) return true; // M2TS (192-byte packets)
-  return false;
+  if (ascii(0, 4) === "OggS" && b.length > 5 && b[4] === 0) return true; // stream structure version 0
+  if (ascii(0, 4) === "fLaC" && b.length > 4 && (b[4] & 0x7f) === 0) return true; // first block is STREAMINFO
+  if (ascii(0, 4) === "caff" && be32(4) >>> 16 === 1) return true; // version 1
+  if (ascii(0, 4) === "MThd" && be32(4) === 6) return true;
+  if (ascii(0, 4) === ".snd" && be32(4) >= 24) return true;
+  if (ascii(0, 3) === "ID3" && b.length >= 10 && [2, 3, 4].includes(b[3]) && b[4] !== 0xff && [6, 7, 8, 9].every((i) => b[i] < 0x80)) return true;
+  if (ascii(0, 3) === "FLV" && b.length >= 9 && b[3] === 1 && be32(5) === 9) return true;
+  if (ascii(0, 6) === "#!AMR\n" || ascii(0, 9) === "#!AMR-WB\n") return true;
+  if (b.length >= 16 && b.toString("hex", 0, 16) === "3026b2758e66cf11a6d900aa0062ce6c") return true; // ASF: WMV, WMA
+  if (b.length >= 14 && b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0xba && (b[4] & 0xc4) === 0x44) return true; // MPEG-2 PS pack
+  if (twoFrames(b, mpegFrameLength) || twoFrames(b, adtsFrameLength)) return true; // MP3 / MPEG audio, AAC ADTS
+  return tsPackets(b, 188, 0) || tsPackets(b, 192, 4); // MPEG-TS, M2TS
 }
 
 /** The bucket's and the register's cap (cloud-deal-files 52428800, 20261112190000:360; CAP:blob 20261221110000:209). */
@@ -197,6 +311,10 @@ export interface FileIo {
   open(storagePath: string): Promise<OpenedFile | null>;
   /** One storage object write with upsert false: "ok", "exists" (an object is already there), or a failure code. */
   upload(objectPath: string, bytes: Buffer, contentType: string): Promise<"ok" | "exists" | { failed: string }>;
+  /** False while another upload of this user holds the one upload slot (checked before register). */
+  uploadSlotFree?(ownerUserId: string): boolean;
+  /** Releases the upload slot (sign-out). */
+  reset?(): void;
 }
 
 export interface FileStepLog {
@@ -249,6 +367,8 @@ interface PreparedRow {
   fingerprint: string;
   hash: string;
   blobSha: string | null;
+  /** Kept on the saved record: "quota_exceeded" starts the QUOTA_RETRY_MS wait. */
+  savedReason: string | null;
   payload: { [key: string]: JsonValue };
 }
 
@@ -316,7 +436,6 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
   if (candidates.length === 0) return summary;
 
   const prepared: PreparedRow[] = [];
-  let quotaHit = deps.overQuota;
   let bytesUsed = 0;
   let uploadFailures = 0;
 
@@ -334,8 +453,10 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
 
   /** Bytes online for one file with no saved blob. The buffer is not kept past this call. */
   const putBytes = async (c: FileCandidate, storagePath: string): Promise<BytesOutcome> => {
+    // A stored path whose file cannot be opened: maybe gone for good, maybe for now; either way no row is sent (an
+    // earlier upload of it may be online), and the file is tried again after the back-off.
     const file = storagePath ? await io.open(storagePath) : null;
-    if (!file) return { kind: "no_local_file", blob: null };
+    if (!file) return { fail: "missing" };
     let bytes: Buffer | null = null;
     try {
       if (file.size > MAX_FILE_BYTES) return { kind: "too_large", blob: null };
@@ -356,18 +477,17 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     if (bytes.length > MAX_FILE_BYTES) return { kind: "too_large", blob: null };
     if (bytes.length === 0) return { kind: "empty", blob: null };
     bytesUsed += bytes.length;
-    if (sniffAudioVideo(bytes)) return { reject: "audio_video" };
+    if (!isKnownNonMedia(c.attachment.mime_type, c.attachment.filename) && sniffAudioVideo(bytes)) return { reject: filesDb.AUDIO_VIDEO_REASON };
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const size = bytes.length;
+    // No register while the upload slot is taken: a busy file leaves no pending blob behind.
+    if (io.uploadSlotFree && !io.uploadSlotFree(deps.userId)) return { fail: "busy" };
     deps.guard();
     const reg = await client.registerBlob(deps.userId, deps.installId, sha256, size, cleanField(c.attachment.mime_type, MIME_MAX_CODE_POINTS));
     if (reg.kind !== "ok") {
       refusal(reg);
       const code = reg.kind === "refused" ? reg.code : "unknown";
-      if (code === "quota_exceeded") {
-        quotaHit = true;
-        return { kind: "quota_exceeded", blob: null };
-      }
+      if (code === "quota_exceeded") return { kind: "quota_exceeded", blob: null };
       if (code === "too_large") return { kind: "too_large", blob: null };
       if (code === "invalid_input") return { reject: code };
       return { later: code };
@@ -426,7 +546,14 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
         blob = { sha256: c.savedBlobSha, size: null };
         recordedKind = "blob";
       } else {
-        kind = want === "blob" && quotaHit ? "quota_exceeded" : want;
+        // NO SHORTCUT PAST REGISTER. A file with no saved blob may still have one online (an upsert whose answer was
+        // lost); a row without a blob would null and fence it (:326-341). So a file this computer can upload is
+        // registered whatever the quota says: the same content adds nothing and answers "uploaded" (QUOTA:same_content
+        // :146-149), and only a real quota_exceeded ANSWER makes a quota_exceeded row. The rows sent without
+        // registering cannot hold a blob online: too_large (metadata > 50 MB; register refuses > 50 MB, CAP:blob :209),
+        // no_local_file with no stored path (storage_path is never cleared once set: no writer of storage_path = NULL
+        // in electron/, so this computer never had bytes to upload for it), 0 bytes (register refuses size 0, :206-208).
+        kind = want === "quota_exceeded" ? "blob" : want;
         if (kind === "blob") {
           const got = await putBytes(c, body.storage_path ?? "");
           if ("later" in got) {
@@ -450,8 +577,9 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
           kind = got.kind;
           blob = got.blob;
         }
-        // A quota refusal is retried once there is room (its own fingerprint kind); any other outcome waits for a change.
-        recordedKind = kind === "quota_exceeded" ? "quota_exceeded" : want;
+        // A quota refusal is retried once there is room (its own fingerprint kind); bytes saved are "blob" whatever the
+        // state said; any other outcome waits for a change.
+        recordedKind = kind === "quota_exceeded" || kind === "blob" ? kind : want;
       }
       summary.considered++;
       const row = buildRow(c, kind, blob, body.text_content);
@@ -460,6 +588,7 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
         fingerprint: filesDb.fingerprint(c, recordedKind),
         hash: row.hash,
         blobSha: kind === "blob" && blob ? blob.sha256 : null,
+        savedReason: kind === "quota_exceeded" ? "quota_exceeded" : null,
         payload: row.payload,
       });
     }
@@ -528,7 +657,7 @@ async function sendRows(deps: FileStepDeps, prepared: PreparedRow[], summary: Fi
         const status = typeof r?.status === "string" ? r.status : "missing";
         const base = { localId: c.attachment.id, transactionId: c.transactionId, cloudDealId: c.cloudDealId, fingerprint: p.fingerprint };
         if ((status === "applied" || status === "unchanged") && r?.content_hash === p.hash && typeof r?.cloud_id === "string") {
-          answers.push({ ...base, saved: { cloudId: r.cloud_id, hash: p.hash, version: typeof r.version === "number" ? r.version : null, blobSha: p.blobSha }, reason: null });
+          answers.push({ ...base, saved: { cloudId: r.cloud_id, hash: p.hash, version: typeof r.version === "number" ? r.version : null, blobSha: p.blobSha }, reason: p.savedReason });
           continue;
         }
         const reason = (typeof r?.reason === "string" ? r.reason : status).slice(0, 64);
@@ -540,8 +669,9 @@ async function sendRows(deps: FileStepDeps, prepared: PreparedRow[], summary: Fi
           // The link may be missing only briefly: tried again after the back-off; a saved blob stays remembered.
           answers.push({ ...base, saved: null, failed: { attempts: c.attempts + 1, keepBlobSha: c.savedBlobSha }, reason });
         } else if (reason === "blob_unavailable") {
-          // The server no longer has that blob: forget it, so the file registers again after the back-off.
-          answers.push({ ...base, saved: null, failed: { attempts: c.attempts + 1, keepBlobSha: null }, reason });
+          // The server no longer has that blob (the message was removed online and its blobs fenced, or a fence won a
+          // race): forget it, with no back-off, so the file registers and uploads again in the next pass.
+          answers.push({ ...base, saved: null, failed: { attempts: 0, keepBlobSha: null }, reason });
         }
       }
       if (answers.length > 0) record(answers);
