@@ -502,9 +502,9 @@ ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:124 _mcp_r_list_de
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:128 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:253 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:254 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-sw/apply-20261220130000.sql:87 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-sw/apply-20261220130000.sql:185 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-sw/apply-20261220130000.sql:88 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-sw/apply-20261220130000.sql:186 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-sw/apply-20261220130000.sql:187 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-sw/harness-x3-mut-1.sql:842 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-sw/harness-x3-mut-1.sql:842 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-sw/harness-x3-mut-1.sql:842 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
@@ -1706,7 +1706,7 @@ input 47d8a27b48ef8ac8778add669624f461 supabase/tests/backlog-4271-s3a-vol/vol-s
 input 5619f4b623144716cce7bf7b6180ef26 supabase/tests/backlog-4271-s3a-vol/vol-teardown.sql
 input 1c08dc950c16b87f06b5a4cc4c34cc65 supabase/tests/backlog-4271-s3a/apply-20261209100000.sql
 input 277cc9abd81df9748caed8c078ddbe8e supabase/tests/backlog-4271-s3a/apply-20261209110000.sql
-input 18682184c0ae325d3f1ba4d46c36b3b8 supabase/tests/backlog-4271-s3a/apply-20261220100000.sql
+input b2a0038edae7857a80d860d6e5e1bf3c supabase/tests/backlog-4271-s3a/apply-20261220100000.sql
 input 50d8aa82b32663e76e0e51177931871c supabase/tests/backlog-4271-s3a/cap-erase/cap-dry-setup.sql
 input 07fdaf202a4bc675455c306b7d2582dd supabase/tests/backlog-4271-s3a/cap-erase/cap-dry-teardown.sql
 input 638ef4500c885f4d407a3c0ff2d70e0a supabase/tests/backlog-4271-s3a/cap-erase/cap-measure.sql
@@ -1849,12 +1849,12 @@ input d9de5ac6fa240e9f72c4b5bcc8cb4f1c supabase/tests/backlog-4271-s3a/harness-v
 input d6efc36096ac362e9eb662f78aeb5345 supabase/tests/backlog-4271-s3a/harness-v4a-controls-view_days_swapped.sql
 input 9a77f5615f70c6e3634d815892979a26 supabase/tests/backlog-4271-s3a/harness-v4a-prebuild.sql
 input 88a761c9fc6888b89b1309d832b308ce supabase/tests/backlog-4271-s3a/harness-v4a-r0.sql
-input 298c2d4f51cf6212f6c3a0638884c657 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-3b-first.sql
-input 19e652ebca4d64950047a17d95286b8e supabase/tests/backlog-4271-s3a/harness-v4a-rollback-all-conn.sql
+input bad2a77d72e684efbfb6818c4818743c supabase/tests/backlog-4271-s3a/harness-v4a-rollback-3b-first.sql
+input 194dd87b97b751cadcd043ada3972943 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-all-conn.sql
 input b8f569398bd53ee92fbf974cf639c202 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-alone.sql
-input c4ff8d76da381b4f139e8902078435f7 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-order.sql
-input c4612e39bdb798f8fc65ea20e3b7ba9b supabase/tests/backlog-4271-s3a/harness-v4a-rollback-v4b-applied.sql
-input dfad56780d113807c48d41a7dfc6e50c supabase/tests/backlog-4271-s3a/harness-v4a-rollback.sql
+input 6cc9e75f32a441778a7a8e033eb35f51 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-order.sql
+input 6603db8f5bb519aac495aba3145a7ca7 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-v4b-applied.sql
+input a9348e4c2daf850a3bfc2008f4f417d1 supabase/tests/backlog-4271-s3a/harness-v4a-rollback.sql
 input 6b201a926cb359548ce6419d22f60e44 supabase/tests/backlog-4271-s3a/lib/ddl.sql
 input 2a6cb2e15fa4c92f51af0f252f847f9f supabase/tests/backlog-4271-s3a/lib/functions.sql
 input b1259f9463f58c15b0b8c1bd4cf2b3a1 supabase/tests/backlog-4271-s3a/lib/v3b-ddl.sql
@@ -1926,9 +1926,9 @@ input 344d61f4885669c484e7d8bb02bf0e26 supabase/tests/backlog-4271-s3a/two-sessi
 input fdafeadbe198b677b7319472061e5e6f supabase/tests/backlog-4271-s3a/two-session/tv4a-teardown.sql
 input a866deb7ca8b92c193fca03b34beb400 supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s1.sql
 input 1f61ef4c5b808db98c5e278704bcc196 supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s2.sql
-input e3c49255b4c6d76ee55896498c2abfe5 supabase/tests/backlog-4271-sw/apply-20261220110000.sql
+input 207e11c68717be55574e27ee261c4ebd supabase/tests/backlog-4271-sw/apply-20261220110000.sql
 input c53a7405ab3ceafc65ff9ce088752d85 supabase/tests/backlog-4271-sw/apply-20261220120000.sql
-input e965f2baf855e1af9aca64d0edb613d8 supabase/tests/backlog-4271-sw/apply-20261220130000.sql
+input 6c220124b71f1553786062049802d501 supabase/tests/backlog-4271-sw/apply-20261220130000.sql
 input f54ea87be3332b2783d8a2c76f085363 supabase/tests/backlog-4271-sw/harness-sw-backfill-timing.sql
 input cd6f5b07417320c2319b450b0a83fc57 supabase/tests/backlog-4271-sw/harness-sw-controls.sql
 input e381f84ed463fe271b8c43f9cbdf3933 supabase/tests/backlog-4271-sw/harness-sw-fixtures.sql
@@ -2105,7 +2105,7 @@ input 49664eb6034b5d7cf4bfd40aade5feba supabase/tests/backlog-4276/rollback-2026
 input 0259712b65f1e68d42931bdb76a26986 supabase/tests/backlog-4276/rollback-20261220190000.sql
 input b2ed61b5be13696ac58ab01fc35a8ebb supabase/tests/backlog-4284/apply-20261217100000.sql
 input 10b4cc6f5462d2f9546fff73ec7bdf84 supabase/tests/backlog-4284/apply-20261217110000.sql
-input 6d00c466aa9d167857502c93471cdff3 supabase/tests/backlog-4284/apply-20261217120000.sql
+input 71707f038bbc3f8011187e0a91f58e2b supabase/tests/backlog-4284/apply-20261217120000.sql
 input f608edaf38e87c9f4d036591870395e7 supabase/tests/backlog-4284/harness-4284-cap.sql
 input 6c339469064eeefd30d080c303481135 supabase/tests/backlog-4284/harness-4284-controls.sql
 input aedca0a88bec32121177dc5299fa4aba supabase/tests/backlog-4284/harness-4284-cost-new.sql
