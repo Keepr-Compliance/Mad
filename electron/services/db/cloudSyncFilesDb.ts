@@ -7,6 +7,12 @@
  * is matched by the server's own key (`message_channel_kind` + `message_local_id`, migration 20261221110000:296): the
  * wire id of cloudSyncMessagesDb.wireIdOf, never `attachments.message_id`.
  *
+ * ELIGIBILITY IS RE-READ, never trusted from the record: a message record only names the deal; before an attachment
+ * goes, its deal must be eligible NOW (readEligibleDealIds, the deal pass's own rule), carry no dirty mark (pending or
+ * parked: the deal's own changes, an unlink among them, have not been answered yet), and the message must still be in
+ * the deal's selection NOW (selectDealMessages, the message upload's own rule: hidden texts and Needs-review emails
+ * included, as they are for the message). An email on two deals goes under the first of its deals that passes.
+ *
  * RECORDS: one `cloud_sync_state` row per attachment, entity 'file', no new table and no local migration:
  *   local_id        the attachment id (the server's file `local_id`)
  *   transaction_id  the deal the row was sent under
@@ -24,7 +30,8 @@
  * them with their deal.
  */
 import type { SqlDb } from "./cloudSyncSqlDb";
-import { isText, wireIdOf, type SelectedRow } from "./cloudSyncMessagesDb";
+import { isText, selectDealMessages, wireIdOf, type SelectedRow } from "./cloudSyncMessagesDb";
+import { readEligibleDealIds } from "./cloudSyncDbService";
 import { contentHash } from "../cloudSync/jcs";
 
 export const FILE_ENTITY = "file" as const;
@@ -65,6 +72,9 @@ ON CONFLICT (project_ref, owner_user_id, entity, local_id) DO UPDATE SET
   cloud_deal_id = excluded.cloud_deal_id, content_hash = excluded.content_hash, hash_version = excluded.hash_version,
   cloud_version = excluded.cloud_version, removed = 0, last_status = excluded.last_status,
   last_error_code = excluded.last_error_code, updated_at = excluded.updated_at`;
+
+/** Deals with a dirty mark, pending or parked. */
+export const SELECT_MARKED_DEALS_SQL = `SELECT transaction_id FROM cloud_sync_dirty`;
 
 export const DELETE_FILE_RECORDS_OF_USER_SQL = `DELETE FROM cloud_sync_state WHERE project_ref = ? AND owner_user_id = ? AND entity = 'file'`;
 
@@ -141,7 +151,7 @@ export function selectFileCandidates(
   userId: string,
   desiredKind: (a: AttachmentMeta) => FileKind | "skip",
 ): FileCandidate[] {
-  const messages = new Map<string, { transactionId: string; cloudDealId: string; cloudId: string }>();
+  const messages = new Map<string, Array<{ transactionId: string; cloudDealId: string; cloudId: string }>>();
   const recs = db.prepare(SELECT_SAVED_MESSAGE_RECORDS_SQL).all(projectRef, userId) as Array<{
     local_id: string;
     transaction_id: string;
@@ -152,10 +162,26 @@ export function selectFileCandidates(
     const tx = r.transaction_id;
     if (!r.local_id.startsWith(`${tx}|`)) continue;
     const rest = r.local_id.slice(tx.length + 1);
-    if (messages.has(rest)) continue;
-    messages.set(rest, { transactionId: tx, cloudDealId: r.cloud_deal_id, cloudId: r.cloud_id });
+    const list = messages.get(rest) ?? [];
+    list.push({ transactionId: tx, cloudDealId: r.cloud_deal_id, cloudId: r.cloud_id });
+    messages.set(rest, list);
   }
   if (messages.size === 0) return [];
+  // Read lazily, only for the deals of attachments that are looked at.
+  let eligible: Set<string> | null = null;
+  let marked: Set<string> | null = null;
+  const selection = new Map<string, Set<string>>();
+  const liveNow = (tx: string, key: string): boolean => {
+    eligible ??= readEligibleDealIds(db, userId);
+    marked ??= new Set((db.prepare(SELECT_MARKED_DEALS_SQL).all() as Array<{ transaction_id: string }>).map((x) => x.transaction_id));
+    if (!eligible.has(tx) || marked.has(tx)) return false;
+    let keys = selection.get(tx);
+    if (!keys) {
+      keys = new Set(selectDealMessages(db, tx).map((m) => m.key));
+      selection.set(tx, keys);
+    }
+    return keys.has(`${tx}|${key}`);
+  };
   const records = new Map((db.prepare(SELECT_FILE_RECORDS_SQL).all(projectRef, userId) as FileRecord[]).map((r) => [r.local_id, r]));
   const fresh: FileCandidate[] = [];
   const changed: FileCandidate[] = [];
@@ -164,19 +190,19 @@ export function selectFileCandidates(
     const wireId = wireIdOf(row);
     if (!wireId) continue;
     const channelKind = isText(row) ? "text" : "email";
-    const msg = messages.get(`${channelKind}|${wireId}`);
-    if (!msg) continue;
+    const key = `${channelKind}|${wireId}`;
+    const recs = messages.get(key);
+    if (!recs) continue;
     const kind = desiredKind(a);
     if (kind === "skip") continue;
-    const base = { attachment: a, transactionId: msg.transactionId, cloudDealId: msg.cloudDealId, messageCloudId: msg.cloudId, channelKind, wireId } as const;
+    const baseOf = (m: { transactionId: string; cloudDealId: string; cloudId: string }) =>
+      ({ attachment: a, transactionId: m.transactionId, cloudDealId: m.cloudDealId, messageCloudId: m.cloudId, channelKind, wireId }) as const;
     const rec = records.get(a.id);
-    if (!rec) {
-      fresh.push({ ...base, recorded: false });
-      continue;
-    }
-    if (rec.hash_version !== FILE_HASH_VERSION || recordedFingerprint(rec) !== fingerprint(base, kind)) {
-      changed.push({ ...base, recorded: true });
-    }
+    // Unchanged since its record (under one of its message records): nothing to send, no eligibility read.
+    if (rec && rec.hash_version === FILE_HASH_VERSION && recs.some((m) => recordedFingerprint(rec) === fingerprint(baseOf(m), kind))) continue;
+    const msg = recs.find((m) => liveNow(m.transactionId, key));
+    if (!msg) continue;
+    (rec ? changed : fresh).push({ ...baseOf(msg), recorded: !!rec });
   }
   return [...fresh, ...changed];
 }

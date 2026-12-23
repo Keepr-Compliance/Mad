@@ -13,17 +13,19 @@
 import fs from "fs";
 import path from "path";
 import { DRIVER, type TestDb } from "./helpers/sqlite";
-import { dealId, enableUser, freshDb, insertDeal, USER_A } from "./helpers/fixtures";
+import { dealId, enableUser, freshDb, insertDeal, PROJECT, USER_A } from "./helpers/fixtures";
 import { makeEngine, pass, startAndPass, type Engine } from "./helpers/engine";
 import { FakeServer } from "./helpers/fakeServer";
 import { FakeDisk, FakeFiles, sha256 } from "./helpers/fakeFiles";
-import { addEmail, addText, fz, linkEmail, linkText } from "./helpers/messageFixtures";
+import { addEmail, addText, fz, hideText, linkEmail, linkText, unlink } from "./helpers/messageFixtures";
+import { selectFileCandidates } from "../../db/cloudSyncFilesDb";
 import { SET_ATTACHMENT_TEXT_IF_NULL_SQL } from "../../db/attachmentTextExtractionSql";
 import {
   FILES_PER_PASS,
   FILES_RETRY_MS,
   FILE_BYTES_PER_PASS,
   buildRow,
+  desiredKind,
   isSkippedType,
   MAX_FILE_BYTES,
   SKIPPED_FILE_TYPES,
@@ -427,6 +429,61 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     const n = fileCalls(r.e).length;
     await pass(r.e);
     expect(fileCalls(r.e).length).toBe(n);
+  });
+
+  // ================================================================ eligibility is read at upload time
+  describe("F-E: the files step uses the message's eligibility NOW, not the recorded upload state", () => {
+    /** An email and a text on the deal, saved online; then one attachment each, not yet sent. */
+    async function saved() {
+      const r = setup();
+      addEmail(r.db, fz(1, 1));
+      linkEmail(r.db, fz(2, 1), r.deal, fz(1, 1));
+      addText(r.db, fz(3, 1), { externalId: "guid-text-e" });
+      linkText(r.db, fz(2, 2), r.deal, fz(3, 1));
+      await startAndPass(r.e);
+      expect(r.e.server.messages.filter((m) => !m.removed)).toHaveLength(2);
+      addEmailAttachment(r.db, fz(5, 1), fz(1, 1), { path: null });
+      addTextAttachment(r.db, fz(5, 2), fz(3, 1));
+      r.db.exec("DELETE FROM cloud_sync_dirty");
+      return r;
+    }
+    const ids = (r: Rig) => selectFileCandidates(r.db, PROJECT, USER_A, (a) => desiredKind(a, false)).map((c) => c.attachment.id).sort();
+
+    it("baseline: both attachments are candidates", async () => {
+      expect(ids(await saved())).toEqual([fz(5, 1), fz(5, 2)]);
+    });
+    it("a hidden text's attachment goes, as the hidden text itself does (owner's ruling)", async () => {
+      const r = await saved();
+      expect(hideText(r.db, r.deal, fz(3, 1))).toBe(1);
+      r.db.exec("DELETE FROM cloud_sync_dirty");
+      expect(ids(r)).toEqual([fz(5, 1), fz(5, 2)]);
+    });
+    it("a message unlinked from the deal (its record still live): not a candidate", async () => {
+      const r = await saved();
+      unlink(r.db, fz(2, 1));
+      r.db.exec("DELETE FROM cloud_sync_dirty");
+      expect(ids(r)).toEqual([fz(5, 2)]);
+    });
+    it("a deal no longer eligible (rejected): no candidate", async () => {
+      const r = await saved();
+      r.db.prepare("UPDATE transactions SET status = 'rejected' WHERE id = ?").run(r.deal);
+      r.db.exec("DELETE FROM cloud_sync_dirty");
+      expect(ids(r)).toEqual([]);
+    });
+    it("a deal with a pending or a parked dirty mark: no candidate until the deal's pass answers", async () => {
+      const r = await saved();
+      r.db.prepare("INSERT INTO cloud_sync_dirty (transaction_id, generation, marked_at) VALUES (?, 1, '2026-11-14T12:00:00.000Z')").run(r.deal);
+      expect(ids(r)).toEqual([]);
+      r.db.prepare("UPDATE cloud_sync_dirty SET next_attempt_at = '9999-12-31T00:00:00.000Z#1' WHERE transaction_id = ?").run(r.deal);
+      expect(ids(r)).toEqual([]);
+    });
+    it("end to end: an unlink in the same pass is answered first; the unlinked message's attachment never goes", async () => {
+      const r = await saved();
+      unlink(r.db, fz(2, 1));
+      await pass(r.e);
+      expect(sentRows(r.e).map((x) => x.local_id)).toEqual([fz(5, 2)]);
+      expect(r.disk.reads.length).toBeLessThanOrEqual(1);
+    });
   });
 
   // ================================================================ logs
