@@ -93,8 +93,23 @@ function deriveList(): Array<[string, string]> {
       out.push(["read", "supabase/tests/backlog-4263-prod/postcheck-final-4268.sql"], ["read", "supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql"]);
     }
   }
+  // Entries 077-084 (BACKLOG-4284): state read, starting-state final, apply-order lines 47-48 each with its post-check,
+  // the final, the state read again. Line 49 (20261217120000) is held and not derived.
+  const state = "supabase/tests/backlog-4272-release/state-read-4284.sql";
+  out.push(["read", state], ["read", "supabase/tests/backlog-4263-prod/postcheck-final-4268.sql"]);
+  for (const ln of [47, 48]) {
+    const f = order[ln - 1].split("|").map((s) => s.trim());
+    const wrappers = tree.filter((p) => p.endsWith(`/apply-${f[0]}.sql`));
+    expect(wrappers).toHaveLength(1);
+    out.push(["apply", wrappers[0]], ["read", `supabase/tests/backlog-4263-prod/${f[4].replace(/^postcheck: /, "")}`]);
+  }
+  out.push(["read", "supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql"], ["read", state]);
   return out;
 }
+
+// Migrations held out of the list (BACKLOG-4284: 20261217120000 until its portal is live), and files never listed.
+const HELD_VERSIONS = ["20261217120000"];
+const NEVER_LISTED = [/harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /postcheck-final-4284c\.sql$/];
 
 describe("transaction-control scanner", () => {
   const W = blob(LIST[2].path).toString("utf8");
@@ -124,10 +139,20 @@ describe("transaction-control scanner", () => {
 });
 
 describe("RELEASE-LIST.txt", () => {
-  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions", () => {
+  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, then the 4284 entries", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
-    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(35);
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(37);
+  });
+  test("no entry sends a held migration, a rollback or a never-listed file, by path or by bytes", () => {
+    const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+    for (const v of HELD_VERSIONS) {
+      const held = tree.filter((p) => p.includes(v));
+      expect(held.length).toBeGreaterThan(0);
+      const heldMd5 = new Set(held.map((p) => md5(blob(p))));
+      for (const e of LIST) expect([e.path, e.path.includes(v) || heldMd5.has(e.md5)]).toEqual([e.path, false]);
+    }
+    for (const e of LIST) expect([e.path, NEVER_LISTED.some((r) => r.test(e.path))]).toEqual([e.path, false]);
   });
   test("every md5 and size is the git blob's", () => {
     for (const e of LIST) { const b = blob(e.path); expect([e.path, md5(b), b.length]).toEqual([e.path, e.md5, e.bytes]); }
