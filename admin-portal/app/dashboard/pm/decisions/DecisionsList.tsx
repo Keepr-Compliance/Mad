@@ -246,8 +246,9 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
   };
   const itemCapNote = itemOptionsCapped ? `Showing items from the first ${ITEM_OPTIONS_LIMIT} decisions` : null;
 
+  // Full content width, one card per row (as the table). Long prose is capped inside the card.
   const cardList = (
-    <div className="max-w-[860px] space-y-4">
+    <div data-testid="card-list" className="space-y-4">
       {decisions.map((d) => (
         <DecisionCard
           key={d.id}

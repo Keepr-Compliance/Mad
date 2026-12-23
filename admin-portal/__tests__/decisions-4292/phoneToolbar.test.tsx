@@ -172,3 +172,13 @@ describe('phone toolbar (below md)', () => {
     expect(new Set(chevrons())).toEqual(new Set(['false']));
   });
 });
+
+describe('card width (wide screens)', () => {
+  it('the card list has no width cap; the prose inside a card is capped at 75ch', async () => {
+    await openList();
+    for (const list of screen.getAllByTestId('card-list')) {
+      expect(list.className).not.toMatch(/max-w-/);
+    }
+    expect(screen.getAllByTestId('card-context')[0].className.split(/\s+/)).toContain('max-w-[75ch]');
+  });
+});

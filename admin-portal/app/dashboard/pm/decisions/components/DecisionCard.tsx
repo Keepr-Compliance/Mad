@@ -27,6 +27,12 @@ import { CommentCard } from './DecisionThread';
 import { DecisionOptionChips, DecisionStatusLine } from './DecisionListParts';
 import { useDecisionActions } from './useDecisionActions';
 
+/**
+ * The card spans the list width; prose blocks (context, comments) stop at about 90 characters
+ * a line so they stay readable. The header row, status line and options use the full width.
+ */
+const PROSE = 'max-w-[75ch]';
+
 interface DecisionCardProps {
   decision: PmDecision;
   expanded: boolean;
@@ -87,7 +93,7 @@ export function DecisionCard({ decision: d, expanded, viewerId, viewerOwner = nu
 
       {!expanded ? (
         <>
-          <p className="mt-3 text-sm text-gray-600 line-clamp-2" data-testid="card-context">
+          <p className={`mt-3 text-sm text-gray-600 line-clamp-2 ${PROSE}`} data-testid="card-context">
             {d.context}
           </p>
           <DecisionOptionChips decision={d} />
@@ -103,7 +109,10 @@ export function DecisionCard({ decision: d, expanded, viewerId, viewerOwner = nu
               <span className="truncate">{d.item.title}</span>
             </Link>
           </div>
-          <div className="mt-3 text-sm text-gray-700 whitespace-pre-wrap bg-gray-50 rounded-md px-3 py-2 border border-gray-100">
+          <div
+            data-testid="card-context-full"
+            className={`mt-3 text-sm text-gray-700 whitespace-pre-wrap bg-gray-50 rounded-md px-3 py-2 border border-gray-100 ${PROSE}`}
+          >
             {d.context || 'No context given.'}
           </div>
           <div className="mt-4">
@@ -128,7 +137,7 @@ export function DecisionCard({ decision: d, expanded, viewerId, viewerOwner = nu
             </div>
             {/* last_comments: at most two, oldest first (R:118-123), as the mock shows them */}
             {d.last_comments.length > 0 ? (
-              <div className="space-y-2">
+              <div data-testid="card-comments" className={`space-y-2 ${PROSE}`}>
                 {d.last_comments.map((c) => (
                   <CommentCard key={c.id} comment={c} />
                 ))}
