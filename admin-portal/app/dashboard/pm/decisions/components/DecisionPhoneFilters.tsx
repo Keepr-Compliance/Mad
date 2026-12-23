@@ -4,7 +4,7 @@
  * DecisionPhoneFilters - the decisions list toolbar below md (BACKLOG-4292), built from the
  * phone kit in @keepr/ui, as broker Users / Submissions do:
  *   row 1: search (the same text as the desktop search bar);
- *   row 2: Status, Filters (Backlog items + Last written by, with how many of the two are
+ *   row 2: Status, Filters (Last written by + Backlog items, with how many of the two are
  *          active) and the sort button, each opening a bottom sheet;
  *   row 3: the count, Saved views and one Expand all / Collapse all control.
  * Presentation only: every value and handler belongs to DecisionsList, the same ones the
@@ -133,8 +133,9 @@ export function DecisionPhoneFilters(p: DecisionPhoneFiltersProps) {
           action={
             p.savedViews || expandToggle ? (
               <>
-                {p.savedViews}
+                {/* Saved views rightmost: its panel is anchored to the right edge. */}
                 {expandToggle}
+                {p.savedViews}
               </>
             ) : null
           }
@@ -162,6 +163,7 @@ export function DecisionPhoneFilters(p: DecisionPhoneFiltersProps) {
         open={sheet === 'filters'}
         onOpenChange={(o) => !o && close()}
         title="Filters"
+        fixedHeight
         headerAction={
           filterCount > 0 ? (
             <button
@@ -178,7 +180,19 @@ export function DecisionPhoneFilters(p: DecisionPhoneFiltersProps) {
         }
         primaryAction={done}
       >
-        <section aria-label="Backlog items">
+        <section aria-label="Last written by">
+          <h3 className={SECTION_TITLE}>Last written by</h3>
+          <DropdownOptions
+            mode="multi"
+            ariaLabel="Last written by"
+            searchable={false}
+            size="comfortable"
+            options={LAST_BY_OPTIONS}
+            value={p.lastBy}
+            onChange={(v) => p.onLastByChange(v as DecisionActorKind[])}
+          />
+        </section>
+        <section aria-label="Backlog items" className="mt-5">
           <h3 className={SECTION_TITLE}>Backlog items</h3>
           <DropdownOptions
             mode="multi"
@@ -190,18 +204,6 @@ export function DecisionPhoneFilters(p: DecisionPhoneFiltersProps) {
             onChange={p.onItemIdsChange}
           />
           {p.itemOptionsNote ? <p className="mt-1.5 text-xs text-gray-500">{p.itemOptionsNote}</p> : null}
-        </section>
-        <section aria-label="Last written by" className="mt-5">
-          <h3 className={SECTION_TITLE}>Last written by</h3>
-          <DropdownOptions
-            mode="multi"
-            ariaLabel="Last written by"
-            searchable={false}
-            size="comfortable"
-            options={LAST_BY_OPTIONS}
-            value={p.lastBy}
-            onChange={(v) => p.onLastByChange(v as DecisionActorKind[])}
-          />
         </section>
       </BottomSheet>
 
