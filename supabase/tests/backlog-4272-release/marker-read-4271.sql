@@ -8,7 +8,11 @@ SELECT m.entry, m.marker, count(a.pid) AS running
   FROM (VALUES
     ('apply 20261217120000', 'pre' || '4284c'),
     ('apply 20261220100000', 'pre' || '4271v4a'),
-    ('apply 20261220110000', 'pre' || '4271sw')) m(entry, marker)
+    ('apply 20261220110000', 'pre' || '4271sw'),
+    ('sitting B chunk request', 'chunk' || '4271b'),
+    ('sitting B final request', 'final' || '4271sk'),
+    ('apply 20261220130000', 'pre' || '4271x3'),
+    ('sitting B ANALYZE', 'analyze' || '4271x3')) m(entry, marker)
   LEFT JOIN pg_stat_activity a
     ON a.pid <> pg_backend_pid() AND a.state IS DISTINCT FROM 'idle' AND strpos(a.query, m.marker) > 0
  GROUP BY m.entry, m.marker
