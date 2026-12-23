@@ -757,6 +757,12 @@ the scrub and the fence; both scrubs null name, type, size, blob and text explic
 the gate once; the gate and the setter refuse a support session; no notice table named; the table's REVOKEs; the
 ledger rules do not refuse on other items' later versions.
 
+Two further `selftest` rules for the f3 kit: a text mutation is checked statically for a clause line (WHERE, SET, FROM, AND, ...)
+left after a line that already ended its statement with `;`, and for unbalanced parentheses (a database-free guard for the
+c3 `M_files_no_scrub` defect: its block cut one line short left a dangling `WHERE`); and the judge accepts a raw saved
+kt-sql answer (the JSON `{"message": ...}` line, the escaped `F3-ANSWER` text, the `CONTEXT:` lines, `kt-sql: HTTP 400`),
+tested on a synthetic answer in that shape.
+
 ## The storage gate on real Storage (keepr-test sitting; design only, not performed)
 
 The rolled-back calls prove the policy through SQL INSERTs; the real Storage API path is proven once, on keepr-test,

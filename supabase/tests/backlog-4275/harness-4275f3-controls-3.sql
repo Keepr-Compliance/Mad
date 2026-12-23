@@ -1978,7 +1978,6 @@ BEGIN
       ON CONFLICT (owner_user_id) DO UPDATE SET bytes = excluded.bytes;                            /*FILES:owed*/
     ELSE
       PERFORM 1;                                                                                     /*FILES:scrub*/
-       WHERE f.owner_user_id = v_uid AND f.removed_at IS NULL;                                      /*FILES:scrub*/
       GET DIAGNOSTICS v_removed = ROW_COUNT;
       DELETE FROM public.cloud_file_purges p WHERE p.owner_user_id = v_uid;                                   /*FILES:owed_clear*/
     END IF;
@@ -1993,7 +1992,7 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.set_my_cloud_files(uuid, uuid, boolean) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.set_my_cloud_files(uuid, uuid, boolean) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f3_live() = '{"open_anon": false, "policy_open": true, "public._cloud_files_gate(uuid,uuid)": "71426e9812b4686bbe005aa3f50ce86b:false", "public._cloud_files_quota(uuid,text,bigint)": "165d6ea61a34772b8aa2d7a8a2b8242b:false", "public._cloud_files_upload_open(text)": "0afb3af56873c733163f19919d2514c8:true", "public.cloud_confirm_blob(uuid,uuid,uuid)": "6bf0fa84103846edfe15a6c063a229a5:true", "public.cloud_off_purge(uuid,boolean,integer)": "f828b460421a4b723333076aeea2b345:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.set_my_cloud_autosave(uuid,boolean,integer,uuid)": "2acec8dc173cef2f8ed646aab5236bf8:true", "public.set_my_cloud_files(uuid,uuid,boolean)": "0a4bf52f50aaf77e353e6f813e8edd55:true", "table_auth": false, "table_rls": true}'::jsonb, left((pg_temp.f3_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f3_live() = '{"open_anon": false, "policy_open": true, "public._cloud_files_gate(uuid,uuid)": "71426e9812b4686bbe005aa3f50ce86b:false", "public._cloud_files_quota(uuid,text,bigint)": "165d6ea61a34772b8aa2d7a8a2b8242b:false", "public._cloud_files_upload_open(text)": "0afb3af56873c733163f19919d2514c8:true", "public.cloud_confirm_blob(uuid,uuid,uuid)": "6bf0fa84103846edfe15a6c063a229a5:true", "public.cloud_off_purge(uuid,boolean,integer)": "f828b460421a4b723333076aeea2b345:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.set_my_cloud_autosave(uuid,boolean,integer,uuid)": "2acec8dc173cef2f8ed646aab5236bf8:true", "public.set_my_cloud_files(uuid,uuid,boolean)": "ed6efa49ca9660324c02d5360d0c4182:true", "table_auth": false, "table_rls": true}'::jsonb, left((pg_temp.f3_live())::text, 900)));
   res := res || jsonb_build_object('I_locks', pg_temp.f3_locks());
   -- the catalogue facts of the five functions against the base, and of the two new ones
   x := pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)'); b := (SELECT b.v FROM pg_temp.t_f3 b WHERE b.k = 'fp:gate');

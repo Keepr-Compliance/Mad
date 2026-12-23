@@ -652,7 +652,7 @@ def mutations(g):
         'M_files_no_support': (E(st, block_of(st, '/*FILES:support*/', 2), '', 'M_files_no_support'), rb, ['C_files_refusals'], 'the setter takes a support session'),
         'M_files_no_active': (E(st, "     AND s.active_install_id IS NOT NULL\n", "     AND false\n", 'M_files_no_active'), rb,
                               ['C_files_refusals'], 'the setter ignores the one-computer rule'),
-        'M_files_no_scrub': (E(st, block_of(st, '      UPDATE public.cloud_message_files f', 2), "      PERFORM 1;                                                                                     /*FILES:scrub*/\n",
+        'M_files_no_scrub': (E(st, block_of(st, '      UPDATE public.cloud_message_files f', 3), "      PERFORM 1;                                                                                     /*FILES:scrub*/\n",
                                'M_files_no_scrub'), rb, ['C_files_off_inline'], 'off in the call does not scrub the file rows'),
         'M_files_no_fence': (E(st, block_of(st, '    UPDATE public.cloud_blobs b SET purge_requested_at = now()', 1),
                                "    PERFORM 1;                                                                                       /*FILES:fence*/\n", 'M_files_no_fence'), rb,
@@ -972,7 +972,9 @@ def footprint(g):
 # ------------------------------------------------------------------------------------------------ judge
 def extract(text):
     out, errs, seen = {}, [], set()
-    parts = [text] + [P.unwrap(l) for l in text.split('\n') if l.strip().startswith('{')]
+    # a saved kt-sql answer is a JSON line holding the message (the F3-ANSWER text again, quotes escaped): scan the decoded
+    # message, not that line's raw text, or the escaped copy is read as a malformed answer
+    parts = ['\n'.join(l for l in text.split('\n') if not l.strip().startswith('{'))] + [P.unwrap(l) for l in text.split('\n') if l.strip().startswith('{')]
     for t in parts:
         i = t.find(MARK + ' {')
         while i >= 0:
@@ -1065,6 +1067,13 @@ def wrap(answers):
     return '\nkt-sql: HTTP 400\n'.join(f'ERROR: P0001: {MARK} ' + json.dumps(a) for a in answers.values())
 
 
+def wrap_real(answers):
+    """the shape of a saved kt-sql answer: one JSON line {"message": "...ERROR:  P0001: F3-ANSWER {...}\\nCONTEXT: ...\\n"} then 'kt-sql: HTTP 400'"""
+    return '\n'.join(json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {MARK} ' + json.dumps(a)
+                                  + '\nCONTEXT: PL/pgSQL function inline_code_block line 412 at RAISE\n'}, separators=(',', ':'))
+                     + '\nkt-sql: HTTP 400' for a in answers.values())
+
+
 mutate = H2.mutate
 
 
@@ -1110,6 +1119,25 @@ def static_plants(g):
     ]
 
 
+CLAUSE_HEAD = re.compile(r'^(WHERE|SET|FROM|ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT|RETURNING|ON\s+CONFLICT|USING|JOIN|CROSS\s+JOIN|LEFT\s+JOIN|AND|OR)\b', re.I)
+
+
+def dangling(text):
+    """Problems a text mutation can leave without a database: a clause line (WHERE, SET, FROM, AND, ...) whose previous
+    code line already ended the statement with ';' (the statement head was cut, the clause stayed: BACKLOG-4275 c3,
+    'ERR 42601 syntax error at or near WHERE'), and unbalanced parentheses. A heuristic, not a parser."""
+    code = [re.sub(r'/\*.*?\*/|--.*$', '', l).rstrip() for l in re.sub(r'/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text, flags=re.S).split('\n')]
+    code = [l for l in code if l.strip()]
+    out = []
+    for i in range(1, len(code)):
+        if CLAUSE_HEAD.match(code[i].strip()) and code[i - 1].endswith(';'):
+            out.append(f'clause left without its statement head: {code[i].strip()[:60]!r} after {code[i - 1].strip()[:40]!r}')
+    body = '\n'.join(code)
+    if body.count('(') != body.count(')'):
+        out.append(f'unbalanced parentheses ({body.count("(")} open, {body.count(")")} close)')
+    return out
+
+
 def selftest(g, green_ok=False):
     names = check_names(g)
     muts = mutations(g)
@@ -1119,6 +1147,9 @@ def selftest(g, green_ok=False):
     cases = [
         ('six good answers', good, None, False),
         ('only s0, judged as s0', {'s0': good['s0']}, 's0', False),
+        ('real saved format: only s0, judged as s0', {'s0': good['s0']}, 's0', False, True),
+        ('real saved format: six good answers', good, None, False, True),
+        ('real saved format: a mutation not in place', mutate(good, ['c3', 'units', 'M_files_no_fence', 'T_live'], 'FAIL: md5'), None, True, True),
         ('s0 alone judged as all calls', {'s0': good['s0']}, None, True),
         ('another migration md5', mutate(good, ['c2', 'meta', 'migration_md5'], '0' * 32), None, True),
         ('a function not at its pin at the start', mutate(good, ['c1', 'meta', 'live', g.OLD['set'][2]], '0' * 32), None, True),
@@ -1138,8 +1169,8 @@ def selftest(g, green_ok=False):
         ('no answer', None, None, True),
     ]
     wrong = 0
-    for what, answers, want, expect_bad in cases:
-        got = bool(J('kt-sql: HTTP 200' if answers is None else wrap(answers), want))
+    for what, answers, want, expect_bad, *real in cases:
+        got = bool(J('kt-sql: HTTP 200' if answers is None else (wrap_real if real else wrap)(answers), want))
         ok = got == expect_bad
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
@@ -1161,6 +1192,12 @@ def selftest(g, green_ok=False):
             wrong += 1
             print(f'BAD {u}: the mutation did not apply (diff {len(diff)} lines, live changed {changed})')
             continue
+        dang = dangling(stmt) + dangling(rbt)
+        clean_dang = dangling(before) + dangling(g.ROLLBACK)
+        if len(dang) > len(clean_dang):
+            wrong += 1
+            print(f'BAD {u}: the mutated text is not valid SQL by the static guard: {dang[0]}')
+            continue
         print(f'MUTATION APPLIED {u} -> red {", ".join(red)} ({why})')
         for l in diff[:6]:
             print('    ' + l.rstrip()[:150])
@@ -1175,6 +1212,15 @@ def selftest(g, green_ok=False):
                + [os.path.basename(p) for p in PF.PATHS.values()] + ['README.md', 'gen_f1.py', 'gen_f2.py', 'gen_f3.py'])
     for what, extra, expect in (('every .sql the four generators write is owned', [], False), ('a stray .sql in the folder is flagged', ['zz-stray.sql'], True)):
         got = bool(g.stray_sql(g.all_files(), listing + extra))
+        wrong += 0 if got == expect else 1
+        print(('STATIC RED ' if got and expect else 'ok  ' if got == expect else 'BAD ') + what)
+    # the guard itself: the c3 defect (a block one line short leaves 'WHERE' after 'PERFORM 1;') and a clean text
+    setter = origs['set_my_cloud_files']
+    short = g.edit(setter, block_of(setter, '      UPDATE public.cloud_message_files f', 2), "      PERFORM 1;  /*FILES:scrub*/\n", 'guard plant')
+    for what, text, expect in (('the guard: the old M_files_no_scrub text (block one line short)', short, True),
+                               ('the guard: the unmutated setter', setter, False),
+                               ('the guard: every unmutated statement', '\n'.join(origs.values()), False)):
+        got = bool(dangling(text))
         wrong += 0 if got == expect else 1
         print(('STATIC RED ' if got and expect else 'ok  ' if got == expect else 'BAD ') + what)
     print(f'checks per unit: {len(names)}; mutation units: {len(muts)}; calls: {", ".join(CALLS)}')
