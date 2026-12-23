@@ -3,9 +3,9 @@
 /**
  * DecisionCard - one decision on the list page, Cards view (BACKLOG-4292).
  *
- * Collapsed: chevron + bold id + title, status pill, linked backlog item, the
- * who-is-waiting line, two lines of context, one row of option chips.
- * Expanded: full context, the SAME DecisionOptions as the detail page (radio group,
+ * Collapsed: chevron + bold id + title, status pill, the who-is-waiting line,
+ * two lines of context, one row of option chips.
+ * Expanded: the linked backlog item, full context, the SAME DecisionOptions as the detail page (radio group,
  * Other + Confirm, the displayed revision, the content-changed notice), the last two
  * comments, a link to the full discussion and a comment box.
  *
@@ -81,16 +81,6 @@ export function DecisionCard({ decision: d, expanded, viewerId, viewerOwner = nu
         </div>
       </div>
 
-      <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-gray-500">
-        <Link
-          href={`/dashboard/pm/tasks/${d.item.id}`}
-          className="inline-flex items-center gap-1.5 min-w-0 max-w-full hover:text-primary-600"
-        >
-          <span className="font-mono text-primary-600">{itemRef(d.item)}</span>
-          <span className="truncate">{d.item.title}</span>
-        </Link>
-      </div>
-
       <div data-testid="status-line" className="mt-2 flex items-center gap-x-2 gap-y-1 flex-wrap text-xs text-gray-500">
         <DecisionStatusLine decision={d} viewerId={viewerId} viewerOwner={viewerOwner} />
       </div>
@@ -104,6 +94,15 @@ export function DecisionCard({ decision: d, expanded, viewerId, viewerOwner = nu
         </>
       ) : (
         <div id={regionId}>
+          <div data-testid="card-item-line" className="mt-3 flex items-center gap-2 flex-wrap text-xs text-gray-500">
+            <Link
+              href={`/dashboard/pm/tasks/${d.item.id}`}
+              className="inline-flex items-center gap-1.5 min-w-0 max-w-full hover:text-primary-600"
+            >
+              <span className="font-mono text-primary-600">{itemRef(d.item)}</span>
+              <span className="truncate">{d.item.title}</span>
+            </Link>
+          </div>
           <div className="mt-3 text-sm text-gray-700 whitespace-pre-wrap bg-gray-50 rounded-md px-3 py-2 border border-gray-100">
             {d.context || 'No context given.'}
           </div>
