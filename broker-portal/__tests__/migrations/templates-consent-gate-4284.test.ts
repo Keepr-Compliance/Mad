@@ -106,7 +106,11 @@ describe('migration 20261217120000 (approval page version 3)', () => {
       if (f === '20261220170000_backlog_4276_team_wording.sql') continue;
       // BACKLOG-4275 PR-2a re-creates get_my_cloud_autosave_state, whose body compares the Keepr Cloud settings row's own
       // notice version (`s.notice_version = v_cur`): a comparison of another table, not a write of the approval version
-      const u = f === '20261221110000_backlog_4275_file_writes.sql' ? t.split('s.notice_version = v_cur').join('') : t;
+      // BACKLOG-4275 PR-2b re-creates set_my_cloud_autosave unchanged in that part: turning Keepr Cloud on writes the
+      // Keepr Cloud settings row's own notice version (`SET enabled = true, notice_version = p_notice_version`), not the
+      // approval version (mcp_settings)
+      const u = f === '20261221110000_backlog_4275_file_writes.sql' ? t.split('s.notice_version = v_cur').join('')
+        : f === '20261221115000_backlog_4275_files_off.sql' ? t.split('SET enabled = true, notice_version = p_notice_version').join('') : t;
       expect([f, /notice_version\s*=/.test(u)]).toEqual([f, false]);
     }
   });

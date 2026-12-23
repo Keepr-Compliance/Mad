@@ -576,8 +576,9 @@ def stray_sql(files, names):
     """every .sql in the folder is written by gen_f1.py (files), probe_files.py (PF.PATHS) or gen_f2.py (PR-2a, BACKLOG-4275):
     anything else is stray"""
     import gen_f2  # noqa: E402  (lazy: gen_f2 imports this module)
-    owned = set(files) | set(H.PF.PATHS.values()) | set(gen_f2.all_files())
-    return [f'{REL}/{x}: a .sql file neither gen_f1.py, gen_f2.py nor probe_files.py writes (stray)' for x in sorted(names)
+    import gen_f3  # noqa: E402  (lazy: gen_f3 imports this module; PR-2b, BACKLOG-4275)
+    owned = set(files) | set(H.PF.PATHS.values()) | set(gen_f2.all_files()) | set(gen_f3.all_files())
+    return [f'{REL}/{x}: a .sql file neither gen_f1.py, gen_f2.py, gen_f3.py nor probe_files.py writes (stray)' for x in sorted(names)
             if x.endswith('.sql') and f'{REL}/{x}' not in owned]
 
 
