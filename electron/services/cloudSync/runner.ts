@@ -744,19 +744,29 @@ export class CloudSyncRunner {
     const io = this.deps.files;
     if (!io || !this.msgPass.uploadOn || this.msgPass.featureOff) return undefined;
     if (this.now().getTime() < this.filesRetryAfter) return undefined;
-    const summary = await syncFiles({
-      db,
-      client: this.deps.client,
-      io,
-      projectRef: this.deps.projectRef,
-      userId: pinned.userId,
-      installId,
-      overQuota: state.storage?.overQuota === true,
-      now: () => this.now(),
-      guard: () => this.guard(pinned),
-      stopOn: (res) => this.stopOn(res),
-      log: this.log,
-    });
+    let summary: FileStepSummary;
+    try {
+      summary = await syncFiles({
+        db,
+        client: this.deps.client,
+        io,
+        projectRef: this.deps.projectRef,
+        userId: pinned.userId,
+        installId,
+        overQuota: state.storage?.overQuota === true,
+        now: () => this.now(),
+        guard: () => this.guard(pinned),
+        stopOn: (res) => this.stopOn(res),
+        log: this.log,
+      });
+    } catch (error) {
+      // The pass's own stops go on as they do for every step. Anything else is a failed attachments step, not a
+      // failed pass: the deals, emails, texts and todos this pass saved are recorded and the pass finishes.
+      if (error instanceof StopPass) throw error;
+      const errorClass = (error instanceof Error ? error.name : typeof error).slice(0, 64);
+      this.log.warn("[CloudSync] Attachments step failed", { code: "step_error", class: errorClass });
+      return { considered: 0, recorded: 0, uploadedBytes: 0, stopped: "step_error", errorClass, budgetExhausted: false };
+    }
     if (summary.stopped !== null && (FILE_STEP_STOP_CODES as readonly string[]).includes(summary.stopped)) {
       this.filesRetryAfter = this.now().getTime() + FILES_RETRY_MS;
     }

@@ -8,7 +8,7 @@
  */
 import { createHash, randomUUID } from "crypto";
 import type { JsonValue } from "../../jcs";
-import type { FileIo } from "../../files";
+import type { FileIo, OpenedFile } from "../../files";
 import type { FakeServer } from "./fakeServer";
 
 export interface FakeBlob {
@@ -78,13 +78,13 @@ export class FakeFiles {
     return null;
   }
 
-  private quota(uid: string, sha: string | null, size: number): { reason: string | null } {
+  private quota(uid: string, sha: string | null, size: number): { reason: string | null; pending: number } {
     const live = this.blobs.filter((b) => b.owner === uid && !b.fenced); // QUOTA:counted
     const counted = live.reduce((n, b) => n + b.size, 0);
     const pending = live.filter((b) => !b.uploaded).length;
     const adds = sha !== null && live.some((b) => b.sha256 === sha) ? 0 : Math.max(size, 0); // QUOTA:same_content
     const reason = adds === 0 ? null : pending >= 40 ? "too_many_pending" : counted + adds <= this.quotaBytes ? null : "quota_exceeded"; // QUOTA:pending_cap, QUOTA:total
-    return { reason };
+    return { reason, pending };
   }
 
   countedBytes(uid: string): number {
@@ -103,7 +103,7 @@ export class FakeFiles {
       if (typeof sha !== "string" || !ROW_FIELDS_OK.test(sha) || typeof size !== "number" || size <= 0) return { ok: false, error: "invalid_input" };
       if (size > 52428800) return { ok: false, error: "too_large" }; // CAP:blob
       const q = this.quota(uid, sha, size); // QUOTA:register
-      if (q.reason) return { ok: false, error: q.reason, quota_bytes: this.quotaBytes, counted_bytes: this.countedBytes(uid), pending: 0 };
+      if (q.reason) return { ok: false, error: q.reason, quota_bytes: this.quotaBytes, counted_bytes: this.countedBytes(uid), pending: q.pending };
       let b = this.blobs.find((x) => x.owner === uid && x.sha256 === sha && !x.fenced);
       let state: string;
       if (!b) {
@@ -148,6 +148,7 @@ export class FakeFiles {
       }
     }
     const out: unknown[] = [];
+    const oldBlobs: string[] = [];
     for (const r of rows) {
       let bad: string | null = null;
       if (typeof r.filename !== "string" || [...r.filename].length < 1 || [...r.filename].length > 1000) bad = "filename";
@@ -184,12 +185,22 @@ export class FakeFiles {
       }
       const status = cur.version > 0 && cur.hash === r.content_hash ? "unchanged" : "applied"; // FILE:status (_cloud_row_status, no base_version)
       if (status === "applied") {
+        const oldBlob = cur.blobId;
         cur.hash = r.content_hash as string;
         cur.version += 1;
         cur.blobId = blobId;
         cur.row = { ...r };
+        if (oldBlob !== null && oldBlob !== blobId) oldBlobs.push(oldBlob);
       }
       out.push({ local_id: r.local_id, cloud_id: cur.id, version: cur.version, content_hash: cur.hash, status });
+    }
+    // FILE:fence -> _cloud_fence_unreferenced: a replaced blob no file row references any more is fenced (the erase
+    // job then deletes its bytes).
+    for (const id of oldBlobs) {
+      if (!this.rows.some((x) => x.blobId === id)) {
+        const b = this.blobs.find((x) => x.id === id);
+        if (b) b.fenced = true;
+      }
     }
     return { ok: true, results: out };
   }
@@ -199,21 +210,31 @@ export class FakeFiles {
 export class FakeDisk implements FileIo {
   files = new Map<string, Buffer>();
   reads: string[] = [];
+  opens: string[] = [];
   failRead = new Set<string>();
+  /** Runs inside a read, before the bytes are returned (an IPC handler landing between two awaits). */
+  onRead: ((p: string) => void) | null = null;
+  /** Runs inside an upload, before it answers. */
+  onUpload: ((p: string) => void) | null = null;
   constructor(readonly fakeFiles: FakeFiles) {}
 
-  async stat(p: string) {
+  async open(p: string): Promise<OpenedFile | null> {
+    this.opens.push(p);
     const b = this.files.get(p);
-    return b ? { size: b.length } : null;
-  }
-  async read(p: string) {
-    this.reads.push(p);
-    if (this.failRead.has(p)) throw new Error(`ENOENT: no such file or directory, open '${p}'`);
-    const b = this.files.get(p);
-    if (!b) throw new Error(`ENOENT: no such file or directory, open '${p}'`);
-    return b;
+    if (!b) return null;
+    return {
+      size: b.length,
+      read: async () => {
+        this.reads.push(p);
+        this.onRead?.(p);
+        if (this.failRead.has(p)) throw new Error(`ENOENT: no such file or directory, open '${p}'`);
+        return b;
+      },
+      close: async () => undefined,
+    };
   }
   async upload(objectPath: string, bytes: Buffer, contentType: string) {
+    this.onUpload?.(objectPath);
     const answer = this.fakeFiles.uploadAnswers.shift() ?? "ok";
     if (answer === "ok") {
       if (this.fakeFiles.objects.has(objectPath)) return "exists" as const;

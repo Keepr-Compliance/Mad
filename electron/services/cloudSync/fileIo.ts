@@ -1,48 +1,47 @@
 /**
  * The attachments step's file reads and storage upload — BACKLOG-4275 PR-5 (files.ts FileIo).
  *
- * Reads go through the one read path for stored attachments (atRest/attachmentReader: decrypted, plaintext). The
- * upload writes one object to the private bucket at the path the server gave (cloud_register_blob storage_path,
+ * Reads: the file is opened once; its plaintext size and its bytes come from that handle (statOpenAttachment,
+ * readOpenAttachment in atRest/attachmentReader: decrypted, the at-rest phase rule applied), so nothing can swap the
+ * file between the size check and the read.
+ *
+ * Upload: one object to the private bucket at the path the server gave (cloud_register_blob storage_path,
  * `<owner>/<blob id>`), with upsert false: an object already there is never replaced. "Already exists" is told apart
  * the way supabaseStorageService.isAlreadyExistsError does (status 409 or the message), and only a code leaves here:
  * a storage error message can hold a path, so it is never returned or logged.
+ *
+ * The storage client's upload() takes no AbortSignal, so a timed-out upload cannot be cancelled: it keeps running, and
+ * keeps its buffer, until the request ends on its own. The damage is bounded here: at most ONE upload is in flight;
+ * while a timed-out one is still running, every new upload answers { failed: "busy" } at once (the step records that
+ * file as failed and moves on), and the step drops its own reference to the bytes as soon as the call returns.
  */
-import { readStoredAttachment, statStoredAttachment } from "../atRest/attachmentReader";
+import fs from "fs";
+import { readOpenAttachment, statOpenAttachment } from "../atRest/attachmentReader";
 import supabaseService from "../supabaseService";
-import type { FileIo } from "./files";
+import type { FileIo, OpenedFile } from "./files";
+import { boundedUpload } from "./boundedUpload";
 
 export const ATTACHMENTS_BUCKET = "cloud-deal-files";
-/** One object write may take this long before the step gives up for the pass (the next pass confirms or retries). */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
-function alreadyExists(error: { message?: unknown; statusCode?: unknown } | null | undefined): boolean {
-  if (!error) return false;
-  return error.statusCode === "409" || (typeof error.message === "string" && /already exists/i.test(error.message));
+async function openStored(storagePath: string): Promise<OpenedFile | null> {
+  let handle: fs.promises.FileHandle;
+  try {
+    handle = await fs.promises.open(storagePath, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const { size } = await statOpenAttachment(storagePath, handle);
+    return { size, read: () => readOpenAttachment(storagePath, handle), close: () => handle.close() };
+  } catch {
+    await handle.close().catch(() => undefined);
+    return null;
+  }
 }
 
 export const desktopFileIo: FileIo = {
-  stat: (storagePath) => statStoredAttachment(storagePath),
-  read: (storagePath) => readStoredAttachment(storagePath),
-  async upload(objectPath, bytes, contentType) {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<{ failed: string }>((resolve) => {
-      timer = setTimeout(() => resolve({ failed: "timeout" }), UPLOAD_TIMEOUT_MS);
-    });
-    const attempt = (async (): Promise<"ok" | "exists" | { failed: string }> => {
-      try {
-        const { error } = await supabaseService.getClient().storage.from(ATTACHMENTS_BUCKET).upload(objectPath, bytes, { upsert: false, contentType });
-        if (!error) return "ok";
-        if (alreadyExists(error as { message?: unknown; statusCode?: unknown })) return "exists";
-        const status = (error as { statusCode?: unknown }).statusCode;
-        return { failed: typeof status === "string" && /^\d{3}$/.test(status) ? `http_${status}` : "upload_failed" };
-      } catch {
-        return { failed: "network" };
-      }
-    })();
-    try {
-      return await Promise.race([attempt, timeout]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  },
+  open: openStored,
+  upload: boundedUpload((objectPath, bytes, contentType) =>
+    supabaseService.getClient().storage.from(ATTACHMENTS_BUCKET).upload(objectPath, bytes, { upsert: false, contentType }),
+  ),
 };

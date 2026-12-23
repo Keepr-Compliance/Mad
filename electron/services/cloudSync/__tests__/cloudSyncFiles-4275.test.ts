@@ -18,7 +18,8 @@ import { makeEngine, pass, startAndPass, type Engine } from "./helpers/engine";
 import { FakeServer } from "./helpers/fakeServer";
 import { FakeDisk, FakeFiles, sha256 } from "./helpers/fakeFiles";
 import { addEmail, addText, fz, hideText, linkEmail, linkText, unlink } from "./helpers/messageFixtures";
-import { selectFileCandidates } from "../../db/cloudSyncFilesDb";
+import { FILE_RETRY_BASE_MS, selectFileCandidates } from "../../db/cloudSyncFilesDb";
+import { boundedUpload } from "../boundedUpload";
 import { SET_ATTACHMENT_TEXT_IF_NULL_SQL } from "../../db/attachmentTextExtractionSql";
 import {
   FILES_PER_PASS,
@@ -26,6 +27,7 @@ import {
   FILE_BYTES_PER_PASS,
   buildRow,
   desiredKind,
+  sniffAudioVideo,
   isSkippedType,
   MAX_FILE_BYTES,
   SKIPPED_FILE_TYPES,
@@ -178,24 +180,94 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
   });
 
   // ================================================================ types and sizes
-  it("F-4: SKIPPED_FILE_TYPES boundary sweep", () => {
+  it("F-4: SKIPPED_FILE_TYPES boundary sweep (MIME x name)", () => {
     for (const p of SKIPPED_FILE_TYPES.mimePrefixes) {
       expect(isSkippedType(`${p}x-anything`, "a.pdf")).toBe(true);
       expect(isSkippedType(`${p.toUpperCase()}MP4`, null)).toBe(true);
       expect(isSkippedType(p.slice(0, -1), null)).toBe(false); // "audio" without the slash
       expect(isSkippedType(`${p.slice(0, -1)}x/y`, null)).toBe(false);
     }
+    for (const t of SKIPPED_FILE_TYPES.mimeTypes) {
+      expect(isSkippedType(t, "anything.bin")).toBe(true);
+      expect(isSkippedType(`${t}x`, "anything.bin")).toBe(false);
+    }
+    // a listed extension is skipped under every MIME type that is not a known non-audio/video type
+    const generic = [null, "", "application/octet-stream", "binary/octet-stream", "application/x-unknown", "application/x-whatever"];
     for (const ext of SKIPPED_FILE_TYPES.extensions) {
-      expect(isSkippedType(null, `voice${ext}`)).toBe(true);
-      expect(isSkippedType("", `VOICE${ext.toUpperCase()}`)).toBe(true);
-      expect(isSkippedType("application/octet-stream", `clip${ext}`)).toBe(true);
-      expect(isSkippedType("application/pdf", `clip${ext}`)).toBe(false); // a specific non-media type wins
+      for (const m of generic) {
+        expect(isSkippedType(m, `clip${ext}`)).toBe(true);
+        expect(isSkippedType(m, `CLIP${ext.toUpperCase()}`)).toBe(true);
+      }
+      expect(isSkippedType("application/pdf", `clip${ext}`)).toBe(false);
+      expect(isSkippedType("image/jpeg", `clip${ext}`)).toBe(false);
       expect(isSkippedType(null, `clip${ext}.pdf`)).toBe(false);
       expect(isSkippedType(null, `clip${ext}x`)).toBe(false);
     }
-    for (const t of ["application/pdf", "image/jpeg", "image/heic", "text/plain", "application/ogg", "application/vnd.ms-excel"]) {
+    for (const ext of [".flv", ".ogv", ".m2ts", ".3g2", ".m4b", ".weba", ".mov"]) expect(SKIPPED_FILE_TYPES.extensions as readonly string[]).toContain(ext);
+    // .ts is TypeScript source too: decided by content (sniffAudioVideo), never by name
+    expect(isSkippedType(null, "stream.ts")).toBe(false);
+    for (const t of ["application/pdf", "image/jpeg", "image/heic", "text/plain", "application/vnd.ms-excel"]) {
       expect(isSkippedType(t, "file.bin")).toBe(false);
     }
+  });
+
+  it("F-4b: sniffAudioVideo boundary sweep (content)", () => {
+    const pad = (head: number[] | string, n = 512) => {
+      const h = typeof head === "string" ? Buffer.from(head, "latin1") : Buffer.from(head);
+      return Buffer.concat([h, Buffer.alloc(Math.max(0, n - h.length), 0x20)]);
+    };
+    const ts = Buffer.alloc(600, 0x20);
+    ts[0] = 0x47; ts[188] = 0x47; ts[376] = 0x47;
+    const tsNear = Buffer.from(ts);
+    tsNear[376] = 0x46;
+    const yes: Array<[string, Buffer]> = [
+      ["mp4 isom", pad("\0\0\0\x18ftypisom")],
+      ["mov qt", pad("\0\0\0\x14ftypqt  ")],
+      ["m4a", pad("\0\0\0\x20ftypM4A ")],
+      ["webm/mkv", pad([0x1a, 0x45, 0xdf, 0xa3])],
+      ["avi", pad("RIFF\0\0\0\0AVI ")],
+      ["wav", pad("RIFF\0\0\0\0WAVE")],
+      ["aiff", pad("FORM\0\0\0\0AIFF")],
+      ["ogg", pad("OggS")],
+      ["flac", pad("fLaC")],
+      ["mp3 id3", pad("ID3")],
+      ["mp3 sync", pad([0xff, 0xfb])],
+      ["aac adts", pad([0xff, 0xf1])],
+      ["flv", pad("FLV")],
+      ["amr", pad("#!AMR")],
+      ["caf", pad("caff")],
+      ["mpeg-ps", pad([0, 0, 1, 0xba])],
+      ["asf", pad([0x30, 0x26, 0xb2, 0x75])],
+      ["mpeg-ts", ts],
+    ];
+    const no: Array<[string, Buffer]> = [
+      ["pdf", pad("%PDF-1.7")],
+      ["jpeg", pad([0xff, 0xd8, 0xff, 0xe0])],
+      ["png", pad([0x89, 0x50, 0x4e, 0x47])],
+      ["heic", pad("\0\0\0\x18ftypheic")],
+      ["avif", pad("\0\0\0\x18ftypavif")],
+      ["webp", pad("RIFF\0\0\0\0WEBP")],
+      ["zip/docx", pad("PK\x03\x04")],
+      ["typescript source", pad("export const x = 1;\n")],
+      ["ts sync broken at 376", tsNear],
+      ["short ftyp", Buffer.from("\0\0\0\x18fty", "latin1")],
+      ["empty", Buffer.alloc(0)],
+    ];
+    for (const [name, b] of yes) expect([name, sniffAudioVideo(b)]).toEqual([name, true]);
+    for (const [name, b] of no) expect([name, sniffAudioVideo(b)]).toEqual([name, false]);
+  });
+
+  it("F-4c: a video with a generic type and no telling name is found by its content after the read: no register, no row, not read again", async () => {
+    const r = setup();
+    const head = Buffer.concat([Buffer.from("\0\0\0\x18ftypisom", "latin1"), Buffer.alloc(100, 1)]);
+    emailWithFile(r, 1, head, { name: "clip", mime: "application/octet-stream" });
+    await startAndPass(r.e);
+    expect(r.disk.reads).toHaveLength(1);
+    expect(calls(r.e, "cloud_register_blob")).toBe(0);
+    expect(sentRows(r.e)).toHaveLength(0);
+    expect(records(r.db)).toEqual([expect.objectContaining({ cloud_id: null, last_error_code: "audio_video" })]);
+    await pass(r.e);
+    expect(r.disk.reads).toHaveLength(1);
   });
 
   it("F-5: an audio and a video attachment: no row, no read, no register; the PDF beside them goes", async () => {
@@ -416,16 +488,237 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     expect(r.ff.rows).toHaveLength(1);
   });
 
-  it("F-19: a row rejected parent_missing is recorded and not re-sent until something changes", async () => {
+  it("F-19 (S4): a row rejected parent_missing is retried after a back-off, not only after a change", async () => {
     const r = setup();
     emailWithFile(r, 1, Buffer.from("%PDF orphan"));
+    let reject = true;
     r.ff.intercept = (fn, args) => {
-      if (fn !== "cloud_upsert_files") return undefined;
+      if (fn !== "cloud_upsert_files" || !reject) return undefined;
       const rows = args.p_rows as Array<Record<string, unknown>>;
       return { data: { ok: true, results: rows.map((x) => ({ local_id: x.local_id, status: "rejected", reason: "parent_missing" })) }, error: null, status: 200 };
     };
     await startAndPass(r.e);
     expect(records(r.db)).toEqual([expect.objectContaining({ cloud_id: null, last_error_code: "parent_missing" })]);
+    const n = fileCalls(r.e).length;
+    await pass(r.e);
+    expect(fileCalls(r.e).length).toBe(n); // waiting out the back-off
+    reject = false;
+    advance(r.e, FILE_RETRY_BASE_MS);
+    await pass(r.e);
+    expect(r.ff.rows).toHaveLength(1);
+    expect(records(r.db)[0]).toMatchObject({ cloud_id: r.ff.rows[0].id, last_error_code: null });
+  });
+
+  // ================================================================ B1: a saved blob is never dropped
+  describe("B1: an upsert never drops bytes already online (over quota: refuse, never delete)", () => {
+    it("Q1: over_quota in the state after a file is saved with its bytes: nothing re-sent, the blob stays", async () => {
+      const r = setup();
+      emailWithFile(r, 1, Buffer.from("aaa"));
+      await startAndPass(r.e);
+      const blob = r.ff.rows[0].blobId;
+      expect(blob).not.toBeNull();
+      stateStorage(r.e, { used_bytes: 9, quota_bytes: 5, counted_bytes: 9, over_quota: true });
+      const n = calls(r.e, "cloud_upsert_files");
+      await pass(r.e);
+      expect(calls(r.e, "cloud_upsert_files")).toBe(n);
+      expect(r.ff.rows[0]).toMatchObject({ blobId: blob, version: 1 });
+      expect(r.ff.blobs.find((b) => b.id === blob)!.fenced).toBe(false);
+    });
+
+    it("Q1b: over_quota and the saved file's text arrives: re-sent WITH its blob, no register, nothing fenced", async () => {
+      const r = setup();
+      const att = emailWithFile(r, 1, Buffer.from("aaa"));
+      await startAndPass(r.e);
+      const blob = r.ff.rows[0].blobId;
+      stateStorage(r.e, { used_bytes: 9, quota_bytes: 5, counted_bytes: 9, over_quota: true });
+      setText(r.db, att, "late text");
+      const regs = calls(r.e, "cloud_register_blob");
+      await pass(r.e);
+      expect(calls(r.e, "cloud_register_blob")).toBe(regs);
+      expect(r.ff.rows[0]).toMatchObject({ blobId: blob, version: 2 });
+      expect(r.ff.rows[0].row).toMatchObject({ text_content: "late text", not_saved_reason: null, blob_sha256: r.ff.blobs[0].sha256 });
+      expect(r.ff.blobs[0].fenced).toBe(false);
+    });
+
+    it("Q2: the saved file's text arrives while its stored file cannot be read (or is gone): re-sent WITH its blob", async () => {
+      const r = setup();
+      const att = emailWithFile(r, 1, Buffer.from("aaa"));
+      await startAndPass(r.e);
+      const blob = r.ff.rows[0].blobId;
+      setText(r.db, att, "late text");
+      r.disk.failRead.add(`/fake/attachments/${att}.bin`);
+      r.disk.files.delete(`/fake/attachments/${att}.bin`);
+      await pass(r.e);
+      expect(r.ff.rows[0]).toMatchObject({ blobId: blob, version: 2 });
+      expect(r.ff.rows[0].row).toMatchObject({ text_content: "late text", not_saved_reason: null });
+      expect(r.ff.blobs[0].fenced).toBe(false);
+    });
+
+    it("Q3: quota exactly full, a new file B, and saved file A changes in the same pass: B refused, A keeps its blob", async () => {
+      const r = setup();
+      const a = Buffer.from("aaaa");
+      const attA = emailWithFile(r, 1, a);
+      await startAndPass(r.e);
+      r.ff.quotaBytes = a.length; // exactly full
+      const blobA = r.ff.rows[0].blobId;
+      const attB = emailWithFile(r, 2, Buffer.from("bbbb"));
+      setText(r.db, attA, "late text for A");
+      await pass(r.e);
+      const rowA = r.ff.rows.find((x) => x.localId === attA)!;
+      const rowB = r.ff.rows.find((x) => x.localId === attB)!;
+      expect(rowB.row).toMatchObject({ not_saved_reason: "quota_exceeded", blob_sha256: null });
+      expect(rowA).toMatchObject({ blobId: blobA, version: 2 });
+      expect(rowA.row).toMatchObject({ not_saved_reason: null, text_content: "late text for A" });
+      expect(r.ff.blobs.find((b) => b.id === blobA)!.fenced).toBe(false);
+    });
+
+    it("the fake fences a replaced blob on applied (FILE:fence), so a dropped blob is visible to this suite", async () => {
+      const r = setup();
+      emailWithFile(r, 1, Buffer.from("aaa"));
+      await startAndPass(r.e);
+      const row = r.ff.rows[0];
+      const payload = { ...row.row, blob_sha256: null, not_saved_reason: "quota_exceeded", content_hash: "f".repeat(64) };
+      await r.e.client.upsertFiles(USER_A, r.e.server.calls.find((c) => c.fn === "cloud_upsert_files")!.args.p_source_install_id as string, r.e.server.deals[0].id, [payload]);
+      expect(r.ff.blobs[0].fenced).toBe(true);
+    });
+
+    it("blob_unavailable for a saved blob forgets it; after the back-off the file registers again", async () => {
+      const r = setup();
+      const att = emailWithFile(r, 1, Buffer.from("aaa"));
+      await startAndPass(r.e);
+      r.ff.blobs[0].fenced = true; // the server lost it (e.g. a size_mismatch fence)
+      setText(r.db, att, "late");
+      await pass(r.e);
+      expect(records(r.db)[0]).toMatchObject({ last_error_code: "blob_unavailable" });
+      advance(r.e, FILE_RETRY_BASE_MS);
+      await pass(r.e);
+      expect(r.ff.blobs.filter((b) => !b.fenced)).toHaveLength(1);
+      expect(r.ff.rows[0].blobId).toBe(r.ff.blobs.find((b) => !b.fenced)!.id);
+    });
+  });
+
+  // ================================================================ B2: eligibility per file and per call
+  describe("B2: eligibility is checked per file before its read and per row right before the upsert", () => {
+    async function twoSaved() {
+      const r = setup();
+      addEmail(r.db, fz(1, 1));
+      linkEmail(r.db, fz(2, 1), r.deal, fz(1, 1));
+      addEmail(r.db, fz(1, 2));
+      linkEmail(r.db, fz(2, 2), r.deal, fz(1, 2));
+      await startAndPass(r.e);
+      for (const n of [1, 2]) {
+        const p = `/fake/attachments/${fz(5, n)}.bin`;
+        addEmailAttachment(r.db, fz(5, n), fz(1, n), { size: 3, path: p });
+        r.disk.files.set(p, Buffer.from(`f${n}x`));
+      }
+      r.db.exec("DELETE FROM cloud_sync_dirty");
+      return r;
+    }
+    // The unlink marks the deal dirty, so until the deal's own pass answers that change, no row of that deal goes
+    // (file 1 included); the next pass sends file 1 and never file 2.
+    it("R1: the user unlinks email 2 while file 1 is being read: file 2 is not read, not uploaded, never sent", async () => {
+      const r = await twoSaved();
+      r.disk.onRead = () => {
+        r.disk.onRead = null;
+        unlink(r.db, fz(2, 2));
+      };
+      await pass(r.e);
+      expect(r.disk.reads).toEqual([`/fake/attachments/${fz(5, 1)}.bin`]);
+      expect(r.ff.uploads).toHaveLength(1);
+      expect(sentRows(r.e)).toEqual([]);
+      await pass(r.e);
+      expect(sentRows(r.e).map((x) => x.local_id)).toEqual([fz(5, 1)]);
+      expect(r.ff.rows.map((x) => x.localId)).toEqual([fz(5, 1)]);
+      expect(r.disk.reads.filter((p) => p.includes(fz(5, 2)))).toEqual([]);
+    });
+    it("R1b: the user unlinks email 2 during file 2's own upload: its row is dropped from the upsert call", async () => {
+      const r = await twoSaved();
+      r.disk.onUpload = () => {
+        if (r.ff.uploads.length === 1) {
+          r.disk.onUpload = null;
+          unlink(r.db, fz(2, 2));
+        }
+      };
+      await pass(r.e);
+      expect(r.disk.reads).toHaveLength(2);
+      expect(sentRows(r.e)).toEqual([]);
+      await pass(r.e);
+      expect(sentRows(r.e).map((x) => x.local_id)).toEqual([fz(5, 1)]);
+      expect(r.ff.rows.map((x) => x.localId)).toEqual([fz(5, 1)]);
+    });
+  });
+
+  // ================================================================ S2, S3, 0 bytes
+  it("S2: one file whose upload fails is recorded with a back-off; the next file still goes; the failed one is retried later", async () => {
+    const r = setup();
+    const a1 = emailWithFile(r, 1, Buffer.from("one"));
+    const a2 = emailWithFile(r, 2, Buffer.from("two"));
+    r.ff.uploadAnswers.push({ failed: "timeout" });
+    const s = await startAndPass(r.e);
+    expect(s?.files?.stopped).toBeNull();
+    expect(r.ff.rows.map((x) => x.localId)).toEqual([a2]);
+    expect(records(r.db).find((x) => x.local_id === a1)).toMatchObject({ last_error_code: "timeout", cloud_id: null });
+    const reads = r.disk.reads.length;
+    await pass(r.e);
+    expect(r.disk.reads.length).toBe(reads); // not retried inside the back-off
+    advance(r.e, FILE_RETRY_BASE_MS);
+    await pass(r.e);
+    expect(r.ff.rows.map((x) => x.localId).sort()).toEqual([a1, a2].sort());
+  });
+
+  it("S2: two upload failures in a row stop the step for the pass (the link is likely down)", async () => {
+    const r = setup();
+    for (let i = 1; i <= 4; i++) emailWithFile(r, i, Buffer.from(`f-${i}`));
+    r.ff.uploadAnswers.push({ failed: "network" }, { failed: "network" });
+    const s = await startAndPass(r.e);
+    expect(s?.files?.stopped).toBe("network");
+    expect(r.disk.reads).toHaveLength(2);
+  });
+
+  it("S2: at most one upload in flight; a timed-out one still running makes the next answer busy at once", async () => {
+    let release: () => void = () => undefined;
+    const sends: string[] = [];
+    const upload = boundedUpload(async (p) => {
+      sends.push(p);
+      if (sends.length === 1) await new Promise<void>((res) => (release = res));
+      return { error: null };
+    }, 20);
+    expect(await upload("a", Buffer.from("1"), "application/pdf")).toEqual({ failed: "timeout" });
+    expect(await upload("b", Buffer.from("2"), "application/pdf")).toEqual({ failed: "busy" });
+    expect(sends).toEqual(["a"]);
+    release();
+    await new Promise((res) => setTimeout(res, 0));
+    expect(await upload("c", Buffer.from("3"), "application/pdf")).toBe("ok");
+    expect(await upload("d", Buffer.from("4"), "x")).toBe("ok");
+    const exists = boundedUpload(async () => ({ error: { statusCode: "409", message: "The resource already exists at /secret/path" } }));
+    expect(await exists("e", Buffer.from("5"), "x")).toBe("exists");
+    const failed = boundedUpload(async () => ({ error: { statusCode: "500", message: "/secret/path failed" } }));
+    expect(await failed("f", Buffer.from("6"), "x")).toEqual({ failed: "http_500" });
+  });
+
+  it("T1 (S3): an unexpected error in the step fails the step, not the pass: the pass finishes and reports it", async () => {
+    const r = setup();
+    const att = emailWithFile(r, 1, Buffer.from("aaa"));
+    await startAndPass(r.e);
+    r.ff.rows.length = 0;
+    r.db.exec("DELETE FROM cloud_sync_state WHERE entity = 'file'");
+    void att;
+    r.disk.open = async () => {
+      throw new Error("boom /secret/path");
+    };
+    const s = await pass(r.e);
+    expect(s?.outcome).toBe("done");
+    expect(s?.files).toMatchObject({ stopped: "step_error", errorClass: "Error" });
+    expect(JSON.stringify(r.e.logs).includes("/secret/path")).toBe(false);
+  });
+
+  it("a 0-byte attachment goes as a row with its text, no blob and no reason; no register", async () => {
+    const r = setup();
+    emailWithFile(r, 1, Buffer.alloc(0), { text: "cover note", size: 0 });
+    await startAndPass(r.e);
+    expect(calls(r.e, "cloud_register_blob")).toBe(0);
+    expect(sentRows(r.e)[0]).toMatchObject({ size_bytes: 0, blob_sha256: null, not_saved_reason: null, text_content: "cover note" });
+    expect(r.ff.rows).toHaveLength(1);
     const n = fileCalls(r.e).length;
     await pass(r.e);
     expect(fileCalls(r.e).length).toBe(n);
@@ -447,7 +740,7 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
       r.db.exec("DELETE FROM cloud_sync_dirty");
       return r;
     }
-    const ids = (r: Rig) => selectFileCandidates(r.db, PROJECT, USER_A, (a) => desiredKind(a, false)).map((c) => c.attachment.id).sort();
+    const ids = (r: Rig) => selectFileCandidates(r.db, PROJECT, USER_A, (a) => desiredKind(a, false), new Date("2026-11-14T12:00:00.000Z")).map((c) => c.attachment.id).sort();
 
     it("baseline: both attachments are candidates", async () => {
       expect(ids(await saved())).toEqual([fz(5, 1), fz(5, 2)]);
