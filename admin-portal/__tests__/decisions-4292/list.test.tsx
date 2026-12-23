@@ -218,6 +218,22 @@ describe('cards: chevron and expanded state', () => {
     for (const n of [24, 25, 26, 27]) expect(chevron(n).getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('the linked item line is on the expanded card only', async () => {
+    await openList({ pm_list_decisions: listHandler([listCaptured]) });
+    const c = card(24);
+    const itemLine = (el: HTMLElement) => el.querySelector('a[href^="/dashboard/pm/tasks/"]');
+    expect(within(c).queryByTestId('card-item-line')).toBeNull();
+    expect(itemLine(c)).toBeNull();
+    expect(within(c).queryByText('fx4292r page item a')).toBeNull();
+    fireEvent.click(chevron(24));
+    const line = within(card(24)).getByTestId('card-item-line');
+    expect(line.querySelector('a[href^="/dashboard/pm/tasks/"]')).toBeTruthy();
+    expect(within(line).getByText('fx4292r page item a')).toBeTruthy();
+    expect(line.textContent).toMatch(/#\d+/);
+    fireEvent.click(chevron(24));
+    expect(within(card(24)).queryByTestId('card-item-line')).toBeNull();
+  });
+
   it('collapsed card: two-line context and one row of option chips', async () => {
     await openList({ pm_list_decisions: listHandler([listCaptured]) });
     const c = card(24);
