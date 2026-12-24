@@ -5,11 +5,12 @@
  *                                           updated_by, updated_at; a refusal answers ok false and error only.
  *   set_org_ai_team_tools(p_org, p_enabled) migration 20261220150000. Answer: { ok: true, team_tools_enabled } or
  *                                           { ok: false, error }.
- * Both are SECURITY DEFINER, EXECUTE authenticated only, and refuse anyone who is not an active admin of that
- * brokerage, a support session, and a personal organization. The portal calls them with the signed-in user's own
- * client (lib/supabase/server createClient); nothing here uses a service client.
+ * Both are SECURITY DEFINER, EXECUTE authenticated only, and refuse a support session and a personal organization.
+ * The setter refuses anyone who is not an active admin of that brokerage; the getter, from migration 20261229110000
+ * (q27), also admits an active IT admin of that brokerage (read-only view). The portal calls them with the signed-in
+ * user's own client (lib/supabase/server createClient); nothing here uses a service client.
  *
- * Reachability: app/dashboard/settings/page.tsx (an admin's organization settings) -> readAiTeamToolsState;
+ * Reachability: app/dashboard/settings/page.tsx (an admin's or IT admin's organization settings) -> readAiTeamToolsState;
  * components/settings/AiTeamToolsCard.tsx -> lib/actions/aiTeamTools.ts setAiTeamToolsEnabled -> writeAiTeamTools.
  *
  * Fail closed: an answer that is not exactly the getter's shape is "no card", never a guessed state.
