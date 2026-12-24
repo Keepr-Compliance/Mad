@@ -1,13 +1,13 @@
-"""BACKLOG-4295 PR-1: the rolled-back hosted-test calls for migration 20261225100000 (the four web_ read wrappers).
+"""BACKLOG-4295 PR-1: the rolled-back hosted-test calls for migration 20261231100000 (the four web_ read wrappers).
 Imported by gen.py, which writes and checks them. WRITTEN, NOT SENT.
 
 Every call is ONE transaction that ends in RAISE EXCEPTION, so nothing it does persists. Fixtures (invented
 '@example.test' users, one brokerage, all ids from gen_random_uuid()): AG and BC have Keepr Cloud (add-on assigned through
 assign_member_addon as service_role, Keepr Cloud turned on through set_my_cloud_autosave as the user); NL is a member with
 no add-on. Then DIRECT rows (session_replication_role replica, as the desktop's writers would leave them): AG's deal DA1
-with one checklist and one todo and two emails (MA1 linked; MA2 needs_review and hidden from export); BC's deal DB1 with
-one email MB1. Each person's active computer is the install their rows came from. The messages upload switch is turned on
-for the call if it is off (the singleton row; rolled back).
+with one checklist and one todo and two emails (MA1 linked, with one live file row; MA2 needs_review and hidden from
+export); BC's deal DB1 with one email MB1. Each person's active computer is the install their rows came from. The messages upload and files
+upload switches are turned on for the call if they are off (the singleton row; rolled back).
 
 s0 (harness-4295-s0-structure.sql): every mechanism once: the fixture, the migration, one call of each wrapper as AG,
   one refusal, the budget rows, the rollback. Answers STRUCTURE-ANSWER.
@@ -15,15 +15,17 @@ controls (harness-4295-controls-<n>.sql): per unit, in a subtransaction that und
   then for a mutation unit the unit's wrapper statement on top, then the checks below. Answers CONTROLS-ANSWER.
   owner scope: AG reads DA1, its checklist and both emails; AG asking for BC's deal or message gets not_found
   labels: MA2 carries review_state needs_review and hidden_from_export true in the list and in get_message's deals
+  files: MA1's file row is live and the files switch is on, and both message answers still say files [] and files_more 0
   refusals, each wrapper: no user id (not_signed_in), a support session (impersonating), no licence (not_entitled), the
   notice not accepted (not_entitled, which the deal readers would answer), anon and service_role cannot execute
   budget: a full minute bucket answers rate_limited; a call writes the web_ buckets and not the AI connection's
   a second run refuses; the rollback runs
 Mutations (the likely wrong builds): the owner taken from the request; the entitlement check missing; a support session
-allowed; the labels dropped; needs-review messages left out; grant to anon; no budget; SECURITY INVOKER; no signed-in check.
+allowed; the labels dropped; needs-review messages left out; grant to anon; no budget; SECURITY INVOKER; no signed-in check;
+files opened (p_files true in each message wrapper, p_files from the release switch).
 Each mutation is an exact-text edit that stops the generator unless it matches exactly once.
 
-The calls are valid only on a database where the ten dependencies have the pinned bodies and 20261225100000 is absent:
+The calls are valid only on a database where the ten dependencies have the pinned bodies and 20261231100000 is absent:
 the migration's own pre-check and the fixture stop the call otherwise (fail closed).
 """
 import json
@@ -117,13 +119,13 @@ END $h$;
 """
 
 USERS = ['AG', 'BC', 'NL']
-KEYS = USERS + ['OT', 'DA1', 'DB1', 'CA1', 'IA1', 'MA1', 'MA2', 'MB1']
+KEYS = USERS + ['OT', 'DA1', 'DB1', 'CA1', 'IA1', 'MA1', 'MA2', 'MB1', 'FA1']
 BODY_MA1 = 'Fixture 4295 body one. Inspection is booked for Tuesday.'
 
 FIXTURES = r"""DO $fx4295$
 DECLARE r jsonb; ua text;
 BEGIN
-  PERFORM pg_temp.fx_check('20261225100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'), NULL);
+  PERFORM pg_temp.fx_check('20261231100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000'), NULL);
   PERFORM pg_temp.fx_check('no web_ function yet', pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
   PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY[%(keys)s]) x;
@@ -159,8 +161,8 @@ BEGIN
     r := pg_temp.as_user(ua, 'SELECT to_jsonb(public.cloud_autosave_entitled())');
     PERFORM pg_temp.fx_check('entitled ' || ua, r = to_jsonb(ua IN ('AG', 'BC')), r::text);
   END LOOP;
-  -- the messages upload switch on for this call (singleton row; rolled back with the call)
-  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id AND messages_upload IS NOT TRUE;
+  -- the messages and files upload switches on for this call (singleton row; rolled back with the call)
+  UPDATE public.cloud_release_switches SET messages_upload = true, files_upload = true WHERE id AND (messages_upload AND files_upload) IS NOT TRUE;
   -- DIRECT, as the desktop's upload leaves them: each person's install is their own fixture id
   SET LOCAL session_replication_role = replica;
   UPDATE public.cloud_autosave_settings SET active_install_id = user_id
@@ -180,10 +182,13 @@ BEGIN
   VALUES (pg_temp.f('AG'), pg_temp.f('MA1'), pg_temp.f('DA1'), 'linked', false, pg_temp.hash('LA1'), now() - interval '2 hours'),
          (pg_temp.f('AG'), pg_temp.f('MA2'), pg_temp.f('DA1'), 'needs_review', true, pg_temp.hash('LA2'), now() - interval '1 hour'),
          (pg_temp.f('BC'), pg_temp.f('MB1'), pg_temp.f('DB1'), 'linked', false, pg_temp.hash('LB1'), now() - interval '1 hour');
+  INSERT INTO public.cloud_message_files (id, owner_user_id, cloud_message_id, local_attachment_id, filename, mime_type, size_bytes, content_hash)
+  VALUES (pg_temp.f('FA1'), pg_temp.f('AG'), pg_temp.f('MA1'), 'fx4295-fa1', 'Fixture 4295.pdf', 'application/pdf', 10, pg_temp.hash('FA1'));
   SET LOCAL session_replication_role = origin;
   r := pg_temp.as_user('AG', 'SELECT public.get_my_cloud_autosave_state()');
   PERFORM pg_temp.fx_check('AG state', r -> 'entitled' = 'true'::jsonb AND r #> '{switches,messages_upload}' = 'true'::jsonb
                            AND r ->> 'active_install_id' = pg_temp.s('AG'), r::text);
+  PERFORM pg_temp.fx_check('files switch on', (SELECT w.files_upload FROM public.cloud_release_switches w WHERE w.id), NULL);
 END
 $fx4295$;
 """ % {'keys': ', '.join(f"'{k}'" for k in KEYS), 'users': ', '.join(f"'{u}'" for u in USERS),
@@ -243,12 +248,15 @@ CHECK_BODY = (
     + P('C_msgs_labels', "a -> 'ok' = 'true'::jsonb AND a #> '{result,messages}' @> jsonb_build_array("
         "jsonb_build_object('message_id', pg_temp.s('MA2'), 'review_state', 'needs_review', 'hidden_from_export', true))"
         " AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA1'), 'review_state', 'linked'))", "a")
+    + P('C_msgs_no_files', "a -> 'ok' = 'true'::jsonb AND (SELECT count(*) = 1 AND bool_and(m -> 'files' = '[]'::jsonb AND m -> 'files_more' = '0'::jsonb)"
+        " FROM jsonb_array_elements(a #> '{result,messages}') m WHERE m ->> 'message_id' = pg_temp.s('MA1'))", "a")
     + refused('C_msgs_other', "pg_temp.as_user('AG', pg_temp.q_msgs('DB1'))", 'not_found')
     + "  a := pg_temp.as_user('AG', pg_temp.q_msg('MA2'));\n"
     + P('C_msg_labels', "a -> 'ok' = 'true'::jsonb AND a #> '{result,message,deals}' = jsonb_build_array(jsonb_build_object("
         "'deal_id', pg_temp.s('DA1'), 'review_state', 'needs_review', 'hidden_from_export', true))", "a")
     + "  a := pg_temp.as_user('AG', pg_temp.q_msg('MA1'));\n"
     + P('C_msg_body', f"a -> 'ok' = 'true'::jsonb AND a #>> '{{result,message,body_text}}' = '{BODY_MA1}'", "a")
+    + P('C_msg_no_files', "a -> 'ok' = 'true'::jsonb AND a #> '{result,files}' = '[]'::jsonb AND a #> '{result,files_more}' = '0'::jsonb", "a #> '{result,files}'")
     + refused('C_msg_other', "pg_temp.as_user('AG', pg_temp.q_msg('MB1'))", 'not_found')
     + refused('C_bad_input', "pg_temp.as_user('AG', 'SELECT public.web_get_deal(''not-a-uuid'', NULL)')", 'invalid_input')
     + "  -- the budget: the web buckets only; a full minute answers rate_limited\n"
@@ -263,7 +271,7 @@ CHECK_BODY = (
     + per_fn_checks()
     + "  -- a second run refuses\n"
     + "  t := pg_temp.run(%(COMMITTED)s);\n"
-    + P('C_rerun_refused', "t LIKE 'ERR P0001 MIGRATION 20261225100000 REFUSED%%'", "t")
+    + P('C_rerun_refused', "t LIKE 'ERR P0001 MIGRATION 20261231100000 REFUSED%%'", "t")
     + "  -- the rollback (the committed statements put back first for a mutation unit)\n"
     + "  t := pg_temp.run(%(COMMITTED_FNS)s || %(RB)s);\n"
     + P('C_rb_runs', "t = 'ok' AND pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL"
@@ -305,6 +313,11 @@ def mutations(g):
         'M_no_budget': (E('M_no_budget', 'web_list_deals', g.BUDGET, ''), ['C_budget_minute']),
         'M_invoker': (E('M_invoker', 'web_get_deal', 'VOLATILE SECURITY DEFINER', 'VOLATILE SECURITY INVOKER'), ['C_deal_own']),
         'M_no_signed_in': (E('M_no_signed_in', 'web_get_message', g.GUARD_SIGNED_IN, ''), ['C_msg_no_uid']),
+        # files opened: the likely wrong builds are p_files true, and p_files taken from the release switch
+        'M_files_list': (E('M_files_list', 'web_list_deal_messages', 'v_key, v_id, false);', 'v_key, v_id, true);'), ['C_msgs_no_files']),
+        'M_files_get': (E('M_files_get', 'web_get_message', 'coalesce(p_part, 1), false);', 'coalesce(p_part, 1), true);'), ['C_msg_no_files']),
+        'M_files_switch': (E('M_files_switch', 'web_get_message', 'coalesce(p_part, 1), false);',
+                             'coalesce(p_part, 1), (SELECT w.files_upload FROM public.cloud_release_switches w WHERE w.id));'), ['C_msg_no_files']),
     }
 
 
@@ -441,7 +454,8 @@ def harness_own(text):
     return re.sub(r'(\$[mr]\$).*?\1', "''", text, flags=re.S)
 
 
-SINGLETON_UPDATE = 'UPDATE public.cloud_release_switches SET messages_upload = true WHERE id AND messages_upload IS NOT TRUE;'
+SINGLETON_UPDATE = ('UPDATE public.cloud_release_switches SET messages_upload = true, files_upload = true'
+                    ' WHERE id AND (messages_upload AND files_upload) IS NOT TRUE;')
 
 
 def static_problems(files_, g):
@@ -507,44 +521,66 @@ def footprint(g):
         'harness writes directly (DELETE): ' + ', '.join(dele),
         'product functions called: assign_member_addon (member_addons), set_my_cloud_autosave (cloud_autosave_settings), '
         'get_my_cloud_autosave_state, cloud_autosave_entitled (reads), the four web_ wrappers (mcp_rate_counters)',
-        'locks: the singleton row of public.cloud_release_switches (row lock until the call ends, only when the switch was off);'
+        'locks: the singleton row of public.cloud_release_switches (row lock until the call ends, only when messages_upload or files_upload was off);'
         ' _mcp_bump prunes up to 200 mcp_rate_counters rows older than a day (row locks, SKIP LOCKED, undone with the call)',
         'the migration under test (per unit, rolled back): CREATE FUNCTION of the four web_ wrappers and their grants',
         'the rollback under test: DROP FUNCTION of the four, DELETE supabase_migrations.schema_migrations (0 rows)',
     ])
 
 
+def _decoded(text):
+    """the text with each saved kt-sql line {"message": "..."} replaced by its decoded message (the marker inside the line
+    as saved is followed by escaped quotes); any other line as it is"""
+    out = []
+    for line in text.split('\n'):
+        try:
+            d = json.loads(line) if line.lstrip().startswith('{') else None
+        except ValueError:
+            d = None
+        out.append(d['message'] if isinstance(d, dict) and isinstance(d.get('message'), str) else line)
+    return '\n'.join(out)
+
+
 def _answers(text, kind):
-    return re.findall(kind + r'-ANSWER (\{.*?\})\s*(?:$|\n)', text, re.S) or re.findall(kind + r'-ANSWER (\{.*\})', text, re.S)
+    """(the answers in the order they were saved, a problem per answer that cannot be read)"""
+    t, mark, found, errs = _decoded(text), kind + '-ANSWER ', [], []
+    i = t.find(mark + '{')
+    while i >= 0:
+        try:
+            found.append(json.JSONDecoder().raw_decode(t, i + len(mark))[0])
+        except ValueError as e:
+            errs.append(f'unreadable answer: {e}')
+        i = t.find(mark + '{', i + len(mark))
+    return found, errs
 
 
 def judge(text, g, want=None, green_ok=False):
     if want == 's0':
-        found = _answers(text, 'STRUCTURE')
-        if not found:
-            return ['no STRUCTURE-ANSWER in the answer']
-        try:
-            a = json.loads(found[-1])
-        except ValueError as e:
-            return [f'unreadable answer: {e}']
-        bad = [] if a.get('migration_md5') == g.MIG_MD5 else [f"migration md5 {a.get('migration_md5')} is not {g.MIG_MD5}"]
+        found, errs = _answers(text, 'STRUCTURE')
+        if errs or not found:
+            return errs or ['no STRUCTURE-ANSWER in the answer']
+        a = found[-1]
+        md5_bad = [] if a.get('migration_md5') == g.MIG_MD5 else [f"migration md5 {a.get('migration_md5')} is not {g.MIG_MD5}"]
+        mig = str(a.get('migration'))
+        if mig != 'ok':  # nothing after it can work: one verdict, not eight
+            what = 'migration refused, nothing changed' if re.search(r'MIGRATION \d{14} REFUSED', mig) else 'migration failed'
+            return [f's0: structure RED, {what}: {mig}', 's0: the later steps need the migration and are not judged'] + md5_bad
+        bad = md5_bad
         for k, _ in S0_STEPS:
             if not S0_WANT[k](a.get(k)):
-                bad.append(f's0 {k}: {str(a.get(k))[:300]}')
+                got = str(a.get(k))
+                later = re.search(r'ROLLBACK \d{14} REFUSED.*(later version in the ledger: \d{14})', got) if k == 'rollback' else None
+                bad.append(f's0: structure RED, rollback refused ({later.group(1)}): {got[:300]}' if later else f's0 {k}: {got[:300]}')
         return bad
     bad = []
     names = check_names()
     muts = mutations(g)
-    found = _answers(text, 'CONTROLS')
+    found, errs = _answers(text, 'CONTROLS')
+    bad += errs
     if not found:
-        return ['no CONTROLS-ANSWER in the answer']
+        return bad or ['no CONTROLS-ANSWER in the answer']
     seen = {}
-    for blob in found:
-        try:
-            a = json.loads(blob)
-        except ValueError as e:
-            bad.append(f'unreadable answer: {e}')
-            continue
+    for a in found:
         if a.get('meta', {}).get('migration_md5') != g.MIG_MD5:
             bad.append(f"migration md5 {a.get('meta', {}).get('migration_md5')} is not {g.MIG_MD5}")
         seen.update(a.get('units', {}))
@@ -569,6 +605,18 @@ def judge(text, g, want=None, green_ok=False):
     return bad
 
 
+# what kt-sql saved for the first two s0 calls, under the version this migration had then. No fully green real answer exists
+# yet: the green cases below are planted.
+REAL_REFUSED = 'answer-s0-refused.txt'  # the migration refused (the readers' older signatures pinned)
+REAL_ROLLBACK_REFUSED = 'answer-s0-rollback-refused.txt'  # migration and four frames ok, the rollback refused (ids replaced)
+
+
+def as_saved(msg):
+    """a message in the shape kt-sql saves (REAL_REFUSED): one JSON line {"message": ...}, then the status line"""
+    return json.dumps({'message': 'Failed to run sql query: ' + msg + '\nCONTEXT:  PL/pgSQL function inline_code_block line 54 at RAISE\n'}) \
+        + '\nkt-sql: HTTP 400\n'
+
+
 def selftest(g, green_ok=False):
     names = check_names()
     muts = mutations(g)
@@ -584,6 +632,8 @@ def selftest(g, green_ok=False):
                'buckets': 'web_read_day:00000000-0000-0000-0000-000000000001=4,web_read_min:00000000-0000-0000-0000-000000000001=4',
                'rollback': 'ok'}
     s0 = lambda d: 'ERROR: P0001: STRUCTURE-ANSWER ' + json.dumps(d)
+    refused_real = open(os.path.join(g.HERE, REAL_REFUSED), encoding='utf-8').read()
+    partly_real = open(os.path.join(g.HERE, REAL_ROLLBACK_REFUSED), encoding='utf-8').read()
     cases = [('a good answer', wrap(good), None, False),
              ('another migration md5', wrap(good, '0' * 32), None, True),
              ('a clean check red', wrap({**good, 'clean': {**good['clean'], 'C_deal_own': 'FAIL: ok'}}), None, True),
@@ -595,13 +645,37 @@ def selftest(g, green_ok=False):
              ('s0 good', s0(s0_good), 's0', False),
              ('s0 a step errored', s0({**s0_good, 'deal': 'ERR 42883 function does not exist'}), 's0', True),
              ('s0 the AI bucket written', s0({**s0_good, 'buckets': 'call_user:00000000-0000-0000-0000-000000000001=4'}), 's0', True),
-             ('s0 no answer', 'kt-sql: HTTP 200', 's0', True)]
+             ('s0 no answer', 'kt-sql: HTTP 200', 's0', True),
+             # the same answers as kt-sql saves them
+             ('a good answer, as saved', as_saved(wrap(good)), None, False),
+             ('a good answer in two calls, as saved', as_saved(wrap({u: good[u] for u in list(good)[:7]})) + as_saved(wrap({u: good[u] for u in list(good)[7:]})), None, False),
+             ('a mutation that stays green, as saved', as_saved(wrap({**good, first: {c: 'PASS' for c in names}})), None, True),
+             ('s0 good, as saved', as_saved(s0(s0_good)), 's0', False),
+             ('s0 a step errored, as saved', as_saved(s0({**s0_good, 'deal': 'ERR 42883 function does not exist'})), 's0', True),
+             ('s0 refused, then sent again and good', refused_real + as_saved(s0(s0_good)), 's0', False)]
     wrong = 0
     for what, text, want, expect_bad in cases:
         got = bool(J(text, want))
         ok = got == expect_bad
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
+    # the real saved answer (the migration refused): the verdict is named, not only 'a problem'
+    got = J(refused_real, 's0')
+    ok = (bool(got) and got[0].startswith(f's0: structure RED, migration refused, nothing changed: ERR P0001 MIGRATION ')
+          and not any('unreadable' in x for x in got))
+    wrong += 0 if ok else 1
+    print(('ok  ' if ok else 'BAD ') + 'the real saved s0 answer: ' + (got[0][:110] if got else '(clean)'))
+    # the real saved answer with a green migration and four ok frames: the rollback is the only step judged red
+    got = J(partly_real, 's0')
+    ok = (len([x for x in got if x.startswith('s0')]) == 1 and len(got) == 2 and got[0].startswith('migration md5 ')
+          and got[1].startswith('s0: structure RED, rollback refused (later version in the ledger: 20261229100000)'))
+    wrong += 0 if ok else 1
+    print(('ok  ' if ok else 'BAD ') + 'the real saved s0 answer with only the rollback refused: ' + (got[-1][:110] if got else '(clean)'))
+    # as_saved writes the shape of the real file
+    ok = [sorted(json.loads(l)) if l.startswith('{') else l for l in as_saved('x').split('\n')] == \
+        [sorted(json.loads(l)) if l.startswith('{') else l for l in refused_real.split('\n')]
+    wrong += 0 if ok else 1
+    print(('ok  ' if ok else 'BAD ') + 'the planted saved answers have the shape of the real file')
     # every named check of every mutant alone staying green must be called bad
     one = [(u, c) for u, m in muts.items() for c in m[1]]
     missed = [f'{u}: only {c} stays green' for u, c in one if not J(wrap({**good, u: {**good[u], c: 'PASS'}}))]
@@ -628,7 +702,7 @@ def selftest(g, green_ok=False):
 def static_plants(g):
     """(what, files) pairs: the generated files with one planted wrong edit each (a wrong build the harness cannot run here)"""
     base = g.all_files()
-    mk, rk = g.MIG, f'{g.REL}/rollback-{g.V}.sql'
+    mk, rk, ak = g.MIG, f'{g.REL}/rollback-{g.V}.sql', f'{g.REL}/apply-{g.V}.sql'
     sub = lambda k, old, new: {**base, k: base[k].replace(old, new, 1) if base[k].count(old) >= 1 else g.edit(base[k], old, new, 'plant')}
     msgs = g.STMTS['web_list_deal_messages']
     return [
@@ -646,7 +720,15 @@ def static_plants(g):
         ('labels stripped from the frame', sub(mk, "  RETURN jsonb_build_object('ok', true, 'result', v_res);",
                                                "  RETURN jsonb_build_object('ok', true, 'result', v_res #- '{message,deals}');")),
         ('needs-review left out by default', sub(mk, "p_review IS NOT DISTINCT FROM 'linked_only'", "p_review IS DISTINCT FROM 'all'")),
+        ('files opened in the list', sub(mk, 'v_key, v_id, false);', 'v_key, v_id, true);')),
+        ('files opened in one message', sub(mk, 'coalesce(p_part, 1), false);', 'coalesce(p_part, 1), true);')),
+        ('files from the release switch', sub(mk, 'coalesce(p_part, 1), false);',
+                                              'coalesce(p_part, 1), (SELECT w.files_upload FROM public.cloud_release_switches w WHERE w.id));')),
         ('lock_timeout missing', sub(mk, "SET LOCAL lock_timeout = '3s';\n", '')),
+        ('the ledger insert at another version', {**base, ak: g.edit(base[ak], f"VALUES ('{g.V}', ", "VALUES ('20261221115000', ", 'plant')}),
+        ('the rollback delete at another version', {**base, rk: g.edit(base[rk], f"schema_migrations WHERE version = '{g.V}';", "schema_migrations WHERE version = '20261221115000';", 'plant')}),
+        ('the later-version rule at another version', {**base, rk: base[rk].replace(f"m.version > '{g.V}'", "m.version > '20261221115000'")}),
+        ('a released version left in a comment', sub(mk, f'-- Migration {g.V}:', '-- Migration ' + '20261225' + '100000:')),
         ('rollback drop removed', sub(rk, g.RB_DROP, '')),
         ('README omits a table the calls write', {**base, f'{g.REL}/README.md': open(os.path.join(g.REPO, g.REL, 'README.md'), encoding='utf-8').read()
             .replace('public.cloud_release_switches', 'the switch row')}),

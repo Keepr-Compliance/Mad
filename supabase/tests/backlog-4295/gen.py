@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""BACKLOG-4295 PR-1: migration 20261225100000 "web read wrappers" and its rolled-back controls.
+"""BACKLOG-4295 PR-1: migration 20261231100000 "web read wrappers" and its rolled-back controls.
 
 Writes (python3 -I gen.py):
-  supabase/migrations/20261225100000_backlog_4295_web_read_wrappers.sql   the migration
-  supabase/tests/backlog-4295/apply-20261225100000.sql                    the migration text unchanged, then its ledger row
-  supabase/tests/backlog-4295/rollback-20261225100000.sql                 drops the four wrappers, deletes the ledger row
+  supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql   the migration
+  supabase/tests/backlog-4295/apply-20261231100000.sql                    the migration text unchanged, then its ledger row
+  supabase/tests/backlog-4295/rollback-20261231100000.sql                 drops the four wrappers, deletes the ledger row
   supabase/tests/backlog-4295/harness-4295-s0-structure.sql               ONE rolled-back call: every mechanism once
   supabase/tests/backlog-4295/harness-4295-controls-<n>.sql               rolled-back calls: clean + named mutations
                                                                           (WRITTEN, NOT SENT)
@@ -21,12 +21,14 @@ session (_mcp_impersonating), Keepr Cloud not entitled (cloud_autosave_entitled(
 input, the read budget (120 calls a minute and 10000 a UTC day per person, buckets web_read_min:/web_read_day:, not the
 AI connection's). Then the reader(s) in a read-only block that is always undone; the reader frame is returned unchanged
 as {ok: true, result: <frame>} (web_get_deal: result {deal, checklists}). A refusal is {ok: false, error: <code>}.
+The two message readers are the ones 20261221100000 (BACKLOG-4275) leaves: their last argument p_files is always the literal
+false here, so the answers name no file (files [], files_more 0) whatever the files switch or the person's setting is.
 
   python3 -I gen.py                          write the files
   python3 -I gen.py check                    regenerate in memory; fail if a written file differs or a static rule is red
   python3 -I gen.py bodies                   every body md5 (dependencies and the four new bodies)
   python3 -I gen.py footprint                what the harness calls write, for the send note
-  python3 -I gen.py judge <answers> [s0]     verdict on saved answers (s0: the structure stage only)
+  python3 -I gen.py judge <answers> [s0]     verdict on saved kt-sql answers (s0: the structure stage only); exit 0 only when OK
   python3 -I gen.py selftest [--control-green-ok]   planted answers, every mutation proven to apply, every static rule
                                              red on a plant (--control-green-ok: the negative control, must exit 1)
 """
@@ -43,7 +45,7 @@ md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
 lit = lambda s: "'" + s.replace("'", "''") + "'"
 
-V = '20261225100000'
+V = '20261231100000'
 NAME = 'backlog_4295_web_read_wrappers'
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
 
@@ -89,8 +91,8 @@ DEPS = {  # signature -> function name
     'public._mcp_r_list_deals(text,text,integer,timestamptz,uuid)': '_mcp_r_list_deals',
     'public._mcp_r_get_deal(uuid)': '_mcp_r_get_deal',
     'public._mcp_r_deal_checklists(uuid,boolean,uuid)': '_mcp_r_deal_checklists',
-    'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)': '_mcp_r_list_deal_messages',
-    'public._mcp_r_get_message(uuid,integer)': '_mcp_r_get_message',
+    'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)': '_mcp_r_list_deal_messages',
+    'public._mcp_r_get_message(uuid,integer,boolean)': '_mcp_r_get_message',
     'public._mcp_bump(text,interval,integer)': '_mcp_bump',
     'public._mcp_impersonating(uuid)': '_mcp_impersonating',
     'public._mcp_reader_ok(regprocedure)': '_mcp_reader_ok',
@@ -102,9 +104,12 @@ DEP_PINS = {}
 for _sig, _fn in DEPS.items():
     DEP_FILES[_sig], _b = latest_body(_fn)
     DEP_PINS[_sig] = md5(_b)
-# the extraction agrees with pins other migrations already hold
+# the extraction agrees with pins other migrations already hold and with the bodies read on the hosted test database
 assert DEP_PINS['public._mcp_impersonating(uuid)'] == '4acea2daf391be7e3d2e5d7cca11c069', DEP_PINS['public._mcp_impersonating(uuid)']
-assert DEP_PINS['public._mcp_r_get_message(uuid,integer)'] == 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa', DEP_PINS['public._mcp_r_get_message(uuid,integer)']
+LIST_READER = 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'
+GET_READER = 'public._mcp_r_get_message(uuid,integer,boolean)'
+assert DEP_PINS[LIST_READER] == '36065e57b3f93b6ec34372cc09ebf766', DEP_PINS[LIST_READER]
+assert DEP_PINS[GET_READER] == '1e8c464d936c49fd88cdeba720f87aa2', DEP_PINS[GET_READER]
 # no migration at or after V writes a dependency or a web_ function (another lane would have to re-pin)
 for _f in sorted(os.listdir(MIGDIR)):
     if _f.endswith('.sql') and _f[:14] > V:
@@ -230,15 +235,15 @@ W['web_list_deal_messages'] = wrapper(
     "    END;\n"
     "  END IF;\n",
     "      v_res := public._mcp_r_list_deal_messages(lower(p_deal_id)::uuid, p_channel, p_review IS NOT DISTINCT FROM 'linked_only',   /*WEB:review*/\n"
-    "                                                coalesce(p_limit, 20), v_key, v_id);\n",
-    ['public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)'])
+    "                                                coalesce(p_limit, 20), v_key, v_id, false);               /*WEB:files*/\n",
+    [LIST_READER])
 W['web_get_message'] = wrapper(
     'web_get_message', 'p_message_id text, p_part integer', 'text, integer', '',
     f"  IF (p_message_id ~* {UUID_RE}) IS NOT TRUE                                                      /*ARG:message_id*/\n"
     "     OR (p_part IS NULL OR p_part BETWEEN 1 AND 100000) IS NOT TRUE THEN                          /*ARG:part*/\n"
     + BAD_INPUT,
-    "      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1));\n",
-    ['public._mcp_r_get_message(uuid,integer)'])
+    "      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), false);   /*WEB:files*/\n",
+    [GET_READER])
 
 SIGS = {k: s for k, (s, _) in W.items()}
 STMTS = {k: t for k, (_, t) in W.items()}
@@ -271,7 +276,8 @@ HEADER = f"""-- ================================================================
 --   then the reader's not_entitled / not_found / too_large, timeout, error.
 -- The reader runs in a read-only block that is always undone (as the MCP tools run it); its frame is returned unchanged
 --   as {{ok: true, result: <frame>}}. web_get_deal answers result {{deal: <get_deal frame>, checklists: <checklists frame>}}.
---   Message frames keep review_state and hidden_from_export as the AI app gets them.
+--   Message frames keep review_state and hidden_from_export as the AI app gets them. They name no file: the readers'
+--   last argument p_files is false in both message functions (files [] and files_more 0, the keys stay).
 -- Writes: mcp_rate_counters only (the two budget rows). No call-log row, no message-read row.
 -- Callers must use POST (supabase.rpc default): a GET request runs read-only and the budget write fails.
 -- Order: pre-check (ledger row absent, the four functions absent, ten dependencies at their pinned bodies); the four
@@ -435,9 +441,35 @@ def stmt_in(mig, k):
     return mig[i:j] + tail
 
 
+# versions of other lanes the README names (their files are on other branches)
+OTHER_LANES = {'20261228100000', '20261229100000', '20261229110000', '20261230100000', '20261230110000'}
+
+
+def version_problems(files):
+    """one version everywhere: the migration's file name, the ledger insert, the rollback's delete and later-version rule, and
+    no kit file naming a version that is neither V, a migration in this tree, nor a named lane (a renumber left half done)"""
+    bad = []
+    names = [f for f in os.listdir(MIGDIR) if f.endswith(f'_{NAME}.sql')]
+    if names != [f'{V}_{NAME}.sql']:
+        bad.append(f'version: migration files {names}, the kit is at {V}')
+    ap, rb = files.get(f'{REL}/apply-{V}.sql', ''), files.get(f'{REL}/rollback-{V}.sql', '')
+    for what, got in (('ledger insert', re.findall(r"^VALUES \('(\d{14})', '", ap, re.M)),
+                      ('rollback delete', re.findall(r"^DELETE FROM supabase_migrations\.schema_migrations WHERE version = '(\d{14})';", rb, re.M)),
+                      ('rollback later-version rule', re.findall(r"^  IF EXISTS \(SELECT 1 FROM supabase_migrations\.schema_migrations m WHERE m\.version > '(\d{14})'\) THEN", rb, re.M))):
+        if got != [V]:
+            bad.append(f'version: the {what} names {got}, not {V}')
+    known = {f[:14] for f in os.listdir(MIGDIR)} | {V} | OTHER_LANES
+    texts = {**{f'{REL}/{f}': rd(f'{REL}/{f}') for f in ('gen.py', 'harness.py', 'README.md')}, **files}
+    for p, t in sorted(texts.items()):
+        odd = sorted(set(re.findall(r'(?<!\d)20261[0-9]{9}(?!\d)', t)) - known)
+        if odd:
+            bad.append(f'version: {p} names {odd}, no migration in this tree')
+    return bad
+
+
 def static_problems(files):
     """text rules on the generated files (the migration, the rollback, the harness)"""
-    bad = []
+    bad = version_problems(files)
     mig, rb = files[MIG], files[f'{REL}/rollback-{V}.sql']
     if len(re.findall(r'^CREATE OR REPLACE FUNCTION ', mig, re.M)) != len(W):
         bad.append('migration: a function other than the four web_ wrappers')
@@ -489,6 +521,12 @@ def static_problems(files):
     if "p_review IS NOT DISTINCT FROM 'linked_only'" not in STMTS['web_list_deal_messages'] or \
             "p_review IS NOT DISTINCT FROM 'linked_only'" not in mig:
         bad.append('web_list_deal_messages: needs-review messages are not listed by default')
+    # files stay closed: the readers' last argument is the literal false (not true, not a switch, not a setting)
+    for k in ('web_list_deal_messages', 'web_get_message'):
+        g = stmt_in(mig, k) if f'CREATE OR REPLACE FUNCTION public.{k}(' in mig else ''
+        reads = re.findall(r':= public\._mcp_r_(?:list_deal_messages|get_message)\((.*?)\);', g, re.S)
+        if len(reads) != 1 or not re.search(r',\s*false$', reads[0]):
+            bad.append(f'{k}: the reader is not called with p_files false')
     if len([l for l in mig.split('\n') if l.startswith('GRANT ')]) != len(W):
         bad.append('migration: a GRANT other than the four wrappers\'')
     if not mig.startswith('-- ====') or "\nSET LOCAL lock_timeout = '3s';\n" not in mig[:mig.index('DO $pre4295w1$')]:

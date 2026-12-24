@@ -3,7 +3,7 @@
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
--- s0 structure (one call): fixtures, migration 20261225100000 (md5 f59e72f6d71fe0da789497bf12e184a3), one call of each wrapper as AG, one
+-- s0 structure (one call): fixtures, migration 20261231100000 (md5 5eb1b40c0d3b9d4a8ad7bde0153bfb14), one call of each wrapper as AG, one
 -- refusal, the budget rows, the rollback. Send first; continue only if `gen.py judge <answers> s0` prints s0: structure OK.
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
@@ -85,8 +85,8 @@ INSERT INTO pg_temp.t_sql (k, v) VALUES
 ('mig', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$DO $pre4295w1$
 DECLARE bad text[] := '{}'; v text; r record;
 BEGIN
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000') THEN
-    bad := bad || 'ledger 20261225100000 already present'::text;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000') THEN
+    bad := bad || 'ledger 20261231100000 already present'::text;
   END IF;
   FOR r IN SELECT * FROM (VALUES
       ('public.web_list_deals(text,text,integer,text)'),
@@ -101,8 +101,8 @@ BEGIN
       ('public._mcp_r_list_deals(text,text,integer,timestamptz,uuid)', 'c187c21a125495ce7cccd96d88952211'),
       ('public._mcp_r_get_deal(uuid)', '6ad91466d4b1e52ab160b21f8eba70dd'),
       ('public._mcp_r_deal_checklists(uuid,boolean,uuid)', 'c8b91cac998caf8b9774f8970188574d'),
-      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)', '2256a4f31b7a4dc604c298158bea93a4'),
-      ('public._mcp_r_get_message(uuid,integer)', 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa'),
+      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)', '36065e57b3f93b6ec34372cc09ebf766'),
+      ('public._mcp_r_get_message(uuid,integer,boolean)', '1e8c464d936c49fd88cdeba720f87aa2'),
       ('public._mcp_bump(text,interval,integer)', '9a8047a8d2fdf6b0599afd58fdb20ecc'),
       ('public._mcp_impersonating(uuid)', '4acea2daf391be7e3d2e5d7cca11c069'),
       ('public._mcp_reader_ok(regprocedure)', '0aa3f2d0b231ecabe30105360800ae99'),
@@ -114,7 +114,7 @@ BEGIN
     END IF;
   END LOOP;
   IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'MIGRATION 20261225100000 REFUSED, nothing changed: %', bad;
+    RAISE EXCEPTION 'MIGRATION 20261231100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
 $pre4295w1$;$m$, $m$CREATE OR REPLACE FUNCTION public.web_list_deals(p_status text, p_address_contains text, p_limit integer, p_cursor text)
@@ -287,13 +287,13 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
       v_res := public._mcp_r_list_deal_messages(lower(p_deal_id)::uuid, p_channel, p_review IS NOT DISTINCT FROM 'linked_only',   /*WEB:review*/
-                                                coalesce(p_limit, 20), v_key, v_id);
+                                                coalesce(p_limit, 20), v_key, v_id, false);               /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -341,12 +341,12 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
-      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1));
+      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), false);   /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -382,13 +382,13 @@ BEGIN
     ('web_get_deal execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.web_get_deal(text,text)'), 'EXECUTE') = false),
     ('web_get_deal execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.web_get_deal(text,text)'), 'EXECUTE') = true),
     ('web_get_deal execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.web_get_deal(text,text)'), 'EXECUTE') = false),
-    ('web_list_deal_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)')) IS NOT DISTINCT FROM 'f8c2987d7f6cc15c85f6e21fef7a294f'),
+    ('web_list_deal_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)')) IS NOT DISTINCT FROM 'b335320c805d7bbbcce31b1d76cbfee6'),
     ('web_list_deal_messages owner definer volatile config', (SELECT p.prosecdef AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)')) IS TRUE),
     ('web_list_deal_messages execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = false),
     ('web_list_deal_messages execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = false),
     ('web_list_deal_messages execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = true),
     ('web_list_deal_messages execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = false),
-    ('web_get_message body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_get_message(text,integer)')) IS NOT DISTINCT FROM '2f11cd73e0152095ebc8b6c1c7ce2a9d'),
+    ('web_get_message body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_get_message(text,integer)')) IS NOT DISTINCT FROM 'ea0a4d4236434f8298768da3aa64da59'),
     ('web_get_message owner definer volatile config', (SELECT p.prosecdef AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_get_message(text,integer)')) IS TRUE),
     ('web_get_message execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.web_get_message(text,integer)'), 'EXECUTE') = false),
     ('web_get_message execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.web_get_message(text,integer)'), 'EXECUTE') = false),
@@ -397,7 +397,7 @@ BEGIN
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK 20261225100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK 20261231100000 FAILED: %', bad;
   END IF;
 END
 $post4295w1$;$m$]::text[]),
@@ -571,13 +571,13 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
       v_res := public._mcp_r_list_deal_messages(lower(p_deal_id)::uuid, p_channel, p_review IS NOT DISTINCT FROM 'linked_only',   /*WEB:review*/
-                                                coalesce(p_limit, 20), v_key, v_id);
+                                                coalesce(p_limit, 20), v_key, v_id, false);               /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -625,12 +625,12 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
-      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1));
+      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), false);   /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -657,21 +657,21 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public.web_list_deals(text,text,integer,text)', 'abd932605e7c4377d37d754dc6304f53'),
       ('public.web_get_deal(text,text)', 'bb2a87176996b31ca9399995f8b02a20'),
-      ('public.web_list_deal_messages(text,text,text,integer,text)', 'f8c2987d7f6cc15c85f6e21fef7a294f'),
-      ('public.web_get_message(text,integer)', '2f11cd73e0152095ebc8b6c1c7ce2a9d')) x(fn, want) LOOP
+      ('public.web_list_deal_messages(text,text,text,integer,text)', 'b335320c805d7bbbcce31b1d76cbfee6'),
+      ('public.web_get_message(text,integer)', 'ea0a4d4236434f8298768da3aa64da59')) x(fn, want) LOOP
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
     IF v IS DISTINCT FROM r.want THEN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
     END IF;
   END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261225100000') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261225100000'));
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261231100000') THEN
+    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261231100000'));
   END IF;
   IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20261225100000 REFUSED, nothing changed: %', bad;
+    RAISE EXCEPTION 'ROLLBACK 20261231100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
-$pre4295w1rb$;$r$, $r$DROP FUNCTION public.web_list_deals(text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_deal(text, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_list_deal_messages(text, text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_message(text, integer);   /*RB:drop*/$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261225100000';$r$, $r$DO $post4295w1rb$
+$pre4295w1rb$;$r$, $r$DROP FUNCTION public.web_list_deals(text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_deal(text, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_list_deal_messages(text, text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_message(text, integer);   /*RB:drop*/$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261231100000';$r$, $r$DO $post4295w1rb$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
@@ -682,23 +682,23 @@ BEGIN
     ('_mcp_r_list_deals unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deals(text,text,integer,timestamptz,uuid)')) IS NOT DISTINCT FROM 'c187c21a125495ce7cccd96d88952211'),
     ('_mcp_r_get_deal unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_deal(uuid)')) IS NOT DISTINCT FROM '6ad91466d4b1e52ab160b21f8eba70dd'),
     ('_mcp_r_deal_checklists unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_deal_checklists(uuid,boolean,uuid)')) IS NOT DISTINCT FROM 'c8b91cac998caf8b9774f8970188574d'),
-    ('_mcp_r_list_deal_messages unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)')) IS NOT DISTINCT FROM '2256a4f31b7a4dc604c298158bea93a4'),
-    ('_mcp_r_get_message unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')) IS NOT DISTINCT FROM 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa'),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'))
+    ('_mcp_r_list_deal_messages unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)')) IS NOT DISTINCT FROM '36065e57b3f93b6ec34372cc09ebf766'),
+    ('_mcp_r_get_message unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)')) IS NOT DISTINCT FROM '1e8c464d936c49fd88cdeba720f87aa2'),
+    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000'))
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20261225100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20261231100000 FAILED: %', bad;
   END IF;
 END
 $post4295w1rb$;$r$]::text[]);
 DO $fx4295$
 DECLARE r jsonb; ua text;
 BEGIN
-  PERFORM pg_temp.fx_check('20261225100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'), NULL);
+  PERFORM pg_temp.fx_check('20261231100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000'), NULL);
   PERFORM pg_temp.fx_check('no web_ function yet', pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['AG', 'BC', 'NL', 'OT', 'DA1', 'DB1', 'CA1', 'IA1', 'MA1', 'MA2', 'MB1']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['AG', 'BC', 'NL', 'OT', 'DA1', 'DB1', 'CA1', 'IA1', 'MA1', 'MA2', 'MB1', 'FA1']) x;
   -- DIRECT (GoTrue and the billing flows write these): users, the brokerage, its plan, members
   SET LOCAL session_replication_role = replica;
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
@@ -731,8 +731,8 @@ BEGIN
     r := pg_temp.as_user(ua, 'SELECT to_jsonb(public.cloud_autosave_entitled())');
     PERFORM pg_temp.fx_check('entitled ' || ua, r = to_jsonb(ua IN ('AG', 'BC')), r::text);
   END LOOP;
-  -- the messages upload switch on for this call (singleton row; rolled back with the call)
-  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id AND messages_upload IS NOT TRUE;
+  -- the messages and files upload switches on for this call (singleton row; rolled back with the call)
+  UPDATE public.cloud_release_switches SET messages_upload = true, files_upload = true WHERE id AND (messages_upload AND files_upload) IS NOT TRUE;
   -- DIRECT, as the desktop's upload leaves them: each person's install is their own fixture id
   SET LOCAL session_replication_role = replica;
   UPDATE public.cloud_autosave_settings SET active_install_id = user_id
@@ -752,16 +752,19 @@ BEGIN
   VALUES (pg_temp.f('AG'), pg_temp.f('MA1'), pg_temp.f('DA1'), 'linked', false, pg_temp.hash('LA1'), now() - interval '2 hours'),
          (pg_temp.f('AG'), pg_temp.f('MA2'), pg_temp.f('DA1'), 'needs_review', true, pg_temp.hash('LA2'), now() - interval '1 hour'),
          (pg_temp.f('BC'), pg_temp.f('MB1'), pg_temp.f('DB1'), 'linked', false, pg_temp.hash('LB1'), now() - interval '1 hour');
+  INSERT INTO public.cloud_message_files (id, owner_user_id, cloud_message_id, local_attachment_id, filename, mime_type, size_bytes, content_hash)
+  VALUES (pg_temp.f('FA1'), pg_temp.f('AG'), pg_temp.f('MA1'), 'fx4295-fa1', 'Fixture 4295.pdf', 'application/pdf', 10, pg_temp.hash('FA1'));
   SET LOCAL session_replication_role = origin;
   r := pg_temp.as_user('AG', 'SELECT public.get_my_cloud_autosave_state()');
   PERFORM pg_temp.fx_check('AG state', r -> 'entitled' = 'true'::jsonb AND r #> '{switches,messages_upload}' = 'true'::jsonb
                            AND r ->> 'active_install_id' = pg_temp.s('AG'), r::text);
+  PERFORM pg_temp.fx_check('files switch on', (SELECT w.files_upload FROM public.cloud_release_switches w WHERE w.id), NULL);
 END
 $fx4295$;
 DO $s0$
 DECLARE res jsonb := '{}'; t text;
 BEGIN
-  res := jsonb_build_object('migration_md5', 'f59e72f6d71fe0da789497bf12e184a3', 'started', clock_timestamp());
+  res := jsonb_build_object('migration_md5', '5eb1b40c0d3b9d4a8ad7bde0153bfb14', 'started', clock_timestamp());
   BEGIN
     t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   EXCEPTION WHEN OTHERS THEN

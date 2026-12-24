@@ -1,5 +1,5 @@
 /**
- * BACKLOG-4295 PR-2 fixtures: TRANSCRIBED, not invented. The web_* functions (migration 20261225100000) return the
+ * BACKLOG-4295 PR-2 fixtures: TRANSCRIBED, not invented. The web_* functions (migration 20261231100000) return the
  * readers' frames unchanged as {ok: true, result} (deal: {deal, checklists}), and refusals as {ok: false, error}
  * (_mcp_refuse, 20261112170000:198-201). The frames below are the readers' real answers captured for the AI path:
  *
