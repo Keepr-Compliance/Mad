@@ -47,7 +47,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 REL = 'supabase/tests/backlog-4272-rehearsal'
 KIT = 'supabase/tests/backlog-4263-prod'
-AO = KIT + '/apply-order.txt'
+# the shipped 2.50 runbook's rows, frozen (BACKLOG-4284): apply-order.txt itself grows after them, and
+# backlog-4263-prod/apply_order_frozen.py checks that it starts with this file
+AO = KIT + '/apply-order-2.50.txt'
 NAS_MARKER = 'bbde4ef0aae0710f8ce0c22454224882'
 HOSTED_MARKER = '53a38518' + '7695375e2e8695625a20a77a'
 RESULT_TAG = 'R4272_RESULT '
@@ -192,7 +194,7 @@ def load():
     """every input, checked; returns the model dict"""
     ao_text = rd(AO)
     rows = parse_apply_order(ao_text)
-    need(len(rows) == 39 and rows[0]['line'] == 8 and rows[-1]['line'] == 46, 'apply-order.txt: 39 rows at lines 8-46', len(rows))
+    need(len(rows) == 39 and rows[0]['line'] == 8 and rows[-1]['line'] == 46, 'apply-order-2.50.txt (the frozen 2.50 copy): 39 rows at lines 8-46', len(rows))
     by_line = {r['line']: r for r in rows}
     for r in rows:
         mig = 'supabase/migrations/' + r['file']

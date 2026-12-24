@@ -3,6 +3,8 @@
  * (BACKLOG-4238). No database text is ever shown; refusal codes map to these.
  */
 
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
+
 export type Provider = 'anthropic' | 'openai';
 
 export const PROVIDER_LABELS: Record<Provider, string> = {
@@ -89,7 +91,49 @@ export const CONSENT_V2 = {
   },
 } as const;
 
-/** What the approval page shows; every version has these, version 2 adds readLog. */
+/** text with `add` inserted right after `after`, which must occur exactly once in it */
+function insertAfterOnce(text: string, after: string, add: string): string {
+  const at = text.indexOf(after);
+  if (at < 0 || text.indexOf(after, at + 1) >= 0) throw new Error('consent text: anchor not found exactly once');
+  return text.slice(0, at + after.length) + add + text.slice(at + after.length);
+}
+
+/**
+ * BACKLOG-4284 PR-5: approval page version 3. A connection approved on version 3 or later may list the checklist
+ * templates the person can use and add one to a deal (list_checklist_templates, attach_template; the database gate is
+ * _mcp_templates_min_notice() = 3). Version 2's text with one sentence added to the write wording, right after the
+ * todo sentence; the sentence is registry wording (lib/wording/pendingWording.ts, CONSENT-3, approved 2026-12-20). The read-only wording is version 2's:
+ * a read-only connection gets no template tool.
+ */
+export const CONSENT_V3 = {
+  ...CONSENT_V2,
+  write: {
+    ...CONSENT_V2.write,
+    scope: insertAfterOnce(
+      CONSENT_V2.write.scope,
+      'It can tick, add, edit and remove your todos and set their notes and due dates. ',
+      `${PENDING_WORDING.consent_v3_templates.text} `,
+    ),
+  },
+} as const;
+
+/**
+ * BACKLOG-4276 PR-3: approval page version 4. Everything version 3 shows for a personal connection, unchanged, plus the
+ * wording for a team connection ('mcp:team': deals submitted to the brokerage, never anyone's personal data). A team
+ * request is approved only on a version that has `team`; on any other the page shows M_C.noticeVersion. The team
+ * wording is a draft (lib/wording/pendingWording.ts, CONSENT-4-LEAD, CONSENT-4, CONSENT-4-AGREE), not approved yet.
+ */
+const fill = (text: string, provider: string) => text.split('{provider}').join(provider);
+export const CONSENT_V4 = {
+  ...CONSENT_V3,
+  team: {
+    lead: (provider: string) => fill(PENDING_WORDING.consent_v4_team_lead.text, provider),
+    scope: PENDING_WORDING.consent_v4_team_scope.text,
+    agreement: (provider: string) => fill(PENDING_WORDING.consent_v4_team_agreement.text, provider),
+  },
+} as const;
+
+/** What the approval page shows; every version has these, version 2 adds readLog, version 4 adds team. */
 export interface ConsentText {
   lead: (_provider: string) => string;
   nameLabel: string;
@@ -104,10 +148,12 @@ export interface ConsentText {
   signedInAs: (_email: string) => string;
   startedAgo: (_seconds: number) => string;
   write: { lead: (_provider: string) => string; scope: string; changes: string };
+  /** BACKLOG-4276: the wording for a team connection; a version without it cannot approve one. */
+  team?: { lead: (_provider: string) => string; scope: string; agreement: (_provider: string) => string };
 }
 
 /** The approval page text per version the database answers. A version not listed here cannot be approved on this page. */
-export const NOTICE_TEXT: Readonly<Record<number, ConsentText>> = { 1: CONSENT, 2: CONSENT_V2 };
+export const NOTICE_TEXT: Readonly<Record<number, ConsentText>> = { 1: CONSENT, 2: CONSENT_V2, 3: CONSENT_V3, 4: CONSENT_V4 };
 
 /** Consent page and consent action messages. */
 export const M_C = {

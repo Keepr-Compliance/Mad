@@ -442,7 +442,9 @@ describe('C33: resource, authInfo and order', () => {
       },
     } as typeof real);
     expect((await post(bearer(ACCESS_TOKEN))).status).toBe(200);
-    expect(seen).toEqual([{ token: '', clientId: '', scopes: ['mcp:read'], extra: { atDigest: KNOWN_DIGEST, canWrite: false, canReadMessages: false } }]);
+    // BACKLOG-4276 PR-3: extra also says whether the connection is a team connection (mcp_team_access; false here, the
+    // function is not mocked, so the call fails and the connection is personal)
+    expect(seen).toEqual([{ token: '', clientId: '', scopes: ['mcp:read'], extra: { atDigest: KNOWN_DIGEST, canWrite: false, canReadMessages: false, canUseTemplates: false, team: false } }]);
     expect(JSON.stringify(seen)).not.toContain(ACCESS_TOKEN);
     expect(JSON.stringify(seen)).not.toContain('T'.repeat(43));
   });

@@ -1,0 +1,100 @@
+'use client';
+
+/**
+ * The brokerage switch for AI team tools (BACKLOG-4276 PR-4), on organization settings. Admins only: the page passes
+ * a state only for role 'admin' (the getter and the setter refuse every other role), and OrgSettingsClient renders
+ * nothing during a support session. The card also refuses to render during one, in case it is mounted elsewhere.
+ *
+ * No optimistic flip: a click disables the switch until the action answers, and the card then shows the database's
+ * read (lib/actions/aiTeamTools.ts reads the switch back after writing it). A refused or failed change leaves the
+ * previous state and says so.
+ *
+ * The plan: when it does not include ai_team_tools, the card renders nothing (BACKLOG-4276 follow-up).
+ */
+
+import { useState } from 'react';
+import { Card, CardContent, CardHeader } from '@keepr/design-system';
+import { useImpersonation } from '@/components/providers/ImpersonationProvider';
+import { setAiTeamToolsEnabled } from '@/lib/actions/aiTeamTools';
+import { SAVED_UNCONFIRMED, type AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
+
+const TITLE = PENDING_WORDING.ai_team_switch_title.text;
+const LINE = PENDING_WORDING.ai_team_switch_line.text;
+const LAST_CHANGE = PENDING_WORDING.ai_team_switch_last_change.text;
+const UNCONFIRMED = PENDING_WORDING.ai_team_switch_unconfirmed.text;
+const FAILED = PENDING_WORDING.ai_team_switch_failed.text;
+
+/** Date only, in UTC, so the server render and the browser render match. */
+function formatDay(at: string): string {
+  return new Date(at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+export function AiTeamToolsCard({ initial }: { initial: AiTeamToolsState }) {
+  const { isImpersonating } = useImpersonation();
+  const [state, setState] = useState<AiTeamToolsState>(initial);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<null | 'failed' | 'unconfirmed'>(null);
+
+  if (isImpersonating) return null;
+  // The plan does not allow the feature: no card at all (no admin sees unapproved text or a dead switch).
+  if (!state.planAllows) return null;
+
+  const disabled = saving;
+
+  async function toggle() {
+    setSaving(true);
+    setFailed(null);
+    try {
+      const res = await setAiTeamToolsEnabled(!state.enabled);
+      if (res.ok) setState(res.state);
+      else setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : 'failed');
+    } catch {
+      setFailed('failed');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card padding="none" data-testid="ai-team-tools-card">
+      <CardHeader>
+        <h2 className="text-lg font-semibold text-gray-900">{TITLE}</h2>
+        <p className="mt-1 text-sm text-gray-500">{LINE}</p>
+      </CardHeader>
+      <CardContent>
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            {state.changedBy && state.changedAt && (
+              <p className="text-sm text-gray-700" data-testid="ai-team-tools-last-change">
+                {LAST_CHANGE.replace('{who}', state.changedBy).replace('{when}', formatDay(state.changedAt))}
+              </p>
+            )}
+            {failed && (
+              <p className="text-sm text-red-600" role="alert">
+                {failed === 'unconfirmed' ? UNCONFIRMED : FAILED}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={toggle}
+            disabled={disabled}
+            className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+              state.enabled ? 'bg-primary-600' : 'bg-gray-200'
+            }`}
+            role="switch"
+            aria-checked={state.enabled}
+            aria-label={TITLE}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                state.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

@@ -69,7 +69,7 @@ describe('BACKLOG-4268: the harness folder is in every list', () => {
   it('the production kit: its post-check, an appended final, the previous final frozen', () => {
     const kit = read('supabase/tests/backlog-4263-prod/gen.py');
     expect(kit).toContain(`'${V}': ('$pre4268$', '$post4268$')`);
-    expect(kit).toContain(`('final-4268', '${V}')]`);
+    expect(kit).toContain(`('final-4268', '${V}')`);
     expect(kit).toContain("'final-s3a2': '9df1362dbb368a7626509de6663341b9'");
     const files = readdirSync(join(REPO, 'supabase/tests/backlog-4263-prod'));
     expect(files).toEqual(expect.arrayContaining([`postcheck-${V}.sql`, 'postcheck-final-4268.sql']));
