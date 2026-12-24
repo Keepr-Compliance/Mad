@@ -31,6 +31,8 @@ export interface DashboardShellProps {
   showMyTransactions?: boolean;
   /** BACKLOG-3505: the layout passes lib/reports/report-gate.ts listMyReports. */
   showReports?: boolean;
+  /** BACKLOG-4295: the layout's My deals decision (entitled, not impersonating, not suspended). */
+  showMyDeals?: boolean;
   /** BACKLOG-3080: not a full-portal user; the Sidebar shows the floor only. */
   floorOnly?: boolean;
   /** BACKLOG-3844: lib/billing/capabilities.ts billingNavVisible, via the layout. */
@@ -54,6 +56,7 @@ export function DashboardShell({
   checklistsUnavailableLabel,
   showMyTransactions,
   showReports,
+  showMyDeals,
   floorOnly,
   showBilling,
   suspended,
@@ -101,6 +104,7 @@ export function DashboardShell({
         checklistsUnavailableLabel={checklistsUnavailableLabel}
         showMyTransactions={showMyTransactions}
         showReports={showReports}
+        showMyDeals={showMyDeals}
         floorOnly={floorOnly}
         showBilling={showBilling}
         suspended={suspended}

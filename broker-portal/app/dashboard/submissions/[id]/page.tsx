@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { formatCurrency, formatDate, getStatusColor, formatStatus } from '@/lib/utils';
+import { DETAIL_LABELS, DetailItem, PageBackLink, PropertyHeader } from '@/components/submission/PropertyParts';
 import { MessageList } from '@/components/submission/MessageList';
 import { ReviewActions } from '@/components/submission/ReviewActions';
 import { AttachmentList } from '@/components/submission/AttachmentList';
@@ -352,50 +353,31 @@ export default async function SubmissionDetailPage({ params }: PageProps) {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-52 md:pb-24">
-      {/* Back Link */}
-      <Link
-        href="/dashboard/submissions"
-        className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700"
+      <PageBackLink href="/dashboard/submissions">Back to submissions</PageBackLink>
+
+      <PropertyHeader
+        heading={
+          <h1 className="text-2xl font-bold text-gray-900">{submission.property_address}</h1>
+        }
+        line={
+          <>
+            {submission.property_city}, {submission.property_state} {submission.property_zip}
+          </>
+        }
+        status={formatStatus(submission.status)}
+        statusClass={getStatusColor(submission.status)}
       >
-        <ArrowLeft className="h-4 w-4 mr-1" />
-        Back to submissions
-      </Link>
-
-      {/* Header */}
-      <div className="bg-white shadow-sm border border-gray-200 rounded-lg overflow-hidden">
-        <div className="px-6 py-5 border-b border-gray-200">
-          <div className="flex justify-between items-start">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">{submission.property_address}</h1>
-              <p className="mt-1 text-sm text-gray-500">
-                {submission.property_city}, {submission.property_state} {submission.property_zip}
-              </p>
-            </div>
-            <span
-              className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(
-                submission.status
-              )}`}
-            >
-              {formatStatus(submission.status)}
-            </span>
-          </div>
-        </div>
-
-        {/* Transaction Details */}
-        <div className="px-6 py-5 grid grid-cols-2 md:grid-cols-4 gap-6">
-          <DetailItem label="Transaction Type" value={submission.transaction_type} />
-          <DetailItem label="Listing Price" value={formatCurrency(submission.listing_price)} />
-          <DetailItem label="Sale Price" value={formatCurrency(submission.sale_price)} />
-          <DetailItem label="Started" value={formatDate(submission.started_at)} />
-          <DetailItem label="Closed" value={formatDate(submission.closed_at)} />
-          {/* BACKLOG-3521: commission replaces the Messages/Attachments counts,
-              which the Messages/Attachments section titles still show. */}
-          <DetailItem label="Commission Offered" value={offeredCell(commission)} />
-          <DetailItem label="Commission Actual" value={actualCell(commission)} />
-          <DetailItem label="Submitted" value={formatDate(submission.created_at)} />
-        </div>
-
-      </div>
+        <DetailItem label={DETAIL_LABELS.type} value={submission.transaction_type} />
+        <DetailItem label={DETAIL_LABELS.listingPrice} value={formatCurrency(submission.listing_price)} />
+        <DetailItem label={DETAIL_LABELS.salePrice} value={formatCurrency(submission.sale_price)} />
+        <DetailItem label={DETAIL_LABELS.started} value={formatDate(submission.started_at)} />
+        <DetailItem label={DETAIL_LABELS.closed} value={formatDate(submission.closed_at)} />
+        {/* BACKLOG-3521: commission replaces the Messages/Attachments counts,
+            which the Messages/Attachments section titles still show. */}
+        <DetailItem label={DETAIL_LABELS.commissionOffered} value={offeredCell(commission)} />
+        <DetailItem label={DETAIL_LABELS.commissionActual} value={actualCell(commission)} />
+        <DetailItem label="Submitted" value={formatDate(submission.created_at)} />
+      </PropertyHeader>
 
       {/* BACKLOG-3597: newer-version notice and previous versions.
           BACKLOG-3605: while the page is open the notice polls for a newer
@@ -471,15 +453,6 @@ export default async function SubmissionDetailPage({ params }: PageProps) {
           showEmailLabels={emailEnabled}
         />
       )}
-    </div>
-  );
-}
-
-function DetailItem({ label, value }: { label: string; value: string | null }) {
-  return (
-    <div>
-      <dt className="text-sm font-medium text-gray-500">{label}</dt>
-      <dd className="mt-1 text-sm text-gray-900 capitalize">{value || '-'}</dd>
     </div>
   );
 }

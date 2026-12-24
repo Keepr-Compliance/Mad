@@ -100,7 +100,8 @@ auth_want(sig) AS (VALUES
     ('public.mcp_list_my_connection_access()'),
     ('public.mcp_list_my_connections()'),
     ('public.mcp_list_my_message_reads(text,integer)')),
-sweep_want(sig) AS (SELECT NULL::text WHERE false),
+sweep_want(sig) AS (VALUES
+    ('public._cloud_files_upload_open(text)')),
 rule(kind, must) AS (VALUES
     ('anon-callable list', true),
     ('authenticated-callable list', true),

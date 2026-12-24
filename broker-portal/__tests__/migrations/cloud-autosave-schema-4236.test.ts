@@ -346,7 +346,12 @@ describe('BACKLOG-4236 cloud auto-save migrations', () => {
     };
     const hits: string[] = [];
     for (const d of ['electron', 'src', 'broker-portal']) scan(d, hits);
-    expect(hits.sort()).toEqual(['electron/handlers/cloudSyncHandlers.ts', 'electron/types/featureGate.ts']);
+    expect(hits.sort()).toEqual([
+      // BACKLOG-4295: calls the RPC cloud_autosave_entitled() for the My deals nav entry; it reads no plan key.
+      'broker-portal/lib/deals/nav.ts',
+      'electron/handlers/cloudSyncHandlers.ts',
+      'electron/types/featureGate.ts',
+    ]);
     expect(readFileSync(join(REPO, 'electron/handlers/featureGateHandlers.ts'), 'utf8')).toContain('autodetect_eval');
   });
 });

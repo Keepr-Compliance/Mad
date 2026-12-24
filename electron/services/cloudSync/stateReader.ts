@@ -38,6 +38,34 @@ export interface ServerState {
    * those keys reads exactly as today: level 'deal', no generation, not available, no purge pending.
    */
   scope: ScopeState;
+  /**
+   * BACKLOG-4275 PR-5: the attachment storage keys (migration 20261221110000, marker STATE:quota, :517-520). Absent
+   * when the answer has no `storage` object; a malformed key reads as null.
+   */
+  storage?: StorageState;
+}
+
+export interface StorageState {
+  usedBytes: number | null;
+  quotaBytes: number | null;
+  countedBytes: number | null;
+  /** True only when the server said so (counted_bytes > quota_bytes). */
+  overQuota: boolean;
+}
+
+function byteCount(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+/**
+ * BACKLOG-4275 PR-5: the `storage` object of the state answer, or undefined when it does not carry the keys of
+ * migration 20261221110000 (an earlier server sends only used_bytes and quota_bytes NULL: read as today).
+ */
+export function parseStorage(v: unknown): StorageState | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const s = v as Record<string, unknown>;
+  if (!("over_quota" in s) && !("counted_bytes" in s)) return undefined;
+  return { usedBytes: byteCount(s.used_bytes), quotaBytes: byteCount(s.quota_bytes), countedBytes: byteCount(s.counted_bytes), overQuota: s.over_quota === true };
 }
 
 export interface ScopeState {
@@ -110,6 +138,7 @@ export function parseState(result: CallResult): StateRead {
       activeInstallId: typeof b.active_install_id === "string" ? b.active_install_id : null,
       switches: sw ? { oneComputer: sw.one_computer === true, messagesUpload: sw.messages_upload === true } : null,
       scope: parseScope(settings),
+      ...(parseStorage(b.storage) ? { storage: parseStorage(b.storage) } : {}),
     },
   };
 }
