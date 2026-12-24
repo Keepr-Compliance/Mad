@@ -154,6 +154,29 @@ describe('the approval page', () => {
   });
 });
 
+describe('the note that an earlier connection is replaced', () => {
+  const NOTE = 'You already connected Claude (Anthropic). Allowing this replaces that connection.';
+  const PAGES: Array<[string, (_replaces: boolean) => unknown]> = [
+    ['personal', (replaces_existing) => VIEW14(false, { replaces_existing })],
+    ['both', (replaces_existing) => VIEW14(true, { replaces_existing })],
+    ['team only', (replaces_existing) => VIEW14(true, { scope: 'mcp:team', replaces_existing })],
+  ];
+
+  it.each(PAGES)('%s page, the app is already connected: the note, before the buttons', async (_l, view) => {
+    await consent(view(true));
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent(NOTE);
+    expect(note.compareDocumentPosition(screen.getByRole('button', { name: CONSENT.allow })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each(PAGES)('%s page, the app is not connected yet: no note', async (_l, view) => {
+    const { text } = await consent(view(false));
+    expect(screen.getByRole('button', { name: CONSENT.allow })).toBeInTheDocument();
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(text).not.toContain('replaces that connection');
+  });
+});
+
 describe('Allow refused as not_entitled: the text follows what the page showed', () => {
   async function allowOn(view: unknown, approve: unknown) {
     answers({ mcp_authorize_view: view, mcp_authorize_approve: approve });
@@ -299,10 +322,31 @@ describe('the AI apps page', () => {
     ['9 keys', ACCESS8(true, true, { x: 1 })],
     ['templates_reconnect not a boolean', ACCESS8('true', false)],
     ['team_reconnect null', ACCESS8(false, null)],
-  ])('a malformed access row is unknown, the row keeps its scope wording: %s', async (_l, access) => {
+  ])('a malformed access row is unknown, the row says nothing about what the app can read: %s', async (_l, access) => {
     expect(checkConnectionAccess({ ok: true, connections: [access] })).toEqual({ kind: 'unknown', reason: 'transport' });
-    expect((await apps([connectionRow({ scope: 'mcp:read' })], [access])).row(0)).toEqual({ allowed: AI_APPS.allowedRead, team: null, hint: null });
+    expect((await apps([connectionRow({ scope: 'mcp:read' })], [access])).row(0)).toEqual({ allowed: null, team: null, hint: null });
     expect(screen.queryByTestId('ai-app-templates-hint')).toBeNull();
     expect(screen.queryByTestId('ai-app-team-hint')).toBeNull();
+  });
+
+  it.each(['mcp:read', 'mcp:todos', 'mcp:team'])('no access answer (%s): no "Allowed" line, no hint; the row and Disconnect stay', async (scope) => {
+    answers({
+      mcp_list_my_connections: { ok: true, connections: [connectionRow({ scope })] },
+      mcp_list_my_message_reads: { ok: true, reads: [], next_cursor: null },
+    });
+    const { container } = render(await AiAppsPage({ searchParams: Promise.resolve({}) }));
+    const row = within(screen.getByTestId('ai-app-row'));
+    expect(row.getByRole('button', { name: AI_APPS.disconnect })).toBeInTheDocument();
+    expect(container.textContent).not.toContain('Allowed:');
+    for (const hint of [AI_APPS.noMessages, TEMPLATES_HINT, TEAM_HINT]) expect(container.textContent).not.toContain(hint);
+  });
+
+  it('an answer that leaves one connection out: only that row says nothing about what the app can read', async () => {
+    const { row } = await apps(
+      [connectionRow({ scope: 'mcp:read' }), connectionRow({ id: CONNECTION_ID_2, scope: 'mcp:read' })],
+      [ACCESS8(false, false, { team: true })]
+    );
+    expect(row(0)).toEqual({ allowed: AI_APPS.allowedReadMessages, team: TEAM_LINE, hint: null });
+    expect(row(1)).toEqual({ allowed: null, team: null, hint: null });
   });
 });
