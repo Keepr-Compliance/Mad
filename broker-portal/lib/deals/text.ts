@@ -24,6 +24,7 @@ export const DEALS_TEXT = {
   firstPage: W.deals_first_page.text,
   openTodos: (n: number) => fill(W.deals_open_todos.text, { n }),
   savedAt: (when: string) => fill(W.deals_saved_at.text, { when }),
+  savedFrom: (n: number) => fill(W.deals_saved_from.text, { n }),
   back: W.deals_back.text,
   tabs: {
     details: W.deals_tab_details.text,
@@ -51,6 +52,7 @@ export const DEALS_TEXT = {
   todosPrivate: W.deals_todos_private.text,
   todosMore: W.deals_todos_more.text,
   messagesEmpty: W.deals_messages_empty.text,
+  messagesHidden: W.deals_messages_hidden.text,
   channel: { email: W.deals_channel_email.text, text: W.deals_channel_text.text } as Record<string, string>,
   labelNeedsReview: W.deals_label_needs_review.text,
   labelHidden: W.deals_label_hidden.text,

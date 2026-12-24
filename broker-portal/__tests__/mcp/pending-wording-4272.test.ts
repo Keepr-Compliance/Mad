@@ -23,6 +23,22 @@ import { buildCloudComputerMovedEmail } from '@/lib/email/templates/cloud-comput
 const ROOT = path.resolve(__dirname, '../..');
 const REGISTRY = 'lib/wording/pendingWording.ts';
 const ENTRIES = Object.entries(PENDING_WORDING) as Array<[string, PendingText]>;
+/**
+ * BACKLOG-4295 PR-2: the My deals labels that are single words or short phrases by design (tabs, field names, pills,
+ * links), each at most 20 characters. Named one by one: every other entry, every BACKLOG-4295 sentence included,
+ * keeps the normal length floor and must have a 15+ character fragment found only in the registry.
+ */
+const SHORT_LABELS = new Set([
+  'deals_title', 'deals_status_all', 'deals_status_active', 'deals_status_pending', 'deals_status_closed',
+  'deals_next_page', 'deals_first_page', 'deals_saved_at', 'deals_back', 'deals_tab_details', 'deals_tab_people',
+  'deals_tab_todos', 'deals_field_status', 'deals_field_type', 'deals_field_sale_price', 'deals_field_listing_price',
+  'deals_field_accepted', 'deals_field_inspection', 'deals_field_financing', 'deals_field_closing',
+  'deals_todos_required', 'deals_todos_done', 'deals_todos_private', 'deals_sign_in', 'deals_field_address',
+  // BACKLOG-4295 PR-2b (messages)
+  'deals_tab_messages', 'deals_channel_email', 'deals_channel_text', 'deals_label_needs_review', 'deals_label_hidden',
+  'deals_no_subject', 'deals_message_back', 'deals_message_from', 'deals_message_to', 'deals_message_cc',
+  'deals_message_sent', 'deals_message_part', 'deals_message_prev_part', 'deals_message_next_part',
+]);
 
 const files: string[] = [];
 const walk = (dir: string) => {
@@ -161,10 +177,12 @@ describe('the pending-wording registry', () => {
       ['deals_message_part', 'DEALS-55'], // BACKLOG-4295 PR-2
       ['deals_message_prev_part', 'DEALS-56'], // BACKLOG-4295 PR-2
       ['deals_message_next_part', 'DEALS-57'], // BACKLOG-4295 PR-2
+      ['deals_saved_from', 'DEALS-58'], // BACKLOG-4295 PR-2
+      ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295 PR-2
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.
-    for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(k.startsWith('deals_') ? 1 : k === 'ai_team_switch_title' ? 10 : 20);
+    for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(SHORT_LABELS.has(k) ? 1 : k === 'ai_team_switch_title' ? 10 : 20);
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272) and CONSENT-3 on 2026-12-20 (BACKLOG-4284).
@@ -189,9 +207,9 @@ describe('the pending-wording registry', () => {
 
   it.each(ENTRIES)('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
     const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
-    // BACKLOG-4295 PR-2: a My deals label shorter than 15 characters has no fragment to look for; its one reader is
+    // BACKLOG-4295 PR-2: a named short label under 15 characters has no fragment to look for; its one reader is
     // checked below (lib/deals/text.ts) instead.
-    if (!(k.startsWith('deals_') && e.text.length < 15)) expect(fragments.length).toBeGreaterThan(0);
+    if (!SHORT_LABELS.has(k)) expect(fragments.length).toBeGreaterThan(0);
     for (const f of fragments) expect([f, filesWith(f)]).toEqual([f, [REGISTRY]]);
   });
 
@@ -249,6 +267,13 @@ describe('the pending-wording registry', () => {
     ['ai_team_switch_failed', 'components/settings/AiTeamToolsCard.tsx'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
+  });
+
+  it('the short-label list names only registry entries of at most 20 characters', () => {
+    for (const k of SHORT_LABELS) {
+      const e = (PENDING_WORDING as Record<string, PendingText | undefined>)[k];
+      expect([k, e !== undefined && e.text.length <= 20]).toEqual([k, true]);
+    }
   });
 
   it.each(ENTRIES.filter(([k]) => k.startsWith('deals_')).map(([k]) => [k]))(

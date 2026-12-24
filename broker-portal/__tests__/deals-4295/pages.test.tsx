@@ -14,6 +14,7 @@ import {
   LIST_A,
   LIST_PAGE1,
   MESSAGES,
+  MESSAGES_HIDDEN,
   MESSAGES_PAGE1,
   MESSAGE_22_DEALS,
   MESSAGE_NO_BODY,
@@ -133,6 +134,20 @@ describe('My deals list', () => {
     expect(screen.getByText(PENDING_WORDING.deals_first_page.text).getAttribute('href')).toBe('/dashboard/deals?status=active');
   });
 
+  it("shows each row's saved_from computer number (the same deal saved from two computers is two rows)", async () => {
+    mockHandler = answers({ web_list_deals: LIST_A });
+    await listPage();
+    const nums = (LIST_A.result.deals as { saved_from: number }[]).map((d) => d.saved_from);
+    expect(nums).toEqual([1, 1, 2, 1]);
+    const phone = screen.getByTestId('deals-phone-list');
+    const wide = screen.getByTestId('deals-wide-list');
+    for (const block of [phone, wide]) {
+      expect(within(block).getAllByTestId('deal-saved-from').map((e) => e.textContent)).toEqual(
+        nums.map((n) => `Saved from computer ${n}`)
+      );
+    }
+  });
+
   it('shows the empty text when no deal is saved', async () => {
     const empty = clone(LIST_A);
     empty.result.deals = [];
@@ -221,12 +236,36 @@ describe('one deal', () => {
     expect(screen.getAllByText(PENDING_WORDING.deals_people_withheld.text).length).toBeGreaterThan(0);
   });
 
+  it('people tab: a null e-mail renders no link (never mailto:null)', async () => {
+    const d = clone(DEAL_ANSWER);
+    d.result.deal.people[0].emails[0].email = null; // the reader can emit email null (get_deal, 20261118110000)
+    mockHandler = answers({ web_get_deal: d });
+    const { container } = await dealPage(DEAL_ID, { tab: 'people' });
+    const hrefs = [...container.querySelectorAll('a[href^="mailto:"]')].map((a) => a.getAttribute('href'));
+    expect(hrefs).not.toContain('mailto:null');
+    expect(hrefs).toContain('mailto:owen@example.test');
+  });
+
   it('todos tab, more false: no re-call; the items are shown', async () => {
     mockHandler = answers({ web_get_deal: DEAL_ANSWER });
     await dealPage(DEAL_ID, { tab: 'todos' });
     expect(mockCalls).toHaveLength(1);
     expect(screen.getAllByTestId('todo-item')).toHaveLength(6);
     expect(screen.queryByTestId('todos-cut')).toBeNull();
+  });
+
+  it('todos tab, more false but fewer items shown than items_total (lists past the 30-list cut): the cut text', async () => {
+    const cut = clone(DEAL_ANSWER);
+    // The reader drops lists past 30 and keeps more false; items_total still counts their items. Shape: FX_cl_d1
+    // with its second list left out, items_total unchanged (6), as the reader answers when a list is past the cut.
+    cut.result.checklists.checklists = cut.result.checklists.checklists.slice(0, 1);
+    expect(cut.result.checklists.more).toBe(false);
+    expect(cut.result.checklists.items_total).toBe(6);
+    mockHandler = answers({ web_get_deal: cut });
+    await dealPage(DEAL_ID, { tab: 'todos' });
+    expect(mockCalls).toHaveLength(1);
+    expect(screen.getAllByTestId('todo-item')).toHaveLength(4);
+    expect(screen.getByTestId('todos-cut')).toHaveTextContent(PENDING_WORDING.deals_todos_more.text);
   });
 
   it('todos tab, more true (value flip): each checklist is read again with p_checklist_id, one after another', async () => {
@@ -280,6 +319,15 @@ describe('one deal', () => {
     expect(within(row('Hidden')).queryByTestId('label-needs-review')).toBeNull();
     expect(screen.getAllByTestId('label-needs-review')).toHaveLength(1);
     expect(screen.getAllByTestId('label-hidden')).toHaveLength(1);
+  });
+
+  it('messages tab, messages_hidden true: says why they are not shown, not "no emails or texts yet"', async () => {
+    expect(MESSAGES_HIDDEN.result.messages_hidden).toBe(true);
+    expect(MESSAGES_HIDDEN.result.messages).toEqual([]);
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: MESSAGES_HIDDEN });
+    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+    expect(screen.getByTestId('messages-hidden')).toHaveTextContent(PENDING_WORDING.deals_messages_hidden.text);
+    expect(screen.queryByText(PENDING_WORDING.deals_messages_empty.text)).toBeNull();
   });
 
   it('messages tab pages by page.next_cursor', async () => {
@@ -343,6 +391,22 @@ describe('one message', () => {
     await messagePage(fid(9999), MESSAGE_OK.result.message.message_id);
     expect(screen.getByTestId('deals-refusal-not_found')).toHaveTextContent(REFUSAL_TEXT.not_found);
     expect(screen.queryByTestId('message-body')).toBeNull();
+  });
+
+  it('a body holding markup renders as inert text: no element, no link, no image, no script', async () => {
+    const html = clone(MESSAGE_OK);
+    const markup =
+      '<img src="https://example.test/pixel.png"><a href="https://example.test/x">click</a><script>window.__x4295 = 1</script><b>bold</b>';
+    html.result.message.body_text = markup; // value flip: the capture's body has no markup
+    mockHandler = answers({ web_get_message: html });
+    await messagePage(MSG_DEAL_ID, html.result.message.message_id);
+    const body = screen.getByTestId('message-body');
+    expect(body.textContent).toBe(markup);
+    expect(body.children).toHaveLength(0);
+    expect(body.querySelector('img, a, script, b')).toBeNull();
+    expect(document.querySelector('img[src="https://example.test/pixel.png"]')).toBeNull();
+    expect(document.querySelector('a[href="https://example.test/x"]')).toBeNull();
+    expect((window as unknown as { __x4295?: number }).__x4295).toBeUndefined();
   });
 
   it('no body: says so', async () => {

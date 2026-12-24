@@ -7,7 +7,8 @@
  *   real page.next_cursor, FX_get_d1, FX_cl_d1; the same capture, so deal <id:1> matches across the three).
  * - messages of a deal and one message: ../mcp/fixtures/message-tools-4271-20261203110000.json (list_dD: seven rows,
  *   one needs_review, one hidden_from_export; get_mOK, get_m2 on two deals, get_m22 with deals_more 1).
- * - a messages page with a real next_cursor: ../mcp/fixtures/message-tools-4263.json list_dcap_p1.
+ * - a messages page with a real next_cursor: ../mcp/fixtures/message-tools-4263.json list_dcap_p1; messages_hidden
+ *   true with no rows: the same file, list_db_hidden.
  *
  * Value flips on a captured frame (no field added): checklists.more true (no capture has it), and parts 3 / part 2
  * on get_mOK (the v3 capture has no long body). Each flip is named where it is made.
@@ -44,6 +45,8 @@ export const DEAL_ANSWER = { ok: true, result: { deal: clone(DATA.FX_get_d1.resu
 export const MSG_DEAL_ID = fid(27);
 export const MESSAGES = clone(MSG.list_dD);
 export const MESSAGES_PAGE1 = clone(MSG_4263.list_dcap_p1);
+/** A deal saved from another computer than the Keepr Cloud one: messages_hidden true, no rows (captured). */
+export const MESSAGES_HIDDEN = clone(MSG_4263.list_db_hidden);
 
 /** web_get_message answers */
 export const MESSAGE_OK = clone(MSG.get_mOK);

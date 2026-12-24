@@ -52,6 +52,8 @@ describe('static: My deals reads only through the web_* functions with the sessi
     expect(src).not.toMatch(/supabase\/service|createServiceClient|SUPABASE_SERVICE_ROLE|impersonation-guards|getDataClient|scoped-client/);
     expect(src).not.toMatch(/\.from\(\s*['"`]/);
     expect(src).not.toMatch(/get:\s*true/);
+    // Message bodies and every reader value are text: never parsed as HTML (SR S3).
+    expect(src).not.toMatch(/dangerouslySetInnerHTML|innerHTML/);
   });
 
   it('the only rpc names are the four web_* functions (and cloud_autosave_entitled for the nav entry)', () => {
