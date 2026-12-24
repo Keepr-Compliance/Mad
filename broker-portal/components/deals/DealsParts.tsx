@@ -7,7 +7,8 @@ import type { ReactNode } from 'react';
 import { Alert } from '@keepr/design-system';
 import { StatusPill } from '@keepr/ui';
 import { DEALS_TEXT, REFUSAL_TEXT } from '@/lib/deals/text';
-import type { MessageLink, WebRefusal } from '@/lib/deals/webReads';
+import type { WebRefusal } from '@/lib/deals/types';
+import type { MessageLink } from '@/lib/deals/webReads';
 
 export const DEALS_BASE = '/dashboard/deals';
 
