@@ -1584,6 +1584,11 @@ jobs:
               gate "$T/backlog-4271-idx/probe_idx.py" check
               gate "$T/backlog-4271-idx/probe_idx.py" selftest
               negative "$T/backlog-4271-idx/probe_idx.py" selftest --control-green-ok
+              # BACKLOG-4276 release list sitting C: the list block, pre-read, guard, state and marker reads and the README section
+              # match gen_4276.py; pins derived from the five pre-checks; selftest on planted faults; negative control
+              gate "$T/backlog-4272-release/gen_4276.py" check
+              gate "$T/backlog-4272-release/gen_4276.py" selftest
+              negative "$T/backlog-4272-release/gen_4276.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1
