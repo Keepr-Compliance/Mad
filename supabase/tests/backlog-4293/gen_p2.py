@@ -35,6 +35,7 @@ Every function is rebuilt from the text of the migration that last defined it, b
 The truth tables below come from a model of the predicate that is checked against P1's specification (gen.TRUTH) at
 generation time; they are not evidence until the calls are sent and judged.
 """
+import functools
 import hashlib
 import json
 import os
@@ -1415,6 +1416,7 @@ def role_problems(o, call):
     return bad
 
 
+@functools.lru_cache(maxsize=None)   # a plant changes one file: the other calls' texts are scanned once, not once per plant
 def harness_one(text, call):
     bad = []
     o = G1.own(text)
@@ -1477,7 +1479,7 @@ def static_problems(files):
     if files[APPLY_P] != APPLY:
         bad.append('apply: not the migration text plus its ledger row')
     for c in CALLS:
-        bad += harness_one(files[HFILES[c]], c)
+        bad += harness_one(files[HFILES[c]], c)   # (cached by text: never change the returned list)
     names, cnames = check_names(), check_names(call='k')
     muts = mutations()
     placed = [u for c in CALLS.values() for u in c[0]]
