@@ -1,0 +1,43 @@
+{
+  "target_counts": {
+    "cloud_deals": 7,
+    "cloud_messages": 34616,
+    "cloud_message_links": 118237,
+    "mcp_connections": 1,
+    "transaction_submissions": 6,
+    "cloud_deal_parties": null,
+    "cloud_deal_checklists": null,
+    "cloud_deal_checklist_items": null,
+    "cloud_deal_messages": null,
+    "cloud_deal_files": null,
+    "cloud_message_files": null,
+    "cloud_todo_history": null,
+    "cloud_todo_ops": null,
+    "cloud_removed_installs": null,
+    "cloud_todo_feed_head": null,
+    "cloud_off_purges": null,
+    "cloud_blobs": null
+  },
+  "function_md5": {
+    "public.set_my_cloud_autosave(uuid,boolean,integer,uuid)": "a24848f4d61353f179068e315c2e6e40",
+    "public._cloud_off_inline_max_bytes()": "fbf73d1354c48367a0fb7dfec0440653",
+    "public._cloud_off_inline_max_rows()": "8c423f0b54490d40bf64a12a8ed0c8df",
+    "public._cloud_erase_job_live()": "c7eb83273ccfade60437b46686d71161",
+    "public._cloud_message_scope_gate()": "eea355fb5d73741b5db219db812dcc06",
+    "public._org_feature_allowed(uuid,text)": "fc1007396cdff5e197012dd542888a6a",
+    "public._cloud_autosave_current_notice_version()": null,
+    "public._cloud_autosave_license(uuid)": null,
+    "public._mcp_disconnect_all_for(uuid,text)": null,
+    "public.member_status_grants_access(text)": null,
+    "public.org_billing_service_off(uuid)": null,
+    "auth.uid()": null,
+    "auth.role()": null
+  },
+  "expected_from_main": {
+    "public._cloud_autosave_current_notice_version()": "0df94e01a9bac1ebb35ed4cfae23bb4f",
+    "public._cloud_autosave_license(uuid)": "4b5ec675a427f67e2eb93b659b0dc782",
+    "public._mcp_disconnect_all_for(uuid,text)": "a6bf6d3bd55d03ea442d9ac064fbed7b",
+    "public.member_status_grants_access(text)": "f9e7a2defaa0de6e96d4feee43527c3c",
+    "public.org_billing_service_off(uuid)": "09acea5cad4bd6f7eacef272930096d4"
+  }
+}
