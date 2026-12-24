@@ -1697,6 +1697,11 @@ def selftest(green_ok=False):
         ('the row reference measured with the sets in place (SR S2)', mutate(good, ['k', 'units', 'cost_100x_row', 'cost', 'K|row|100x|BA', 'policy'], 'set'), 'k', True),
         ('the migration measured with the row predicate in place', mutate(good, ['k', 'units', 'cost_100x_row', 'cost', 'K|set|100x|BA', 'policy'], 'row'), 'k', True),
         ('quadratic growth', mutate(good, ['k', 'units', 'cost_100x_row', 'cost'], planted_cost(quad=True)), 'k', True),
+        # each limit alone, one cell just over it (and one exactly at it, which passes)
+        ('BA at 100x: today + 25.1 ms', mutate(good, ['k', 'units', 'cost_100x_row', 'cost', 'K|set|100x|BA', 'exec_ms'], planted_cost()['K|today|100x|BA']['exec_ms'] + SET_MS + 0.1), 'k', True),
+        ('BA at 100x: today + 25 ms exactly', mutate(good, ['k', 'units', 'cost_100x_row', 'cost', 'K|set|100x|BA', 'exec_ms'], planted_cost()['K|today|100x|BA']['exec_ms'] + SET_MS), 'k', False),
+        ('BA at 10x: today + 0.1 ms', mutate(good, ['k', 'units', 'cost_100x_row', 'cost', 'K|set|10x|BA', 'exec_ms'], planted_cost()['K|today|10x|BA']['exec_ms'] + 0.1), 'k', True),
+        ('BA hits at 100x: 15 x those at 10x', mutate(good, ['k', 'units', 'cost_100x_row', 'cost', 'K|set|100x|BA', 'hits'], LINEAR_MAX * planted_cost()['K|set|10x|BA']['hits']), 'k', True),
         ('the migration dearer than today', mutate(good, ['k', 'units', 'cost_100x_row', 'cost'], planted_cost(set_ms=0.3)), 'k', True),
         ('the migration as dear as the row predicate', mutate(good, ['k', 'units', 'cost_100x_row', 'cost'], planted_cost(row_ms=0.1, set_ms=0.1)), 'k', True),
         ('the per-row build of the sets breaks no cost rule', mutate(good, ['k', 'units', 'cost_100x_row', 'cost'], planted_cost(slow_ms=0.01)), 'k', True),
