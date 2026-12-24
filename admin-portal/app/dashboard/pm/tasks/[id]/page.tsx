@@ -29,6 +29,7 @@ import { DependencyPanel } from '../../components/DependencyPanel';
 import { LinkedItemsPanel } from '../../components/LinkedItemsPanel';
 import { LabelPicker } from '../../components/LabelPicker';
 import { SupportTicketLinksPanel } from '../../components/SupportTicketLinksPanel';
+import { DecisionsPanel } from '../../components/DecisionsPanel';
 import { InlineEditText } from '../../components/InlineEditText';
 
 // -- Loading Skeleton --------------------------------------------------------
@@ -303,6 +304,8 @@ function TaskDetailContent() {
               itemId={item.id}
               onUpdate={loadDetail}
             />
+
+            <DecisionsPanel itemId={item.id} />
           </div>
         </div>
       </div>

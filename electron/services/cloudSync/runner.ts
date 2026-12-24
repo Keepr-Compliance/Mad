@@ -42,6 +42,7 @@ import * as archive from "../db/cloudSyncDealArchive";
 import { sendTodos, type TodoSendSummary } from "./todos/sender";
 import { pullTodos, type TodoPullSummary } from "./todos/puller";
 import type { PageCounts } from "../db/cloudSyncTodoPullDb";
+import { FILE_STEP_STOP_CODES, FILES_RETRY_MS, syncFiles, type FileIo, type FileStepSummary } from "./files";
 
 export const SAVED_ROW_STATUSES = ["applied", "unchanged"] as const;
 
@@ -145,6 +146,11 @@ export interface RunnerDeps {
    * nor when the pass ended signed out, on another account or computer, turned off, or under a new session.
    */
   onTodoActivity?: (activity: TodoActivity) => void;
+  /**
+   * BACKLOG-4275 PR-5: the stored attachment files and the storage upload. Without it the attachments step does not
+   * run (no read, no call).
+   */
+  files?: FileIo;
 }
 
 /** BACKLOG-4273: one pass's local todo changes (RunnerDeps.onTodoActivity). */
@@ -184,6 +190,8 @@ export interface PassSummary {
    * selected row of a marked deal was still unsent. The watcher asks for the next pass (after its 10 s floor).
    */
   budgetExhausted?: boolean;
+  /** BACKLOG-4275 PR-5: what the attachments step did; absent when it did not run this pass. */
+  files?: FileStepSummary;
 }
 
 class StopPass extends Error {
@@ -241,10 +249,14 @@ export class CloudSyncRunner {
    * the screen's line). In memory only; cleared when Keepr Cloud is turned on or moved here again.
    */
   readonly turnOffDropped = new Set<string>();
+  /** BACKLOG-4275 PR-5: no attachments step before this time (ms) after a gate refusal. In memory only. */
+  private filesRetryAfter = 0;
 
   constructor(private readonly deps: RunnerDeps) {
     deps.identity.onCleared(() => {
       this.stopRequested = true;
+      // BACKLOG-4275 PR-5: a hung attachment upload never holds the slot past a sign-out.
+      deps.files?.reset?.();
     });
   }
 
@@ -653,6 +665,7 @@ export class CloudSyncRunner {
     let todoSummary: TodoSendSummary | undefined;
     let pullSummary: TodoPullSummary | undefined;
     let afterPull: TodoSendSummary | undefined;
+    let filesSummary: FileStepSummary | undefined;
     this.passUser = pinned.userId;
     try {
       if (this.reconcileDue(db, pinned.userId)) await this.reconcile(db, pinned, installId);
@@ -700,6 +713,8 @@ export class CloudSyncRunner {
           if (afterPull.confirmed > 0) this.sentThisPass++;
         }
       }
+      // BACKLOG-4275 PR-5: the attachments of the emails and texts the server holds, last in the pass.
+      filesSummary = await this.syncAttachments(db, pinned, installId, state);
     } catch (error) {
       if (error instanceof StopPass) {
         if (error.outcome === "wrong_account") return this.wrongAccount(state, done, failed);
@@ -718,7 +733,47 @@ export class CloudSyncRunner {
       pull: pullSummary,
       todosAfterPull: afterPull,
       budgetExhausted: this.msgPass.budgetExhausted,
+      ...(filesSummary ? { files: filesSummary } : {}),
     });
+  }
+
+  /**
+   * BACKLOG-4275 PR-5: the attachments step (files.ts). Runs only with the file io, while the messages switch is on
+   * and no gate refusal is being waited out. A gate refusal (feature_off, files_off, too_many_pending) starts a
+   * FILES_RETRY_MS wait; it does not set budgetExhausted (the watcher does not ask for another pass for it).
+   */
+  private async syncAttachments(db: SqlDb, pinned: SessionUser, installId: string, state: ServerState): Promise<FileStepSummary | undefined> {
+    const io = this.deps.files;
+    if (!io || !this.msgPass.uploadOn || this.msgPass.featureOff) return undefined;
+    if (this.now().getTime() < this.filesRetryAfter) return undefined;
+    let summary: FileStepSummary;
+    try {
+      summary = await syncFiles({
+        db,
+        client: this.deps.client,
+        io,
+        projectRef: this.deps.projectRef,
+        userId: pinned.userId,
+        installId,
+        overQuota: state.storage?.overQuota === true,
+        now: () => this.now(),
+        guard: () => this.guard(pinned),
+        stopOn: (res) => this.stopOn(res),
+        log: this.log,
+      });
+    } catch (error) {
+      // The pass's own stops go on as they do for every step. Anything else is a failed attachments step, not a
+      // failed pass: the deals, emails, texts and todos this pass saved are recorded and the pass finishes.
+      if (error instanceof StopPass) throw error;
+      const errorClass = (error instanceof Error ? error.name : typeof error).slice(0, 64);
+      this.log.warn("[CloudSync] Attachments step failed", { code: "step_error", class: errorClass });
+      return { considered: 0, recorded: 0, uploadedBytes: 0, stopped: "step_error", errorClass, budgetExhausted: false };
+    }
+    if (summary.stopped !== null && (FILE_STEP_STOP_CODES as readonly string[]).includes(summary.stopped)) {
+      this.filesRetryAfter = this.now().getTime() + FILES_RETRY_MS;
+    }
+    if (summary.recorded > 0) this.sentThisPass++;
+    return summary;
   }
 
   private wrongAccount(state: ServerState, done = 0, failed = 0): PassSummary {

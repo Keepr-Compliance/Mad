@@ -6,6 +6,7 @@ Writes (python3 -I gen.py):
   supabase/migrations/20261230100000_backlog_4293_groups.sql       the migration (SQL text in sqltext.py)
   supabase/tests/backlog-4293/apply-20261230100000.sql              the migration text unchanged, then its ledger row
   supabase/tests/backlog-4293/rollback-20261230100000.sql           drops what the migration created, deletes the ledger row
+  supabase/tests/backlog-4293/postcheck-20261230100000.sql          read-only, one row, after the apply commits
   supabase/tests/backlog-4293/harness-4293p1-s0-structure.sql       staged rolled-back calls: s0 first (every mechanism
   supabase/tests/backlog-4293/harness-4293p1-controls-{1,2,3}.sql   once, one mutation), then c1, c2, c3 (the controls)
 
@@ -44,6 +45,7 @@ RANGE = ('20261230100000', '20261230190000')   # claimed pm_comments 1237307f (w
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
 APPLY_P = f'{REL}/apply-{V}.sql'
 RB_P = f'{REL}/rollback-{V}.sql'
+PC_P = f'{REL}/postcheck-{V}.sql'
 
 # the four bodies other items pin (BACKLOG-4276 pre-check): never redefined here, asserted unchanged before and after
 # BACKLOG-4276 q30 (migration 20261229100000) replaces broker_report_submissions_rows_multi's body (08ea5308 -> c1dc3b9c)
@@ -236,6 +238,155 @@ def rollback(drops=DROPS):
 
 
 ROLLBACK = rollback()
+
+# ================================================================================================ the read-only post-check
+# Run after the apply COMMITS (the migration's own post-check runs inside it, before the ledger row exists). It asserts every
+# row of that post-check, the ledger row, and the exact shape and grants of what this migration created. It names only the
+# objects of this migration (and the bodies it pins), so later or unrelated migrations do not turn it red.
+#
+# The deparsed text of a policy exists only on a server. The md5s come back in the answer (policy_md5); once read from a
+# committed apply they go into POLICY_MD5 and are asserted. None = not read yet: reported in policies_unpinned.
+POLICY_MD5 = {'organization_groups_select.qual': None, 'organization_group_members_select.qual': None}
+squeeze = lambda col: rf"md5(regexp_replace(replace({col}, 'public.', ''), '\s+', ' ', 'g'))"   # the same under every search_path
+
+
+def policy_md5(table, name, col='qual'):
+    return f"(SELECT {squeeze('p.' + col)} FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = {lit(table)} AND p.policyname = {lit(name)})"
+
+
+def exact_acl(kind, obj, want):
+    """the grants beside the owner's are exactly `want` (role:privilege); a NULL acl counts as its built-in default"""
+    cat, col, own, oid = (('pg_class', 'relacl', 'relowner', f"pg_catalog.to_regclass({lit(obj)})") if kind == 'r'
+                          else ('pg_proc', 'proacl', 'proowner', proc(obj)))
+    arr_ = 'ARRAY[' + ', '.join(lit(w) for w in sorted(want)) + ']::text[]'
+    return (f"{oid} IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE \"C\"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC'"
+            f" ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.{cat} o"
+            f" CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.{col}, pg_catalog.acldefault('{kind}', o.{own}))) a"
+            f" WHERE o.oid = {oid} AND a.grantee <> o.{own}) g) = {arr_}")
+
+
+VOL = {'STABLE': 's', 'VOLATILE': 'v', 'IMMUTABLE': 'i'}
+
+
+def volatility(stmt):
+    return VOL[re.search(r'\b(STABLE|VOLATILE|IMMUTABLE)\b', stmt.split('$fn$')[0]).group(1)]
+
+
+# keys, constraints and indexes by name (declared here; the static rule reads the named ones back from the migration text)
+SHAPE = {
+    'organization_groups': (['organization_groups_name_check', 'organization_groups_org_id_key', 'organization_groups_organization_id_fkey', 'organization_groups_pkey'],
+                            ['organization_groups_live_name_key', 'organization_groups_org_id_key', 'organization_groups_org_live_idx', 'organization_groups_pkey']),
+    'organization_group_members': (['organization_group_members_group_fkey', 'organization_group_members_member_fkey', 'organization_group_members_pkey',
+                                    'organization_group_members_role_check'],
+                                   ['organization_group_members_org_user_idx', 'organization_group_members_pkey']),
+}
+POLICY_PARTS = {   # words the deparsed text of each arm must hold
+    'organization_groups_select': ['organization_members', 'member_status_grants_access', 'it_admin', 'organization_group_members', r'uid\(\)'],
+    'organization_group_members_select': ['organization_members', 'member_status_grants_access', 'it_admin', r'my_reviewed_organization_groups\(\)', r'uid\(\)'],
+}
+
+
+def columns(t):
+    body = Q.TABLES_SQL.split(f'CREATE TABLE {t} (\n')[1].split('\n);')[0]
+    types = {'timestamptz': 'timestamp with time zone'}
+    return [f"{n} {types.get(ty, ty)}{' not null' if 'NOT NULL' in r or 'PRIMARY KEY' in r else ''}"
+            for n, ty, r in re.findall(r'^  (?!CONSTRAINT|CHECK)(\w+) +(uuid|text|timestamptz)\b(.*)$', body, re.M)]
+
+
+def shape_rows():
+    rows = []
+    for t in Q.TABLES:
+        short = t.split('.')[1]
+        oid = f"pg_catalog.to_regclass({lit(t)})"
+        cons, idx = SHAPE[short]
+        rows += [f"    ('{short} owner, RLS on, not forced', (SELECT c.relrowsecurity AND NOT c.relforcerowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres'"
+                 f" FROM pg_catalog.pg_class c WHERE c.oid = {oid}) IS TRUE)",
+                 f"    ('{short} exact grants', {exact_acl('r', t, ['authenticated:SELECT'])})",
+                 f"    ('{short} columns', (SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || CASE WHEN a.attnotnull THEN ' not null' ELSE '' END, ', ' ORDER BY a.attnum)"
+                 f" FROM pg_catalog.pg_attribute a WHERE a.attrelid = {oid} AND a.attnum > 0 AND NOT a.attisdropped) IS NOT DISTINCT FROM {lit(', '.join(columns(t)))})",
+                 f"    ('{short} constraints', (SELECT string_agg(k.conname::text, ', ' ORDER BY k.conname::text COLLATE \"C\") FROM pg_catalog.pg_constraint k"
+                 f" WHERE k.conrelid = {oid} AND k.contype IN ('p', 'u', 'c', 'f') AND k.convalidated) IS NOT DISTINCT FROM {lit(', '.join(sorted(cons)))})",
+                 f"    ('{short} indexes', (SELECT string_agg(i.relname::text, ', ' ORDER BY i.relname::text COLLATE \"C\") FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid"
+                 f" WHERE x.indrelid = {oid} AND x.indisvalid) IS NOT DISTINCT FROM {lit(', '.join(sorted(idx)))})"]
+        for part in POLICY_PARTS[short + '_select']:
+            rows.append(f"    ('{short}_select policy names {part.replace(chr(92), '')}', (SELECT p.qual FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = {lit(short)}"
+                        f" AND p.policyname = {lit(short + '_select')}) ~ {lit(part)})")
+    rows.append("    ('member foreign key cascades', (SELECT k.confdeltype = 'c' AND k.confupdtype = 'c' FROM pg_catalog.pg_constraint k"
+                " WHERE k.conrelid = pg_catalog.to_regclass('public.organization_group_members') AND k.conname = 'organization_group_members_member_fkey') IS TRUE)")
+    for n, sig in SIGS.items():
+        rows.append(f"    ('{n} volatility', (SELECT p.provolatile = '{volatility(Q.F[n][1])}' FROM pg_catalog.pg_proc p WHERE p.oid = {proc(sig)}) IS TRUE)")
+        rows.append(f"    ('{n} exact grants', {exact_acl('f', sig, ['authenticated:EXECUTE'] if Q.EXEC[n] else [])})")
+    return rows
+
+
+def by_oid(rows):
+    """a missing table must give a red row, not an error: has_table_privilege by oid (NULL when absent), not by name"""
+    return [re.sub(r"(has_table_privilege\('\w+', )('public\.\w+')", r'\1pg_catalog.to_regclass(\2)::oid', r) for r in rows]
+
+
+def postcheck_text(version, gen_name, rows, pols, pins):
+    """one row: all_ok, the number of checks, the names that failed, the policy md5s and which of them are not pinned yet"""
+    rows = by_oid(rows) + [f"    ('ledger {version} present', {ledger(version)})"]
+    exprs = {f'{n}.{c}': policy_md5(t, n, c) for t, n, c in pols}
+    rows += [f"    ('policy text {k}', {e} IS NOT DISTINCT FROM {lit(pins[k])})" for k, e in exprs.items() if pins[k]]
+    free = ', '.join(lit(k) for k in exprs if not pins[k])
+    return (f"-- postcheck-{version}.sql (generated by {REL}/{gen_name}; do not hand-edit). Read-only; run right after apply-{version}.sql commits.\n"
+            "-- One row. Pass: all_ok = true and failed = {}. policy_md5 is read from the server; record it.\n"
+            "SELECT bool_and(c.ok IS TRUE) AS all_ok,\n  count(*) AS checks,\n"
+            "  coalesce(array_agg(c.k ORDER BY c.k) FILTER (WHERE c.ok IS NOT TRUE), ARRAY[]::text[]) AS failed,\n"
+            "  jsonb_build_object(\n" + ',\n'.join(f"    {lit(k)}, {e}" for k, e in exprs.items()) + ") AS policy_md5,\n"
+            f"  ARRAY[{free}]::text[] AS policies_unpinned\n"
+            "FROM (VALUES\n" + ',\n'.join(rows) + "\n) c(k, ok);\n")
+
+
+POSTCHECK = postcheck_text(V, 'gen.py', table_rows() + fn_rows() + pin_rows() + shape_rows(),
+                           [('organization_groups', 'organization_groups_select', 'qual'), ('organization_group_members', 'organization_group_members_select', 'qual')], POLICY_MD5)
+
+
+def acls_of(mig):
+    """role:privilege per object, read from the REVOKE ALL / GRANT lines of a migration (not from the declarations)"""
+    out = {}
+    for kind, obj in re.findall(r'^REVOKE ALL ON (TABLE|FUNCTION) (\S+?(?:\([^)]*\))?) FROM PUBLIC, anon, authenticated, service_role;$', mig, re.M):
+        out[(kind, obj.replace(', ', ','))] = []
+    for priv, kind, obj, role in re.findall(r'^GRANT (\w+) ON (TABLE|FUNCTION) (\S+?(?:\([^)]*\))?) TO (\w+);$', mig, re.M):
+        out.setdefault((kind, obj.replace(', ', ',')), []).append(f'{role}:{priv}')
+    return out
+
+
+def postcheck_problems(pc, mig, version, tag):
+    """the read-only file against the migration text: same checks, exact grants, one SELECT, no write"""
+    bad = []
+    code = '\n'.join(l for l in pc.split('\n') if not l.startswith('--'))
+    bare = re.sub(r"'(?:[^']|'')*'", "''", code)
+    if not code.startswith('SELECT ') or bare.count(';') != 1 or not bare.endswith(';\n'):
+        bad.append('postcheck: not one SELECT statement')
+    if re.search(r'\b(INSERT|UPDATE|DELETE|TRUNCATE|CREATE|ALTER|DROP|GRANT|REVOKE|DO|SET|CALL|LOCK|COPY|INTO|EXECUTE)\b', bare):
+        bad.append('postcheck: not read-only')
+    inside = mig.split(f'DO ${tag}$')[1].split('(VALUES\n')[1].split('\n  ) c(k, ok)')[0].split(',\n    (')
+    lines = set(re.split(r',\n    \(', code.split('FROM (VALUES\n    (')[1].split('\n) c(k, ok)')[0]))
+    for r in by_oid([inside[0].removeprefix('    (')] + inside[1:]):
+        if r not in lines:
+            bad.append(f"postcheck: lacks the migration's own check {r[:80]}")
+    if f"('ledger {version} present', {ledger(version)})" not in code:
+        bad.append('postcheck: the ledger row is not asserted')
+    for (kind, obj), want in acls_of(mig).items():
+        if exact_acl('r' if kind == 'TABLE' else 'f', obj, want) not in code:
+            bad.append(f'postcheck: the grants of {obj} are not asserted as exactly {want or "none"}')
+    names = re.findall(r"^    \('((?:[^']|'')+)', ", code, re.M)
+    if len(set(names)) != len(names):
+        bad.append('postcheck: duplicate check names')
+    return bad
+
+
+def shape_problems(mig):
+    bad = []
+    tabs = mig.split('$pre4293p1$;')[1]
+    named = set(re.findall(r'\bCONSTRAINT (\w+)', tabs)) | set(re.findall(r'CREATE (?:UNIQUE )?INDEX (\w+)', tabs))
+    have = {x for c, i in SHAPE.values() for x in c + i}
+    if named - have or have - named != {'organization_groups_pkey', 'organization_groups_organization_id_fkey'}:   # the two unnamed ones
+        bad.append(f'postcheck: constraint / index names do not match the migration: {sorted(named ^ have)}')
+    return bad
+
 
 # ================================================================================================ the harness
 MARK = 'GROUPS-ANSWER'
@@ -792,7 +943,7 @@ HFILES = {c: f'{REL}/{CALLS[c][2]}' for c in CALLS}
 
 
 def all_files():
-    out = {MIG: MIGRATION, APPLY_P: APPLY, RB_P: ROLLBACK}
+    out = {MIG: MIGRATION, APPLY_P: APPLY, RB_P: ROLLBACK, PC_P: POSTCHECK}
     for c in CALLS:
         out[HFILES[c]] = call_text(c)
     return out
@@ -955,6 +1106,7 @@ def harness_one(text, call):
 
 def static_problems(files):
     bad = migration_problems(files[MIG]) + rollback_problems(files[RB_P])
+    bad += postcheck_problems(files[PC_P], files[MIG], V, 'post4293p1') + shape_problems(files[MIG])
     if files[APPLY_P] != APPLY:
         bad.append('apply: not the migration text plus its ledger row')
     for c in CALLS:
@@ -1119,6 +1271,15 @@ def static_plants():
         ('the membership policy open to every member', 'membership policy', sub(MIG, 'OR group_id IN (SELECT public.my_reviewed_organization_groups())', 'OR true')),
         ('rollback keeps the membership policy', 'not dropped before', sub(RB_P, 'DROP POLICY organization_group_members_select ON public.organization_group_members;\n', '')),
         ('rollback with CASCADE', 'CASCADE', sub(RB_P, 'DROP TABLE public.organization_groups;', 'DROP TABLE public.organization_groups CASCADE;')),
+        ('postcheck: anon expected on the predicate', 'grants of public.can_review_submission_of(uuid,uuid) are not', {**base, PC_P: POSTCHECK.replace(
+            exact_acl('f', SIGS['can_review_submission_of'], ['authenticated:EXECUTE']), exact_acl('f', SIGS['can_review_submission_of'], ['anon:EXECUTE', 'authenticated:EXECUTE']))}),
+        ('postcheck: TRUNCATE expected on a table', 'grants of public.organization_groups are not', {**base, PC_P: POSTCHECK.replace(
+            exact_acl('r', Q.TABLES[0], ['authenticated:SELECT']), exact_acl('r', Q.TABLES[0], ['authenticated:SELECT', 'authenticated:TRUNCATE']))}),
+        ("postcheck: one of the migration's checks altered", "lacks the migration's own check 'can_review_submission_of execute anon'", sub(PC_P,
+            f"has_function_privilege('anon', {proc(SIGS['can_review_submission_of'])}, 'EXECUTE') = false", f"has_function_privilege('anon', {proc(SIGS['can_review_submission_of'])}, 'EXECUTE') = true")),
+        ('postcheck: the ledger row not asserted', 'ledger row', sub(PC_P, f",\n    ('ledger {V} present', {ledger(V)})", '')),
+        ('postcheck: a write', 'not read-only', sub(PC_P, 'SELECT bool_and(', 'SELECT 1 INTO x; SELECT bool_and(')),
+        ('an index renamed in the migration', 'names do not match', sub(MIG, 'CREATE INDEX organization_groups_org_live_idx', 'CREATE INDEX organization_groups_org_live_ix')),
         ('harness: a COMMIT', ': COMMIT', sub(h, tail, '  COMMIT;\n' + tail)),
         ('harness: pg_sleep', 'pg_sleep', sub(h, tail, '  PERFORM pg_sleep(1);\n' + tail)),
         ('harness: the answer RAISE made a NOTICE', 'unconditional answer RAISE', sub(h, tail, tail.replace('RAISE EXCEPTION', 'RAISE NOTICE'))),
