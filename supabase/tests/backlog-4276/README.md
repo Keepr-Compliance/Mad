@@ -187,6 +187,9 @@ that function until the unit ends.
   to hidden); the q27 portal is needed for the read-only card.
 - Rollback: `rollback-20261229110000.sql` restores 20261220180000's statement byte for byte; refuses unless the getter is
   this migration's body and no later version is in the ledger.
+- Order with 20261229100000 (q30, `../backlog-4276-q30/`): 20261229100000 first, then this one, on every database. This
+  pre-check does not look at 20261229100000 and pins nothing it changes. Rollback in reverse: q30's rollback refuses while
+  this version is in the ledger; this one's refuses only for a version later than 20261229110000.
 - After it is applied, the post-checks that pin the 20261220180000 body report a difference on the getter's md5:
   `postcheck-20261220180000.sql`, `postcheck-final-4276t4.sql`, `postcheck-final-4276t5.sql` (in `../backlog-4263-prod/`),
   and, on the 4275 branches, `postcheck-final-4275f1/f2/f3.sql`. They are checks of earlier states;
@@ -195,7 +198,8 @@ that function until the unit ends.
 #### T6 controls (`gen_t6.py` writes two staged calls; WRITTEN, NOT SENT)
 
 For the hosted test database with 20261220180000 applied and kept and 20261229110000 NOT applied; never production. Each
-call is one transaction that ends in `RAISE EXCEPTION 'CONTROLS-ANSWER <call> <json>'`: nothing persists. The fixture
+call is one transaction that ends in `RAISE EXCEPTION 'CONTROLS-ANSWER <call> <json>'`: nothing persists;
+statement_timeout 45 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s. The fixture
 (T1's users, brokerages, plans and members as T4 cuts them, plus IX, an active IT admin of OX, and IS, a suspended IT
 admin of OT) refuses unless 20261220180000 is in the ledger, 20261229110000 is not, the getter is at 20261220180000's
 body and no fixture organization has a switch row.
@@ -212,7 +216,7 @@ suspended admin and a suspended IT admin, a personal organization, no user id, n
 support session; anon and service_role cannot execute; the setter refuses IT and is at its pin; a second run refuses;
 the rollback restores the old body, IT is refused again and AD still reads.
 
-Send one call at a time from the repo root, appending each answer to `answers.txt`:
+Send one call at a time from the repo root, appending each raw saved answer to `answers.txt` as it is:
 1. `python3 -I supabase/tests/backlog-4276/gen_t6.py check`.
 2. Send s0; `python3 -I supabase/tests/backlog-4276/gen_t6.py judge answers.txt s0`. **Stop unless it prints `s0: structure OK`.**
 3. Send c1; then `python3 -I supabase/tests/backlog-4276/gen_t6.py judge answers.txt` (exit 0 only when every clean unit
@@ -221,12 +225,15 @@ Send one call at a time from the repo root, appending each answer to `answers.tx
 Each call is expected to answer with an error (HTTP 400) carrying `CONTROLS-ANSWER`. An HTTP 200 answer means something
 committed: stop and report.
 
-Locks and tables written, all rolled back (`python3 -I gen_t6.py footprint`): INSERT into auth.users, users,
-organizations, organization_plans, organization_members, impersonation_sessions; UPDATE organization_plans (the fixture
-organization OT only); DELETE impersonation_sessions (the fixture user's session only) and mcp_rate_counters (T1's
-helpers, keyed to this call); through the setter, org_ai_settings and org_ai_settings_audit (fixture organizations only).
-No explicit lock; per unit the CREATE OR REPLACE of `get_org_ai_team_tools` (and, in M_set_it_admin, of
-`set_org_ai_team_tools`) holds a lock on that function until the unit ends. The ledger DELETE of the rollback deletes 0
-rows (the harness applies the migration without its ledger row).
+The answer's meta holds `total_s`, `fixture_ms`, `unit_ms` and `later_version` (a ledger version later than this one, or
+null); `judge` prints the times and calls a later version a problem, because the rollback refuses then by design.
+
+Tables written, all rolled back (`python3 -I gen_t6.py footprint`): INSERT into auth.users, users, organizations,
+organization_plans, organization_members (triggers off) and impersonation_sessions; UPDATE organization_plans (OT only,
+feature_overrides); DELETE impersonation_sessions (this call's session only); through the setter, org_ai_settings and
+org_ai_settings_audit (OT only); the rollback's ledger DELETE matches 0 rows (the harness applies the migration without
+its ledger row). Locks on existing tables are ROW EXCLUSIVE or weaker, until the call ends. No table, policy or trigger is
+created, altered or dropped. Per unit the catalog row of `get_org_ai_team_tools` (and, in M_set_it_admin, of
+`set_org_ai_team_tools`) is rewritten and undone with the unit.
 
 Reasons and the review that set this condition: the BACKLOG-4276 tracker comments.

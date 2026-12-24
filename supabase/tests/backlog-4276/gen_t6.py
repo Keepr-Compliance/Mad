@@ -22,7 +22,8 @@ What the migration does:
   python3 -I gen_t6.py check           regenerate in memory; fail if any written file differs or a static rule is red
   python3 -I gen_t6.py bodies          every body md5 (pre and post)
   python3 -I gen_t6.py footprint       what the harness calls write, for the send note
-  python3 -I gen_t6.py judge <answers> [s0]   verdict on saved CONTROLS answers (all calls, or s0 alone)
+  python3 -I gen_t6.py judge <answers> [s0]   verdict on saved CONTROLS answers (all calls, or s0 alone); reads the sender's
+                                       raw saved files as they are
   python3 -I gen_t6.py selftest [--control-green-ok]   planted answers, every mutation proven to apply, every static rule
                                        red on a plant (--control-green-ok: the negative control; must exit 1)
 """
@@ -54,10 +55,10 @@ OLD_GETTER = G4.GETTER
 OLD_PIN = G4.POST_PIN
 assert OLD_PIN == '71a83e5ededd57137f7c415ea98e9813', OLD_PIN
 assert rd(M_PREV).count(OLD_GETTER) == 1, 'gen_t4.GETTER is not the statement 20261220180000 holds'
-# no migration between 20261220180000 and this one writes the getter or the setter
+# no migration between 20261220180000 and this one writes the getter, the setter or a pinned dependency
 for _f in sorted(os.listdir(os.path.join(REPO, 'supabase', 'migrations'))):
     if PREV < _f[:14] < V:
-        for _fn in ('set_org_ai_team_tools', 'get_org_ai_team_tools'):
+        for _fn in ('set_org_ai_team_tools', 'get_org_ai_team_tools', '_mcp_impersonating', '_org_feature_allowed'):
             assert f'FUNCTION public.{_fn}(' not in rd('supabase/migrations/' + _f), (_f, _fn, 'a later migration writes it')
 
 # functions the getter calls or must stand beside, unchanged: pinned before and after
@@ -344,7 +345,9 @@ def main(argv):
         return 0
     if cmd == 'judge' and len(argv) in (3, 4):
         want = argv[3] if len(argv) == 4 else None
-        probs = H.judge(open(argv[2], encoding='utf-8').read(), sys.modules[__name__], want)
+        saved = open(argv[2], encoding='utf-8').read()
+        probs = H.judge(saved, sys.modules[__name__], want)
+        print('\n'.join(H.timing(saved)))
         ok_line = 's0: structure OK' if want == 's0' else 'T6 controls: OK (clean all PASS; every mutation unit red on its checks)'
         print('\n'.join(probs) if probs else ok_line)
         return 1 if probs else 0

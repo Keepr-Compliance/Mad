@@ -2108,8 +2108,8 @@ input 2347a404179341dd638ac9bb8250414b supabase/tests/backlog-4276/harness-4276t
 input eda2d2f2f15978dc5a9479dd0240d559 supabase/tests/backlog-4276/harness-4276t5-controls-2.sql
 input 74286890bc63784e36f9a517f5e562bb supabase/tests/backlog-4276/harness-4276t5-controls-3.sql
 input 666c9850b79aadc25cc678dd624b81d9 supabase/tests/backlog-4276/harness-4276t5-s0-structure.sql
-input 6696efe98cb2b50d65ea2dabc9d3b592 supabase/tests/backlog-4276/harness-4276t6-controls-1.sql
-input e9d3518d9c20cef0212511ac2999c658 supabase/tests/backlog-4276/harness-4276t6-s0-structure.sql
+input c9c5d89f88b80c9eefbf17de269ff1b9 supabase/tests/backlog-4276/harness-4276t6-controls-1.sql
+input 43b2ac3217344fdf7ad20bfe3fb0550a supabase/tests/backlog-4276/harness-4276t6-s0-structure.sql
 input 9faad4420612d59938d98597d661d8cc supabase/tests/backlog-4276/probe-4276t2-a-iso.sql
 input 52d8d655366a852eb9cda96b36f553b5 supabase/tests/backlog-4276/probe-4276t2-b-unit.sql
 input 45fb8aa65211021f3fc0a4ef11d9703a supabase/tests/backlog-4276/probe-4276t2-s0-structure.sql

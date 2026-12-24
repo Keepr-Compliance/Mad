@@ -28,14 +28,38 @@ import re
 import harness_t1 as H1
 
 MARK = 'CONTROLS-ANSWER'
-HEAD = H1.HEAD.replace('gen_t1.py', 'gen_t6.py')
-HELPERS = H1.HELPERS.replace('p4276t1', 'p4276t6') + (
+assert H1.HEAD.count("statement_timeout = '120s'") == 1
+HEAD = H1.HEAD.replace('gen_t1.py', 'gen_t6.py').replace("statement_timeout = '120s'", "statement_timeout = '45s'")
+# the fixture's start, for meta.fixture_ms (a transaction-local setting; no table)
+T0 = "DO $t0$ BEGIN PERFORM set_config('fx.t6_t0', clock_timestamp()::text, true); END $t0$;\n"
+OWN_HELPERS = (
     "CREATE FUNCTION pg_temp.getsw(u text, o text) RETURNS jsonb LANGUAGE sql AS $h$\n"
     "  SELECT pg_temp.as_user(u, format('SELECT public.get_org_ai_team_tools(%L::uuid)', pg_temp.s(o)))\n"
     "$h$;\n"
     "CREATE FUNCTION pg_temp.keys(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $h$\n"
     "  SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(CASE WHEN jsonb_typeof(a) = 'object' THEN a ELSE '{}'::jsonb END) k\n"
     "$h$;\n")
+
+
+def helper_defs(text):
+    """[(name, statement)] of the CREATE FUNCTION pg_temp.<name> statements, in file order"""
+    return [(m.group(1), m.group(0)) for m in re.finditer(r'(?ms)^CREATE FUNCTION pg_temp\.(\w+)\(.*?\$h\$;\n', text)]
+
+
+def helpers_for(text):
+    """T1's helpers this kit calls, directly or through another helper, in T1's order; T1's connection-chain and tool
+    helpers (which name the MCP tables) are left out, so this kit depends on none of those tables"""
+    defs = dict(helper_defs(H1.HELPERS))
+    need, todo = set(), set(re.findall(r'pg_temp\.(\w+)\(', text + OWN_HELPERS)) & set(defs)
+    while todo:
+        n = todo.pop()
+        need.add(n)
+        todo |= (set(re.findall(r'pg_temp\.(\w+)\(', defs[n])) & set(defs)) - need
+    tables = [l + '\n' for l in H1.HELPERS.split('\n') if l.startswith('CREATE TEMP TABLE')
+              and any('pg_temp.' + l.split()[3] in defs[n] for n in need)]
+    return ('-- harness helpers (temporary objects; dropped with the transaction)\n' + ''.join(tables)
+            + ''.join(d for n, d in helper_defs(H1.HELPERS) if n in need) + OWN_HELPERS)
+
 
 EXTRA_MEMBERS = [('OX', 'IX', 'it_admin', 'active'), ('OT', 'IS', 'it_admin', 'suspended')]
 _FX_CUT = "  -- MCP settings for this call only"
@@ -62,7 +86,8 @@ FIXTURES = (H1.FIXTURES[:H1.FIXTURES.index(_FX_CUT)]
             + "  PERFORM pg_temp.fx_check('no switch row for the fixture organizations', NOT EXISTS (SELECT 1 FROM public.org_ai_settings s WHERE s.organization_id IN (SELECT v FROM pg_temp.t_fx)), NULL);\n"
             + "  PERFORM pg_temp.fx_check('the two extra members', (SELECT count(*) FROM public.organization_members om WHERE om.user_id IN (pg_temp.f('IX'), pg_temp.f('IS')) AND om.role = 'it_admin') = 2, NULL);\n"
             + "END\n$fx$;\n").replace('fx4276t1', 'fx4276t6')
-assert 'fx4276t1' not in FIXTURES and 'p4276t1' not in HELPERS
+assert 'fx4276t1' not in FIXTURES
+KEYS = set(H1.USERS) | set(H1.ORGS) | {u for _, u, _, _ in EXTRA_MEMBERS} | {'RUN'}
 assert 'mcp_settings' not in FIXTURES and 'assign_member_addon' not in FIXTURES
 
 
@@ -149,6 +174,9 @@ CHECK_BODY = (
 )
 
 
+HELPERS = helpers_for(CHECK_BODY + FIXTURES)
+
+
 def check_names():
     return re.findall(r"jsonb_build_object\('([A-Z][A-Za-z0-9_]+)', pg_temp\.pass", CHECK_BODY)
 
@@ -224,13 +252,88 @@ def calls(g):
         fns = unit_fn(g, 'u_clean', '', '')
         for u in grp:
             fns += unit_fn(g, 'u_' + u.lower(), muts[u][0], put_back_for(g, u))
-        units_sql = H1.units_block(g, units, call).replace('CONTROLS-ANSWER %', f'CONTROLS-ANSWER {call} %')
-        out[f'{g.REL}/{fname}'] = (head(g, call) + HELPERS + sql + FIXTURES.replace('%(OLD_PIN)s', g.OLD_PIN) + fns + units_sql)
+        units_sql = units_block(g, units, call)
+        out[f'{g.REL}/{fname}'] = (head(g, call) + T0 + HELPERS + sql + FIXTURES.replace('%(OLD_PIN)s', g.OLD_PIN) + fns + units_sql)
     return out
+
+
+def units_block(g, units, call):
+    """H1.units_block with the call's name, timing and the ledger's later versions in meta"""
+    out = [f"DO $units{call}$\nDECLARE res jsonb := '{{}}'; ms jsonb := '{{}}'; meta jsonb; t timestamptz;\nBEGIN",
+           f"  meta := jsonb_build_object('call', '{call}', 'started', clock_timestamp(), 'migration_md5', '{g.MIG_MD5}', 'rollback_md5', '{g.md5(g.ROLLBACK)}',",
+           "    'fixture_ms', round((extract(epoch FROM clock_timestamp() - current_setting('fx.t6_t0')::timestamptz) * 1000)::numeric, 1),",
+           f"    'later_version', (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{g.V}'));"]
+    for u in units:
+        out += ["  t := clock_timestamp();",
+                "  BEGIN",
+                f"    res := res || jsonb_build_object('{u}', pg_temp.u_{u.lower()}());",
+                "    RAISE EXCEPTION 'undo-unit';",
+                "  EXCEPTION WHEN OTHERS THEN",
+                f"    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('{u}', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;",
+                "  END;",
+                f"  ms := ms || jsonb_build_object('{u}', round((extract(epoch FROM clock_timestamp() - t) * 1000)::numeric, 1));"]
+    out += ["  meta := meta || jsonb_build_object('ended', clock_timestamp(), 'unit_ms', ms,",
+            "    'total_s', round(extract(epoch FROM clock_timestamp() - transaction_timestamp())::numeric, 3));",
+            f"  RAISE EXCEPTION '{MARK} {call} %', jsonb_build_object('meta', meta, 'units', res)::text;",
+            f"END\n$units{call}$;\n"]
+    return '\n'.join(out)
 
 
 def files(g):
     return calls(g)
+
+
+def _args(text, i):
+    """the number of top-level arguments of the call whose '(' is at i"""
+    depth, n, seen, q = 0, 0, False, False
+    for ch in text[i:]:
+        if q:
+            q = ch != "'"
+        elif ch == "'":
+            q = seen = True
+        elif ch in '([':
+            depth += 1
+            seen = seen or depth > 1
+        elif ch in ')]':
+            depth -= 1
+            if depth == 0:
+                return n + 1 if seen else 0
+        elif ch == ',' and depth == 1:
+            n += 1
+        elif not ch.isspace():
+            seen = True
+    raise SystemExit('unterminated call')
+
+
+def first_run_problems(p, own):
+    """what stopped other kits at their first stage on a database: a helper called but not defined (or with another
+    argument count, or, for a sql helper, before its definition), a query run as an API role that names a temporary
+    object, and a lookup key the fixture never wrote"""
+    bad = []
+    code = re.sub(r'(?m)--[^\n]*$', '', own)
+    defs = {}
+    for m in re.finditer(r'CREATE FUNCTION pg_temp\.(\w+)(\()', code):
+        if m.group(1) in defs:
+            bad.append(f'{p}: pg_temp.{m.group(1)} defined twice')
+        defs[m.group(1)] = (_args(code, m.start(2)), m.start())
+    for m in re.finditer(r'pg_temp\.(\w+)\s*(\()', code):
+        if code[:m.start()].endswith('CREATE FUNCTION ') or code[:m.start()].endswith('INSERT INTO '):
+            continue
+        n = _args(code, m.start(2))
+        if m.group(1) not in defs:
+            bad.append(f'{p}: calls pg_temp.{m.group(1)}, which the file does not define')
+        elif defs[m.group(1)][0] != n:
+            bad.append(f'{p}: calls pg_temp.{m.group(1)} with {n} arguments, defined with {defs[m.group(1)][0]}')
+        elif defs[m.group(1)][1] > m.start():
+            bad.append(f'{p}: calls pg_temp.{m.group(1)} before it is defined')
+    for m in re.finditer(r"'((?:[^']|'')*)'", code):
+        if re.search(r'(?i)\b(select|insert|update|delete)\b', m.group(1)) and re.search(r'pg_temp|\bt_(fx|sql)\b', m.group(1)):
+            bad.append(f'{p}: a query text names a temporary object (an API role cannot read it): {m.group(1)[:80]!r}')
+    for m in re.finditer(r"pg_temp\.(f|s|sw|getsw|setsw|as_user)\('(\w+)'(?:, '(\w+)')?", code):
+        for k in m.groups()[1:]:
+            if k and k not in KEYS:
+                bad.append(f'{p}: looks up {k!r}, which the fixture does not write')
+    return bad
 
 
 def static_problems(files_, g):
@@ -240,6 +343,7 @@ def static_problems(files_, g):
         bad.append(f'harness: files {sorted(hs)}, expected {sorted(f for _, f in CALLS.values())}')
     for p, t in hs.items():
         own = H1.harness_own(t)
+        bad += first_run_problems(p, own)
         for m in re.finditer(r'\b(UPDATE|DELETE FROM)\s+' + H1.TABLE + r'([^;]*);', own):
             w = re.search(r'\bWHERE\b(.*)$', m.group(3), re.S)
             cond = w.group(1) if w else ''
@@ -284,16 +388,44 @@ def footprint(g):
         'harness writes directly (UPDATE): ' + ', '.join(upd),
         'harness writes directly (DELETE): ' + ', '.join(dele),
         'product functions called: set_org_ai_team_tools (writes public.org_ai_settings, public.org_ai_settings_audit), get_org_ai_team_tools (reads)',
-        'locks: none taken explicitly; the fixture inserts take row locks on new rows only; per unit the CREATE OR REPLACE of '
-        'get_org_ai_team_tools (and, in M_set_it_admin, set_org_ai_team_tools) holds a lock on that function until the unit ends',
+        'locks on existing tables: ROW EXCLUSIVE or weaker (the writes above and their foreign-key reads), held until the call ends; rows locked are the ones this call '
+        'writes; no CREATE / ALTER / DROP of a table, policy or trigger, no TRUNCATE; per unit the CREATE OR REPLACE and grants of '
+        'get_org_ai_team_tools (and, in M_set_it_admin, set_org_ai_team_tools) rewrite its catalog row, undone with the unit: another '
+        'session replacing or granting on that function waits until then',
         'the migration under test (per unit, rolled back): CREATE OR REPLACE FUNCTION public.get_org_ai_team_tools(uuid) and its grants',
         'the rollback under test: CREATE OR REPLACE FUNCTION public.get_org_ai_team_tools(uuid) (20261220180000 body), '
         'DELETE supabase_migrations.schema_migrations (0 rows: the harness applies the migration without its ledger row)',
     ])
 
 
+def unwrap(text):
+    """the database's message out of the sender's raw saved file: a line that is a JSON object with a string 'message' is
+    replaced by that message (kt-sql writes one such line, then 'kt-sql: HTTP 400'); any other line is kept as it is"""
+    out = []
+    for line in text.split('\n'):
+        try:
+            v = json.loads(line) if line.lstrip().startswith('{') else None
+        except ValueError:
+            v = None
+        out.append(v['message'] if isinstance(v, dict) and isinstance(v.get('message'), str) else line)
+    return '\n'.join(out)
+
+
+def timing(answer):
+    """one line per call: total, fixture and unit times (information, not judged)"""
+    out = []
+    for call, blob in re.findall(MARK + r' (s0|c1) (\{.*?\})\s*(?:$|\n)', unwrap(answer), re.S):
+        try:
+            m = json.loads(blob).get('meta', {})
+        except ValueError:
+            continue
+        out.append(f"{call}: total {m.get('total_s')} s, fixture {m.get('fixture_ms')} ms, units {m.get('unit_ms')}")
+    return out
+
+
 def judge(answer, g, want=None, green_ok=False):
     bad = []
+    answer = unwrap(answer)
     names = check_names()
     muts = mutations(g)
     seen = {}
@@ -305,6 +437,10 @@ def judge(answer, g, want=None, green_ok=False):
             continue
         if a.get('meta', {}).get('migration_md5') != g.MIG_MD5:
             bad.append(f"{call}: migration md5 {a.get('meta', {}).get('migration_md5')} is not {g.MIG_MD5}")
+        if a.get('meta', {}).get('rollback_md5') != g.md5(g.ROLLBACK):
+            bad.append(f"{call}: rollback md5 {a.get('meta', {}).get('rollback_md5')} is not {g.md5(g.ROLLBACK)}")
+        if a.get('meta', {}).get('later_version'):
+            bad.append(f"{call}: {a['meta']['later_version']} is in the ledger, later than {g.V}: the rollback refuses by design (C_rb_runs)")
         seen[call] = a.get('units', {})
     calls_wanted = ['s0'] if want == 's0' else list(CALLS)
     for call in calls_wanted:
@@ -336,8 +472,14 @@ def selftest(g, green_ok=False):
     muts = mutations(g)
     J = lambda text, want=None: judge(text, g, want, green_ok)
 
-    def ans(call, units, m=g.MIG_MD5):
-        return f'ERROR: P0001: {MARK} {call} ' + json.dumps({'meta': {'migration_md5': m}, 'units': units}) + '\n'
+    def ans(call, units, m=g.MIG_MD5, **more):
+        meta = {'migration_md5': m, 'rollback_md5': g.md5(g.ROLLBACK), 'later_version': None, **more}
+        return f'ERROR: P0001: {MARK} {call} ' + json.dumps({'meta': meta, 'units': units}) + '\n'
+
+    def raw(call, units, **more):
+        # the shape of a real saved answer (kt-sql on the hosted test database, 2026-12-24)
+        msg = 'Failed to run sql query: ERROR:  P0001: ' + ans(call, units, **more).split('P0001: ', 1)[1]
+        return json.dumps({'message': msg + 'CONTEXT:  PL/pgSQL function inline_code_block line 33 at RAISE\n'}) + '\nkt-sql: HTTP 400\n'
 
     good = {}
     for call, (grp, _) in CALLS.items():
@@ -346,7 +488,15 @@ def selftest(g, green_ok=False):
             good[call][u] = {c: ('FAIL: x' if c in muts[u][1] else 'PASS') for c in names}
     full = lambda d: ''.join(ans(c, d[c]) for c in d)
     first = CALLS['c1'][0][0]
+    red_c1 = {**good['c1'], 'clean': {**good['c1']['clean'], 'C_it_admin_reads': 'FAIL: {"ok": false, "error": "not_allowed"}'}}
     cases = [('a good answer', full(good), None, False),
+             ("the sender's raw files, both calls good", raw('s0', good['s0']) + raw('c1', good['c1']), None, False),
+             ("the sender's raw file of s0, judged as s0", raw('s0', good['s0']), 's0', False),
+             ("the sender's raw files, a clean check red", raw('s0', good['s0']) + raw('c1', red_c1), None, True),
+             ("the sender's raw file of a fixture refusal", json.dumps({'message': 'Failed to run sql query: ERROR:  P0001: FIXTURE getter failed: -\nCONTEXT:  x\n'})
+              + '\nkt-sql: HTTP 400\n', 's0', True),
+             ('another rollback md5', ans('s0', good['s0'], rollback_md5='0' * 32), 's0', True),
+             ('a later version in the ledger', raw('s0', good['s0'], later_version='20270101100000'), 's0', True),
              ('s0 alone, judged as s0', ans('s0', good['s0']), 's0', False),
              ('s0 alone, judged as all calls', ans('s0', good['s0']), None, True),
              ('another migration md5', ans('s0', good['s0'], '0' * 32) + ans('c1', good['c1']), None, True),
@@ -414,5 +564,10 @@ def static_plants(g):
         ('harness writes a switch row', {**base, s0: base[s0].replace(
             "  a := pg_temp.setsw('AD', 'OT', true);\n",
             "  INSERT INTO public.org_ai_settings (organization_id, team_tools_enabled) VALUES (pg_temp.f('OT'), true);\n  a := pg_temp.setsw('AD', 'OT', true);\n", 1)}),
+        ('a helper called but never defined', sub(s0, "CREATE FUNCTION pg_temp.keys(", "CREATE FUNCTION pg_temp.keyz(")),
+        ('a helper called with another argument count', {**base, s0: base[s0].replace("pg_temp.getsw('IT', 'OT')", "pg_temp.getsw('IT')", 1)}),
+        ('a query run as an API role that reads a temporary table', {**base, s0: base[s0].replace(
+            "'SELECT public.get_org_ai_team_tools(NULL::uuid)'", "'SELECT public.get_org_ai_team_tools((SELECT v FROM pg_temp.t_fx LIMIT 1))'", 1)}),
+        ('a lookup key the fixture never wrote', {**base, s0: base[s0].replace("pg_temp.getsw('IX', 'OX')", "pg_temp.getsw('IY', 'OX')", 1)}),
         ('fixture without the ledger refusal', sub(s0, "fx_check('20261229110000 not in the ledger'", "fx_check('20261229110000 maybe in the ledger'")),
     ]
