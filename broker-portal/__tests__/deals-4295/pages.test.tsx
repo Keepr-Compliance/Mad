@@ -337,6 +337,14 @@ describe('one message', () => {
     expect(screen.getByText(PENDING_WORDING.deals_label_unknown.text)).toBeInTheDocument();
   });
 
+  it('a message that is not on this deal (deals_more 0) is not shown under it: not found', async () => {
+    mockHandler = answers({ web_get_message: MESSAGE_OK });
+    expect(MESSAGE_OK.result.message.deals_more).toBe(0);
+    await messagePage(fid(9999), MESSAGE_OK.result.message.message_id);
+    expect(screen.getByTestId('deals-refusal-not_found')).toHaveTextContent(REFUSAL_TEXT.not_found);
+    expect(screen.queryByTestId('message-body')).toBeNull();
+  });
+
   it('no body: says so', async () => {
     mockHandler = answers({ web_get_message: MESSAGE_NO_BODY });
     await messagePage(MSG_DEAL_ID, MESSAGE_NO_BODY.result.message.message_id);

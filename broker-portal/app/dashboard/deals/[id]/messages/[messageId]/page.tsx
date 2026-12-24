@@ -29,11 +29,13 @@ export default async function MyDealMessagePage({ params, searchParams }: PagePr
   const answer = reader.ok ? await getMessage(reader.client, messageId, part) : reader;
   const back = withQuery(`${DEALS_BASE}/${id}`, { tab: 'messages' });
 
-  if (!answer.ok) {
+  // A message that is not on THIS deal (unlinked since the list loaded, or an edited link) is not shown under it.
+  const link = answer.ok ? linkForDeal(answer.result.message, id) : null;
+  if (!answer.ok || link === null) {
     return (
       <div className="max-w-5xl mx-auto">
         <BackLink href={back}>{DEALS_TEXT.messageBack}</BackLink>
-        <DealRefusal refusal={answer.refusal} />
+        <DealRefusal refusal={answer.ok ? 'not_found' : answer.refusal} />
       </div>
     );
   }
@@ -48,7 +50,7 @@ export default async function MyDealMessagePage({ params, searchParams }: PagePr
       <BackLink href={back}>{DEALS_TEXT.messageBack}</BackLink>
       <div className="flex flex-wrap items-center gap-1.5" data-testid="message-labels">
         <StatusPill hue={m.channel === 'email' ? 'blue' : 'purple'}>{DEALS_TEXT.channel[m.channel] ?? m.channel}</StatusPill>
-        <MessageLabels link={linkForDeal(m, id)} />
+        <MessageLabels link={link} />
       </div>
       <h1 className="text-lg font-semibold text-gray-900 break-words">
         {m.subject ?? (m.channel === 'email' ? DEALS_TEXT.noSubject : formatDate(m.sent_at))}
