@@ -1,6 +1,6 @@
 /**
  * My deals reads (BACKLOG-4295 PR-2): the signed-in person's own Keepr Cloud deals, read ONLY through the four web_*
- * functions of migration 20261225100000, with the SESSION client (lib/supabase/server), server-side.
+ * functions of migration 20261231100000, with the SESSION client (lib/supabase/server), server-side.
  *
  * - Never the service client and never a table read: the functions check auth.uid(), a support session and the
  *   Keepr Cloud entitlement inside, and that refusal is the gate. A support session is refused here first, before
