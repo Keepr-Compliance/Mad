@@ -480,8 +480,9 @@ BEGIN
   IF v IS DISTINCT FROM '{FN_PIN[n]}' THEN
     bad := bad || ('{n} is ' || coalesce(v, 'missing') || ', expected {FN_PIN[n]}');
   END IF;
-""" for n, (sig, _) in FN.items()) + f"""  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}'));
+""" for n, (sig, _) in FN.items()) + f"""  -- a later version of THIS item (the same day; BACKLOG-4275 S4 5556af96): other items' later versions do not depend on it
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}' AND m.version < '20261222000000') THEN
+    bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}' AND m.version < '20261222000000'));
   END IF;
   -- bodies first: a database without {V} (its columns absent) is refused above, before any statement names them
   IF cardinality(bad) = 0 THEN
@@ -576,8 +577,9 @@ def stray_sql(files, names):
     """every .sql in the folder is written by gen_f1.py (files), probe_files.py (PF.PATHS) or gen_f2.py (PR-2a, BACKLOG-4275):
     anything else is stray"""
     import gen_f2  # noqa: E402  (lazy: gen_f2 imports this module)
-    owned = set(files) | set(H.PF.PATHS.values()) | set(gen_f2.all_files())
-    return [f'{REL}/{x}: a .sql file neither gen_f1.py, gen_f2.py nor probe_files.py writes (stray)' for x in sorted(names)
+    import gen_f3  # noqa: E402  (lazy: gen_f3 imports this module; PR-2b, BACKLOG-4275)
+    owned = set(files) | set(H.PF.PATHS.values()) | set(gen_f2.all_files()) | set(gen_f3.all_files())
+    return [f'{REL}/{x}: a .sql file neither gen_f1.py, gen_f2.py, gen_f3.py nor probe_files.py writes (stray)' for x in sorted(names)
             if x.endswith('.sql') and f'{REL}/{x}' not in owned]
 
 

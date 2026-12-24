@@ -91,6 +91,27 @@ const ALLOWED_LINES: Array<[string, string]> = [
   ["supabase/migrations/20261221110000_backlog_4275_file_writes.sql", "IF public._cloud_erase_job_live() IS NOT TRUE THEN                                                 /*FGATE:erase_live*/"], // :119
   ["supabase/migrations/20261221110000_backlog_4275_file_writes.sql", "'message_scope_available', public._cloud_scope_ready(),"], // :509
   ["supabase/migrations/20261221110000_backlog_4275_file_writes.sql", "'scope_notice_version', public._cloud_scope_notice_current(),"], // :510
+  // BACKLOG-4275 PR-2b: the erase job's purge after a turn-off is replaced (its body, pre-check pins, REVOKE/GRANT and
+  // post-check catalog reads name it; none calls it). Copied bodies CALL read-only predicates only: the erase job's
+  // live indicator and the two turn-off threshold constants (READ_ONLY_PREDICATES).
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "f := (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'));"], // :74
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "bad := bad || ('public.cloud_off_purge(uuid,boolean,integer) is ' || coalesce(f::text, 'missing') || ', expected body a2779a66749fe4f60398d5ac1a09d311, owner postgres');"], // :77
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "IF public._cloud_erase_job_live() IS NOT TRUE THEN                                                 /*FGATE:erase_live*/"], // :116
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())"], // :280
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "AND public._cloud_erase_job_live();                                                /*FILES:batched*/"], // :281
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "-- in batches (cloud_off_purge). Either way the readers stop at once (enabled = false)."], // :352
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())"], // :360
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "AND public._cloud_erase_job_live();                                               /*SET:batched*/"], // :361
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "DECLARE v_mode text; v_ended timestamptz; v_owner uuid; v_cap bigint := public._cloud_off_inline_max_bytes();"], // :411
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "RAISE EXCEPTION 'cloud_off_purge: no finished run of this mode' USING ERRCODE = '22023';"], // :421
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "REVOKE ALL ON FUNCTION public.cloud_off_purge(uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;"], // :487
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "GRANT EXECUTE ON FUNCTION public.cloud_off_purge(uuid, boolean, integer) TO service_role;"], // :488
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "('purge body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = 'f828b460421a4b723333076aeea2b345' AND (f - 'md5') = (pre -> 'purge') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)')) AS f) x) IS TRUE),"], // :520
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "('public.cloud_off_purge(uuid,boolean,integer) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = false),"], // :521
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "('public.cloud_off_purge(uuid,boolean,integer) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = false),"], // :522
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "('public.cloud_off_purge(uuid,boolean,integer) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = false),"], // :523
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "('public.cloud_off_purge(uuid,boolean,integer) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = true),"], // :524
+  ["supabase/migrations/20261221115000_backlog_4275_files_off.sql", "('public.cloud_off_purge(uuid,boolean,integer) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = false),"], // :525
 ];
 
 /**
@@ -99,10 +120,20 @@ const ALLOWED_LINES: Array<[string, string]> = [
  *   _cloud_erase_job_live        STABLE: EXISTS over cloud_blob_erase_runs (a recent live run)
  *   _cloud_scope_ready           STABLE: the messages_all switch AND _cloud_erase_job_live()
  *   _cloud_scope_notice_current  IMMUTABLE: SELECT 1
+ *   _cloud_off_inline_max_bytes  IMMUTABLE: SELECT 204864000::bigint (the turn-off's in-call byte threshold)
+ *   _cloud_off_inline_max_rows   IMMUTABLE: SELECT 48685::bigint (the turn-off's in-call row threshold)
  * BACKLOG-4275 PR-2a's write gate reads the first (fail closed: no attachment bytes where removed bytes are not erased)
- * and its copy of get_my_cloud_autosave_state keeps today's calls of the other two.
+ * and its copy of get_my_cloud_autosave_state keeps today's calls of the other two. BACKLOG-4275 PR-2b's copies of the
+ * turn-off and the purge keep today's calls of the two thresholds (not inlined: one definition of each threshold), and
+ * turning attachments off measures against the same two.
  */
-export const READ_ONLY_PREDICATES = ["_cloud_erase_job_live", "_cloud_scope_notice_current", "_cloud_scope_ready"];
+export const READ_ONLY_PREDICATES = [
+  "_cloud_erase_job_live",
+  "_cloud_off_inline_max_bytes",
+  "_cloud_off_inline_max_rows",
+  "_cloud_scope_notice_current",
+  "_cloud_scope_ready",
+];
 
 /** Every line of a non-test file naming ACCOUNT_NOTICE_CONFIG, ACCOUNT_CLAIM_FN or ACCOUNT_DONE_FN: [file, text]. */
 const ACCOUNT_CONFIG_LINES: Array<[string, string]> = [

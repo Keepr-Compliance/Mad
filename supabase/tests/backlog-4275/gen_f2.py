@@ -642,8 +642,9 @@ BEGIN
   IF v IS DISTINCT FROM '{FN_PIN[n]}' THEN
     bad := bad || ('{n} is ' || coalesce(v, 'missing') || ', expected {FN_PIN[n]}');
   END IF;
-""" for n, (sig, _) in FN.items()) + f"""  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}'));
+""" for n, (sig, _) in FN.items()) + f"""  -- a later version of THIS item (the same day; BACKLOG-4275 S4 5556af96): other items' later versions do not depend on it
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}' AND m.version < '20261222000000') THEN
+    bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}' AND m.version < '20261222000000'));
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK {V} REFUSED, nothing changed: %', bad;
@@ -707,8 +708,9 @@ def all_files():
 
 def stray_sql(files, names):
     """every .sql in the folder is written by gen_f2.py (files), gen_f1.py or probe_files.py: anything else is stray"""
-    owned = set(files) | set(G1.all_files()) | set(H.PF.PATHS.values())
-    return [f'{REL}/{x}: a .sql file neither gen_f2.py, gen_f1.py nor probe_files.py writes (stray)' for x in sorted(names)
+    import gen_f3  # noqa: E402  (lazy: gen_f3 imports this module; PR-2b, BACKLOG-4275)
+    owned = set(files) | set(G1.all_files()) | set(H.PF.PATHS.values()) | set(gen_f3.all_files())
+    return [f'{REL}/{x}: a .sql file neither gen_f2.py, gen_f1.py, gen_f3.py nor probe_files.py writes (stray)' for x in sorted(names)
             if x.endswith('.sql') and f'{REL}/{x}' not in owned]
 
 
