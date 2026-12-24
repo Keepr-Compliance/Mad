@@ -28,7 +28,8 @@ export interface DealRow {
   todos_open_required: number | null;
   /** The reader's number for the computer the deal was saved from (one row per computer: 20261118160000:55, :88). */
   saved_from: number | null;
-  deadlines: { closing_deadline: string | null } | null;
+  city: string | null;
+  state: string | null;
 }
 export interface DealsListFrame {
   /** copy.computers: how many computers this person's saved deals come from (reader 20261118160000:76). */
@@ -53,6 +54,8 @@ export interface DealFrame {
   deal: {
     deal_id: string;
     address: string | null;
+    city: string | null;
+    state: string | null;
     status: string | null;
     transaction_type: string | null;
     saved_at: string | null;
@@ -140,11 +143,11 @@ export async function openDealsReader(): Promise<{ ok: true; client: RpcClient }
   return { ok: true, client: (await createClient()) as unknown as RpcClient };
 }
 
-export function listDeals(client: RpcClient, opts: { status: string | null; cursor: string | null }) {
+export function listDeals(client: RpcClient, opts: { status: string | null; search: string | null; cursor: string | null }) {
   return callWebRead<DealsListFrame>(client, 'web_list_deals', {
     p_status: opts.status,
-    p_address_contains: null,
-    p_limit: 20,
+    p_address_contains: opts.search,
+    p_limit: 25,
     p_cursor: opts.cursor,
   });
 }
@@ -158,7 +161,7 @@ export const MAX_CHECKLIST_RECALLS = 10;
  * are never returned and `more` does not say so; items_total does, so todosCut is also set when fewer items are shown
  * than the deal holds.
  */
-export async function getDeal(client: RpcClient, dealId: string, opts: { recall: boolean }): Promise<WebAnswer<DealView>> {
+export async function getDeal(client: RpcClient, dealId: string): Promise<WebAnswer<DealView>> {
   const first = await callWebRead<{ deal: DealFrame; checklists: ChecklistsFrame }>(client, 'web_get_deal', {
     p_deal_id: dealId,
     p_checklist_id: null,
@@ -166,7 +169,6 @@ export async function getDeal(client: RpcClient, dealId: string, opts: { recall:
   if (!first.ok) return first;
   const { deal, checklists } = first.result;
   if (checklists.more !== true) return { ok: true, result: { deal, checklists, todosCut: itemsMissing(checklists, checklists.checklists) } };
-  if (!opts.recall) return { ok: true, result: { deal, checklists, todosCut: true } };
   let todosCut = checklists.checklists.length > MAX_CHECKLIST_RECALLS;
   const lists: Checklist[] = [];
   for (const [i, list] of checklists.checklists.entries()) {

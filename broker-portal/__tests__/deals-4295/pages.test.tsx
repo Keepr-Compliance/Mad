@@ -1,12 +1,12 @@
 /**
  * BACKLOG-4295 PR-2: the My deals pages, rendered from the real page functions with the session client's rpc mocked.
  * Answers are transcribed reader frames (./fixtures.ts). Covered: each refusal shown in its own words, a support
- * session refused before any read, one call at a time (max in flight 1) with one retry on busy, POST calls (no
- * options argument), paging by page.next_cursor, the checklists.more re-call per checklist, and the desktop's order and names
- * (cards, Overview, Key Contacts, Checklist).
+ * session refused before any read on both pages, one call at a time (max in flight 1) with one retry on busy, POST
+ * calls (no options argument), search, filter and paging, the checklists.more re-call per checklist, and the review
+ * page's layout (table and cards, details grid, checklists).
  */
 
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { DEAL_ANSWER, DEAL_ID, LIST_A, LIST_PAGE1, clone, fid, refusal } from './fixtures';
 
@@ -45,7 +45,8 @@ jest.mock('@/lib/supabase/service', () => ({
 jest.mock('@/lib/impersonation', () => ({
   getImpersonationSession: jest.fn(async () => (mockImpersonating ? { targetUserId: 'x' } : null)),
 }));
-jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: jest.fn(), push: mockPush }) }));
 
 import MyDealsPage from '@/app/dashboard/deals/page';
 import MyDealPage from '@/app/dashboard/deals/[id]/page';
@@ -65,6 +66,7 @@ beforeEach(() => {
   mockMaxInFlight = 0;
   mockServiceRpc.mockReset();
   mockImpersonating = false;
+  mockPush.mockReset();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -78,70 +80,112 @@ afterEach(() => {
 
 const listPage = async (q: Record<string, string> = {}) =>
   render(await MyDealsPage({ searchParams: Promise.resolve(q) }));
-const dealPage = async (id: string, q: Record<string, string> = {}) =>
-  render(await MyDealPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve(q) }));
+const dealPage = async (id: string) => render(await MyDealPage({ params: Promise.resolve({ id }) }));
 
 describe('My deals list', () => {
-  it('one card per deal at every width: address, then status and the desktop\'s type name', async () => {
+  const phone = () => screen.getByTestId('deals-phone-list');
+  const wide = () => screen.getByTestId('deals-wide-list');
+
+  it('the same deals as cards below md and as the Submissions table from md up', async () => {
     mockHandler = answers({ web_list_deals: LIST_A });
     await listPage();
-    const cards = within(screen.getByTestId('deals-list')).getAllByRole('link');
-    const deals = LIST_A.result.deals as { address: string }[];
-    expect(cards.map((c) => within(c).getAllByText(/WA 9899/)[0].textContent)).toEqual(deals.map((d) => d.address));
-    expect(screen.getAllByTestId('deal-status-type').map((e) => [...e.children].map((x) => x.textContent))).toEqual([
-      ['Active'],
-      ['Closed'],
-      ['Pending', 'Sale'],
-      ['Active', 'Listing'], // stored value purchase
-    ]);
+    expect(phone().className.split(/\s+/)).toContain('md:hidden');
+    expect(wide().className.split(/\s+/)).toContain('max-md:hidden');
+    expect(within(wide()).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Property', 'Type', 'Status', 'Saved online']);
+    const hrefs = (LIST_A.result.deals as { deal_id: string }[]).map((d) => `/dashboard/deals/${d.deal_id}`);
+    expect(hrefs).toHaveLength(4);
+    for (const block of [phone(), wide()]) {
+      expect(within(block).getAllByRole('link').map((l) => l.getAttribute('href'))).toEqual(hrefs);
+      expect(within(block).getByText('1847 Alder Ridge Ln')).toBeInTheDocument();
+      expect(within(block).getByText('Fernhollow, WA 98999')).toBeInTheDocument();
+    }
+    const cells = within(wide()).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').slice(1, 3).map((c) => c.textContent));
+    expect(cells).toEqual([['-', 'Active'], ['-', 'Closed'], ['Sale', 'Pending'], ['Listing', 'Active']]); // stored value purchase
+    expect(within(wide()).getByText('Pending').className).toContain('bg-yellow-100');
     expect(mockCalls).toEqual([
-      { fn: 'web_list_deals', args: { p_status: null, p_address_contains: null, p_limit: 20, p_cursor: null }, argc: 2 },
+      { fn: 'web_list_deals', args: { p_status: null, p_address_contains: null, p_limit: 25, p_cursor: null }, argc: 2 },
     ]);
   });
 
-  it('filters in the desktop order (Active, Closed, All), All selected without a status', async () => {
-    mockHandler = answers({ web_list_deals: LIST_A });
-    await listPage();
-    const links = within(screen.getByRole('navigation', { name: 'Status' })).getAllByRole('link');
-    expect(links.map((l) => [l.textContent, l.getAttribute('href'), l.getAttribute('aria-current')])).toEqual([
-      ['Active', '/dashboard/deals?status=active', null],
-      ['Closed', '/dashboard/deals?status=closed', null],
-      ['All', '/dashboard/deals', 'page'],
-    ]);
-  });
-
-  it('a deal with no address, and a trailing ", USA", read as on the desktop', async () => {
+  it('a deal with no address, and a trailing ", USA"', async () => {
     const two = clone(LIST_A);
     two.result.deals[0].address = null;
     two.result.deals[1].address = '9 Thistle Gap Rd, Fernhollow, WA 98999, USA';
     mockHandler = answers({ web_list_deals: two });
     await listPage();
-    expect(screen.getByText('Deal without an address')).toBeInTheDocument();
-    expect(screen.getByText('9 Thistle Gap Rd, Fernhollow, WA 98999')).toBeInTheDocument();
+    expect(within(phone()).getByText('Address unavailable')).toBeInTheDocument();
+    expect(within(phone()).getByText('9 Thistle Gap Rd, Fernhollow, WA 98999')).toBeInTheDocument();
   });
 
-  it('pages by page.next_cursor: Next page carries the cursor, and the cursor is sent back with First page shown', async () => {
-    mockHandler = answers({ web_list_deals: LIST_PAGE1 });
+  it('search and status go to the reader; a one-letter search does not', async () => {
+    mockHandler = answers({ web_list_deals: LIST_A });
+    await listPage({ status: 'pending', search: ' alder  ridge ' });
+    expect(mockCalls[0].args).toMatchObject({ p_status: 'pending', p_address_contains: 'alder ridge' });
+    mockCalls.length = 0;
+    cleanup();
+    await listPage({ status: 'nonsense', search: 'a' });
+    expect(mockCalls[0].args).toMatchObject({ p_status: null, p_address_contains: null });
+  });
+
+  it('the filter card: the statuses, sent on change; the search sent on Enter, not while typing', async () => {
+    mockHandler = answers({ web_list_deals: LIST_A });
     await listPage({ status: 'active' });
-    const next = screen.getByTestId('deals-next-page');
-    const cursor = LIST_PAGE1.result.page.next_cursor as string;
-    expect(cursor).toMatch(/\|/);
-    expect(next.getAttribute('href')).toBe(`/dashboard/deals?status=active&cursor=${encodeURIComponent(cursor)}`);
-    expect(screen.queryByText(PENDING_WORDING.deals_first_page.text)).toBeNull();
+    const select = screen.getByLabelText('Filter by status') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['All Statuses', 'Active', 'Pending', 'Closed']);
+    expect(select.value).toBe('active');
+    const box = document.getElementById('deals-search-desktop') as HTMLInputElement;
+    fireEvent.change(box, { target: { value: 'alder' } });
+    expect(mockPush).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(mockPush.mock.calls).toEqual([['/dashboard/deals?status=active&search=alder']]);
+    fireEvent.change(select, { target: { value: 'closed' } });
+    expect(mockPush).toHaveBeenLastCalledWith('/dashboard/deals?status=closed&search=alder');
+  });
+
+  it('the phone filter opens a sheet with the same statuses', async () => {
+    mockHandler = answers({ web_list_deals: LIST_A });
+    await listPage();
+    fireEvent.click(screen.getByRole('button', { name: /Status/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pending' }));
+    expect(mockPush).toHaveBeenCalledWith('/dashboard/deals?status=pending');
+  });
+
+  it('pages by cursor: Next carries the used cursors, Previous goes back through them, filters kept', async () => {
+    mockHandler = answers({ web_list_deals: LIST_PAGE1 });
+    const next = LIST_PAGE1.result.page.next_cursor as string;
+    const hrefOf = (name: string) => screen.queryByRole('link', { name })?.getAttribute('href');
+    const url = (q: Record<string, string>) => `/dashboard/deals?${new URLSearchParams(q)}`;
+    await listPage({ status: 'active' });
+    expect(hrefOf('Previous')).toBeUndefined();
+    expect(hrefOf('Next')).toBe(url({ status: 'active', cursor: next }));
     cleanup();
     mockCalls.length = 0;
-    await listPage({ status: 'active', cursor });
-    expect(mockCalls[0].args).toMatchObject({ p_status: 'active', p_cursor: cursor });
-    expect(screen.getByText(PENDING_WORDING.deals_first_page.text).getAttribute('href')).toBe('/dashboard/deals?status=active');
+    await listPage({ status: 'active', cursor: 'c2' });
+    expect(mockCalls[0].args).toMatchObject({ p_status: 'active', p_cursor: 'c2' });
+    expect(hrefOf('Previous')).toBe('/dashboard/deals?status=active');
+    expect(hrefOf('Next')).toBe(url({ status: 'active', cursor: next, trail: 'c2' }));
+    cleanup();
+    await listPage({ status: 'active', cursor: 'c4', trail: 'c2~c3' });
+    expect(hrefOf('Previous')).toBe(url({ status: 'active', cursor: 'c3', trail: 'c2' }));
+    expect(hrefOf('Next')).toBe(url({ status: 'active', cursor: next, trail: 'c2~c3~c4' }));
   });
 
-  it("with more than one computer (copy.computers 2), each row shows its saved_from computer number", async () => {
+  it('no paging bar when everything is on one page', async () => {
+    mockHandler = answers({ web_list_deals: LIST_A });
+    await listPage();
+    expect(LIST_A.result.page.next_cursor).toBeNull();
+    expect(screen.queryByText('Next')).toBeNull();
+  });
+
+  it('with more than one computer (copy.computers 2), each row shows its saved_from computer number', async () => {
     expect(LIST_A.result.copy.computers).toBe(2);
     mockHandler = answers({ web_list_deals: LIST_A });
     await listPage();
-    const nums = (LIST_A.result.deals as { saved_from: number }[]).map((d) => d.saved_from);
-    expect(nums).toEqual([1, 1, 2, 1]);
-    expect(screen.getAllByTestId('deal-saved-from').map((e) => e.textContent)).toEqual(nums.map((n) => `Saved from computer ${n}`));
+    for (const block of [phone(), wide()]) {
+      expect(within(block).getAllByText(/^Saved from computer/).map((e) => e.textContent)).toEqual(
+        [1, 1, 2, 1].map((n) => `Saved from computer ${n}`)
+      );
+    }
   });
 
   it('with one computer (copy.computers 1, value flip), no row shows a computer number', async () => {
@@ -149,16 +193,21 @@ describe('My deals list', () => {
     one.result.copy.computers = 1;
     mockHandler = answers({ web_list_deals: one });
     await listPage();
-    expect(screen.getAllByText('1847 Alder Ridge Ln, Fernhollow, WA 98999').length).toBe(1);
-    expect(screen.queryAllByTestId('deal-saved-from')).toHaveLength(0);
+    expect(within(wide()).getAllByRole('row')).toHaveLength(5);
+    expect(screen.queryByText(/^Saved from computer/)).toBeNull();
   });
 
-  it('shows the empty text when no deal is saved', async () => {
+  it.each([
+    [{}, 'No deals yet'],
+    [{ status: 'closed' }, 'No matching deals'],
+    [{ search: 'alder' }, 'No matching deals'],
+  ])('nothing to list with %j: %s', async (q, title) => {
     const empty = clone(LIST_A);
     empty.result.deals = [];
     mockHandler = answers({ web_list_deals: empty });
-    await listPage();
-    expect(screen.getByText(PENDING_WORDING.deals_empty.text)).toBeInTheDocument();
+    await listPage(q as Record<string, string>);
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.getAllByText(/^No /)).toHaveLength(1);
   });
 
   it.each([
@@ -176,7 +225,7 @@ describe('My deals list', () => {
     await listPage();
     const box = screen.getByTestId(`deals-refusal-${shown}`);
     expect(box).toHaveTextContent(REFUSAL_TEXT[shown as keyof typeof REFUSAL_TEXT]);
-    expect(screen.queryByTestId('deals-list')).toBeNull();
+    expect(screen.queryByTestId('deals-phone-list')).toBeNull();
     expect(mockCalls).toHaveLength(1);
   });
 
@@ -195,7 +244,7 @@ describe('My deals list', () => {
     mockHandler = answers({ web_list_deals: () => (n++ === 0 ? refusal('busy') : LIST_A) });
     await listPage();
     expect(mockCalls).toHaveLength(2);
-    expect(screen.getByTestId('deals-list')).toBeInTheDocument();
+    expect(screen.getByTestId('deals-phone-list')).toBeInTheDocument();
   });
 
   it('busy twice shows busy (no third call)', async () => {
@@ -223,57 +272,56 @@ describe('My deals list', () => {
 });
 
 describe('one deal', () => {
-  it('Overview: one web_get_deal call, the address heading, then Summary, the checklist line and Key Contacts', async () => {
+  const expandAll = () => fireEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+
+  it('one web_get_deal call; the address card and the review page\'s details grid', async () => {
     mockHandler = answers({ web_get_deal: DEAL_ANSWER });
     await dealPage(DEAL_ID);
     expect(mockCalls).toEqual([{ fn: 'web_get_deal', args: { p_deal_id: DEAL_ID, p_checklist_id: null }, argc: 2 }]);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('1847 Alder Ridge Ln, Fernhollow, WA 98999');
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Summary', 'Checklists', 'Key Contacts']);
-    const value = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
-    expect(value('Type:')).toBe('Listing');
-    expect(value('Audit Period:')).toBe('Oct 2, 2026 - Ongoing');
-    // date-only deadline shown as that calendar day (TZ is America/Los_Angeles in this jest config)
-    expect(value('Closing:')).toBe('Dec 18, 2026');
-    expect(value('Listing Price')).toBe('$625,000');
-    expect(value('Sale Price')).toBe('$612,000');
-    const line = screen.getByTestId('overview-checklist');
-    expect(line).toHaveTextContent('1 of 3 required done');
-    expect(line).toHaveTextContent('2 checklists');
-    expect(within(line).getByText('Open Checklist').getAttribute('href')).toBe(`/dashboard/deals/${DEAL_ID}?tab=checklist`);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('1847 Alder Ridge Ln');
+    expect(screen.getByText('Fernhollow, WA 98999')).toBeInTheDocument();
+    expect([...document.querySelectorAll('dt')].map((t) => [t.textContent, t.nextElementSibling?.textContent])).toEqual([
+      ['Transaction Type', 'Listing'], // stored value purchase
+      ['Listing Price', '$625,000'],
+      ['Sale Price', '$612,000'],
+      ['Started', 'Oct 2, 2026'], // the calendar day, though this jest runs in America/Los_Angeles
+      ['Closed', '-'],
+      ['Commission Offered', '2.5%'],
+      ['Commission Actual', '2.5% · $15,300'],
+      ['Closing Date', 'Dec 18, 2026'],
+    ]);
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Checklists', 'Key Contacts']);
+    expect(screen.getByRole('link', { name: 'Back to My deals' }).getAttribute('href')).toBe('/dashboard/deals');
   });
 
-  it.each([
-    ['2026-10-02', '2026-12-31', 'Oct 2, 2026 - Dec 31, 2026'],
-    [null, '2026-12-31', 'Through Dec 31, 2026'],
-    [null, null, undefined],
-  ])('Overview audit period: %s to %s', async (start, end, shown) => {
-    const d = clone(DEAL_ANSWER);
-    d.result.deal.deal.started_on = start;
-    d.result.deal.deal.closed_on = end;
-    mockHandler = answers({ web_get_deal: d });
+  it('a support session is refused before any read', async () => {
+    mockImpersonating = true;
+    mockHandler = () => {
+      throw new Error('no read expected');
+    };
     await dealPage(DEAL_ID);
-    expect(screen.queryByText('Audit Period:')?.nextElementSibling?.textContent).toBe(shown);
+    expect(screen.getByTestId('deals-refusal-impersonating')).toHaveTextContent(REFUSAL_TEXT.impersonating);
+    expect(mockCalls).toHaveLength(0);
   });
 
-  it('Overview with items cut: no count that could be wrong', async () => {
-    const cut = clone(DEAL_ANSWER);
-    cut.result.checklists.more = true; // flip
-    mockHandler = answers({ web_get_deal: cut });
-    await dealPage(DEAL_ID);
-    expect(mockCalls).toHaveLength(1);
-    expect(screen.getByTestId('overview-checklist')).toHaveTextContent(/^ChecklistsOpen Checklist$/);
-  });
-
-  it('Key Contacts: the name chain, Primary, the desktop role names, and the withheld text', async () => {
+  it('Key Contacts: the name chain, Primary, the desktop role names; a withheld contact is not said to have no name', async () => {
     mockHandler = answers({ web_get_deal: DEAL_ANSWER });
     await dealPage(DEAL_ID);
     const cards = screen.getAllByTestId('deal-contact');
     expect(cards).toHaveLength(5);
     expect(cards[0]).toHaveTextContent(/^Mara QuillfeatherPrimaryBuyer/);
-    expect(cards[1]).toHaveTextContent(/^No nameAppraiserContact details not shown\.$/);
+    expect(cards[1]).toHaveTextContent(/^Contact details not shown\.Appraiser$/); // name null, details_withheld true
     expect(cards[4]).toHaveTextContent(/^Tobin AshgroveListing Agent/); // stored value seller_agent
+    expect(screen.queryByText('No name')).toBeNull();
     expect(screen.getByText('owen@example.test').getAttribute('href')).toBe('mailto:owen@example.test');
-    expect(screen.queryByText('Deleted contact')).toBeNull();
+  });
+
+  it('Key Contacts: "No name" only for a contact that is not withheld and has nothing to be called by', async () => {
+    const d = clone(DEAL_ANSWER);
+    Object.assign(d.result.deal.people[1], { details_withheld: false }); // value flip
+    mockHandler = answers({ web_get_deal: d });
+    await dealPage(DEAL_ID);
+    expect(screen.getAllByTestId('deal-contact')[1]).toHaveTextContent(/^No nameAppraiser$/);
   });
 
   it('Key Contacts: specific_role wins, a deleted contact is marked, a nameless one is called by company', async () => {
@@ -282,14 +330,6 @@ describe('one deal', () => {
     mockHandler = answers({ web_get_deal: d });
     await dealPage(DEAL_ID);
     expect(screen.getAllByTestId('deal-contact')[2]).toHaveTextContent(/^Fairweather Title TestDeleted contactSeller \(Client\)/);
-  });
-
-  it('no contacts', async () => {
-    const d = clone(DEAL_ANSWER);
-    d.result.deal.people = [];
-    mockHandler = answers({ web_get_deal: d });
-    await dealPage(DEAL_ID);
-    expect(screen.getByText('No contacts assigned')).toBeInTheDocument();
   });
 
   it('Key Contacts: a null e-mail renders no link (never mailto:null)', async () => {
@@ -302,46 +342,49 @@ describe('one deal', () => {
     expect(hrefs).toContain('mailto:owen@example.test');
   });
 
-  it('Checklist tab, more false: no re-call; the items are shown', async () => {
-    mockHandler = answers({ web_get_deal: DEAL_ANSWER });
-    await dealPage(DEAL_ID, { tab: 'checklist' });
-    expect(mockCalls).toHaveLength(1);
-    expect(screen.getAllByTestId('todo-item')).toHaveLength(6);
-    expect(screen.queryByTestId('todos-cut')).toBeNull();
+  it('no contacts', async () => {
+    const d = clone(DEAL_ANSWER);
+    d.result.deal.people = [];
+    mockHandler = answers({ web_get_deal: d });
+    await dealPage(DEAL_ID);
+    expect(screen.getByText('No contacts assigned')).toBeInTheDocument();
   });
 
-  it('Checklist tab reads as on the desktop: total line, My items first, tick box, Required / Optional, note', async () => {
+  it('checklists as on the review page: pills, sections, items; the private list first, with who sees it', async () => {
     const d = clone(DEAL_ANSWER);
     d.result.checklists.checklists[0].items[1].due_date = '2026-11-20'; // a frame v2 field (todo-tools-4263 FX_checklists_v2)
     mockHandler = answers({ web_get_deal: d });
-    await dealPage(DEAL_ID, { tab: 'checklist' });
-    expect(screen.getByTestId('checklist-progress')).toHaveTextContent(/^1 of 3 required done$/);
+    await dealPage(DEAL_ID);
+    const card = screen.getByTestId('deal-checklists');
+    expect(card).toHaveTextContent(/^Checklists1 of 3 required2 checklistsExpand all·Collapse all/);
     const [mine, template] = screen.getAllByTestId('deal-checklist');
-    expect(mine).toHaveTextContent(/^My itemsOnly you see this\. Not sent to the broker, not exported\.Private/);
+    expect(mine).toHaveTextContent(/^My itemsPrivateOnly you see this\. Not sent to the broker, not exported\./);
     expect(within(mine).queryByText('Optional')).toBeNull();
-    expect(within(mine).getAllByText('Note')).toHaveLength(2);
-    expect(template).toHaveTextContent(/^Purchase checklist4 items/);
-    const boxes = within(template).getAllByRole('checkbox');
-    expect(boxes.map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-checked')])).toEqual([
-      ['Inspection report', 'false'],
-      ['Earnest money receipt', 'false'],
-      ['Signed agreement', 'true'],
-      ['Optional photos', 'false'],
+    expect(within(template).queryAllByTestId('checklist-item')).toHaveLength(0); // closed until opened
+    fireEvent.click(within(template).getByRole('button'));
+    const items = within(template).getAllByTestId('checklist-item');
+    expect(items.map((i) => [i.querySelector('svg')?.getAttribute('aria-label'), i.textContent])).toEqual([
+      ['Not checked', 'Inspection reportRequiredCard [number hidden by Keepr] on file'],
+      ['Not checked', 'Earnest money receiptRequiredDue Nov 20'],
+      ['Checked by agent', 'Signed agreementRequired'],
+      ['Not checked', 'Optional photosOptional'],
     ]);
-    expect(within(template).getAllByText('Required')).toHaveLength(3);
-    expect(within(template).getAllByText('Optional')).toHaveLength(1);
-    expect(within(template).getByText('Due Nov 20')).toBeInTheDocument();
+    // read-only: nothing to tick, add or remove
+    expect(within(card).queryAllByRole('checkbox')).toHaveLength(0);
+    expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Expand all', 'Collapse all', 'My itemsPrivate', 'Purchase checklist1 of 3 required',
+    ]);
   });
 
   it('no checklist', async () => {
     const d = clone(DEAL_ANSWER);
     Object.assign(d.result.checklists, { checklists: [], items_total: 0 });
     mockHandler = answers({ web_get_deal: d });
-    await dealPage(DEAL_ID, { tab: 'checklist' });
+    await dealPage(DEAL_ID);
     expect(screen.getByText('No checklist added yet.')).toBeInTheDocument();
   });
 
-  it('Checklist tab, more false but fewer items shown than items_total (lists past the 30-list cut): the cut text', async () => {
+  it('checklists, more false but fewer items shown than items_total (lists past the 30-list cut): the cut text', async () => {
     const cut = clone(DEAL_ANSWER);
     // The reader drops lists past 30 and keeps more false; items_total still counts their items. Shape: FX_cl_d1
     // with its second list left out, items_total unchanged (6), as the reader answers when a list is past the cut.
@@ -349,13 +392,14 @@ describe('one deal', () => {
     expect(cut.result.checklists.more).toBe(false);
     expect(cut.result.checklists.items_total).toBe(6);
     mockHandler = answers({ web_get_deal: cut });
-    await dealPage(DEAL_ID, { tab: 'checklist' });
+    await dealPage(DEAL_ID);
     expect(mockCalls).toHaveLength(1);
-    expect(screen.getAllByTestId('todo-item')).toHaveLength(4);
+    expandAll();
+    expect(screen.getAllByTestId('checklist-item')).toHaveLength(4);
     expect(screen.getByTestId('todos-cut')).toHaveTextContent(PENDING_WORDING.deals_checklist_more.text);
   });
 
-  it('Checklist tab, more true (value flip): each checklist is read again with p_checklist_id, one after another', async () => {
+  it('checklists, more true (value flip): each checklist is read again with p_checklist_id, one after another', async () => {
     const first = clone(DEAL_ANSWER);
     first.result.checklists.more = true; // flip: no capture has more true
     first.result.checklists.checklists[0].items = first.result.checklists.checklists[0].items.slice(0, 1);
@@ -370,24 +414,25 @@ describe('one deal', () => {
         return one;
       },
     });
-    await dealPage(DEAL_ID, { tab: 'checklist' });
+    await dealPage(DEAL_ID);
     expect(mockCalls.map((c) => c.args.p_checklist_id)).toEqual([null, ...ids]);
-    expect(screen.getAllByTestId('todo-item')).toHaveLength(6);
+    expandAll();
+    expect(screen.getAllByTestId('checklist-item')).toHaveLength(6);
     expect(screen.queryByTestId('todos-cut')).toBeNull();
   });
 
-  it('Checklist tab: a re-call still cut (more true) shows the not-all-shown text', async () => {
+  it('checklists: a re-call still cut (more true) shows the not-all-shown text', async () => {
     const cut = clone(DEAL_ANSWER);
     cut.result.checklists.more = true; // flip
     mockHandler = answers({ web_get_deal: cut });
-    await dealPage(DEAL_ID, { tab: 'checklist' });
+    await dealPage(DEAL_ID);
     expect(mockCalls).toHaveLength(3);
     expect(screen.getByTestId('todos-cut')).toHaveTextContent(PENDING_WORDING.deals_checklist_more.text);
   });
 
   it('a refused deal shows the refusal and reads nothing else', async () => {
     mockHandler = answers({ web_get_deal: refusal('not_found') });
-    await dealPage(fid(999), { tab: 'checklist' });
+    await dealPage(fid(999));
     expect(screen.getByTestId('deals-refusal-not_found')).toBeInTheDocument();
     expect(mockCalls.map((c) => c.fn)).toEqual(['web_get_deal']);
   });

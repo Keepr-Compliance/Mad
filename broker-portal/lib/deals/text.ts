@@ -1,7 +1,8 @@
 /**
  * Every user-visible string of the My deals pages (BACKLOG-4295 PR-2), read from the pending-wording registry in this
  * one place (the AI_APPS pattern). The DEALS-* entries are not approved yet; those marked "desktop" there are the Keepr
- * desktop app's own strings. No database text is ever shown as a message: a refusal code maps to one of the texts below.
+ * desktop app's own strings. Words the review page already has are not here: its shared parts carry them
+ * (components/submission/*Parts.tsx, lib/submissions/listWords.ts). No database text is ever shown as a message: a refusal code maps to one of the texts below.
  */
 
 import { PENDING_WORDING as W } from '@/lib/wording/pendingWording';
@@ -14,34 +15,20 @@ export const DEALS_TEXT = {
   title: W.deals_title.text,
   subtitle: W.deals_subtitle.text,
   empty: W.deals_empty.text,
-  noAddress: W.deals_no_address.text,
-  statusName: W.deals_field_status.text,
-  statusAll: W.deals_status_all.text,
+  emptyLine: W.deals_empty_line.text,
+  emptyFiltered: W.deals_empty_filtered.text,
+  search: W.deals_search.text,
   status: {
     active: W.deals_status_active.text,
     pending: W.deals_status_pending.text,
     closed: W.deals_status_closed.text,
   } as Record<string, string>,
-  nextPage: W.deals_next_page.text,
-  firstPage: W.deals_first_page.text,
   openTodos: (n: number) => fill(W.deals_open_todos.text, { n }),
+  savedOnline: W.deals_saved_online.text,
   savedAt: (when: string) => fill(W.deals_saved_at.text, { when }),
   savedFrom: (n: number) => fill(W.deals_saved_from.text, { n }),
   back: W.deals_back.text,
-  tabs: {
-    overview: W.deals_tab_overview.text,
-    checklist: W.deals_tab_checklist.text,
-  },
-  summary: W.deals_summary.text,
-  field: {
-    type: W.deals_field_type.text,
-    auditPeriod: W.deals_field_audit_period.text,
-    closing: W.deals_field_closing.text,
-    listingPrice: W.deals_field_listing_price.text,
-    salePrice: W.deals_field_sale_price.text,
-  },
-  auditOngoing: (start: string) => fill(W.deals_audit_ongoing.text, { start }),
-  auditThrough: (end: string) => fill(W.deals_audit_through.text, { end }),
+  closingDate: W.deals_field_closing.text,
   keyContacts: W.deals_key_contacts.text,
   contactsEmpty: W.deals_contacts_empty.text,
   contactWithheld: W.deals_contact_withheld.text,
@@ -49,21 +36,10 @@ export const DEALS_TEXT = {
   contactPrimary: W.deals_contact_primary.text,
   contactDeleted: W.deals_contact_deleted.text,
   contactNoName: W.deals_contact_no_name.text,
-  checklists: W.deals_checklists.text,
   checklistEmpty: W.deals_checklist_empty.text,
   checklistMore: W.deals_checklist_more.text,
   checklistPrivate: W.deals_checklist_private.text,
-  checklistNoItems: W.deals_checklist_no_items.text,
-  checklistItems: (n: number) => fill(W.deals_checklist_items.text, { n, s: n === 1 ? '' : 's' }),
-  checklistCount: (n: number) => fill(W.deals_checklist_count.text, { n }),
-  progress: (done: number, total: number) =>
-    total > 0 ? fill(W.deals_checklist_progress.text, { done, total }) : W.deals_checklist_none_required.text,
-  openChecklist: W.deals_open_checklist.text,
   myItemsLine: W.deals_my_items_line.text,
-  myItemsDone: (done: number, total: number) => fill(W.deals_my_items_done.text, { done, total }),
-  itemRequired: W.deals_item_required.text,
-  itemOptional: W.deals_item_optional.text,
-  itemNote: W.deals_item_note.text,
   itemDue: (day: string) => fill(W.deals_item_due.text, { day }),
   signIn: W.deals_sign_in.text,
 } as const;
