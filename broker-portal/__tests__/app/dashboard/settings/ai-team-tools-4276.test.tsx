@@ -2,7 +2,8 @@
  * BACKLOG-4276 PR-4: the brokerage switch card for AI team tools (organization settings).
  *
  *   - the card: switch, line, who/when, the plan note; hidden during a support session; no optimistic flip (the card
- *     shows the action's answer, which is the database's read after the write); a failed change says so
+ *     shows the action's answer, which is the database's read after the write); a failed change says so; while the
+ *     change is being saved the card says so and the switch is disabled and busy
  *   - the page: reads the state for role 'admin' only (the getter and the setter refuse IT admins and brokers too)
  *   - the action: refuses a support session and every role but admin before any database call; the organization comes
  *     from the server, never from the browser
@@ -46,6 +47,7 @@ const FEATURES: OrgSettingsFeatureView = {
 const ON: AiTeamToolsState = { enabled: true, planAllows: true, changedBy: 'Casey Can', changedAt: '2026-12-20T14:55:16.976703+00:00' };
 const OFF: AiTeamToolsState = { enabled: false, planAllows: true, changedBy: null, changedAt: null };
 const TITLE = PENDING_WORDING.ai_team_switch_title.text;
+const SAVING = PENDING_WORDING.ai_team_switch_saving.text;
 
 beforeEach(() => {
   mockImpersonating = false;
@@ -107,6 +109,51 @@ describe('the card', () => {
     await waitFor(() => expect(sw).toBeEnabled());
     expect(sw).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByTestId('ai-team-tools-last-change')).toHaveTextContent('Last changed by Morgan Moved on Dec 21, 2026.');
+  });
+
+  it('while saving: says so in a polite live region, switch disabled and busy; afterwards the text is gone', async () => {
+    let resolve: (v: unknown) => void = () => {};
+    mockSet.mockImplementation(() => new Promise((r) => (resolve = r)));
+    render(<AiTeamToolsCard initial={OFF} />);
+    const sw = screen.getByRole('switch', { name: TITLE });
+    const region = screen.getByTestId('ai-team-tools-saving');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toBeEmptyDOMElement();
+    expect(sw).toHaveAttribute('aria-busy', 'false');
+    await userEvent.click(sw);
+    expect(screen.getByText(SAVING)).toBe(region);
+    expect(sw).toBeDisabled();
+    expect(sw).toHaveAttribute('aria-busy', 'true');
+    await userEvent.click(sw);
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    await act(async () => resolve({ ok: true, state: ON }));
+    expect(screen.queryByText(SAVING)).toBeNull();
+    expect(sw).toBeEnabled();
+    expect(sw).toHaveAttribute('aria-busy', 'false');
+    expect(sw).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it.each([
+    ['refused', (s: { resolve: (v: unknown) => void }) => s.resolve({ ok: false, error: 'not_allowed' })],
+    ['thrown', (s: { reject: (e: Error) => void }) => s.reject(new Error('boom'))],
+  ])('a %s change: the saving text goes and the failure text shows', async (_w, finish) => {
+    const settle = { resolve: (_v: unknown) => {}, reject: (_e: Error) => {} };
+    mockSet.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          settle.resolve = resolve;
+          settle.reject = reject;
+        })
+    );
+    render(<AiTeamToolsCard initial={ON} />);
+    const sw = screen.getByRole('switch', { name: TITLE });
+    await userEvent.click(sw);
+    expect(screen.getByText(SAVING)).toBeInTheDocument();
+    await act(async () => finish(settle));
+    expect(screen.queryByText(SAVING)).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(PENDING_WORDING.ai_team_switch_failed.text);
+    expect(sw).toHaveAttribute('aria-busy', 'false');
+    expect(sw).toHaveAttribute('aria-checked', 'true');
   });
 
   it('a refused change keeps the previous state and says it was not saved', async () => {

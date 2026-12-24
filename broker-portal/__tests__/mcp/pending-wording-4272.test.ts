@@ -103,10 +103,13 @@ describe('the pending-wording registry', () => {
       ['ai_team_switch_plan_off', 'TEAM-S4'], // BACKLOG-4276 PR-4
       ['ai_team_switch_failed', 'TEAM-S5'], // BACKLOG-4276 PR-4
       ['ai_team_switch_unconfirmed', 'TEAM-S6'], // BACKLOG-4276 follow-up
+      ['ai_team_switch_saving', 'TEAM-S7'], // BACKLOG-4276 follow-up (draft)
       ['ai_team_agent_notice', 'TEAM-N1'], // BACKLOG-4276 PR-4 (not served yet)
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
-    for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(k === 'ai_team_switch_title' ? 10 : 20);
+    // So is the card's one-word saving text.
+    const floor = (k: string) => (k === 'ai_team_switch_saving' ? 5 : k === 'ai_team_switch_title' ? 10 : 20);
+    for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(floor(k));
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20, T-1..T-8 on 2026-12-23 (BACKLOG-4284) and all BACKLOG-4276 texts on 2026-12-23.
@@ -177,7 +180,14 @@ describe('the pending-wording registry', () => {
     expect(e.approved).toBe(true);
   });
 
-  it.each(ENTRIES)('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (_k, e) => {
+  // TEAM-S7 is one common word that other portal screens already show on their own save buttons, so it cannot be unique
+  // in the tree. It is checked against its one served place instead.
+  it('ai_team_switch_saving: the card does not inline the word', () => {
+    const card = SOURCES.find(([f]) => f === 'components/settings/AiTeamToolsCard.tsx')![1];
+    expect(card).not.toMatch(/Saving(…|\.\.\.)/);
+  });
+
+  it.each(ENTRIES.filter(([k]) => k !== 'ai_team_switch_saving'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (_k, e) => {
     const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
     expect(fragments.length).toBeGreaterThan(0);
     for (const f of fragments) expect([f, filesWith(f)]).toEqual([f, [REGISTRY]]);
@@ -235,6 +245,7 @@ describe('the pending-wording registry', () => {
     ['ai_team_switch_last_change', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_unconfirmed', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_failed', 'components/settings/AiTeamToolsCard.tsx'],
+    ['ai_team_switch_saving', 'components/settings/AiTeamToolsCard.tsx'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
@@ -258,9 +269,14 @@ describe('the pending-wording registry', () => {
       'ai_team_switch_plan_off',
       'ai_team_switch_failed',
       'ai_team_switch_unconfirmed',
+      'ai_team_switch_saving',
       'ai_team_agent_notice',
     ]);
-    for (const k of keys) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(true);
+    for (const k of keys.filter((k) => k !== 'ai_team_switch_saving')) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(true);
+  });
+
+  it('TEAM-S7 (the switch card\'s saving text) is not approved yet', () => {
+    expect(PENDING_WORDING.ai_team_switch_saving.approved).toBe(false);
   });
 
   it('TEAM-S4 (plan off) is registered but not served: the card renders nothing while the plan does not allow the feature', () => {
