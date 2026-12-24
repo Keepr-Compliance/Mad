@@ -153,9 +153,9 @@
       "file": "supabase/migrations/20261220190000_backlog_4276_team_visible_linear.sql",
       "file_md5": "8538dab92bd249eb07848fe4a3ccff20"
     },
-    "20261228100000": {
-      "file": "supabase/migrations/20261228100000_backlog_4297_ai_connections_switch.sql",
-      "file_md5": "9ba3c53eb3a0dd67b91172760d87ff82"
+    "20270101100000": {
+      "file": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql",
+      "file_md5": "6773ac7fc7e00cc8fa8b0daff880c300"
     }
   },
   "labels": {
@@ -1059,7 +1059,7 @@
       "mcp_update_todo(text,bytea,text,text,jsonb,text)",
       "mcp_write_access(text,bytea,text)"
     ],
-    "20261228100000": [
+    "20270101100000": [
       "mcp_add_todo(text,bytea,text,text,text,text,text,text)",
       "mcp_attach_template(text,bytea,text,text,text,text)",
       "mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)",
@@ -1449,7 +1449,7 @@
       "mcp_list_my_connections()",
       "mcp_list_my_message_reads(text,integer)"
     ],
-    "20261228100000": [
+    "20270101100000": [
       "mcp_authorize_approve(text,bytea,text,bytea)",
       "mcp_authorize_deny(text,bytea,text)",
       "mcp_authorize_view(text,bytea)",
@@ -34543,8 +34543,8 @@
         }
       }
     },
-    "20261228100000": {
-      "file": "postcheck-20261228100000.sql",
+    "20270101100000": {
+      "file": "postcheck-20270101100000.sql",
       "counts": {
         "functions": 3,
         "functions_absent": 0,
@@ -35004,7 +35004,7 @@
           "kind": "index",
           "want": "org_ai_connection_settings_audit unique=false (organization_id,changed_at) partial=false"
         },
-        "ledger row 20261228100000": {
+        "ledger row 20270101100000": {
           "label": "MUST HOLD",
           "kind": "ledger row",
           "want": "true"
@@ -319166,7 +319166,7 @@
           "kind": "ledger row",
           "want": "true"
         },
-        "ledger row 20261228100000": {
+        "ledger row 20270101100000": {
           "label": "MUST HOLD",
           "kind": "ledger row",
           "want": "true"
@@ -319570,7 +319570,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _mcp_r_list_all_deals(text,date,date,uuid) md5",
         "constraint mcp_call_log.mcp_call_log_tool_check",
         "anon-callable mcp_ functions",
@@ -320199,7 +320199,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function _cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone) md5",
         "function _cloud_todo_apply(uuid,jsonb,jsonb) md5",
@@ -320402,7 +320402,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function cloud_tombstone(uuid,uuid,text,uuid[]) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
         "anon-callable mcp_ functions",
@@ -320701,7 +320701,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _mcp_granted_scope(text) md5",
         "function _mcp_todo_call(text,bytea,text,text,jsonb) md5",
         "function mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea) md5",
@@ -320839,7 +320839,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ]
@@ -320960,7 +320960,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "constraint mcp_call_log.mcp_call_log_tool_check",
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
@@ -321059,7 +321059,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ]
@@ -321166,7 +321166,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function mcp_authorize_view(text,bytea) md5",
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
@@ -321319,7 +321319,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) md5",
         "function ai_app_notice_claim(integer) md5",
         "relation ai_app_connect_notices columns",
@@ -321420,7 +321420,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ]
@@ -321518,7 +321518,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ]
@@ -321788,7 +321788,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function cloud_upsert_messages(uuid,uuid,uuid,jsonb) md5",
         "function cloud_upsert_files(uuid,uuid,uuid,jsonb) md5",
         "function cloud_tombstone(uuid,uuid,text,uuid[]) md5",
@@ -321964,7 +321964,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function cloud_blob_erase_claim(boolean,integer,integer) md5",
         "function cloud_blob_erase_finish(uuid,uuid[],jsonb,text) md5",
         "function cloud_blob_erase_scrub(uuid,uuid,boolean,integer) md5",
@@ -322066,7 +322066,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ]
@@ -322236,7 +322236,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function cloud_upsert_messages(uuid,uuid,uuid,jsonb) md5",
         "function cloud_upsert_files(uuid,uuid,uuid,jsonb) md5",
         "function cloud_tombstone(uuid,uuid,text,uuid[]) md5",
@@ -322425,7 +322425,7 @@
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) md5",
         "function _mcp_r_get_message(uuid,integer) md5",
         "function mcp_get_message(text,bytea,text,text,integer) md5",
@@ -322492,7 +322492,7 @@
         "data mcp_settings.notice_version",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function mcp_list_my_connection_access() md5",
         "data mcp_settings.notice_version",
         "anon-callable mcp_ functions"
@@ -322579,7 +322579,7 @@
         "table cloud_deal_files grants authenticated",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "table cloud_deal_messages grants authenticated",
         "table cloud_deal_files grants authenticated",
         "anon-callable mcp_ functions"
@@ -322649,7 +322649,7 @@
         "function mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) md5",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) md5",
         "anon-callable mcp_ functions"
       ]
@@ -322735,7 +322735,7 @@
         "function _mcp_r_get_message(uuid,integer) md5",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) md5",
         "function _mcp_r_get_message(uuid,integer) md5",
         "anon-callable mcp_ functions"
@@ -322918,7 +322918,7 @@
         "table cloud_deal_files grants authenticated",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _cloud_message_scope_gate() md5",
         "function cloud_upsert_messages(uuid,uuid,uuid,jsonb) md5",
         "function cloud_tombstone(uuid,uuid,text,uuid[]) md5",
@@ -323042,7 +323042,7 @@
         "relation cloud_message_links columns",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) md5",
         "function mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) md5",
         "function ai_app_notice_claim(integer) md5",
@@ -323101,7 +323101,7 @@
         "function _cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone) md5",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone) md5",
         "anon-callable mcp_ functions"
       ]
@@ -323171,7 +323171,7 @@
         "relation cloud_account_notices columns",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function cloud_account_notice_claim(integer) md5",
         "relation cloud_account_notices columns",
         "anon-callable mcp_ functions"
@@ -323214,7 +323214,7 @@
       "20261220190000": [
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions"
       ]
     },
@@ -323264,7 +323264,7 @@
         "function ai_app_notice_claim(integer) md5",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function ai_app_notice_claim(integer) md5",
         "anon-callable mcp_ functions"
       ]
@@ -323307,7 +323307,7 @@
         "constraint mcp_call_log.mcp_call_log_tool_check",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "constraint mcp_call_log.mcp_call_log_tool_check",
         "anon-callable mcp_ functions"
       ]
@@ -323325,7 +323325,7 @@
       "20261220190000": [
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions"
       ]
     },
@@ -323345,7 +323345,7 @@
         "data mcp_settings.notice_version",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "data mcp_settings.notice_version",
         "anon-callable mcp_ functions"
       ]
@@ -323381,7 +323381,7 @@
         "function ai_app_notice_claim(integer) md5",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function mcp_authorize_view(text,bytea) md5",
         "function mcp_authorize_approve(text,bytea,text,bytea) md5",
         "function mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) md5",
@@ -323412,7 +323412,7 @@
         "column cloud_message_links.sort_at",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "column cloud_message_links.sort_at",
         "anon-callable mcp_ functions"
       ]
@@ -323430,7 +323430,7 @@
       "20261220190000": [
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions"
       ]
     },
@@ -323447,7 +323447,7 @@
       "20261220190000": [
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "anon-callable mcp_ functions"
       ]
     },
@@ -323468,7 +323468,7 @@
         "function _mcp_enter(bytea,text,text) md5",
         "anon-callable mcp_ functions"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _mcp_enter(bytea,text,text) md5",
         "anon-callable mcp_ functions"
       ]
@@ -323477,14 +323477,14 @@
       "20261220190000": [
         "function _mcp_team_visible(uuid) md5"
       ],
-      "20261228100000": [
+      "20270101100000": [
         "function _mcp_team_visible(uuid) md5"
       ]
     },
     "20261220170000": {},
     "20261220180000": {},
     "20261220190000": {},
-    "20261228100000": {}
+    "20270101100000": {}
   },
   "expected_at_final_state": {
     "20261118100000": [
@@ -326777,7 +326777,7 @@
     "20261220170000": "ok",
     "20261220180000": "ok",
     "20261220190000": "ok",
-    "20261228100000": "ok"
+    "20270101100000": "ok"
   },
   "named_finals": [
     {
@@ -327428,7 +327428,7 @@
     },
     {
       "name": "final-4297p1",
-      "last": "20261228100000",
+      "last": "20270101100000",
       "versions": [
         "20261118100000",
         "20261118110000",
@@ -327468,7 +327468,7 @@
         "20261220170000",
         "20261220180000",
         "20261220190000",
-        "20261228100000"
+        "20270101100000"
       ],
       "frozen_md5": null
     }
@@ -327565,7 +327565,7 @@
     "20261220170000": [],
     "20261220180000": [],
     "20261220190000": [],
-    "20261228100000": [],
+    "20270101100000": [],
     "final-249": [
       "table submission_checklist_items grants service_role"
     ],

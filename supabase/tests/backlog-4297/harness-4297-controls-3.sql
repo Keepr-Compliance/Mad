@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- BACKLOG-4297 P1 controls, call c3 (send order s0, c1, c2, c3; stop unless s0 is OK): fixtures, then per unit
--- migration 20261228100000 (md5 9ba3c53eb3a0dd67b91172760d87ff82) as committed or with one named mutation on top, and its rollback.
+-- migration 20270101100000 (md5 6773ac7fc7e00cc8fa8b0daff880c300) as committed or with one named mutation on top, and its rollback.
 -- Units: clean, M_set_any_org_it_admin, M_pred_role_filter, M_pred_on_wins, M_pred_personal_counts, M_pred_grant_authenticated, M_table_truncate, M_rb_off_ignored.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4297/gen.py judge <saved answers> [s0]
 -- harness helpers (temporary objects; dropped with the transaction)
@@ -243,8 +243,8 @@ INSERT INTO pg_temp.t_sql (k, v) VALUES
 ('mig', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$DO $pre4297p1$
 DECLARE bad text[] := '{}'; v text; r record;
 BEGIN
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261228100000') THEN
-    bad := bad || 'ledger 20261228100000 already present'::text;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000') THEN
+    bad := bad || 'ledger 20270101100000 already present'::text;
   END IF;
   FOR r IN SELECT * FROM (VALUES
       ('public._mcp_impersonating(uuid)', '4acea2daf391be7e3d2e5d7cca11c069')) x(fn, want) LOOP
@@ -256,13 +256,13 @@ BEGIN
   IF pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL OR pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
                  AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')) THEN
-    bad := bad || 'an object of 20261228100000 already exists'::text;
+    bad := bad || 'an object of 20270101100000 already exists'::text;
   END IF;
   IF pg_catalog.to_regclass('public.organization_members') IS NULL OR pg_catalog.to_regclass('public.organizations') IS NULL THEN
     bad := bad || 'organization_members or organizations missing'::text;
   END IF;
   IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'MIGRATION 20261228100000 REFUSED, nothing changed: %', bad;
+    RAISE EXCEPTION 'MIGRATION 20270101100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
 $pre4297p1$;$m$, $m$CREATE TABLE public.org_ai_connection_settings (
@@ -405,7 +405,7 @@ BEGIN
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK 20261228100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK 20270101100000 FAILED: %', bad;
   END IF;
 END
 $post4297p1$;$m$]::text[]),
@@ -421,7 +421,7 @@ BEGIN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
     END IF;
   END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261228100000' AND m.version <= '20261228190000') THEN
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20270101100000' AND m.version <= '20270101190000') THEN
     bad := bad || 'a later BACKLOG-4297 version is in the ledger: roll it back first'::text;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
@@ -437,10 +437,10 @@ BEGIN
     bad := bad || 'a brokerage has AI app connections off: rolling back would turn them on'::text;   /*RB:off_rows*/
   END IF;
   IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20261228100000 REFUSED, nothing changed: %', bad;
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
-$pre4297p1rb$;$r$, $r$DROP FUNCTION public.get_org_ai_connections(uuid);                                             /*RB:drop*/$r$, $r$DROP FUNCTION public.set_org_ai_connections(uuid, boolean);$r$, $r$DROP FUNCTION public.ai_connections_allowed(uuid);$r$, $r$DROP TABLE public.org_ai_connection_settings_audit;$r$, $r$DROP TABLE public.org_ai_connection_settings;$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261228100000';$r$, $r$DO $post4297p1rb$
+$pre4297p1rb$;$r$, $r$DROP FUNCTION public.get_org_ai_connections(uuid);                                             /*RB:drop*/$r$, $r$DROP FUNCTION public.set_org_ai_connections(uuid, boolean);$r$, $r$DROP FUNCTION public.ai_connections_allowed(uuid);$r$, $r$DROP TABLE public.org_ai_connection_settings_audit;$r$, $r$DROP TABLE public.org_ai_connection_settings;$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270101100000';$r$, $r$DO $post4297p1rb$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
@@ -448,11 +448,11 @@ BEGIN
                                     AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections'))),
     ('tables gone', pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL),
     ('_mcp_impersonating unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_impersonating(uuid)')) IS NOT DISTINCT FROM '4acea2daf391be7e3d2e5d7cca11c069'),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261228100000'))
+    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000'))
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20261228100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20270101100000 FAILED: %', bad;
   END IF;
 END
 $post4297p1rb$;$r$]::text[]),
@@ -468,7 +468,7 @@ BEGIN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
     END IF;
   END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261228100000' AND m.version <= '20261228190000') THEN
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20270101100000' AND m.version <= '20270101190000') THEN
     bad := bad || 'a later BACKLOG-4297 version is in the ledger: roll it back first'::text;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
@@ -481,10 +481,10 @@ BEGIN
                     AND p.prosrc ~ '(ai_connections_allowed|org_ai_connection_settings)'));
   END IF;
   IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20261228100000 REFUSED, nothing changed: %', bad;
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
-$pre4297p1rb$;$r$, $r$DROP FUNCTION public.get_org_ai_connections(uuid);                                             /*RB:drop*/$r$, $r$DROP FUNCTION public.set_org_ai_connections(uuid, boolean);$r$, $r$DROP FUNCTION public.ai_connections_allowed(uuid);$r$, $r$DROP TABLE public.org_ai_connection_settings_audit;$r$, $r$DROP TABLE public.org_ai_connection_settings;$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261228100000';$r$, $r$DO $post4297p1rb$
+$pre4297p1rb$;$r$, $r$DROP FUNCTION public.get_org_ai_connections(uuid);                                             /*RB:drop*/$r$, $r$DROP FUNCTION public.set_org_ai_connections(uuid, boolean);$r$, $r$DROP FUNCTION public.ai_connections_allowed(uuid);$r$, $r$DROP TABLE public.org_ai_connection_settings_audit;$r$, $r$DROP TABLE public.org_ai_connection_settings;$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270101100000';$r$, $r$DO $post4297p1rb$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
@@ -492,11 +492,11 @@ BEGIN
                                     AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections'))),
     ('tables gone', pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL),
     ('_mcp_impersonating unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_impersonating(uuid)')) IS NOT DISTINCT FROM '4acea2daf391be7e3d2e5d7cca11c069'),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261228100000'))
+    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000'))
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20261228100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20270101100000 FAILED: %', bad;
   END IF;
 END
 $post4297p1rb$;$r$]::text[]);
@@ -551,7 +551,7 @@ BEGIN
     r := pg_temp.as_user(ua, 'SELECT to_jsonb(public.cloud_autosave_entitled())');
     PERFORM pg_temp.fx_check('entitled ' || ua, r = to_jsonb(ua IN ('AG', 'BC')), r::text);
   END LOOP;
-  PERFORM pg_temp.fx_check('20261228100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261228100000'), NULL);
+  PERFORM pg_temp.fx_check('20270101100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000'), NULL);
 END
 $fx$;
 -- BACKLOG-4297: a member of two brokerages (TW), a person with no membership (NB), an unassigned (UA) and an
@@ -678,13 +678,13 @@ BEGIN
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
@@ -871,13 +871,13 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.get_org_ai_connections(uuid) FROM PUB
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
@@ -997,13 +997,13 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
@@ -1124,13 +1124,13 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
@@ -1250,13 +1250,13 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
@@ -1376,13 +1376,13 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
@@ -1491,13 +1491,13 @@ BEGIN
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
@@ -1606,13 +1606,13 @@ BEGIN
   res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
   -- the rollback refuses while a brokerage is off, then runs
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_off_ignored'));
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
   a := pg_temp.setc('AD', 'OT', true);
   rt := clock_timestamp();
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_off_ignored'));
@@ -1623,7 +1623,7 @@ END $h$;
 DO $unitsc3$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; xm jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c3', 'started', clock_timestamp(), 'migration_md5', '9ba3c53eb3a0dd67b91172760d87ff82', 'rollback_md5', '4e0bc5ecc0f02082297910a55756b386',
+  meta := jsonb_build_object('call', 'c3', 'started', clock_timestamp(), 'migration_md5', '6773ac7fc7e00cc8fa8b0daff880c300', 'rollback_md5', 'd710bb959f124063900437d0607c5d15',
     'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));
   r := NULL;
   t0 := clock_timestamp();

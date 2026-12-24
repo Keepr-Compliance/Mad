@@ -1,11 +1,11 @@
 # BACKLOG-4297 P1 kit: the AI app connections switch (foundation)
 
-Every `.sql` file in this folder and the migration `supabase/migrations/20261228100000_backlog_4297_ai_connections_switch.sql`
+Every `.sql` file in this folder and the migration `supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql`
 are written by `gen.py`; do not hand-edit them. This README is hand-written.
 
 | Migration | Generator | Apply file | Rollback |
 |---|---|---|---|
-| 20261228100000 (switch table, audit table, predicate, setter, reader) | `gen.py` | `apply-20261228100000.sql` | `rollback-20261228100000.sql` |
+| 20270101100000 (switch table, audit table, predicate, setter, reader) | `gen.py` | `apply-20270101100000.sql` | `rollback-20270101100000.sql` |
 
 Checks (both run in CI, job "Harness Python Gates", part `rest`):
 `python3 -I gen.py check`, `python3 -I gen.py selftest`, and the negative control
@@ -21,12 +21,14 @@ migration; its design is on the tracker (BACKLOG-4297 comments).
 
 ## Controls (`gen.py` writes four staged calls)
 
-An earlier s0 was sent once, on 2026-12-24 (rolled back): both units stopped at a helper the file never defined
-(`pg_temp.keys`, 42883). The answer as the sender saved it is `answers/s0-20261224.raw`, a selftest case of `judge`. The
-files as they stand now have NOT been sent. `gen.py check` refuses a file that calls a `pg_temp` function it does not
-define with that many arguments; argument types are not checked.
+An earlier s0 was sent once, on 2026-12-24 (rolled back), when this migration still had version 20261228100000: both
+units stopped at a helper the file never defined (`pg_temp.keys`, 42883). The answer as the sender saved it is
+`answers/s0-20261224.raw`, a selftest case of `judge`. The files as they stand now have NOT been sent. `gen.py check`
+refuses a file that calls a `pg_temp` function it does not define with that many arguments; argument types are not
+checked. It also refuses files that disagree on the version (file names, pre-check, ledger INSERT, rollback DELETE,
+the constant in `gen.py`).
 
-For the hosted test database only, never production. Valid while 20261228100000 is NOT applied (the fixture refuses
+For the hosted test database only, never production. Valid while 20270101100000 is NOT applied (the fixture refuses
 otherwise). Each call file is many top-level statements sent as one call (one implicit transaction): statement_timeout
 120 s in s0 and 25 s in c1, c2 and c3, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; exactly one main
 block, ending in an unconditional `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: nothing persists. statement_timeout counts
@@ -91,8 +93,7 @@ file writes (its own statements and the embedded migration and rollback).
   C_rb_runs is red with that code: stop and report.
 
 On a real apply the same foreign-key locks are held until the migration's transaction COMMITs, not only while the
-CREATE TABLE statements run (the migration's header says the latter; the header is left as is so that the reviewed
-migration stays byte-identical, md5 9ba3c53eb3a0dd67b91172760d87ff82). lock_timeout 3 s bounds the wait.
+CREATE TABLE statements run (the migration's header says the latter; the header is left as reviewed). lock_timeout 3 s bounds the wait.
 
 ## Known behaviour (not changed)
 
@@ -103,8 +104,8 @@ migration stays byte-identical, md5 9ba3c53eb3a0dd67b91172760d87ff82). lock_time
 
 ## Apply and rollback
 
-- `apply-20261228100000.sql`: the migration text unchanged, then its ledger row; one call. Needs its own before-note.
-- `rollback-20261228100000.sql` refuses (nothing changed) while: any brokerage has the switch off (rolling back would
+- `apply-20270101100000.sql`: the migration text unchanged, then its ledger row; one call. Needs its own before-note.
+- `rollback-20270101100000.sql` refuses (nothing changed) while: any brokerage has the switch off (rolling back would
   turn it on); another public function names the predicate or the tables (a later wiring migration: roll that back
-  first); a later version of the claimed range (to 20261228190000) is in the ledger. It drops the switch rows and the
+  first); a later version of the claimed range (to 20270101190000) is in the ledger. It drops the switch rows and the
   audit rows with the tables.

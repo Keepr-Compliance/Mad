@@ -158,10 +158,10 @@ const CASES: Array<{
     name: 'backlog_4276_team_visible_linear',
   },
   {
-    // BACKLOG-4297 P1: version 20261228100000, claimed on the tracker (range 20261228100000-20261228190000)
-    migration: 'supabase/migrations/20261228100000_backlog_4297_ai_connections_switch.sql',
-    apply: 'supabase/tests/backlog-4297/apply-20261228100000.sql',
-    version: '20261228100000',
+    // BACKLOG-4297 P1: version 20270101100000, claimed on the tracker (range 20270101100000-20270101190000)
+    migration: 'supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql',
+    apply: 'supabase/tests/backlog-4297/apply-20270101100000.sql',
+    version: '20270101100000',
     name: 'backlog_4297_ai_connections_switch',
   },
 ];

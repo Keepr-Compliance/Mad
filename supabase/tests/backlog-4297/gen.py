@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""BACKLOG-4297 P1: migration 20261228100000 "AI app connections switch" (the master switch foundation) and its
+"""BACKLOG-4297 P1: migration 20270101100000 "AI app connections switch" (the master switch foundation) and its
 rolled-back controls. ADDS objects only: no existing function, policy or table is changed.
 
 Writes (python3 -I gen.py):
-  supabase/migrations/20261228100000_backlog_4297_ai_connections_switch.sql   the migration
-  supabase/tests/backlog-4297/apply-20261228100000.sql                        the migration text unchanged, then its ledger row
-  supabase/tests/backlog-4297/rollback-20261228100000.sql                     drops what the migration added, deletes the
+  supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql   the migration
+  supabase/tests/backlog-4297/apply-20270101100000.sql                        the migration text unchanged, then its ledger row
+  supabase/tests/backlog-4297/rollback-20270101100000.sql                     drops what the migration added, deletes the
                                                                               ledger row (refuses while a brokerage is off)
   supabase/tests/backlog-4297/harness-4297-s0-structure.sql                   staged rolled-back calls (WRITTEN, NOT SENT):
   supabase/tests/backlog-4297/harness-4297-controls-1.sql                     s0 first (every mechanism once: the clean
@@ -50,10 +50,10 @@ md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
 lit = lambda s: "'" + s.replace("'", "''") + "'"
 
-V = '20261228100000'
+V = '20270101100000'
 NAME = 'backlog_4297_ai_connections_switch'
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
-RANGE_END = '20261228190000'   # the claimed range (247 row ed112467): a later 4297 version blocks the rollback
+RANGE_END = '20270101190000'   # the claimed range (247 row 326a001d): a later 4297 version blocks the rollback
 
 
 def _load(name, path):
@@ -949,8 +949,44 @@ def pg_temp_problems(p, text):
     return bad
 
 
+def version_problems(files, on_disk=None):
+    """one version everywhere: file names, the migration's own pre-check, the ledger INSERT, the rollback's DELETE and this
+    kit's constant. The migration names no other version (it must not depend on independent work), the rollback only the
+    end of its own claimed range"""
+    bad = []
+    by = {kind: [p for p in files if re.search(pat, p)] for kind, pat in
+          (('migration', r'^supabase/migrations/'), ('apply', r'/apply-\d+\.sql$'), ('rollback', r'/rollback-\d+\.sql$'))}
+    if any(len(ps) != 1 for ps in by.values()):
+        return [f'version: not one migration, one apply and one rollback file: {by}']
+    name = {k: re.search(r'\d{14}', ps[0]).group(0) for k, ps in by.items()}
+    text = {k: files[ps[0]] for k, ps in by.items()}
+    ledger = 'supabase_migrations.schema_migrations'
+    seen = {**{f'{k} file name': [v] for k, v in name.items()},
+            'migration pre-check': re.findall(ledger + r" m WHERE m\.version = '(\d+)'", text['migration']),
+            'apply ledger INSERT': re.findall(r'INSERT INTO ' + ledger + r" \(version, name, statements\)\s+VALUES \('(\d+)'", text['apply']),
+            'rollback ledger DELETE': re.findall(r'DELETE FROM ' + ledger + r" WHERE version = '(\d+)';", text['rollback'])}
+    for what, got in seen.items():
+        if got != [V]:
+            bad.append(f'version: {what} says {got}, the kit says {V}')
+    other = sorted(set(re.findall(r'\b20\d{12}\b', text['migration'])) - {V})
+    if other:
+        bad.append(f'version: the migration names other versions {other}')
+    later = re.findall(r"m\.version > '(\d+)' AND m\.version <= '(\d+)'", text['rollback'])
+    if later != [(V, RANGE_END)] or not V < RANGE_END or V[:8] != RANGE_END[:8]:
+        bad.append(f'version: the rollback refuses for later versions {later}, expected only {V} to {RANGE_END}')
+    if set(re.findall(r'\b20\d{12}\b', text['rollback'])) - {V, RANGE_END}:
+        bad.append('version: the rollback names a version outside its own range')
+    disk = os.listdir(os.path.join(REPO, 'supabase', 'migrations')) if on_disk is None else on_disk
+    mine = sorted(f for f in disk if f.endswith(f'_{NAME}.sql'))
+    if mine not in ([], [f'{V}_{NAME}.sql']):
+        bad.append(f'version: the migrations folder holds {mine}')
+    return bad
+
+
 def static_problems(files, readme=None):
-    bad = readme_problems(files, rd(README) if readme is None else readme)
+    bad = version_problems(files) + readme_problems(files, rd(README) if readme is None else readme)
+    if bad and bad[0].startswith('version: not one'):
+        return bad
     mig, rb = files[MIG], files[f'{REL}/rollback-{V}.sql']
     for fn, want in STMTS.items():
         got = _stmt_in(mig, fn)
@@ -1229,6 +1265,24 @@ def pg_temp_plants():
              'calls pg_temp.putt with 2 argument(s) in 1 place(s), defined not at all')]
 
 
+def version_plants():
+    """(what, the files, the migrations folder or None for the real one, the words of a problem)"""
+    base = all_files()
+    ap, rk = f'{REL}/apply-{V}.sql', f'{REL}/rollback-{V}.sql'
+    W = '20261228100000'   # the version this migration had before it was renumbered
+    sub = lambda k, old, new: {**base, k: edit(base[k], old, new, 'version plant')}
+    moved = lambda k: {(p.replace(V, W) if p == k else p): t for p, t in base.items()}
+    return [('the migration file under another version', moved(MIG), None, 'migration file name says'),
+            ('the apply file under another version', moved(ap), None, 'apply file name says'),
+            ('the rollback file under another version', moved(rk), None, 'rollback file name says'),
+            ('the pre-check on another version', sub(MIG, f"m WHERE m.version = '{V}'", f"m WHERE m.version = '{W}'"), None, 'migration pre-check says'),
+            ('the ledger INSERT of another version', sub(ap, f"VALUES ('{V}'", f"VALUES ('{W}'"), None, 'apply ledger INSERT says'),
+            ('the rollback DELETE of another version', sub(rk, f"WHERE version = '{V}'", f"WHERE version = '{W}'"), None, 'rollback ledger DELETE says'),
+            ('the rollback refusing from an earlier version on', sub(rk, f"m.version > '{V}'", f"m.version > '{W}'"), None, 'the rollback refuses for later versions'),
+            ('the migration requiring an independent version', sub(MIG, 'SET LOCAL lock_timeout', "-- needs 20261229100000\nSET LOCAL lock_timeout"), None, 'names other versions'),
+            ('the old file left in the migrations folder', base, [f'{W}_{NAME}.sql', f'{V}_{NAME}.sql'], 'the migrations folder holds')]
+
+
 def selftest(green_ok=False):
     names = check_names()
     muts = mutations()
@@ -1261,7 +1315,9 @@ def selftest(green_ok=False):
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
     # the real saved answer of 2026-12-24 (the sender's file, untouched): its own text decides, not "some problem found"
     raw = rd(RAW_S0)
+    # (that call carried this migration under its earlier version 20261228100000, so its md5 is refused as well)
     want = ['s0: structure RED: every unit errored (M_pred_always_true, clean), 42883',
+            f'migration md5 9ba3c53eb3a0dd67b91172760d87ff82 is not {MIG_MD5}',
             's0 clean: ERROR 42883 function pg_temp.keys(jsonb) does not exist',
             's0 M_pred_always_true: ERROR 42883 function pg_temp.keys(jsonb) does not exist']
     # the same sender shape around a good answer must be read as good
@@ -1304,6 +1360,11 @@ def selftest(green_ok=False):
         ok = len(got) == 1 and say in got[0]
         wrong += 0 if ok else 1
         print(('STATIC RED ' if ok else 'BAD static: ') + what + f': {got}'[:200])
+    for what, plant, disk, say in version_plants():
+        got = version_problems(plant, disk)
+        ok = any(say in g for g in got)
+        wrong += 0 if ok else 1
+        print(('VERSION RED ' if ok else 'BAD version: ') + what + f': {got}'[:200])
     for what, plant in static_plants():
         got = static_problems(plant)
         ok = bool(got)

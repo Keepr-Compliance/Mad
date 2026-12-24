@@ -1,5 +1,5 @@
 /**
- * BACKLOG-4297 P1: migration 20261228100000, the brokerage switch for AI app connections (foundation). Text checks on
+ * BACKLOG-4297 P1: migration 20270101100000, the brokerage switch for AI app connections (foundation). Text checks on
  * the generated files (supabase/tests/backlog-4297/gen.py writes them; `gen.py check` and `selftest` run in CI). The
  * runtime controls are the rolled-back harness calls in supabase/tests/backlog-4297 (written, not sent).
  *
@@ -17,7 +17,7 @@ import { join } from 'node:path';
 const REPO = join(__dirname, '..', '..', '..');
 const normalise = (text: string): string => text.replace(/\r\n?/g, '\n');
 const read = (p: string) => normalise(readFileSync(join(REPO, p), 'utf8'));
-const V = '20261228100000';
+const V = '20270101100000';
 const MIG_PATH = `supabase/migrations/${V}_backlog_4297_ai_connections_switch.sql`;
 const MIG = read(MIG_PATH);
 const RB = read(`supabase/tests/backlog-4297/rollback-${V}.sql`);
@@ -196,7 +196,7 @@ function problems(mig: string, rb: string): string[] {
   return out;
 }
 
-describe('BACKLOG-4297 P1 migration 20261228100000 (AI app connections switch)', () => {
+describe('BACKLOG-4297 P1 migration 20270101100000 (AI app connections switch)', () => {
   it('holds every rule', () => {
     expect(problems(MIG, RB)).toEqual([]);
   });
@@ -209,7 +209,7 @@ describe('BACKLOG-4297 P1 migration 20261228100000 (AI app connections switch)',
   });
 
   it('the version is inside the range claimed for BACKLOG-4297 and no other migration uses it', () => {
-    expect(V >= '20261228100000' && V <= '20261228190000').toBe(true);
+    expect(V >= '20270101100000' && V <= '20270101190000').toBe(true);
     const same = readdirSync(join(REPO, 'supabase', 'migrations')).filter((f) => f.startsWith(V));
     expect(same).toEqual([`${V}_backlog_4297_ai_connections_switch.sql`]);
   });
