@@ -10,13 +10,13 @@ pin(sig, want, from_main) AS (VALUES
     ('public._cloud_erase_job_live()', 'c7eb83273ccfade60437b46686d71161', NULL::text),
     ('public._cloud_message_scope_gate()', 'eea355fb5d73741b5db219db812dcc06', NULL::text),
     ('public._org_feature_allowed(uuid,text)', 'fc1007396cdff5e197012dd542888a6a', NULL::text),
-    ('public._cloud_autosave_current_notice_version()', NULL::text, '0df94e01a9bac1ebb35ed4cfae23bb4f'),  -- TODO-PIN
-    ('public._cloud_autosave_license(uuid)', NULL::text, '4b5ec675a427f67e2eb93b659b0dc782'),  -- TODO-PIN
-    ('public._mcp_disconnect_all_for(uuid,text)', NULL::text, 'a6bf6d3bd55d03ea442d9ac064fbed7b'),  -- TODO-PIN
-    ('public.member_status_grants_access(text)', NULL::text, 'f9e7a2defaa0de6e96d4feee43527c3c'),  -- TODO-PIN
-    ('public.org_billing_service_off(uuid)', NULL::text, '09acea5cad4bd6f7eacef272930096d4'),  -- TODO-PIN
-    ('auth.uid()', NULL::text, NULL::text),  -- TODO-PIN
-    ('auth.role()', NULL::text, NULL::text)  -- TODO-PIN
+    ('public._cloud_autosave_current_notice_version()', '0df94e01a9bac1ebb35ed4cfae23bb4f', '0df94e01a9bac1ebb35ed4cfae23bb4f'),
+    ('public._cloud_autosave_license(uuid)', '4b5ec675a427f67e2eb93b659b0dc782', '4b5ec675a427f67e2eb93b659b0dc782'),
+    ('public._mcp_disconnect_all_for(uuid,text)', 'a6bf6d3bd55d03ea442d9ac064fbed7b', 'a6bf6d3bd55d03ea442d9ac064fbed7b'),
+    ('public.member_status_grants_access(text)', 'f9e7a2defaa0de6e96d4feee43527c3c', 'f9e7a2defaa0de6e96d4feee43527c3c'),
+    ('public.org_billing_service_off(uuid)', '09acea5cad4bd6f7eacef272930096d4', '09acea5cad4bd6f7eacef272930096d4'),
+    ('auth.uid()', 'cdef18c69c4f4cbbced2eaf81e628b49', NULL::text),
+    ('auth.role()', 'f31486fed08a7402e89d4aa71b0ad273', NULL::text)
     ),
 fn AS (SELECT p.*, (SELECT md5(x.prosrc) FROM pg_catalog.pg_proc x WHERE x.oid = pg_catalog.to_regprocedure(p.sig)) AS got FROM pin p),
 by_counts AS MATERIALIZED (
@@ -32,24 +32,24 @@ by_rule AS MATERIALIZED (
 t AS (SELECT r.o FROM by_rule r WHERE (SELECT count(*) FROM by_counts) = 1),
 cnt AS (
   SELECT 'cloud_deals' AS tbl, 7::bigint AS want, false AS is_todo, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)) AS account, count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) AS others FROM (SELECT owner_user_id FROM public.cloud_deals) q(o)
-  UNION ALL SELECT 'cloud_deal_parties', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_parties) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_deal_checklists', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_checklists) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_deal_checklist_items', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_checklist_items) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_deal_messages', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_messages) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_deal_files', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_files) q(o)  -- TODO-PIN
+  UNION ALL SELECT 'cloud_deal_parties', 118::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_parties) q(o)
+  UNION ALL SELECT 'cloud_deal_checklists', 6::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_checklists) q(o)
+  UNION ALL SELECT 'cloud_deal_checklist_items', 32::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_checklist_items) q(o)
+  UNION ALL SELECT 'cloud_deal_messages', 0::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_messages) q(o)
+  UNION ALL SELECT 'cloud_deal_files', 0::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_deal_files) q(o)
   UNION ALL SELECT 'cloud_messages', 34616::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_messages) q(o)
   UNION ALL SELECT 'cloud_message_links', 118237::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_message_links) q(o)
-  UNION ALL SELECT 'cloud_message_files', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_message_files) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_todo_history', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_todo_history) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_todo_ops', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_todo_ops) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_removed_installs', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_removed_installs) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_todo_feed_head', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_todo_feed_head) q(o)  -- TODO-PIN
-  UNION ALL SELECT 'cloud_off_purges', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_off_purges) q(o)  -- TODO-PIN
+  UNION ALL SELECT 'cloud_message_files', 0::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_message_files) q(o)
+  UNION ALL SELECT 'cloud_todo_history', 39::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_todo_history) q(o)
+  UNION ALL SELECT 'cloud_todo_ops', 38::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_todo_ops) q(o)
+  UNION ALL SELECT 'cloud_removed_installs', 0::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_removed_installs) q(o)
+  UNION ALL SELECT 'cloud_todo_feed_head', 1::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_todo_feed_head) q(o)
+  UNION ALL SELECT 'cloud_off_purges', 0::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_off_purges) q(o)
   UNION ALL SELECT 'mcp_connections', 1::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT user_id FROM public.mcp_connections) q(o)
   UNION ALL SELECT 'mcp_authorization_requests', NULL::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT claimed_by FROM public.mcp_authorization_requests) q(o)
   UNION ALL SELECT 'mcp_tokens', NULL::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT c.user_id FROM public.mcp_tokens x JOIN public.mcp_connections c ON c.id = x.connection_id) q(o)
   UNION ALL SELECT 'mcp_authorization_codes', NULL::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT c.user_id FROM public.mcp_authorization_codes x JOIN public.mcp_connections c ON c.id = x.connection_id) q(o)
-  UNION ALL SELECT 'cloud_blobs', NULL::bigint, true, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_blobs) q(o)  -- TODO-PIN
+  UNION ALL SELECT 'cloud_blobs', 0::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT owner_user_id FROM public.cloud_blobs) q(o)
   UNION ALL SELECT 'cloud_autosave_settings', NULL::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT user_id FROM public.cloud_autosave_settings) q(o)
   UNION ALL SELECT 'transaction_submissions', 6::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT submitted_by FROM public.transaction_submissions) q(o)
   UNION ALL SELECT 'submission_messages', NULL::bigint, false, count(*) FILTER (WHERE q.o = (SELECT t.o FROM t)), count(*) FILTER (WHERE q.o IS DISTINCT FROM (SELECT t.o FROM t)) FROM (SELECT s.submitted_by FROM public.submission_messages x JOIN public.transaction_submissions s ON s.id = x.submission_id) q(o)

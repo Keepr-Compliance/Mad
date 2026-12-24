@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """BACKLOG-4298: writes pins-read.sql, preread.sql, apply.sql, postread.sql, vacuum-read.sql, vacuum-analyze-*.sql and REMOVAL-LIST.txt from pins.json.
 
-  python3 -I gen.py write           write the files
-  python3 -I gen.py check           exit 1 when a file differs from what this script renders, or a TODO-PIN is left (exit 2)
+  python3 -I gen.py write           write the files of this folder
+  python3 -I gen.py check           exit 1 when a file differs from what this script renders or the list block is off; 2 when a TODO-PIN is left
   python3 -I gen.py fill-pins FILE  fill pins.json from the saved answer of pins-read.sql; writes nothing on any mismatch
-  python3 -I gen.py list-lines 449  print the lines to append to RELEASE-LIST.txt and the md5 it would then have
+  python3 -I gen.py write-list      put entries 449-452 after entry 448 of RELEASE-LIST.txt; 001-448 stay byte for byte
+  python3 -I gen.py selftest        planted faults in the answer and in the list; --control-green-ok must make it fail
 
 A pin that is null in pins.json is a TODO-PIN: preread.sql reports the value it finds, apply.sql refuses to run.
 """
-import hashlib, json, os, re, sys
+import copy, hashlib, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REL = 'supabase/tests/backlog-4298-del'
 PROBE = 'supabase/tests/backlog-4272-release/probe-session.sql'
+LIST_PATH = os.path.join(HERE, '..', 'backlog-4272-release', 'RELEASE-LIST.txt')
+BASE_MD5 = '199e89ae4f6968222023584963d270c7'  # RELEASE-LIST.txt through entry 448, as armed on 2026-12-24
+FIRST = 449
 QUIET_MINUTES = 10
 APPLY_TIMEOUT = '150s'
 
@@ -189,17 +193,16 @@ SELECT jsonb_build_object(
 """
 
 
-def fill_pins(path):
-    """Refuses, writing nothing, unless the answer has exactly the keys of pins.json, every value is well formed, no pinned
-    value differs, every body with a known text on main equals it, and exactly one account matched the rule."""
-    a = json.load(open(path))
+def fill(pins, a):
+    """(filled pins, number filled, problems). A problem: a missing or unknown key, a malformed value, a pinned value that
+    differs, a body with a known text on main that is not it, or not exactly one account by the rule."""
+    pins, bad, n = copy.deepcopy(pins), [], 0
     while isinstance(a, list) and len(a) == 1:
         a = a[0]
     if isinstance(a, dict) and set(a) == {'pins'}:
         a = json.loads(a['pins']) if isinstance(a['pins'], str) else a['pins']
     if not isinstance(a, dict):
-        sys.exit('fill-pins REFUSED: the file is not the one row of pins-read.sql')
-    pins, bad, n = load(), [], 0
+        return pins, 0, ['the file is not the one row of pins-read.sql']
     for k in ('accounts_with_pinned_counts', 'accounts_by_rule'):
         if a.get(k) != 1:
             bad.append(f'{k} is {a.get(k)}, not 1')
@@ -219,6 +222,11 @@ def fill_pins(path):
             else:
                 n += have is None
                 pins[part][k] = v
+    return pins, n, bad
+
+
+def fill_pins(path):
+    pins, n, bad = fill(load(), json.load(open(path)))
     if bad:
         sys.exit('fill-pins REFUSED, nothing written:\n  ' + '\n  '.join(bad))
     with open(os.path.join(HERE, 'pins.json'), 'w') as f:
@@ -253,7 +261,7 @@ def union_counts(pins):
 
 
 def apply(pins):
-    return HEAD.format(name='apply.sql') + f"""-- BACKLOG-4298 cloud copy removal: turns Keepr Cloud off for one account by calling public.set_my_cloud_autosave(..., false)
+    return HEAD.format(name='apply.sql').rstrip('\n') + ' marker: removal4298apply\n' + f"""-- BACKLOG-4298 cloud copy removal: turns Keepr Cloud off for one account by calling public.set_my_cloud_autosave(..., false)
 -- with that account's identity in transaction-local claims, as the app's "Turn off and delete online copy" does.
 -- PERMANENT once committed. One transaction. No DDL, no TRUNCATE, no DELETE of its own. Prints counts only, never an id.
 -- Refuses, nothing changed: a TODO-PIN left, a function body off its pin, not exactly one account by the rule, a count
@@ -415,6 +423,68 @@ def list_lines(files, first, probe):
     return [f'{first + i:03d}|{k}|{p}|{hashlib.md5(b).hexdigest()}|{len(b)}' for i, (k, p, b) in enumerate(rows)]
 
 
+def list_block(files):
+    return (f"# Entries {FIRST}-{FIRST + 3} (BACKLOG-4298): the cloud copy removal, on a new arm. See ../backlog-4298-del/README.md.\n"
+            f"# Made by {REL}/gen.py write-list from pins.json; its check recomputes md5 and bytes.\n" + '\n'.join(list_lines(files, FIRST, False)) + '\n')
+
+
+def list_split(text):
+    """(entries before the block, the block, what follows it)"""
+    i = text.find(f'\n# Entries {FIRST}-')
+    if i < 0:
+        return text, '', ''
+    j = text.find('\n# Entries ', i + 1)
+    return (text[:i + 1], text[i + 1:], '') if j < 0 else (text[:i + 1], text[i + 1:j + 1], text[j + 1:])
+
+
+def list_problems(text, files):
+    base, block, _ = list_split(text)
+    bad = []
+    if hashlib.md5(base.encode()).hexdigest() != BASE_MD5:
+        bad.append('RELEASE-LIST.txt: entries 001-448 are not byte for byte the armed list')
+    if block != list_block(files):
+        bad.append('RELEASE-LIST.txt: entries 449-452 differ from what gen.py write-list makes')
+    return bad
+
+
+def selftest(green_ok):
+    files, text, pins = render(load()), open(LIST_PATH, encoding='utf-8').read(), load()
+    empty = copy.deepcopy(pins)
+    for part, keep in (('target_counts', 5), ('function_md5', 6)):
+        for k in list(empty[part])[keep:]:
+            empty[part][k] = None
+    good = {'accounts_with_pinned_counts': 1, 'accounts_by_rule': 1, 'target_counts': pins['target_counts'], 'function_md5': pins['function_md5']}
+
+    def answer(change):
+        a = copy.deepcopy(good)
+        change(a)
+        return lambda: fill(empty, [{'pins': a}])[2]
+    sig, lic = 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'public._cloud_autosave_license(uuid)'
+    line = next(l for l in text.split('\n') if l.startswith('450|'))
+    first = next(l for l in text.split('\n') if l.startswith('100|'))
+    cases = [('the answer the pins came from', answer(lambda a: None), ''),
+             ('a count missing', answer(lambda a: a['target_counts'].pop('cloud_blobs')), 'cloud_blobs is missing'),
+             ('a body missing', answer(lambda a: a['function_md5'].pop('auth.uid()')), 'auth.uid() is missing'),
+             ('an unknown key', answer(lambda a: a['target_counts'].update(x=1)), 'x is not a pin'),
+             ('a pinned count off by one', answer(lambda a: a['target_counts'].update(cloud_messages=34617)), 'cloud_messages is pinned'),
+             ('a pinned body changed', answer(lambda a: a['function_md5'].update({sig: 'b' * 32})), 'is pinned'),
+             ('a body that is not the one on main', answer(lambda a: a['function_md5'].update({lic: 'b' * 32})), 'main has'),
+             ('a null count', answer(lambda a: a['target_counts'].update(cloud_todo_ops=None)), 'has the value None'),
+             ('no account by the rule', answer(lambda a: a.update(accounts_by_rule=0)), 'accounts_by_rule is 0'),
+             ('the list as written', lambda: list_problems(text, files), ''),
+             ('the md5 of entry 450 changed', lambda: list_problems(text.replace(line, line.replace(line.split('|')[3], '0' * 32)), files), '449-452 differ'),
+             ('entry 100 dropped', lambda: list_problems(text.replace(first + '\n', ''), files), '001-448'),
+             ('entries 449-452 missing', lambda: list_problems(list_split(text)[0], files), '449-452 differ')]
+    wrong = 0
+    for i, (name, f, need) in enumerate(cases):
+        got, want = f(), bool(need) and not (green_ok and i == 1)
+        ok = bool(got) == want and (not want or any(need in g for g in got))
+        wrong += not ok
+        print('ok   ' if ok else 'WRONG', name, '->', got[0] if got else 'accepted')
+    print(f'selftest: {"OK" if not wrong else f"{wrong} WRONG"} ({len(cases)} cases)')
+    return 1 if wrong else 0
+
+
 def load():
     return json.load(open(os.path.join(HERE, 'pins.json')))
 
@@ -426,24 +496,26 @@ if __name__ == '__main__':
         sys.exit(0)
     pins = load()
     out = render(pins)
+    todo = [k for d in ('target_counts', 'function_md5') for k, v in pins[d].items() if v is None]
     if cmd == 'write':
         for n, s in out.items():
             open(os.path.join(HERE, n), 'w').write(s)
     elif cmd == 'check':
-        off = [n for n, s in out.items() if not os.path.exists(os.path.join(HERE, n)) or open(os.path.join(HERE, n)).read() != s]
-        todo = [k for d in ('target_counts', 'function_md5') for k, v in pins[d].items() if v is None]
-        print('differs: ' + ', '.join(off) if off else 'files match pins.json')
+        bad = [f'{n} differs from what gen.py write makes' for n, s in out.items()
+               if not os.path.exists(os.path.join(HERE, n)) or open(os.path.join(HERE, n)).read() != s]
+        bad += list_problems(open(LIST_PATH, encoding='utf-8').read(), out)
+        print('\n'.join(bad) if bad else 'the files and entries 449-452 match pins.json')
         print(f'TODO-PIN left: {len(todo)}: ' + ', '.join(todo) if todo else 'no TODO-PIN left')
-        sys.exit(1 if off else 2 if todo else 0)
-    elif cmd == 'list-lines':
-        first, release = int(sys.argv[2]), open(os.path.join(HERE, '..', 'backlog-4272-release', 'RELEASE-LIST.txt'), 'rb').read()
-        last = int(release.decode().rstrip('\n').split('\n')[-1].split('|')[0])
-        if first != last + 1 or not release.endswith(b'\n'):
-            sys.exit(f'list-lines REFUSED: RELEASE-LIST.txt ends at {last:03d}')
-        lines = '\n'.join(list_lines(out, first, False)) + '\n'
-        print(lines, end='')
-        print(f'# RELEASE-LIST.txt md5 now {hashlib.md5(release).hexdigest()}, with these lines {hashlib.md5(release + lines.encode()).hexdigest()}', file=sys.stderr)
-        if any(v is None for p in ('target_counts', 'function_md5') for v in pins[p].values()):
-            print('# TODO-PIN left: these lines and the md5 change when the pins are filled', file=sys.stderr)
+        sys.exit(1 if bad else 2 if todo else 0)
+    elif cmd == 'write-list':
+        if todo:
+            sys.exit('write-list REFUSED: a TODO-PIN is left')
+        base, _, tail = list_split(open(LIST_PATH, encoding='utf-8').read())
+        if hashlib.md5(base.encode()).hexdigest() != BASE_MD5:
+            sys.exit('write-list REFUSED: entries 001-448 are not the armed list')
+        open(LIST_PATH, 'w', encoding='utf-8').write(base + list_block(out) + tail)
+        print('RELEASE-LIST.txt', hashlib.md5(open(LIST_PATH, 'rb').read()).hexdigest())
+    elif cmd == 'selftest':
+        sys.exit(selftest('--control-green-ok' in sys.argv))
     else:
         sys.exit(__doc__)

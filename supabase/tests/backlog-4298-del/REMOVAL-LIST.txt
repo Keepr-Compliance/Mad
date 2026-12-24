@@ -1,7 +1,7 @@
 # REMOVAL-LIST.txt (BACKLOG-4298), written by gen.py. seq|kind|path|md5|bytes, the format of RELEASE-LIST.txt.
 # keepr-prod-apply.js reads only RELEASE-LIST.txt: see README.md, "How it is sent".
 001|read|supabase/tests/backlog-4272-release/probe-session.sql|2324cd84d5d94a301c74675576f58197|1582
-002|read|supabase/tests/backlog-4298-del/preread.sql|118b1e67f8870d8ae6e9b60ab5dc2379|13489
-003|apply|supabase/tests/backlog-4298-del/apply.sql|639a8949c407391a9d50ac98750ae93e|15586
+002|read|supabase/tests/backlog-4298-del/preread.sql|51e0885edd9d21050b8a764ff5855b86|13391
+003|apply|supabase/tests/backlog-4298-del/apply.sql|660ea5e1cc39e03a739b62893d4457bb|15338
 004|read|supabase/tests/backlog-4298-del/postread.sql|8f8f82bc87986942e4a2bb89e7d6ae08|4932
 005|read|supabase/tests/backlog-4298-del/vacuum-read.sql|49e24340ab38f89673cb145c856002eb|1132

@@ -461,3 +461,9 @@
 446|read|supabase/tests/backlog-4263-prod/postcheck-20261220190000.sql|184c4f664438eb791a2b6fff34f4d3ea|20960
 447|read|supabase/tests/backlog-4263-prod/postcheck-final-4276t5.sql|c9f541d685db2081ae81e29be1526e92|233732
 448|read|supabase/tests/backlog-4272-release/state-read-4276.sql|7e90bc901110e1c3e329327089ba2c53|8595
+# Entries 449-452 (BACKLOG-4298): the cloud copy removal, on a new arm. See ../backlog-4298-del/README.md.
+# Made by supabase/tests/backlog-4298-del/gen.py write-list from pins.json; its check recomputes md5 and bytes.
+449|read|supabase/tests/backlog-4298-del/preread.sql|51e0885edd9d21050b8a764ff5855b86|13391
+450|apply|supabase/tests/backlog-4298-del/apply.sql|660ea5e1cc39e03a739b62893d4457bb|15338
+451|read|supabase/tests/backlog-4298-del/postread.sql|8f8f82bc87986942e4a2bb89e7d6ae08|4932
+452|read|supabase/tests/backlog-4298-del/vacuum-read.sql|49e24340ab38f89673cb145c856002eb|1132

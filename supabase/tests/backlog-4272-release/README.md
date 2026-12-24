@@ -477,3 +477,8 @@ PR, with its own review and arm. Order, newest first (each refuses while a later
 20261220170000's rollback closes at the first approval after the apply; 20261220150000's apply closes the 4271
 20261220100000 rollback.
 <!-- gen_4276 end -->
+
+## Entries 449-452: BACKLOG-4298
+
+On a new arm. Pre-read, apply, post-read and vacuum read. Procedure, lost answer and stop rules:
+`../backlog-4298-del/README.md`. Written by `../backlog-4298-del/gen.py write-list`.

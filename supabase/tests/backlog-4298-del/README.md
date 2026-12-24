@@ -27,14 +27,29 @@ the account by the address the owner gave, and answers only true or false: the a
 Verified on production on 2026-12-24 (coordinating session, counts only): exactly 1 account matches the pinned counts, it
 holds an internal role, Keepr Cloud is on, and the address check answered true.
 
-## TODO-PINs
+## Pins
 
-A `null` in `pins.json` is a TODO-PIN. `apply.sql` refuses while one is left.
+All pins are filled, from a production read on 2026-12-24 at about 09:15 UTC. That read was an abridged `pins-read.sql`
+(md5 `3723121b`): comments removed, and the seven counts left out that do not reach its output. **`preread.sql` is the
+authority:** it runs whole, through the sender, and checks every pin on production before the apply. `apply.sql` checks them
+once more under the account's row lock.
 
-1. Run `pins-read.sql` as one read-only query outside the sender and save its row as JSON.
-2. `python3 -I gen.py fill-pins <file>`. It writes nothing if a key is missing or unknown, a pinned value differs, a function
-   body is not the one on main, or not exactly one account matched. Investigate a refusal; do not edit the pin by hand.
-3. `python3 -I gen.py write`, then `python3 -I gen.py check` (exit 0). The new md5s need a review.
+Counts that may move before the send:
+
+- `cloud_todo_history`, `cloud_todo_ops`, `cloud_deal_checklists`, `cloud_deal_checklist_items`: any todo change, from a
+  computer or an AI app. Quitting Keepr does not stop an AI app.
+- `cloud_messages`, `cloud_message_links`, `cloud_deals`, `cloud_deal_parties`: any save from the computer.
+- `mcp_connections`: an AI app connected or disconnected. `transaction_submissions`: a deal submitted.
+- The daily purge job (04:37 UTC) can lower the todo counts, and the deal counts when a removed deal has passed 30 days.
+
+A moved count makes `preread.sql` refuse. Nothing is sent or changed. Then pin again:
+
+1. Set the moved pins to `null` in `pins.json`. If deals, messages or links moved, set those by hand from a count-only read
+   first: the account is found by them.
+2. `python3 -I gen.py write`. Run `pins-read.sql` as one read-only query outside the sender and save its row as JSON.
+3. `python3 -I gen.py fill-pins <file>`. It writes nothing if a key is missing or unknown, a pinned value differs, a function
+   body is not the one on main, or not exactly one account matched. Investigate a refusal; do not pin around it.
+4. `gen.py write`, `gen.py write-list`, `gen.py check` (exit 0), `gen.py selftest`. Commit. The new md5s need a review.
 
 main has no text for `auth.uid()` and `auth.role()` (the platform owns them), so those two are taken as read.
 
@@ -49,9 +64,8 @@ Through `RELEASE-LIST.txt`, after entry 448, armed from a commit that holds thes
 | 451 | read | `postread.sql` |
 | 452 | read | `vacuum-read.sql` |
 
-The lines are appended in the same commit that carries the filled pins, because each line holds its file's md5.
-`python3 -I gen.py list-lines 449` prints the exact lines and the md5 the list then has; it writes nothing and refuses when 449
-is not the next number. Entries 001-448 stay byte for byte. `REMOVAL-LIST.txt` is for review only.
+`python3 -I gen.py write-list` writes these lines; entries 001-448 stay byte for byte. Each line holds its file's md5, so
+the lines and the pins change in the same commit. `REMOVAL-LIST.txt` is for review only.
 
 VACUUM cannot go through the sender, which sends every file inside a transaction. It is left to autovacuum unless the
 coordinator arranges otherwise.
@@ -62,8 +76,8 @@ coordinator arranges otherwise.
 ## Procedure
 
 1. Owner: open Keepr on the computer that saves to Keepr Cloud, let it finish saving, then quit Keepr on every computer.
-2. Fill the TODO-PINs (above), commit, review.
-3. Do the true/false account check again. Run `preread.sql` outside the sender: ok, and `todo` empty.
+2. Pins filled, committed and reviewed (above).
+3. Do the true/false account check again. Run `preread.sql` outside the sender: `preread` is `ok`.
 4. Arm. Send the four entries, one `next` each.
 5. `verdict` must be `applied`. Each emptied table's `totals` value equals `others` from step 4's pre-read.
 
