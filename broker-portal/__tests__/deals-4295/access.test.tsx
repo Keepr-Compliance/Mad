@@ -41,6 +41,7 @@ describe('static: My deals reads only through the web_* functions with the sessi
       'components/deals/DealsParts.tsx',
       'lib/deals/nav.ts',
       'lib/deals/text.ts',
+      'lib/deals/types.ts',
       'lib/deals/webReads.ts',
     ]);
   });

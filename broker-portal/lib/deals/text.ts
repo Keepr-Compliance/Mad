@@ -5,7 +5,7 @@
  */
 
 import { PENDING_WORDING as W } from '@/lib/wording/pendingWording';
-import type { WebRefusal } from '@/lib/deals/webReads';
+import type { WebRefusal } from '@/lib/deals/types';
 
 const fill = (text: string, values: Record<string, string | number>) =>
   text.replace(/\{(\w+)\}/g, (m, k: string) => (k in values ? String(values[k]) : m));

@@ -5,7 +5,7 @@
  * on their own.
  */
 
-import type { RpcClient } from '@/lib/deals/webReads';
+import type { RpcClient } from '@/lib/deals/types';
 
 export async function myDealsNavVisible(client: RpcClient): Promise<boolean> {
   try {

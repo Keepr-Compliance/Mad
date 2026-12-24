@@ -14,13 +14,10 @@
 import { createClient } from '@/lib/supabase/server';
 import { getImpersonationSession } from '@/lib/impersonation';
 
-/** What a page can show instead of data. invalid_input reads as not_found; too_large, timeout and no answer as error. */
-export type WebRefusal = 'not_signed_in' | 'impersonating' | 'not_entitled' | 'rate_limited' | 'not_found' | 'busy' | 'error';
-export type WebAnswer<T> = { ok: true; result: T } | { ok: false; refusal: WebRefusal };
+import type { RpcClient, WebRefusal } from '@/lib/deals/types';
 
-export interface RpcClient {
-  rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
-}
+export type { RpcClient, WebRefusal };
+export type WebAnswer<T> = { ok: true; result: T } | { ok: false; refusal: WebRefusal };
 
 export interface DealRow {
   deal_id: string;
