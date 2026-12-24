@@ -134,6 +134,13 @@ committed: stop and report.
 ## Apply and rollback
 
 - Apply: `apply-20261230100000.sql` (the migration text unchanged, then its ledger row), one call. Needs 20261220190000 and 20261229100000 (q30).
+- After the commit: `postcheck-20261230100000.sql` (generated; read-only; one row; has NOT run yet). Pass: `all_ok` true,
+  `failed` empty. It asserts every row of the migration's own post-check, the ledger row, and for the two tables the owner,
+  RLS on and not forced, exact grants, columns, constraints and indexes, and for the eight functions volatility and exact
+  EXECUTE grants. It names only this migration's objects and the four bodies it pins, so later migrations do not turn it red.
+  A policy's text as the server prints it is not known offline: the file asserts the words of each arm and returns
+  `policy_md5`. Record those values from the first committed apply in `POLICY_MD5` (`gen.py`); from then on they are
+  asserted. Until then `policies_unpinned` names them.
 - Rollback: `rollback-20261230100000.sql` drops both tables (every group and membership row is lost), the functions and
   the ledger row. It refuses while a later version is in the ledger (P2 will depend on the predicate) or if any function
   is not at this migration's body. No CASCADE: a later dependent object stops it.
