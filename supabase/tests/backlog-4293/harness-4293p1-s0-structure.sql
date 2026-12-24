@@ -498,7 +498,7 @@ DO $fx$
 BEGIN
   -- fixed fixture ids 00000000-0000-4293-8000-<n>, one per key
   PERFORM pg_temp.put(x.k, format('00000000-0000-4293-8000-%s', lpad(to_hex(x.n::int), 12, '0'))::uuid)
-     FROM unnest(ARRAY['AD', 'ADZ', 'AE', 'AG', 'AGB', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BZ', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN', 'OG', 'OZ', 'OE', 'OP']) WITH ORDINALITY x(k, n);
+     FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BS', 'BXA', 'BXI', 'BXP', 'BZ', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN', 'OG', 'OZ', 'OE', 'OP', 'OX', 'OQ']) WITH ORDINALITY x(k, n);
   PERFORM pg_temp.fx_check('20261220190000 applied, 20261224100000 not, no group objects, the pinned bodies',
     EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220190000')
     AND NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261224100000')
@@ -517,19 +517,19 @@ BEGIN
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   SELECT pg_temp.f(u), 'fx4293p1-' || lower(u) || '@example.test', 'authenticated', 'authenticated',
          '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now()
-    FROM unnest(ARRAY['AD', 'ADZ', 'AE', 'AG', 'AGB', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BZ', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN']) u;
+    FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BS', 'BXA', 'BXI', 'BXP', 'BZ', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN']) u;
   INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
   SELECT pg_temp.f(u), 'fx4293p1-' || lower(u) || '@example.test', 'email', pg_temp.s(u), 'Fixture 4293 ' || u
-    FROM unnest(ARRAY['AD', 'ADZ', 'AE', 'AG', 'AGB', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BZ', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN']) u ON CONFLICT (id) DO NOTHING;
+    FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BS', 'BXA', 'BXI', 'BXP', 'BZ', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN']) u ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.organizations (id, name, slug, personal_owner_user_id)
-  SELECT pg_temp.f(o), 'Fixture 4293 ' || o, 'fx4293p1-' || lower(o), CASE WHEN o = 'OP' THEN pg_temp.f('PA') END
-    FROM unnest(ARRAY['OG', 'OZ', 'OE', 'OP']) o;
+  SELECT pg_temp.f(o), 'Fixture 4293 ' || o, 'fx4293p1-' || lower(o), CASE o WHEN 'OP' THEN pg_temp.f('PA') WHEN 'OQ' THEN pg_temp.f('BXP') END
+    FROM unnest(ARRAY['OG', 'OZ', 'OE', 'OP', 'OX', 'OQ']) o;
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
-  SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], 'active', now() - interval '10 days'
-    FROM (VALUES (ARRAY['OG', 'AD', 'admin']), (ARRAY['OG', 'IT', 'it_admin']), (ARRAY['OG', 'BA', 'broker']), (ARRAY['OG', 'BB', 'broker']), (ARRAY['OG', 'BN', 'broker']), (ARRAY['OG', 'BAG', 'broker']), (ARRAY['OG', 'BC', 'broker']), (ARRAY['OG', 'AGB', 'agent']), (ARRAY['OG', 'AG', 'agent']), (ARRAY['OG', 'SA', 'agent']), (ARRAY['OG', 'SB', 'agent']), (ARRAY['OG', 'SN', 'agent']), (ARRAY['OG', 'S2', 'agent']), (ARRAY['OG', 'SC', 'agent']), (ARRAY['OZ', 'ADZ', 'admin']), (ARRAY['OZ', 'BZ', 'broker']), (ARRAY['OZ', 'AZ', 'agent']), (ARRAY['OE', 'BE', 'broker']), (ARRAY['OE', 'AE', 'agent']), (ARRAY['OP', 'PA', 'admin'])) x(m);
+  SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], m[4], now() - interval '10 days'
+    FROM (VALUES (ARRAY['OG', 'AD', 'admin', 'active']), (ARRAY['OG', 'IT', 'it_admin', 'active']), (ARRAY['OG', 'BA', 'broker', 'active']), (ARRAY['OG', 'BB', 'broker', 'active']), (ARRAY['OG', 'BN', 'broker', 'active']), (ARRAY['OG', 'BAG', 'broker', 'active']), (ARRAY['OG', 'BC', 'broker', 'active']), (ARRAY['OG', 'AGB', 'agent', 'active']), (ARRAY['OG', 'AG', 'agent', 'active']), (ARRAY['OG', 'SA', 'agent', 'active']), (ARRAY['OG', 'SB', 'agent', 'active']), (ARRAY['OG', 'SN', 'agent', 'active']), (ARRAY['OG', 'S2', 'agent', 'active']), (ARRAY['OG', 'SC', 'agent', 'active']), (ARRAY['OZ', 'ADZ', 'admin', 'active']), (ARRAY['OZ', 'BZ', 'broker', 'active']), (ARRAY['OZ', 'AZ', 'agent', 'active']), (ARRAY['OE', 'BE', 'broker', 'active']), (ARRAY['OE', 'AE', 'agent', 'active']), (ARRAY['OP', 'PA', 'admin', 'active']), (ARRAY['OG', 'BXA', 'broker', 'active']), (ARRAY['OX', 'BXA', 'admin', 'active']), (ARRAY['OG', 'BXI', 'broker', 'active']), (ARRAY['OX', 'BXI', 'it_admin', 'active']), (ARRAY['OG', 'BXP', 'broker', 'active']), (ARRAY['OQ', 'BXP', 'admin', 'active']), (ARRAY['OG', 'BS', 'broker', 'suspended']), (ARRAY['OG', 'ADS', 'admin', 'suspended'])) x(m);
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('members', (SELECT count(*) FROM public.organization_members m
-                                        WHERE m.organization_id IN (SELECT v FROM pg_temp.t_fx)) = 20, NULL);
+                                        WHERE m.organization_id IN (SELECT v FROM pg_temp.t_fx)) = 28, NULL);
 END
 $fx$;
 INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx1', extract(epoch FROM clock_timestamp()));
@@ -549,8 +549,8 @@ BEGIN
   r := pg_temp.w('ADZ', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OZ'), 'Group Z'));
   res := res || jsonb_build_object('W_create_GZ', pg_temp.pass(r ->> 'ok' = 'true', r::text));
   PERFORM pg_temp.put('GZ', CASE WHEN r ->> 'group_id' ~ '^[0-9a-f-]{36}$' THEN (r ->> 'group_id')::uuid END);
-  r := pg_temp.w('AD', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GA'), pg_temp.mem('BA:broker,BAG:agent,SA:agent,S2:agent,AG:agent')));
-  res := res || jsonb_build_object('W_set_GA', pg_temp.pass(r ->> 'ok' = 'true' AND (r ->> 'members')::int = 5, r::text));
+  r := pg_temp.w('AD', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GA'), pg_temp.mem('BA:broker,BAG:agent,SA:agent,S2:agent,AG:agent,BXA:broker,BXI:broker,BXP:broker,BS:broker')));
+  res := res || jsonb_build_object('W_set_GA', pg_temp.pass(r ->> 'ok' = 'true' AND (r ->> 'members')::int = 9, r::text));
   r := pg_temp.w('AD', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GB'), pg_temp.mem('BB:broker,SB:agent,S2:agent')));
   res := res || jsonb_build_object('W_set_GB', pg_temp.pass(r ->> 'ok' = 'true' AND (r ->> 'members')::int = 3, r::text));
   r := pg_temp.w('AD', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GC'), pg_temp.mem('BC:broker,SC:agent')));
@@ -576,6 +576,10 @@ BEGIN
   res := res || jsonb_build_object('W_create_other_org_refused', pg_temp.pass(r ->> 'error' = 'not_allowed', r::text));
   r := pg_temp.w('PA', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OP'), 'Group X'));
   res := res || jsonb_build_object('W_create_personal_refused', pg_temp.pass(r ->> 'error' = 'not_allowed', r::text));
+  r := pg_temp.w('ADS', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OG'), 'Group X'));
+  res := res || jsonb_build_object('W_create_suspended_admin_refused', pg_temp.pass(r ->> 'error' = 'not_allowed', r::text));
+  r := pg_temp.w('BXA', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OG'), 'Group X'));
+  res := res || jsonb_build_object('W_create_admin_elsewhere_refused', pg_temp.pass(r ->> 'error' = 'not_allowed', r::text));
   r := pg_temp.anon(format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OG'), 'Group X'));
   res := res || jsonb_build_object('W_create_anon_denied', pg_temp.pass(r #>> '{}' LIKE 'ERR 42501%', r::text));
   r := pg_temp.w('AD', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OG'), ' group a '));
@@ -790,6 +794,86 @@ BEGIN
   res := res || jsonb_build_object('TT_OG_BZ_BA', pg_temp.pass(x = 'false', x));
   x := pg_temp.cro('BZ', 'OG', NULL);
   res := res || jsonb_build_object('TT_OG_BZ_NULL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXA', 'OG', 'SA');
+  res := res || jsonb_build_object('TT_OG_BXA_SA', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXA', 'OG', 'SB');
+  res := res || jsonb_build_object('TT_OG_BXA_SB', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXA', 'OG', 'SN');
+  res := res || jsonb_build_object('TT_OG_BXA_SN', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXA', 'OG', 'S2');
+  res := res || jsonb_build_object('TT_OG_BXA_S2', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXA', 'OG', 'SC');
+  res := res || jsonb_build_object('TT_OG_BXA_SC', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXA', 'OG', 'SL');
+  res := res || jsonb_build_object('TT_OG_BXA_SL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXA', 'OG', 'BA');
+  res := res || jsonb_build_object('TT_OG_BXA_BA', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXA', 'OG', NULL);
+  res := res || jsonb_build_object('TT_OG_BXA_NULL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXI', 'OG', 'SA');
+  res := res || jsonb_build_object('TT_OG_BXI_SA', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXI', 'OG', 'SB');
+  res := res || jsonb_build_object('TT_OG_BXI_SB', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXI', 'OG', 'SN');
+  res := res || jsonb_build_object('TT_OG_BXI_SN', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXI', 'OG', 'S2');
+  res := res || jsonb_build_object('TT_OG_BXI_S2', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXI', 'OG', 'SC');
+  res := res || jsonb_build_object('TT_OG_BXI_SC', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXI', 'OG', 'SL');
+  res := res || jsonb_build_object('TT_OG_BXI_SL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXI', 'OG', 'BA');
+  res := res || jsonb_build_object('TT_OG_BXI_BA', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXI', 'OG', NULL);
+  res := res || jsonb_build_object('TT_OG_BXI_NULL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXP', 'OG', 'SA');
+  res := res || jsonb_build_object('TT_OG_BXP_SA', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXP', 'OG', 'SB');
+  res := res || jsonb_build_object('TT_OG_BXP_SB', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXP', 'OG', 'SN');
+  res := res || jsonb_build_object('TT_OG_BXP_SN', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXP', 'OG', 'S2');
+  res := res || jsonb_build_object('TT_OG_BXP_S2', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXP', 'OG', 'SC');
+  res := res || jsonb_build_object('TT_OG_BXP_SC', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXP', 'OG', 'SL');
+  res := res || jsonb_build_object('TT_OG_BXP_SL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BXP', 'OG', 'BA');
+  res := res || jsonb_build_object('TT_OG_BXP_BA', pg_temp.pass(x = 'true', x));
+  x := pg_temp.cro('BXP', 'OG', NULL);
+  res := res || jsonb_build_object('TT_OG_BXP_NULL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', 'SA');
+  res := res || jsonb_build_object('TT_OG_BS_SA', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', 'SB');
+  res := res || jsonb_build_object('TT_OG_BS_SB', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', 'SN');
+  res := res || jsonb_build_object('TT_OG_BS_SN', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', 'S2');
+  res := res || jsonb_build_object('TT_OG_BS_S2', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', 'SC');
+  res := res || jsonb_build_object('TT_OG_BS_SC', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', 'SL');
+  res := res || jsonb_build_object('TT_OG_BS_SL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', 'BA');
+  res := res || jsonb_build_object('TT_OG_BS_BA', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('BS', 'OG', NULL);
+  res := res || jsonb_build_object('TT_OG_BS_NULL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', 'SA');
+  res := res || jsonb_build_object('TT_OG_ADS_SA', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', 'SB');
+  res := res || jsonb_build_object('TT_OG_ADS_SB', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', 'SN');
+  res := res || jsonb_build_object('TT_OG_ADS_SN', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', 'S2');
+  res := res || jsonb_build_object('TT_OG_ADS_S2', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', 'SC');
+  res := res || jsonb_build_object('TT_OG_ADS_SC', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', 'SL');
+  res := res || jsonb_build_object('TT_OG_ADS_SL', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', 'BA');
+  res := res || jsonb_build_object('TT_OG_ADS_BA', pg_temp.pass(x = 'false', x));
+  x := pg_temp.cro('ADS', 'OG', NULL);
+  res := res || jsonb_build_object('TT_OG_ADS_NULL', pg_temp.pass(x = 'false', x));
   x := pg_temp.cro('ADZ', 'OZ', 'AZ');
   res := res || jsonb_build_object('TT_OZ_ADZ_AZ', pg_temp.pass(x = 'true', x));
   x := pg_temp.cro('ADZ', 'OZ', 'BZ');

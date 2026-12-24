@@ -227,22 +227,30 @@ MARK = 'GROUPS-ANSWER'
 TIMEOUT = '45s'
 SKIP_AFTER_S = 38
 
-# personas: key -> (org, org role); SL has a user row and no membership (left the brokerage); PA owns a personal org
+# personas: (org, key, org role[, license status]); SL has a user row and no membership (left the brokerage); PA and
+# BXP own a personal org. BXA / BXI / BXP: A's brokers who are admin / it_admin of ANOTHER organization (OX a brokerage,
+# OQ BXP's personal one): the wide arm must stay inside p_org. BS / ADS: a suspended group broker and a suspended admin.
 MEMBERS = [('OG', 'AD', 'admin'), ('OG', 'IT', 'it_admin'), ('OG', 'BA', 'broker'), ('OG', 'BB', 'broker'), ('OG', 'BN', 'broker'),
            ('OG', 'BAG', 'broker'), ('OG', 'BC', 'broker'), ('OG', 'AGB', 'agent'), ('OG', 'AG', 'agent'), ('OG', 'SA', 'agent'),
            ('OG', 'SB', 'agent'), ('OG', 'SN', 'agent'), ('OG', 'S2', 'agent'), ('OG', 'SC', 'agent'),
            ('OZ', 'ADZ', 'admin'), ('OZ', 'BZ', 'broker'), ('OZ', 'AZ', 'agent'),
-           ('OE', 'BE', 'broker'), ('OE', 'AE', 'agent'), ('OP', 'PA', 'admin')]
+           ('OE', 'BE', 'broker'), ('OE', 'AE', 'agent'), ('OP', 'PA', 'admin'),
+           ('OG', 'BXA', 'broker'), ('OX', 'BXA', 'admin'), ('OG', 'BXI', 'broker'), ('OX', 'BXI', 'it_admin'),
+           ('OG', 'BXP', 'broker'), ('OQ', 'BXP', 'admin'),
+           ('OG', 'BS', 'broker', 'suspended'), ('OG', 'ADS', 'admin', 'suspended')]
+MEMBERS = [m if len(m) == 4 else m + ('active',) for m in MEMBERS]
 USERS = sorted({m[1] for m in MEMBERS} | {'SL'})
-ORGS = ['OG', 'OZ', 'OE', 'OP']
+ORGS = ['OG', 'OZ', 'OE', 'OP', 'OX', 'OQ']
+PERSONAL = {'OP': 'PA', 'OQ': 'BXP'}
 KEYS = USERS + ORGS
 # groups (set through the functions as AD / ADZ, except AGB, written directly: an org agent the function refuses as broker)
-GROUPS = {'GA': ('OG', 'Group A', [('BA', 'broker'), ('BAG', 'agent'), ('SA', 'agent'), ('S2', 'agent'), ('AG', 'agent')]),
+GROUPS = {'GA': ('OG', 'Group A', [('BA', 'broker'), ('BAG', 'agent'), ('SA', 'agent'), ('S2', 'agent'), ('AG', 'agent'),
+                                     ('BXA', 'broker'), ('BXI', 'broker'), ('BXP', 'broker'), ('BS', 'broker')]),
           'GB': ('OG', 'Group B', [('BB', 'broker'), ('SB', 'agent'), ('S2', 'agent')]),
           'GC': ('OG', 'Group C', [('BC', 'broker'), ('SC', 'agent')]),          # archived after its members are set
           'GZ': ('OZ', 'Group Z', [('BZ', 'broker'), ('AZ', 'agent')])}          # archived: OZ has groups, none live
 
-# THE SPECIFICATION (assumed rules 1-5, q36 open): can_review_submission_of(org, submitter) per viewer. None = NULL submitter.
+# THE SPECIFICATION (the owner's rulings 1-5, pm_comments 9696b5e1): can_review_submission_of(org, submitter) per viewer. None = NULL submitter.
 T, F_ = True, False
 SUBS = {'OG': ['SA', 'SB', 'SN', 'S2', 'SC', 'SL', 'BA', None], 'OZ': ['AZ', 'BZ', 'SL', None], 'OE': ['AE', 'BE', None]}
 TRUTH = {
@@ -253,7 +261,12 @@ TRUTH = {
            'BAG': [F_] * 8,                        # org broker sitting in A as agent: reviews no one
            'BC': [F_] * 8,                         # broker of archived C: nothing
            'AGB': [F_] * 8,                        # org agent given group_role broker (written directly): can_review false
-           'AG': [F_] * 8, 'BZ': [F_] * 8},        # agent; another brokerage's broker
+           'AG': [F_] * 8, 'BZ': [F_] * 8,         # agent; another brokerage's broker
+           # A's brokers who are admin / it_admin elsewhere: exactly A's broker row (the wide arm is p_org's only)
+           'BXA': [T, F_, F_, T, F_, F_, T, F_], 'BXI': [T, F_, F_, T, F_, F_, T, F_], 'BXP': [T, F_, F_, T, F_, F_, T, F_],
+           # suspended: nothing. The CRO:gate (can_review_submission: member_status_grants_access) gives this; the
+           # clause has no licence check (its wide arm alone would answer true for ADS)
+           'BS': [F_] * 8, 'ADS': [F_] * 8},
     'OZ': {'ADZ': [T] * 4, 'BZ': [T] * 4, 'AZ': [F_] * 4, 'AD': [F_] * 4},   # only an archived group: as today
     'OE': {'BE': [T] * 3, 'AE': [F_] * 3},                                     # never had a group: as today
 }
@@ -376,7 +389,8 @@ def fixtures():
     pins = '\n'.join(f"    AND (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = {proc(k)}) IS NOT DISTINCT FROM {lit(v)}" for k, v in PINNED.items())
     users = ', '.join(lit(u) for u in USERS)
     orgs = ', '.join(lit(o) for o in ORGS)
-    mem = ', '.join(f"(ARRAY[{lit(o)}, {lit(u)}, {lit(r)}])" for o, u, r in MEMBERS)
+    mem = ', '.join(f"(ARRAY[{lit(o)}, {lit(u)}, {lit(r)}, {lit(st)}])" for o, u, r, st in MEMBERS)
+    owner = ' '.join(f"WHEN {lit(o)} THEN pg_temp.f({lit(u)})" for o, u in PERSONAL.items())
     return f"""DO $fx$
 BEGIN
   -- fixed fixture ids 00000000-0000-4293-8000-<n>, one per key
@@ -402,10 +416,10 @@ BEGIN
   SELECT pg_temp.f(u), 'fx4293p1-' || lower(u) || '@example.test', 'email', pg_temp.s(u), 'Fixture 4293 ' || u
     FROM unnest(ARRAY[{users}]) u ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.organizations (id, name, slug, personal_owner_user_id)
-  SELECT pg_temp.f(o), 'Fixture 4293 ' || o, 'fx4293p1-' || lower(o), CASE WHEN o = 'OP' THEN pg_temp.f('PA') END
+  SELECT pg_temp.f(o), 'Fixture 4293 ' || o, 'fx4293p1-' || lower(o), CASE o {owner} END
     FROM unnest(ARRAY[{orgs}]) o;
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
-  SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], 'active', now() - interval '10 days'
+  SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], m[4], now() - interval '10 days'
     FROM (VALUES {mem}) x(m);
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('members', (SELECT count(*) FROM public.organization_members m
@@ -464,6 +478,8 @@ def check_body():
     out += r_is('W_create_agent_refused', f"pg_temp.w('AG', {cr('OG', 'Group X')})", err('not_allowed'))
     out += r_is('W_create_other_org_refused', f"pg_temp.w('ADZ', {cr('OG', 'Group X')})", err('not_allowed'))
     out += r_is('W_create_personal_refused', f"pg_temp.w('PA', {cr('OP', 'Group X')})", err('not_allowed'))
+    out += r_is('W_create_suspended_admin_refused', f"pg_temp.w('ADS', {cr('OG', 'Group X')})", err('not_allowed'))
+    out += r_is('W_create_admin_elsewhere_refused', f"pg_temp.w('BXA', {cr('OG', 'Group X')})", err('not_allowed'))
     out += r_is('W_create_anon_denied', f"pg_temp.anon({cr('OG', 'Group X')})", "r #>> '{}' LIKE 'ERR 42501%'")
     out += r_is('W_name_taken', f"pg_temp.w('AD', {cr('OG', ' group a ')})", err('name_taken'))
     out += r_is('W_name_reused_after_archive', f"pg_temp.w('AD', {cr('OG', 'Group C')})", ok_())
@@ -564,6 +580,8 @@ def mutations():
            ['TT_OG_BC_SC'], 'an archived group still grants review'),
         fn('M_reviewer_any_role', C, "r.group_role IN ('broker', 'admin')", 'true',
            ['TT_OG_BAG_SA'], 'an org broker sitting in a group as agent reviews the group'),
+        fn('M_wide_any_org', C, 'WHERE w.organization_id = p_org AND w.user_id = p_viewer', 'WHERE w.user_id = p_viewer',
+           ['TT_OG_BXA_SB', 'TT_OG_BXI_SB', 'TT_OG_BXP_SB'], 'admin or IT admin of ANY organization (e.g. own personal one) is brokerage-wide here'),
         fn('M_admin_not_wide', C, "w.role IN ('admin', 'it_admin')", 'false',
            ['TT_OG_AD_SN', 'TT_OG_IT_SN', 'TT_OG_AD_NULL'], 'brokerage admins and IT admins narrowed to groups'),
         fn('M_zero_arm_dropped', C, "    OR NOT EXISTS (SELECT 1 FROM public.organization_groups z", "    OR false AND NOT EXISTS (SELECT 1 FROM public.organization_groups z",
@@ -573,7 +591,7 @@ def mutations():
         fn('M_viewer_ignored', C, 'AND r.user_id = p_viewer ', 'AND true ',
            ['TT_OG_BN_SA', 'TT_OG_BC_SA'], 'any broker reviews an agent who is in any group'),
         fn('M_gate_dropped', 'can_review_submission_of', "  SELECT public.can_review_submission(p_org_id)                                                    /*CRO:gate*/\n     AND ",
-           "  SELECT ", ['TT_OG_AGB_SA', 'TT_OZ_AZ_AZ', 'Z_OZ_AZ'], 'the org role gate dropped: an org agent made group broker reviews'),
+           "  SELECT ", ['TT_OG_AGB_SA', 'TT_OZ_AZ_AZ', 'Z_OZ_AZ', 'TT_OG_BS_SA', 'TT_OG_ADS_SN'], 'the org role gate dropped: an org agent made group broker reviews'),
         fn('M_predicate_invoker', 'can_review_submission_of', 'STABLE SECURITY DEFINER', 'STABLE SECURITY INVOKER',
            ['TT_OG_BA_SA', 'TT_OG_AD_SA', 'G_mode_can_review_submission_of'], 'the predicate runs as the caller: the internal clause is not executable',
            f"(SELECT NOT p.prosecdef FROM pg_catalog.pg_proc p WHERE p.oid = {proc(SIGS['can_review_submission_of'])})"),
@@ -608,7 +626,7 @@ def mutations():
 CALLS = {  # call -> (mutation units after clean, expected seconds, file)
     's0': (['M_clause_true'], '3 to 8', 'harness-4293p1-s0-structure.sql'),
     'c1': (['M_archived_counts', 'M_archived_grants', 'M_reviewer_any_role', 'M_admin_not_wide', 'M_zero_arm_dropped',
-            'M_submitter_ignored', 'M_viewer_ignored', 'M_gate_dropped', 'M_predicate_invoker'], '8 to 20', 'harness-4293p1-controls-1.sql'),
+            'M_submitter_ignored', 'M_viewer_ignored', 'M_gate_dropped', 'M_predicate_invoker', 'M_wide_any_org'], '8 to 20 (unmeasured)', 'harness-4293p1-controls-1.sql'),
     'c2': (['M_writer_any_role', 'M_writer_any_org', 'M_writer_personal_ok', 'M_set_role_unchecked', 'M_set_org_unchecked',
             'M_grant_anon', 'M_grant_clause', 'M_table_insert', 'M_rls_off', 'M_rb_keeps_fn'], '8 to 20', 'harness-4293p1-controls-2.sql'),
 }

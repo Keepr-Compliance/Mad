@@ -12,7 +12,7 @@ Checks: `python3 -I gen.py check`, `python3 -I gen.py selftest` and the negative
 Text checks in jest: `broker-portal/__tests__/migrations/brokerage-groups-4293.test.ts`.
 
 **Nothing here has been sent to a database.** The truth table in `gen.py` (`TRUTH`) is the specification the calls
-compare against, built on the assumed rules below; the predicate's behaviour is unverified until the calls are judged.
+compare against, built on the owner's rulings below; the predicate's behaviour is unverified until the calls are judged.
 
 ## What the migration adds
 
@@ -38,14 +38,27 @@ compare against, built on the assumed rules below; the predicate's behaviour is 
 The group clause is true when the viewer is a brokerage admin or IT admin, or the brokerage has no live group, or the
 viewer is a broker / admin of a live group the submitter is in (any role).
 
-## Assumed product rules (questions board q36 still open)
+## Product rules (owner rulings, questions board q36, accepted 2026-12-24; pm_comments 9696b5e1)
 
-1. A deal follows the agent's current group.
-2. An agent in no group is seen only by brokerage admins (once the brokerage has a live group).
-3. A broker in no group sees only their own deals.
-4. Brokerage admins and IT admins see every group (IT admin still cannot approve or reject).
-5. An agent may be in several groups.
-6. A support session shows what the impersonated person sees (P3).
+1. A deal follows the agent's current group, including deals under review.
+2. An agent in no group is seen only by brokerage admins (once the brokerage has a live group), with a warning on the
+   People page (P5).
+3. A broker in no group sees only their own deals; the AI team tools return nothing for them.
+4. Brokerage admins and IT admins see every group (IT admin still cannot approve or reject); a group's broker / admin
+   sees only that group.
+5. An agent can be in more than one group, and the reviewers of each see that agent's deals. A broker can be in more
+   than one group too (one membership row per person per group).
+6. A support session shows exactly what the person being helped sees (P3).
+
+Not ruled (choices made here, open for the owner): a group covers its submitters whatever their group role; only
+brokers or admins of the brokerage can be a group's broker / admin; a departed agent's deals are seen by admins only once
+a live group exists; a group broker reads only his own membership rows, not his group's roster.
+
+Who the truth table covers beyond the obvious: A's brokers who are admin or IT admin of another organization (a brokerage
+and their own personal organization) get exactly A's cells, because the wide arm reads p_org only; a suspended group
+broker and a suspended brokerage admin get nothing. That second result comes from the `can_review_submission` gate (its
+`member_status_grants_access`): `_org_group_clause` has no licence check, and its wide arm alone would answer true for a
+suspended admin. The predicate is correct because it ANDs the two; `M_gate_dropped` proves it.
 
 Consequence to tell the owner: the first live group a brokerage creates hides every not-yet-grouped agent from its
 brokers at once; archiving the last group restores today's behaviour.
@@ -90,7 +103,7 @@ committed: stop and report.
 ### Tables written (all rolled back; `python3 -I gen.py footprint`)
 
 - fixture, triggers off (`SET LOCAL session_replication_role` in the fixture DO block): `auth.users`, `public.users`,
-  `public.organizations`, `public.organization_members` (20 members in four brokerages; ids `00000000-0000-4293-8000-*`,
+  `public.organizations`, `public.organization_members` (28 member rows in six organizations, two of them suspended; ids `00000000-0000-4293-8000-*`,
   emails `fx4293p1-*@example.test`);
 - per unit: `public.organization_groups`, `public.organization_group_members` (created by the unit, through the product
   functions and one direct row), and the rollback's `DELETE` of its own ledger row (0 rows).
@@ -102,3 +115,18 @@ committed: stop and report.
 - Rollback: `rollback-20261224100000.sql` drops both tables (every group and membership row is lost), the functions and
   the ledger row. It refuses while a later version is in the ledger (P2 will depend on the predicate) or if any function
   is not at this migration's body. No CASCADE: a later dependent object stops it.
+
+## For P2 and P3 (from the SR review of PR 3816, pm_comments 449bbbc4)
+
+- **UPDATE policy (P2):** `transaction_submissions_update_public` allows brokers and admins only today. P2 must AND
+  `can_review_submission_of` into it and never replace its role list with the predicate, or IT admins gain approve /
+  reject (ruling 4).
+- **Anon reads (P2):** `transaction_submissions_select_public` is `FOR SELECT TO public`, and anon has no EXECUTE on
+  `can_review_submission_of`. P2 must make sure an anon read returns no rows rather than a permission error (guard the
+  arm or re-target the policy `TO authenticated`), and confirm the target role of every policy that will call it.
+- **Cost (P2):** the predicate is SECURITY DEFINER with a search_path, so it is never inlined and runs per row with
+  per-row arguments (about two extra function calls and three index probes per row). P2 runs EXPLAIN (ANALYZE, BUFFERS)
+  of the submissions list as a group broker, a no-group broker and an admin, and the 4276 T5 cost check, and records
+  the delta.
+- **Support sessions (P3):** the service-role wrapper around `_org_group_clause` must be SECURITY DEFINER and must add
+  the licence-status and billing checks itself (the clause has neither; only `can_review_submission` does).

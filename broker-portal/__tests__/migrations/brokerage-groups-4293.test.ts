@@ -84,6 +84,7 @@ function problems(mig: string, rb: string): string[] {
   const clause = stmt(mig, '_org_group_clause');
   for (const term of [
     "w.role IN ('admin', 'it_admin')",
+    'WHERE w.organization_id = p_org AND w.user_id = p_viewer',
     'AND z.archived_at IS NULL)',
     "r.group_role IN ('broker', 'admin')",
     'AND g.archived_at IS NULL',
@@ -149,6 +150,7 @@ describe('BACKLOG-4293 P1 mutation controls (each edit must turn a rule red)', (
     ['any group role reviews', 'mig', "r.group_role IN ('broker', 'admin')", 'true'],
     ['viewer ignored', 'mig', 'AND r.user_id = p_viewer', 'AND true'],
     ['submitter ignored', 'mig', 'AND a.user_id = p_submitter))', 'AND true))'],
+    ['wide arm in any organization', 'mig', 'WHERE w.organization_id = p_org AND w.user_id = p_viewer', 'WHERE w.user_id = p_viewer'],
     ['admins narrowed', 'mig', "w.role IN ('admin', 'it_admin')", 'false'],
     ['org gate dropped', 'mig', 'SELECT public.can_review_submission(p_org_id)                                                    /*CRO:gate*/\n     AND ', 'SELECT '],
     ['predicate invoker', 'mig', 'RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER', 'RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER'],
