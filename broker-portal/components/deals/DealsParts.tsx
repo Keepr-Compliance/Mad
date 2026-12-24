@@ -3,10 +3,9 @@
  * props), so links are plain anchors: a full page load, and no prefetch that would spend the read budget.
  */
 
-import type { ReactNode } from 'react';
 import { Alert } from '@keepr/design-system';
 import { StatusPill } from '@keepr/ui';
-import { DEALS_TEXT, REFUSAL_TEXT } from '@/lib/deals/text';
+import { DEALS_TEXT, REFUSAL_TEXT, typeLabel } from '@/lib/deals/text';
 import type { WebRefusal } from '@/lib/deals/types';
 
 export const DEALS_BASE = '/dashboard/deals';
@@ -44,6 +43,16 @@ export function StatusTag({ status }: { status: string | null }) {
   return <StatusPill hue={hue}>{statusLabel(status)}</StatusPill>;
 }
 
+/** The deal type beside the status, as on the desktop's deal card; nothing when the deal has no type. */
+export function TypeTag({ type }: { type: string | null }) {
+  return type ? <span>{typeLabel(type)}</span> : null;
+}
+
+/** The desktop drops a trailing ", USA" / ", US" and names a deal with no address (formatAddress, noAddress). */
+export function addressLabel(address: string | null): string {
+  return (address ?? '').replace(/,\s*(USA|US)$/i, '') || DEALS_TEXT.noAddress;
+}
+
 const pagingLink =
   'inline-flex min-h-11 items-center rounded-md border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 [@media(hover:hover)]:hover:bg-gray-50';
 
@@ -66,10 +75,10 @@ export function CursorPaging({ firstHref, nextHref }: { firstHref: string | null
   );
 }
 
-export function BackLink({ href, children }: { href: string; children: ReactNode }) {
+export function BackLink({ href }: { href: string }) {
   return (
     <a href={href} className="mb-4 inline-flex min-h-11 items-center text-sm font-medium text-primary-600 hover:text-primary-700">
-      {children}
+      {DEALS_TEXT.back}
     </a>
   );
 }

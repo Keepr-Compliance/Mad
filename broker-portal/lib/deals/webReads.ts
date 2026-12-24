@@ -41,6 +41,9 @@ export interface DealPerson {
   person_id: string;
   name: string | null;
   role: string | null;
+  specific_role: string | null;
+  is_primary: boolean | null;
+  contact_deleted: boolean;
   company: string | null;
   details_withheld: boolean;
   emails: { email: string | null }[];
@@ -53,6 +56,8 @@ export interface DealFrame {
     status: string | null;
     transaction_type: string | null;
     saved_at: string | null;
+    started_on: string | null;
+    closed_on: string | null;
     details: Record<string, unknown> | null;
   };
   people: DealPerson[];
@@ -66,6 +71,8 @@ export interface ChecklistItem {
   required: boolean | null;
   done: boolean | null;
   note: string | null;
+  /** Frame v2 only (the writes switch on). */
+  due_date?: string | null;
 }
 export interface Checklist {
   checklist_id: string;
