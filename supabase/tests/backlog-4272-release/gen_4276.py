@@ -388,7 +388,8 @@ def entries():
 
 
 def split_list(text):
-    """(base text, block text): the block starts at its header line; without one the whole list is the base"""
+    """(base text, block text, what follows): the block runs from its header line to the next block's header line; without
+    its header the whole list is the base"""
     i = text.find('\n# Entries ', 0)
     j = -1
     while i >= 0:
@@ -396,7 +397,10 @@ def split_list(text):
             j = i + 1
             break
         i = text.find('\n# Entries ', i + 1)
-    return (text, '') if j < 0 else (text[:j], text[j:])
+    if j < 0:
+        return text, '', ''
+    k = text.find('\n# Entries ', j)
+    return (text[:j], text[j:], '') if k < 0 else (text[:j], text[j:k + 1], text[k + 1:])
 
 
 def last_seq(base):
@@ -493,7 +497,7 @@ def readme_merge(text, section):
 def problems(list_text, readme_text, file_bytes=None):
     fb = file_bytes or (lambda p: rd(p))
     bad = []
-    base, block = split_list(list_text)
+    base, block, _ = split_list(list_text)
     if not block:
         return ['RELEASE-LIST.txt: no sitting C block']
     if block != block_text(base, fb):
@@ -588,8 +592,8 @@ def write():
         with open(os.path.join(REPO, p), 'w', encoding='utf-8') as fh:
             fh.write(f())
         print('wrote', p, md5(rd(p)))
-    base, _ = split_list(rt(LIST_PATH))
-    new_list = base + block_text(base)
+    base, _, tail = split_list(rt(LIST_PATH))
+    new_list = base + block_text(base) + tail
     with open(os.path.join(REPO, LIST_PATH), 'w', encoding='utf-8') as fh:
         fh.write(new_list)
     print('wrote', LIST_PATH, md5(rd(LIST_PATH)))
@@ -603,7 +607,7 @@ def write():
 # ------------------------------------------------------------------------------------------------ selftest
 def selftest(green_ok=False):
     lt, rm = rt(LIST_PATH), rt(README_PATH)
-    base, block = split_list(lt)
+    base, block, _ = split_list(lt)
     ls = block.split('\n')
     ai = [i for i, l in enumerate(ls) if '|apply|' in l]
     swapped = ls[:]
@@ -646,6 +650,7 @@ def selftest(green_ok=False):
         ('a 4275 version in place of 20261220190000', lambda: problems(later, rm, real), True, 'sitting C applies are'),
         ('a static pin that is not the body 150000 writes', lambda: classify(blocks_bad)[2], True, 'but migration 20261220150000 writes'),
         ('the sitting C block missing', lambda: problems(base, rm, real), True, 'no sitting C block'),
+        ('an entry after sitting C without its own header', lambda: problems(base + block + '449|read|x.sql|' + '0' * 32 + '|1\n', rm, real), True, 'block differs'),
     ]
     wrong = 0
     for i, (name, f, want_red, need) in enumerate(cases):

@@ -164,6 +164,8 @@ function deriveList(): Array<[string, string]> {
     out.push(["apply", wrappers[0]], ["read", `${d}/${f[4].replace(/^postcheck: /, "")}`], ["read", `${d}/postcheck-final-4276t${ln - 53}.sql`]);
   }
   out.push(["read", STATE76]);
+  // Entries 449-452 on a new arm (BACKLOG-4298, made by supabase/tests/backlog-4298-del/gen.py write-list).
+  out.push(["read", `${REMOVAL}/preread.sql`], ["apply", REMOVAL_APPLY], ["read", `${REMOVAL}/postread.sql`], ["read", `${REMOVAL}/vacuum-read.sql`]);
   return out;
 }
 
@@ -187,7 +189,7 @@ const ANALYZE_FILE = "supabase/tests/backlog-4272-release/analyze-after-20261220
 const VACUUM_READ_FILE = "supabase/tests/backlog-4272-release/vacuum-read-4271.sql";
 // Apply entries that are not migration wrappers: [path, the file's only statement, or null when it has several].
 const NON_WRAPPER_APPLIES: Array<[string, string | null]> = [[DONE_097[0], null], [CHUNK_FILE, null], [FINAL_FILE, null],
-  [ANALYZE_FILE, "ANALYZE public.cloud_message_links;"]];
+  [ANALYZE_FILE, "ANALYZE public.cloud_message_links;"], ["supabase/tests/backlog-4298-del/apply.sql", null]];
 // Non-wrapper applies that write a migration's ledger row: they count as that version in the order and finals tests.
 const LEDGER_APPLIES: Record<string, string> = { [FINAL_FILE]: "20261220120000" };
 // The chunk statement ruled for production (247 8f61800e item 4): probe kit commit 7b972ffed,
@@ -207,6 +209,10 @@ const STATE76 = "supabase/tests/backlog-4272-release/state-read-4276.sql";
 const PREREAD76 = "supabase/tests/backlog-4272-release/preread-4276.sql";
 const GUARD76 = "supabase/tests/backlog-4272-release/guard-read-4276.sql";
 const SITTING_C_FIRST = FINAL_SEQ + 11;
+// BACKLOG-4298: the four entries after sitting C.
+const REMOVAL = "supabase/tests/backlog-4298-del";
+const REMOVAL_APPLY = `${REMOVAL}/apply.sql`;
+const REMOVAL_FIRST = SITTING_C_FIRST + 23;
 // Migrations held out of the list: none on this branch now (20261217120000 is listed from 085). The mechanism stays:
 // a version named here must have files in the tree, and no entry may name it by path or carry one of its files' bytes.
 const HELD_VERSIONS: string[] = [];
@@ -261,13 +267,20 @@ describe("transaction-control scanner", () => {
 });
 
 describe("RELEASE-LIST.txt", () => {
-  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, sitting A (4284 120000, 4271 100000 and 110000), then sitting B (4271 120000 as chunks and a final request, 130000, the ANALYZE, the reader-plan read)", () => {
+  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, sitting A (4284 120000, 4271 100000 and 110000), then sitting B (4271 120000 as chunks and a final request, 130000, the ANALYZE, the reader-plan read), sitting C, then the four BACKLOG-4298 entries", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
-    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + 1 + CHUNK_ENTRIES + 1 + VERSIONS_4276.length);
-    expect(LIST.filter((e) => e.seq >= SITTING_C_FIRST && e.kind === "apply").map((e) => wrapperVersion(e.path))).toEqual(VERSIONS_4276);
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + 1 + CHUNK_ENTRIES + 1 + VERSIONS_4276.length + 1);
+    expect(LIST.filter((e) => e.seq >= SITTING_C_FIRST && e.seq < REMOVAL_FIRST && e.kind === "apply").map((e) => wrapperVersion(e.path))).toEqual(VERSIONS_4276);
     expect(LIST.filter((e) => e.path === CHUNK_FILE).map((e) => e.seq)).toEqual([...Array(CHUNK_ENTRIES).keys()].map((i) => 99 + i + Math.floor(i / SIZE_EVERY)));
     expect(LIST[FINAL_SEQ - 1].path).toBe(FINAL_FILE);
+  });
+  test("entries 001-448 are byte for byte the list armed on 2026-12-24; 449-452 are the BACKLOG-4298 entries and end the list", () => {
+    const at = LIST_TEXT.indexOf("\n# Entries 449-452 (BACKLOG-4298)");
+    expect(at > 0 && md5(LIST_TEXT.slice(0, at + 1))).toBe("199e89ae4f6968222023584963d270c7");
+    expect(LIST.slice(448).map((e) => [e.seq, e.kind])).toEqual([[449, "read"], [450, "apply"], [451, "read"], [452, "read"]]);
+    expect([REMOVAL_FIRST, LIST[449].path]).toEqual([449, REMOVAL_APPLY]);
+    expect(blob(REMOVAL_APPLY).toString("utf8")).not.toContain("TODO-PIN\n");
   });
   // ruling a5cd8ac1: a size read before the first chunk sent and after every 50 chunk entries, and nowhere else
   test("sitting B: a size read before the first 500 chunk and after every 50 chunk entries, nowhere else; 097 is the logged-ok 1,250 request", () => {
@@ -366,9 +379,8 @@ describe("RELEASE-LIST.txt", () => {
   // " marker: pre4276tN" at the end of line 1; every pin of the five pre-checks is read by the pre-read or named in its header as written earlier in
   // the sitting; the rollbacks are not listed and the README gives them newest first at their blob md5s.
   test("sitting C: the five 4276 applies in one block, apply bytes without the line-1 marker as sent on the test database, every pre-check pin covered, rollbacks newest first", () => {
-    const c = LIST.filter((e) => e.seq >= SITTING_C_FIRST);
+    const c = LIST.filter((e) => e.seq >= SITTING_C_FIRST && e.seq < REMOVAL_FIRST);
     expect(c.map((e) => e.seq)).toEqual([...Array(23).keys()].map((i) => SITTING_C_FIRST + i));
-    expect(LIST[LIST.length - 1].seq).toBe(SITTING_C_FIRST + 22);
     expect([c[0].path, c[c.length - 1].path, c[2].path]).toEqual([STATE76, STATE76, PREREAD76]);
     const SENT_4276: Record<string, [string, string]> = {
       "20261220150000": ["7cbaab3b5ffdce189691f3f8675e6ee8", "eda816d7f1a43cf6b9b3e1659348d154"],
@@ -570,7 +582,11 @@ describe("RELEASE-LIST.txt", () => {
     // the general reads: marker-read-4271.sql for sittings A and B, marker-read-4276.sql for sitting C
     const general = [...markerPatterns(MARKER_READS[0]), ...markerPatterns(MARKER_READS[2])];
     expect(reads).toContain(MARKER_READS[2]);
-    for (const m of markers) expect([m, general.some((pat) => m.includes(pat))]).toEqual([m, true]);
+    // The BACKLOG-4298 apply names its session with its marker; its post-read looks for that name, not for the query text.
+    const removal = lineOneMarker(REMOVAL_APPLY) as string;
+    expect(blob(REMOVAL_APPLY).toString("utf8")).toContain(`\nSET LOCAL application_name = '${removal}';`);
+    expect(blob(`${REMOVAL}/postread.sql`).toString("utf8")).toContain(`a.application_name = '${removal}')`);
+    for (const m of markers.filter((x) => x !== removal)) expect([m, general.some((pat) => m.includes(pat))]).toEqual([m, true]);
     for (const v of VERSIONS_4276) {
       const m = lineOneMarker(`supabase/tests/backlog-4276/apply-${v}.sql`) as string;
       expect([v, m, markerPatterns(MARKER_READS[2]).includes(m)]).toEqual([v, `pre4276t${VERSIONS_4276.indexOf(v) + 1}`, true]);
