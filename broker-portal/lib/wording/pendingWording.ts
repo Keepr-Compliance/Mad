@@ -153,10 +153,10 @@ export const PENDING_WORDING: {
   readonly deals_role_transaction_coordinator: PendingText;
   readonly deals_role_hoa_management: PendingText;
   readonly deals_role_unknown: PendingText;
-  readonly deals_tab_messages: PendingText;
-  readonly deals_messages_empty: PendingText;
-  readonly deals_channel_email: PendingText;
-  readonly deals_channel_text: PendingText;
+  readonly deals_tab_texts: PendingText;
+  readonly deals_texts_empty: PendingText;
+  readonly deals_tab_emails: PendingText;
+  readonly deals_emails_empty: PendingText;
   readonly deals_label_needs_review: PendingText;
   readonly deals_label_hidden: PendingText;
   readonly deals_label_unknown: PendingText;
@@ -164,12 +164,14 @@ export const PENDING_WORDING: {
   readonly deals_message_from: PendingText;
   readonly deals_message_to: PendingText;
   readonly deals_message_cc: PendingText;
-  readonly deals_message_sent: PendingText;
-  readonly deals_message_no_body: PendingText;
+  readonly deals_email_no_body: PendingText;
   readonly deals_message_part: PendingText;
   readonly deals_message_prev_part: PendingText;
   readonly deals_message_next_part: PendingText;
   readonly deals_messages_hidden: PendingText;
+  readonly deals_text_no_body: PendingText;
+  readonly deals_unknown_sender: PendingText;
+  readonly deals_unknown_date: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -971,39 +973,45 @@ export const PENDING_WORDING: {
     text: 'Unknown Role',
     approved: false,
   },
-  deals_tab_messages: {
+  // desktop: src/components/transactionDetailsModule/components/TransactionTabs.tsx:64
+  deals_tab_texts: {
     id: 'DEALS-41',
     servedAt: 'app/dashboard/deals/[id]/page.tsx (tab)',
-    text: 'Messages',
+    text: 'Texts',
     approved: false,
   },
-  deals_messages_empty: {
+  // desktop: src/components/transactionDetailsModule/components/TransactionMessagesTab.tsx:1101
+  deals_texts_empty: {
     id: 'DEALS-42',
-    servedAt: 'app/dashboard/deals/[id]/page.tsx messages tab (none)',
-    text: 'No emails or texts on this deal yet.',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Texts tab',
+    text: 'No text messages linked',
     approved: false,
   },
-  deals_channel_email: {
+  // desktop: src/components/transactionDetailsModule/components/TransactionTabs.tsx:87
+  deals_tab_emails: {
     id: 'DEALS-43',
-    servedAt: 'app/dashboard/deals messages (pill)',
-    text: 'Email',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (tab)',
+    text: 'Emails',
     approved: false,
   },
-  deals_channel_text: {
+  // desktop: src/components/transactionDetailsModule/components/TransactionEmailsTab.tsx:576
+  deals_emails_empty: {
     id: 'DEALS-44',
-    servedAt: 'app/dashboard/deals messages (pill)',
-    text: 'Text',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Emails tab',
+    text: 'No emails linked',
     approved: false,
   },
+  // desktop: src/components/transactionDetailsModule/components/ReviewQueueSection.tsx:453
   deals_label_needs_review: {
     id: 'DEALS-45',
-    servedAt: 'app/dashboard/deals messages (label pill)',
+    servedAt: 'messages (label pill)',
     text: 'Needs review',
     approved: false,
   },
+  // desktop: src/components/transactionDetailsModule/components/modals/ConversationViewModal.tsx:944
   deals_label_hidden: {
     id: 'DEALS-46',
-    servedAt: 'app/dashboard/deals messages (label pill; the desktop app\'s own label, src/components/transactionDetailsModule/components/modals/ConversationViewModal.tsx:944)',
+    servedAt: 'messages (label pill)',
     text: 'Hidden from export',
     approved: false,
   },
@@ -1013,40 +1021,39 @@ export const PENDING_WORDING: {
     text: 'Review labels are not shown for this message.',
     approved: false,
   },
+  // desktop: src/components/transactionDetailsModule/components/EmailThreadCard.tsx:202
   deals_no_subject: {
     id: 'DEALS-48',
-    servedAt: 'app/dashboard/deals messages (an email with no subject)',
-    text: '(No subject)',
+    servedAt: 'an email with no subject',
+    text: '(No Subject)',
     approved: false,
   },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:325
   deals_message_from: {
     id: 'DEALS-50',
     servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
-    text: 'From',
+    text: 'From:',
     approved: false,
   },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:334
   deals_message_to: {
     id: 'DEALS-51',
     servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
-    text: 'To',
+    text: 'To:',
     approved: false,
   },
+  // desktop: electron/services/folderExport/emailExportHelpers.ts:92
   deals_message_cc: {
     id: 'DEALS-52',
     servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
-    text: 'Cc',
+    text: 'CC:',
     approved: false,
   },
-  deals_message_sent: {
-    id: 'DEALS-53',
-    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
-    text: 'Sent',
-    approved: false,
-  },
-  deals_message_no_body: {
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:453
+  deals_email_no_body: {
     id: 'DEALS-54',
-    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (no text)',
-    text: 'This message has no text.',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (an email with no text)',
+    text: 'No email content available',
     approved: false,
   },
   deals_message_part: {
@@ -1069,8 +1076,29 @@ export const PENDING_WORDING: {
   },
   deals_messages_hidden: {
     id: 'DEALS-59',
-    servedAt: 'app/dashboard/deals/[id]/page.tsx messages tab (messages_hidden true)',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Texts and Emails tabs (messages_hidden true)',
     text: 'Emails and texts are not shown: this deal was not saved from your Keepr Cloud computer, or none is chosen yet.',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/ConversationViewModal.tsx:856
+  deals_text_no_body: {
+    id: 'DEALS-96',
+    servedAt: 'a text with no words',
+    text: '[Media not available]',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:328
+  deals_unknown_sender: {
+    id: 'DEALS-97',
+    servedAt: 'a message with no sender',
+    text: 'Unknown',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:304
+  deals_unknown_date: {
+    id: 'DEALS-98',
+    servedAt: 'a message with no date',
+    text: 'Unknown date',
     approved: false,
   },
 };

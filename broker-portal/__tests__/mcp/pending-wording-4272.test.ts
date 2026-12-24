@@ -40,10 +40,11 @@ const SHORT_LABELS = new Set([
   'deals_checklist_none_required', 'deals_checklist_items', 'deals_checklist_count', 'deals_item_note',
   'deals_item_due', 'deals_checklist_no_items', 'deals_open_checklist', 'deals_role_client_purchase',
   'deals_role_client_sale', 'deals_role_agent', 'deals_role_buyers_agent', 'deals_role_listing_agent',
-  'deals_role_co_agent', 'deals_role_hoa_management', 'deals_role_unknown', 'deals_tab_messages',
-  'deals_channel_email', 'deals_channel_text', 'deals_label_needs_review', 'deals_label_hidden',
+  'deals_role_co_agent', 'deals_role_hoa_management', 'deals_role_unknown', 'deals_tab_texts',
+  'deals_tab_emails', 'deals_emails_empty', 'deals_label_needs_review', 'deals_label_hidden',
   'deals_no_subject', 'deals_message_from', 'deals_message_to', 'deals_message_cc',
-  'deals_message_sent', 'deals_message_part', 'deals_message_prev_part', 'deals_message_next_part',
+  'deals_message_part', 'deals_message_prev_part', 'deals_message_next_part', 'deals_unknown_sender',
+  'deals_unknown_date',
 ]);
 
 const files: string[] = [];
@@ -196,10 +197,10 @@ describe('the pending-wording registry', () => {
       ['deals_role_transaction_coordinator', 'DEALS-93'], // BACKLOG-4295
       ['deals_role_hoa_management', 'DEALS-94'], // BACKLOG-4295
       ['deals_role_unknown', 'DEALS-95'], // BACKLOG-4295
-      ['deals_tab_messages', 'DEALS-41'], // BACKLOG-4295
-      ['deals_messages_empty', 'DEALS-42'], // BACKLOG-4295
-      ['deals_channel_email', 'DEALS-43'], // BACKLOG-4295
-      ['deals_channel_text', 'DEALS-44'], // BACKLOG-4295
+      ['deals_tab_texts', 'DEALS-41'], // BACKLOG-4295
+      ['deals_texts_empty', 'DEALS-42'], // BACKLOG-4295
+      ['deals_tab_emails', 'DEALS-43'], // BACKLOG-4295
+      ['deals_emails_empty', 'DEALS-44'], // BACKLOG-4295
       ['deals_label_needs_review', 'DEALS-45'], // BACKLOG-4295
       ['deals_label_hidden', 'DEALS-46'], // BACKLOG-4295
       ['deals_label_unknown', 'DEALS-47'], // BACKLOG-4295
@@ -207,12 +208,14 @@ describe('the pending-wording registry', () => {
       ['deals_message_from', 'DEALS-50'], // BACKLOG-4295
       ['deals_message_to', 'DEALS-51'], // BACKLOG-4295
       ['deals_message_cc', 'DEALS-52'], // BACKLOG-4295
-      ['deals_message_sent', 'DEALS-53'], // BACKLOG-4295
-      ['deals_message_no_body', 'DEALS-54'], // BACKLOG-4295
+      ['deals_email_no_body', 'DEALS-54'], // BACKLOG-4295
       ['deals_message_part', 'DEALS-55'], // BACKLOG-4295
       ['deals_message_prev_part', 'DEALS-56'], // BACKLOG-4295
       ['deals_message_next_part', 'DEALS-57'], // BACKLOG-4295
       ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
+      ['deals_text_no_body', 'DEALS-96'], // BACKLOG-4295
+      ['deals_unknown_sender', 'DEALS-97'], // BACKLOG-4295
+      ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.

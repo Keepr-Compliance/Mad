@@ -1,16 +1,17 @@
 /**
- * One email or text on a deal, in full — BACKLOG-4295 PR-2. Read with web_get_message only (session client,
- * lib/deals/webReads.ts). The body is plain text; a long body comes in parts (?part=), one part per page.
+ * One email or text on a deal, in full — BACKLOG-4295 PR-2b. Read with web_get_message only (session client,
+ * lib/deals/webReads.ts). The body is plain text; a long body comes in parts (?part=), one part per page. Laid out as
+ * the desktop's email view: subject, date, From:, To:, then the body.
  * Labels (q18): THIS deal's own entry in message.deals (needs review, hidden from export); when that entry was cut
  * from the answer (more than 20 deals), the page says the labels are not shown rather than showing none.
  */
 
-import { DetailRow, DetailSection, StatusPill } from '@keepr/ui';
+import { DetailRow, DetailSection } from '@keepr/ui';
+import { CHANNEL_TAB, otherParty, sentDay } from '@/components/deals/DealMessages';
 import { DealsAutoRefresh } from '@/components/deals/DealsAutoRefresh';
 import { BackLink, DEALS_BASE, DealRefusal, MessageLabels, withQuery } from '@/components/deals/DealsParts';
 import { DEALS_TEXT } from '@/lib/deals/text';
 import { getMessage, linkForDeal, openDealsReader } from '@/lib/deals/webReads';
-import { formatDate } from '@/lib/utils';
 
 interface PageProps {
   params: Promise<{ id: string; messageId: string }>;
@@ -27,39 +28,41 @@ export default async function MyDealMessagePage({ params, searchParams }: PagePr
 
   const reader = await openDealsReader();
   const answer = reader.ok ? await getMessage(reader.client, messageId, part) : reader;
-  const back = withQuery(`${DEALS_BASE}/${id}`, { tab: 'messages' });
 
   // A message that is not on THIS deal (unlinked since the list loaded, or an edited link) is not shown under it.
   const link = answer.ok ? linkForDeal(answer.result.message, id) : null;
   if (!answer.ok || link === null) {
     return (
       <div className="max-w-5xl mx-auto">
-        <BackLink href={back} />
+        <BackLink href={`${DEALS_BASE}/${id}`} />
         <DealRefusal refusal={answer.ok ? 'not_found' : answer.refusal} />
       </div>
     );
   }
 
   const m = answer.result.message;
+  const isEmail = m.channel === 'email';
   const here = `${DEALS_BASE}/${id}/messages/${messageId}`;
-  const people = (list: string[]) => (list.length ? list.join(', ') : '-');
+  // The row value is one line and truncated; addresses wrap instead.
+  const people = (text: string) => <span className="whitespace-normal break-words">{text}</span>;
 
   return (
     <div className="max-w-5xl mx-auto space-y-4">
       <DealsAutoRefresh />
-      <BackLink href={back} />
-      <div className="flex flex-wrap items-center gap-1.5" data-testid="message-labels">
-        <StatusPill hue={m.channel === 'email' ? 'blue' : 'purple'}>{DEALS_TEXT.channel[m.channel] ?? m.channel}</StatusPill>
-        <MessageLabels link={link} />
+      <BackLink href={withQuery(`${DEALS_BASE}/${id}`, { tab: CHANNEL_TAB[isEmail ? 'email' : 'text'] })} />
+      <div>
+        <h1 className="text-lg font-semibold text-gray-900 break-words">
+          {isEmail ? m.subject || DEALS_TEXT.noSubject : otherParty(m)}
+        </h1>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-gray-500" data-testid="message-labels">
+          <span>{sentDay(m.sent_at)}</span>
+          <MessageLabels link={link} />
+        </div>
       </div>
-      <h1 className="text-lg font-semibold text-gray-900 break-words">
-        {m.subject ?? (m.channel === 'email' ? DEALS_TEXT.noSubject : formatDate(m.sent_at))}
-      </h1>
       <DetailSection>
-        <DetailRow label={DEALS_TEXT.messageFrom} value={m.from ?? '-'} />
-        <DetailRow label={DEALS_TEXT.messageTo} value={people(m.to)} />
-        {m.cc.length ? <DetailRow label={DEALS_TEXT.messageCc} value={people(m.cc)} /> : null}
-        <DetailRow label={DEALS_TEXT.messageSent} value={formatDate(m.sent_at)} />
+        <DetailRow label={DEALS_TEXT.messageFrom} value={people(m.from || DEALS_TEXT.unknownSender)} />
+        {m.to.length ? <DetailRow label={DEALS_TEXT.messageTo} value={people(m.to.join(', '))} /> : null}
+        {m.cc.length ? <DetailRow label={DEALS_TEXT.messageCc} value={people(m.cc.join(', '))} /> : null}
       </DetailSection>
       <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
         {m.body_text ? (
@@ -67,7 +70,7 @@ export default async function MyDealMessagePage({ params, searchParams }: PagePr
             {m.body_text}
           </p>
         ) : (
-          <p className="text-sm text-gray-500">{DEALS_TEXT.messageNoBody}</p>
+          <p className="text-sm text-gray-500">{isEmail ? DEALS_TEXT.emailNoBody : DEALS_TEXT.textNoBody}</p>
         )}
       </div>
       {m.parts > 1 ? (

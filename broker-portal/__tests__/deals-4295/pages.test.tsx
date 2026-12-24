@@ -411,14 +411,29 @@ describe('one deal', () => {
     expect(mockCalls.map((c) => c.fn)).toEqual(['web_get_deal']);
   });
 
-  it('messages tab: web_get_deal then web_list_deal_messages, in order; labels on the needs-review and the hidden message', async () => {
-    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: MESSAGES });
-    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+  /** The captured page filtered as the reader filters it (p_channel, 20261220130000 ARG:channel). */
+  const byChannel = (frame: typeof MESSAGES) => (args: Record<string, unknown>) => {
+    const f = clone(frame);
+    f.result.messages = f.result.messages.filter((m: { channel: string }) => m.channel === args.p_channel);
+    return f;
+  };
+
+  it('tabs in the desktop order: Overview, Texts, Emails, Checklist', async () => {
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER });
+    await dealPage(DEAL_ID);
+    const nav = screen.getByRole('navigation', { name: PENDING_WORDING.deals_title.text });
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Overview', 'Texts', 'Emails', 'Checklist']);
+  });
+
+  it('Emails: web_get_deal then web_list_deal_messages for emails; labels on the needs-review and the hidden one', async () => {
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: byChannel(MESSAGES) });
+    await dealPage(MSG_DEAL_ID, { tab: 'emails' });
     expect(mockCalls.map((c) => c.fn)).toEqual(['web_get_deal', 'web_list_deal_messages']);
-    expect(mockCalls[1].args).toEqual({ p_deal_id: MSG_DEAL_ID, p_channel: null, p_review: 'all', p_limit: 20, p_cursor: null });
+    expect(mockCalls[1].args).toEqual({ p_deal_id: MSG_DEAL_ID, p_channel: 'email', p_review: 'all', p_limit: 20, p_cursor: null });
     const rows = screen.getAllByTestId('deal-message');
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(6);
     const row = (subject: string) => rows.find((r) => within(r).queryByText(subject))!;
+    expect(row('Offer accepted')).toHaveTextContent('Seller Agent <seller@example.test>');
     expect(within(row('Contact only')).getByTestId('label-needs-review')).toHaveTextContent('Needs review');
     expect(within(row('Contact only')).queryByTestId('label-hidden')).toBeNull();
     expect(within(row('Hidden')).getByTestId('label-hidden')).toHaveTextContent('Hidden from export');
@@ -427,31 +442,57 @@ describe('one deal', () => {
     expect(screen.getAllByTestId('label-hidden')).toHaveLength(1);
   });
 
-  it('messages tab, messages_hidden true: says why they are not shown, not "no emails or texts yet"', async () => {
+  it('Texts: only texts are asked for; the row names the other party', async () => {
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: byChannel(MESSAGES) });
+    await dealPage(MSG_DEAL_ID, { tab: 'texts' });
+    expect(mockCalls[1].args.p_channel).toBe('text');
+    const row = screen.getByTestId('deal-message');
+    expect(row).toHaveTextContent('+15555550100');
+    expect(row).toHaveTextContent('See you at closing');
+    cleanup();
+    const sent = byChannel(MESSAGES)({ p_channel: 'text' });
+    Object.assign(sent.result.messages[0], { direction: 'outbound', from: 'me', to: ['+15555550100'], snippet: null, sent_at: null }); // value flips
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: sent });
+    await dealPage(MSG_DEAL_ID, { tab: 'texts' });
+    expect(screen.getByTestId('deal-message')).toHaveTextContent('Unknown date+15555550100[Media not available]');
+  });
+
+  it.each([
+    ['texts', 'No text messages linked'],
+    ['emails', 'No emails linked'],
+  ])('%s, none: the desktop\'s empty text', async (tab, text) => {
+    const none = clone(MESSAGES);
+    none.result.messages = [];
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: none });
+    await dealPage(MSG_DEAL_ID, { tab });
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it('Emails, messages_hidden true: says why they are not shown, not "No emails linked"', async () => {
     expect(MESSAGES_HIDDEN.result.messages_hidden).toBe(true);
     expect(MESSAGES_HIDDEN.result.messages).toEqual([]);
     mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: MESSAGES_HIDDEN });
-    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+    await dealPage(MSG_DEAL_ID, { tab: 'emails' });
     expect(screen.getByTestId('messages-hidden')).toHaveTextContent(PENDING_WORDING.deals_messages_hidden.text);
     // Both causes the reader folds into messages_hidden (20261220130000:117): another computer, or none chosen yet.
     expect(PENDING_WORDING.deals_messages_hidden.text).toBe(
       'Emails and texts are not shown: this deal was not saved from your Keepr Cloud computer, or none is chosen yet.'
     );
-    expect(screen.queryByText(PENDING_WORDING.deals_messages_empty.text)).toBeNull();
+    expect(screen.queryByText(PENDING_WORDING.deals_emails_empty.text)).toBeNull();
   });
 
-  it('messages tab pages by page.next_cursor', async () => {
+  it('Emails pages by page.next_cursor', async () => {
     mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: MESSAGES_PAGE1 });
-    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+    await dealPage(MSG_DEAL_ID, { tab: 'emails' });
     const cursor = MESSAGES_PAGE1.result.page.next_cursor as string;
     expect(screen.getByTestId('deals-next-page').getAttribute('href')).toBe(
-      `/dashboard/deals/${MSG_DEAL_ID}?tab=messages&cursor=${encodeURIComponent(cursor)}`
+      `/dashboard/deals/${MSG_DEAL_ID}?tab=emails&cursor=${encodeURIComponent(cursor)}`
     );
   });
 
-  it.each(['not_entitled', 'rate_limited', 'busy'])('messages tab: %s on the messages call is shown under the deal', async (code) => {
+  it.each(['not_entitled', 'rate_limited', 'busy'])('Emails: %s on the messages call is shown under the deal', async (code) => {
     mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: refusal(code) });
-    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+    await dealPage(MSG_DEAL_ID, { tab: 'emails' });
     expect(screen.getByTestId(`deals-refusal-${code}`)).toHaveTextContent(REFUSAL_TEXT[code as 'busy']);
   });
 });
@@ -465,6 +506,9 @@ describe('one message', () => {
     ]);
     expect(screen.getByTestId('message-body')).toHaveTextContent('Body ok');
     expect(screen.queryByTestId('message-parts')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Offer accepted');
+    expect(screen.getByText('From:').nextElementSibling).toHaveTextContent('Seller Agent <seller@example.test>');
+    expect(screen.getByText('Back').getAttribute('href')).toBe(`/dashboard/deals/${MSG_DEAL_ID}?tab=emails`);
   });
 
   it("labels come from THIS deal's own entry in message.deals, not the first", async () => {
@@ -522,7 +566,7 @@ describe('one message', () => {
   it('no body: says so', async () => {
     mockHandler = answers({ web_get_message: MESSAGE_NO_BODY });
     await messagePage(MSG_DEAL_ID, MESSAGE_NO_BODY.result.message.message_id);
-    expect(screen.getByText(PENDING_WORDING.deals_message_no_body.text)).toBeInTheDocument();
+    expect(screen.getByText('No email content available')).toBeInTheDocument();
   });
 
   it('a long body (parts 3, value flip): one part per page, with previous and next links', async () => {

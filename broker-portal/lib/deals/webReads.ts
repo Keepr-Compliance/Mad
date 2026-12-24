@@ -100,12 +100,16 @@ export interface DealView {
   todosCut: boolean;
 }
 
+export type MessageChannel = 'text' | 'email';
+
 export interface MessageRow {
   message_id: string;
   channel: string;
+  direction: string | null;
   subject: string | null;
   snippet: string | null;
   from: string | null;
+  to: string[];
   sent_at: string | null;
   review_state: string;
   hidden_from_export: boolean;
@@ -126,6 +130,7 @@ export interface MessageFrame {
   message: {
     message_id: string;
     channel: string;
+    direction: string | null;
     subject: string | null;
     from: string | null;
     to: string[];
@@ -224,10 +229,11 @@ export async function getDeal(client: RpcClient, dealId: string, opts: { recall:
   return { ok: true, result: { deal, checklists: { ...checklists, checklists: lists }, todosCut } };
 }
 
-export function listDealMessages(client: RpcClient, dealId: string, cursor: string | null) {
+/** A deal's texts or its emails (p_channel), the needs-review ones included (p_review all). */
+export function listDealMessages(client: RpcClient, dealId: string, channel: MessageChannel, cursor: string | null) {
   return callWebRead<MessagesFrame>(client, 'web_list_deal_messages', {
     p_deal_id: dealId,
-    p_channel: null,
+    p_channel: channel,
     p_review: 'all',
     p_limit: 20,
     p_cursor: cursor,
