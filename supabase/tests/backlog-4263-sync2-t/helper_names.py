@@ -34,8 +34,9 @@ then rolls back is still counted as creating it. Types, overloads and signatures
 the file applies in-call are watched: a name from a LATER migration that the call never applies is not seen, and the
 code a DO block runs before the apply (a fixtures block) is not checked (plpgsql). A file with no detected in-call
 migration is trivially green; `all` prints how many files have one, and the selftest asserts that each 4276 call is
-detected as applying its own migration (a later migration that replaces the only function a migration adds turns its
-detection off: see the CREATE OR REPLACE exclusion in migrations()).
+detected as applying its own migration. A CREATE OR REPLACE of a function a later migration replaces identifies its
+migration only together with one of that migration's DO blocks (a later rollback restores the function, never the
+checks); a migration that only replaces functions is detected and watches nothing (see _build()).
 
 `python3 helper_names.py all`                          every .sql under supabase/tests; exit 1 on a finding not in ALLOW
 `python3 helper_names.py files <path>...`              the same rule on the given files (any path)
@@ -161,13 +162,24 @@ def migrations():
     global _MIGS
     if _MIGS is not None:
         return _MIGS
-    seen = set()   # (kind, name, table) created by an earlier migration
-    out = []
     files = []
     for f in sorted(os.listdir(MIGS)):
         v = f.split('_', 1)[0]
         if f.endswith('.sql') and v.isdigit():
             files.append((v, f, open(os.path.join(MIGS, f), encoding='utf-8').read()))
+    _MIGS = _build(files)
+    return _MIGS
+
+
+def _build(files):
+    """migrations() from [(version, file, text)] in version order. An identifying statement is a normalized string, or
+    (statement, this migration's other statements): a CREATE OR REPLACE of a function that a LATER migration replaces
+    identifies this migration only in a text that also holds one of this migration's DO blocks (its pre-check or
+    post-check): a later migration's rollback restores the function text verbatim, never this
+    migration's checks. A migration that adds no name (it only replaces functions) is identified by its own replacing
+    statements and watches nothing."""
+    seen = set()   # (kind, name, table) created by an earlier migration
+    out = []
     # the functions each migration (re)creates, to know which ones a LATER migration replaces
     fns_of = [{n for k, n, _ in created(text, dollar=False) if k in ('function', 'procedure')} for _, _, text in files]
     later_fns = [set().union(*fns_of[i + 1:]) if i + 1 < len(fns_of) else set() for i in range(len(fns_of))]
@@ -184,6 +196,9 @@ def migrations():
         # function, which a later rollback may restore verbatim, does not identify this migration)
         # A CREATE OR REPLACE FUNCTION of a function a later migration replaces does not count either: a rollback of
         # that later migration restores this text verbatim, on a database where this migration is long committed.
+        # BACKLOG-4276 q27: such a statement is kept, paired with this migration's DO blocks (its checks), so the
+        # migration's own call (which holds its checks too) is still detected and a later rollback (which does not) is not.
+        others = tuple(x for x in (_norm(strip_comments(s)) for s in statements(text) if re.match(r'(?is)\s*DO\s', s)) if len(x) >= 40)
         stmts = []
         for s in statements(text):
             if not _creating(s):
@@ -191,10 +206,14 @@ def migrations():
             made = {(k, n) for k, n, _ in created(s, dollar=False) if n in watched}
             if any(k not in ('function', 'procedure') or n not in later_fns[idx] for k, n in made):
                 stmts.append(_norm(strip_comments(s)))
-        stmts = [s for s in stmts if len(s) >= 40]
+            elif made:
+                if others:
+                    stmts.append((_norm(strip_comments(s)), others))
+            elif not watched and fns_of[idx]:
+                stmts.append(_norm(strip_comments(s)))
+        stmts = [s for s in stmts if len(s if isinstance(s, str) else s[0]) >= 40]
         out.append((v, f, watched, stmts, coltabs))
         seen |= keyed
-    _MIGS = out
     return out
 
 
@@ -205,10 +224,11 @@ def applied_in_call(text):
     undoubled = plain.replace("''", "'")
     idents = {x.lower() for x in re.findall(r'[A-Za-z_][\w$]*', text)}
     out = []
+    has = lambda s: s in plain or s in undoubled
     for v, f, watched, stmts, coltabs in migrations():
-        if not stmts or not (watched & idents) or v not in text:
+        if not stmts or (watched and not (watched & idents)) or v not in text:
             continue
-        if any(s in plain or s in undoubled for s in stmts):
+        if any(has(s) if isinstance(s, str) else (has(s[0]) and any(has(x) for x in s[1])) for s in stmts):
             out.append((v, f, watched, coltabs))
     return out
 
@@ -464,19 +484,42 @@ def selftest(green_ok=False):
         ok = got == want
         fails += 0 if ok else 1
         print(('ok   ' if ok else 'FAIL ') + 'case %s: want %s got %s' % (name, 'red' if want else 'green', 'red' if got else 'green'))
-    # each 4276 call is detected as applying its own migration (and only that one)
-    for f, v in (('harness-4276t1-controls-1.sql', '20261220150000'), ('harness-4276t2-controls-1.sql', '20261220160000'),
-                 ('harness-4276t3-controls-1.sql', '20261220170000'), ('harness-4276t4-controls-1.sql', '20261220180000')):
+    # each 4276 call is detected as applying its own migration (and only that one). T6 controls-1 also re-creates
+    # 20261220150000's setter verbatim (its M_set_it_admin unit puts it back), so it applies that one too.
+    for f, v in (('harness-4276t1-controls-1.sql', ['20261220150000']), ('harness-4276t2-controls-1.sql', ['20261220160000']),
+                 ('harness-4276t3-controls-1.sql', ['20261220170000']), ('harness-4276t4-controls-1.sql', ['20261220180000']),
+                 ('harness-4276t6-s0-structure.sql', ['20261229110000']),
+                 ('harness-4276t6-controls-1.sql', ['20261220150000', '20261229110000'])):
         got = [a[0] for a in applied_in_call(open(os.path.join(TESTS, 'backlog-4276', f), encoding='utf-8').read())]
-        ok = got == [v] and not green_ok
+        ok = got == v and not green_ok
         fails += 0 if ok else 1
         print(('ok   ' if ok else 'FAIL ') + f'{f} is detected as applying {v} (got {got})')
+    # BACKLOG-4276 q27 shape: migration A adds one function and has a pre-check; a later B replaces that function. A's
+    # own call (A's pre-check and function) is detected as A; B's rollback (A's function text restored, no A check) is
+    # not; B's call is detected as B, which adds no name and so watches nothing.
+    va, vb = '90000000000001', '90000000000002'
+    fa = 'CREATE OR REPLACE FUNCTION public.zz_q27_only() RETURNS integer LANGUAGE sql AS $fn$ SELECT 1 $fn$;'
+    fb = 'CREATE OR REPLACE FUNCTION public.zz_q27_only() RETURNS integer LANGUAGE sql AS $fn$ SELECT 2 $fn$;'
+    pre = "DO $prezzq27$ BEGIN RAISE NOTICE 'pre-check of the planted migration A, nothing created'; END $prezzq27$;"
+    planted = _build([(va, va + '_a.sql', pre + '\n' + fa + '\n'), (vb, vb + '_b.sql', fb + '\n')])
+    keep, globals()['_MIGS'] = _MIGS, planted
+    try:
+        shape = [('A applied in-call', f'-- {va}\n{pre}\n{fa}\n', [va]),
+                 ("B's rollback restoring A's function", f'-- rollback {vb}, restores {va}\n{fa}\n', []),
+                 ('B applied in-call (then rolled back to A)', f'-- {vb}, rollback to {va}\n{fb}\n{fa}\n', [vb])]
+        for what, text, want in shape:
+            got = [a[0] for a in applied_in_call(text)]
+            ok = got == want and not green_ok
+            fails += 0 if ok else 1
+            print(('ok   ' if ok else 'FAIL ') + f'later replacement of the only function: {what} detected as {want} (got {got})')
+    finally:
+        globals()['_MIGS'] = keep
     # the migration list parses: the 4276 T1 migration's added audit table is watched
     w = {n for v, _, ws, _, _ in migrations() if v == '20261220150000' for n in ws}
     ok = 'org_ai_settings_audit' in w and 'org_ai_settings' in w
     fails += 0 if ok else 1
     print(('ok   ' if ok else 'FAIL ') + 'the migration list watches what 20261220150000 adds')
-    print('helper-names selftest: OK (%d cases)' % (len(cs) + 5) if fails == 0 else f'helper-names selftest: {fails} FAILED')
+    print('helper-names selftest: OK (%d cases)' % (len(cs) + 10) if fails == 0 else f'helper-names selftest: {fails} FAILED')
     return 1 if fails else 0
 
 

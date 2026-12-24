@@ -1,3 +1,4 @@
+-- marker: pre4284c
 -- ============================================================================
 -- Migration 20261217120000: AI-app approval page version 3, the consent gate of the checklist template tools
 -- (BACKLOG-4284 PR-5)

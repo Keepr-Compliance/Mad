@@ -141,6 +141,8 @@ the post-checks embedded: 29 files; P1 hits 0 []; P2 hits 0 []; top-level transa
 20261203110000 | mcp_connections | mcp_connections_scope_fixed | BEFORE UPDATE
 20261203110000 | mcp_connections | mcp_connections_scope_max_fixed | BEFORE UPDATE
 20261220100000 | mcp_connections | mcp_connections_message_days_fixed | BEFORE UPDATE
+20261221100000 | cloud_message_files | cloud_message_files_text_clear | BEFORE UPDATE
+20261221110000 | cloud_message_files | cloud_message_files_text_clear | BEFORE UPDATE
 
 ## outputs
 PREDICTIONS.txt | 0a05ad8994af499cc38ad4b47dcb2286 | 111029 bytes
