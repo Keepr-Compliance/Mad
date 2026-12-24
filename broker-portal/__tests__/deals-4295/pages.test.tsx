@@ -327,6 +327,10 @@ describe('one deal', () => {
     mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: MESSAGES_HIDDEN });
     await dealPage(MSG_DEAL_ID, { tab: 'messages' });
     expect(screen.getByTestId('messages-hidden')).toHaveTextContent(PENDING_WORDING.deals_messages_hidden.text);
+    // Both causes the reader folds into messages_hidden (20261220130000:117): another computer, or none chosen yet.
+    expect(PENDING_WORDING.deals_messages_hidden.text).toBe(
+      'Emails and texts are not shown: this deal was not saved from your Keepr Cloud computer, or none is chosen yet.'
+    );
     expect(screen.queryByText(PENDING_WORDING.deals_messages_empty.text)).toBeNull();
   });
 

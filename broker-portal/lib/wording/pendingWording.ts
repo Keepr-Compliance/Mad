@@ -821,7 +821,7 @@ export const PENDING_WORDING: {
   deals_messages_hidden: {
     id: 'DEALS-59',
     servedAt: "app/dashboard/deals/[id]/page.tsx messages tab (messages_hidden true)",
-    text: "Emails and texts are not shown: this deal was saved from a computer that is not your Keepr Cloud computer.",
+    text: "Emails and texts are not shown: this deal was not saved from your Keepr Cloud computer, or none is chosen yet.",
     approved: false,
   },
 };
