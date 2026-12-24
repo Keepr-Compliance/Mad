@@ -50,17 +50,6 @@ REVOKE ALL ON TABLE public.organization_groups FROM PUBLIC, anon, authenticated,
 REVOKE ALL ON TABLE public.organization_group_members FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.organization_groups TO authenticated;
 GRANT SELECT ON TABLE public.organization_group_members TO authenticated;
-CREATE POLICY organization_group_members_select ON public.organization_group_members
-  FOR SELECT TO authenticated
-  USING (
-    user_id = (SELECT auth.uid())
-    OR organization_id IN (
-      SELECT m.organization_id
-        FROM public.organization_members m
-       WHERE m.user_id = (SELECT auth.uid())
-         AND m.role IN ('admin', 'it_admin')
-         AND public.member_status_grants_access(m.license_status))
-  );
 CREATE POLICY organization_groups_select ON public.organization_groups
   FOR SELECT TO authenticated
   USING (
@@ -78,6 +67,23 @@ CREATE POLICY organization_groups_select ON public.organization_groups
   );
 COMMENT ON TABLE public.organization_groups IS 'BACKLOG-4293: named groups inside one brokerage. Written only by the group functions.';
 COMMENT ON TABLE public.organization_group_members IS 'BACKLOG-4293: who is in a group, as agent, broker or admin. Written only by the group functions.';
+"""
+
+# created after the functions (it calls one). Who reads a membership row: the person himself, a brokerage admin / IT admin,
+# and (owner ruling q37 item 4) a reviewer of that live group. The third arm goes through a SECURITY DEFINER set function:
+# a subquery on organization_group_members inside its own policy would recurse.
+MEMBERS_POLICY = """CREATE POLICY organization_group_members_select ON public.organization_group_members
+  FOR SELECT TO authenticated
+  USING (
+    user_id = (SELECT auth.uid())
+    OR organization_id IN (
+      SELECT m.organization_id
+        FROM public.organization_members m
+       WHERE m.user_id = (SELECT auth.uid())
+         AND m.role IN ('admin', 'it_admin')
+         AND public.member_status_grants_access(m.license_status))
+    OR group_id IN (SELECT public.my_reviewed_organization_groups())
+  );
 """
 
 # ------------------------------------------------------------------------------------------------ functions
@@ -102,7 +108,8 @@ REVOKE ALL ON FUNCTION public._org_group_admin_ok(uuid, uuid) FROM PUBLIC, anon,
 F['_org_group_clause'] = ('public._org_group_clause(uuid,uuid,uuid)', """CREATE OR REPLACE FUNCTION public._org_group_clause(p_viewer uuid, p_org uuid, p_submitter uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
   SELECT p_viewer IS NOT NULL AND p_org IS NOT NULL AND (
-    EXISTS (SELECT 1 FROM public.organization_members w                                            /*GC:wide*/
+    p_submitter IS NOT DISTINCT FROM p_viewer                                                      /*GC:own*/
+    OR EXISTS (SELECT 1 FROM public.organization_members w                                         /*GC:wide*/
              WHERE w.organization_id = p_org AND w.user_id = p_viewer AND w.role IN ('admin', 'it_admin'))
     OR NOT EXISTS (SELECT 1 FROM public.organization_groups z                                      /*GC:no_groups*/
                     WHERE z.organization_id = p_org
@@ -127,6 +134,22 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $fn
 $fn$;
 REVOKE ALL ON FUNCTION public.can_review_submission_of(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.can_review_submission_of(uuid, uuid) TO authenticated;
+""")
+
+# the live groups the caller reviews: an active broker / admin of the brokerage (can_review_submission) listed as broker or
+# admin in the group. Caller-bound, no parameter. Read by the membership SELECT policy.
+F['my_reviewed_organization_groups'] = ('public.my_reviewed_organization_groups()', """CREATE OR REPLACE FUNCTION public.my_reviewed_organization_groups()
+RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
+  SELECT v.group_id
+    FROM public.organization_group_members v
+    JOIN public.organization_groups lg ON lg.id = v.group_id AND lg.organization_id = v.organization_id
+   WHERE v.user_id = (SELECT auth.uid())                                                           /*RG:viewer*/
+     AND v.group_role IN ('broker', 'admin')                                                       /*RG:role*/
+     AND lg.archived_at IS NULL                                                                    /*RG:live*/
+     AND public.can_review_submission(v.organization_id)                                           /*RG:gate*/
+$fn$;
+REVOKE ALL ON FUNCTION public.my_reviewed_organization_groups() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.my_reviewed_organization_groups() TO authenticated;
 """)
 
 F['create_organization_group'] = ('public.create_organization_group(uuid,text)', """CREATE OR REPLACE FUNCTION public.create_organization_group(p_org uuid, p_name text)
@@ -301,6 +324,6 @@ GRANT EXECUTE ON FUNCTION public.set_organization_group_members(uuid, jsonb) TO 
 """)
 
 # EXECUTE per role after the migration (gen.py checks the GRANT lines against this, and the post-check reads it live)
-EXEC = {n: (n in ('can_review_submission_of', 'create_organization_group', 'rename_organization_group',
+EXEC = {n: (n in ('can_review_submission_of', 'my_reviewed_organization_groups', 'create_organization_group', 'rename_organization_group',
                   'archive_organization_group', 'set_organization_group_members')) for n in F}
 SECDEF = {n: not n.startswith('_') for n in F}

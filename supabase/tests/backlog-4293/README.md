@@ -22,7 +22,12 @@ compare against, built on the owner's rulings below; the predicate's behaviour i
   foreign keys: to the group in the same brokerage, and to `organization_members (organization_id, user_id)` with
   ON DELETE CASCADE (removing a member removes their group rows; existing member deletes keep working).
 - RLS on both. `authenticated` has SELECT only; `anon` and `service_role` nothing; no TRUNCATE for either. Reads: a brokerage admin or IT
-  admin reads the brokerage's groups and member rows; anyone reads their own member rows and the groups they are in.
+  admin reads the brokerage's groups and member rows; anyone reads their own member rows and the groups they are in; a
+  reviewer (group role broker / admin, active broker or admin of the brokerage) of a live group also reads every
+  membership row of that group, and of no other. The policy gets the reviewer's groups from
+  `my_reviewed_organization_groups()` (SECURITY DEFINER, no parameter, bound to `auth.uid()`, EXECUTE `authenticated`
+  only): a subquery on `organization_group_members` inside its own policy would recurse. Same pattern as
+  `support_my_requester_ids()` (20261108150000). The policy is created after the functions for that reason.
 - Writes only through four SECURITY DEFINER functions (EXECUTE `authenticated` only), each checking inside that the caller
   is an active admin or IT admin of the group's brokerage (not a personal organization):
   `create_organization_group(org, name)`, `rename_organization_group(group, name)`, `archive_organization_group(group)`,
@@ -39,8 +44,9 @@ compare against, built on the owner's rulings below; the predicate's behaviour i
   refuses unless 20261229100000 (BACKLOG-4276 q30) is in the ledger: q30 replaces `broker_report_submissions_rows_multi`
   (08ea5308 -> c1dc3b9c) and reaches every database first (decision pm_comments 5388b491).
 
-The group clause is true when the viewer is a brokerage admin or IT admin, or the brokerage has no live group, or the
-viewer is a broker / admin of a live group the submitter is in (any role).
+The group clause is true when the submitter is the viewer himself, or the viewer is a brokerage admin or IT admin, or the
+brokerage has no live group, or the viewer is a broker / admin of a live group the submitter is in (any role). The
+predicate ANDs it with `can_review_submission(org)`, so the own-submission arm gives an agent nothing.
 
 ## Product rules (owner rulings, questions board q36, accepted 2026-12-24; pm_comments 9696b5e1)
 
@@ -54,9 +60,11 @@ viewer is a broker / admin of a live group the submitter is in (any role).
    than one group too (one membership row per person per group).
 6. A support session shows exactly what the person being helped sees (P3).
 
-Not ruled (choices made here, open for the owner): a group covers its submitters whatever their group role; only
-brokers or admins of the brokerage can be a group's broker / admin; a departed agent's deals are seen by admins only once
-a live group exists; a group broker reads only his own membership rows, not his group's roster.
+Later rulings (q37 and q40, pm_comments d995d169): a group covers its submitters whatever their group role (q37.1); a
+departed agent's deals are seen by admins only once a live group exists (q37.3); a group's reviewer sees who is in his own
+group (q37.4); a broker or admin of the brokerage reviews his own submission as today, with or without groups (q40).
+Still open (q37.2): only brokers or admins of the brokerage can be a group's broker / admin (a separate reviewer role is
+an idea, not a ruling).
 
 Who the truth table covers beyond the obvious: A's brokers who are admin or IT admin of another organization (a brokerage
 and their own personal organization) get exactly A's cells, because the wide arm reads p_org only; a suspended group
@@ -80,22 +88,23 @@ in an unconditional `RAISE EXCEPTION 'GROUPS-ANSWER <json>'`: nothing persists.
 
 Per unit, in a subtransaction that undoes itself: the migration as committed (its statements, in order, without the
 ledger row), the unit's mutation on top, then the shared checks: group setup through the product functions, every
-refusal, RLS reads, the truth table (102 cells), the zero-group snapshot (predicate = `can_review_submission` for every
+refusal, RLS reads (the `R_roster_*` cells: who reads a group's membership), the truth table (198 cells), the zero-group snapshot (predicate = `can_review_submission` for every
 submitter in a brokerage with only an archived group and in one that never had a group), catalog facts, the four pins,
 a second run refused, the rollback run and everything gone.
 
 | Order | File | Units | Expected |
 |---|---|---|---|
 | 1 | `harness-4293p1-s0-structure.sql` | clean, M_clause_true | 3 to 8 s |
-| 2 | `harness-4293p1-controls-1.sql` | clean + 9 predicate mutations | 8 to 20 s |
-| 3 | `harness-4293p1-controls-2.sql` | clean + 10 write / grant / RLS / rollback mutations | 8 to 20 s |
+| 2 | `harness-4293p1-controls-1.sql` | clean + 10 predicate mutations | 8 to 20 s (unmeasured) |
+| 3 | `harness-4293p1-controls-2.sql` | clean + 10 write / grant / RLS / rollback mutations | 8 to 20 s (unmeasured) |
+| 4 | `harness-4293p1-controls-3.sql` | clean + 2 own-submission and 4 membership-read mutations | 6 to 16 s (unmeasured) |
 
 Send (hosted test database only; never production), from the repo root, one call at a time:
 
 1. `python3 -I supabase/tests/backlog-4293/gen.py check`.
 2. Send s0, append the answer to `answers.txt`, then `python3 -I supabase/tests/backlog-4293/gen.py judge answers.txt s0`.
    **Stop unless it prints `s0: structure OK`.**
-3. Send c1, then c2, appending; then `python3 -I supabase/tests/backlog-4293/gen.py judge answers.txt`.
+3. Send c1, c2, then c3, appending; then `python3 -I supabase/tests/backlog-4293/gen.py judge answers.txt`.
 
 Each call is expected to answer with an error (HTTP 400) carrying `GROUPS-ANSWER`. An HTTP 200 answer means something
 committed: stop and report.
