@@ -5,8 +5,8 @@
  * Database answers, TRANSCRIBED from the database contract (pm_comments 4c3f733b, sections 1, 3 and 4), not captured:
  * - mcp_authorize_view: the 13 keys of today plus `team` on every ok answer. 'mcp:read' / 'mcp:todos' with team false is
  *   personal, with team true both; 'mcp:team' always has team true. not_entitled and busy are refusals of view and approve.
- * - mcp_list_my_connection_access: the 5 keys of today plus `team`, templates_reconnect and team_reconnect (the last two
- *   from the coordinator's stated meanings; the contract addendum was not posted when this was written). `messages` is true for a team-only connection too.
+ * - mcp_list_my_connection_access: the 5 keys of today plus `team`, templates_reconnect and team_reconnect, 8 keys
+ *   (contract addendum 1, pm_comments 4ca9c524). The 6-key row without the last two is accepted but never shipped. `messages` is true for a team-only connection too.
  * - mcp_list_my_connections: unchanged; a connection with both shows 'mcp:read' or 'mcp:todos', a team-only one 'mcp:team'.
  */
 
