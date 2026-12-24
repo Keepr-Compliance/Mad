@@ -20,7 +20,14 @@ const TOOL = path.join(ROOT, "scripts/prod-sql/keepr-prod-apply.js");
 const tool = require("../prod-sql/keepr-prod-apply.js");
 
 const md5 = (b: Buffer | string) => createHash("md5").update(b).digest("hex");
-const blob = (p: string): Buffer => execFileSync("git", ["show", `HEAD:${p}`], { cwd: ROOT, maxBuffer: 1 << 26 });
+// Memoized by path: HEAD does not move during a run, and the list names chunk-500-pre.sql 310 times (the marker test alone
+// would otherwise spawn one `git show` per pair of listed applies).
+const BLOBS = new Map<string, Buffer>();
+const blob = (p: string): Buffer => {
+  let b = BLOBS.get(p);
+  if (b === undefined) { b = execFileSync("git", ["show", `HEAD:${p}`], { cwd: ROOT, maxBuffer: 1 << 26 }); BLOBS.set(p, b); }
+  return b;
+};
 
 // ---- the transaction-control scanner (review S4): first word of each top-level statement ----
 const TX_WORDS = ["BEGIN", "START", "COMMIT", "END", "ABORT", "ROLLBACK", "SAVEPOINT", "RELEASE", "PREPARE"];

@@ -184,8 +184,14 @@ Size reads: 098, 149, 200, 251, 302, 353, 404. Chunk entries: 310 (305 needed fo
 
 Production (sitting B, statistics only, ruling cd235973): the chunk UPDATE was not read-cold (11 reads against 131,162
 hits), about 6 WAL records a row (non-HOT), 4,295 full-page images in 5,000 rows; the full NULL count cost about 0.7 s a
-chunk inside the 3,000 ms window. A 1,250 chunk took 1.4-2.3 s update-only, too close to 3.0 s after a rolled-back chunk.
-At 500 the update-only window is about 0.6-1.0 s (pg_stat_statements' per-statement times scaled by rows). Every request
+chunk inside the 3,000 ms window. The three UPDATE statements took about 685, 1,390 and 2,464 ms (pg_stat_statements:
+mean 1,513, sum 4,539); the 1,390 is the committed 1,250 chunk (097.2: 2,101.9 ms less its 690.7 ms count), the pairing of
+the other two with the 2,500 and the second 1,250 request is not known. Scaled by rows, a 500 chunk's UPDATE is at most
+about 1.0 s (2,464 / 1,250 x 500) for the early chunks. Late chunks cost more (estimate, UNTRACED): the UPDATE picks its
+500 NULL rows by a scan from the first heap page, so each chunk first reads the pages earlier chunks already filled; on the
+copies the buffer hits rose about 20 a 500 chunk. At production's count rate (0.1158 ms a page) the last chunks may pay up
+to about 0.7 s more inside the window, until a vacuum clears the filled pages. Expect `update_ms` to climb through the
+sitting; the 3,000 ms bound still stops a chunk that runs over. Every request
 now counts the NULL keys BEFORE t0 and before its UPDATE, when it holds no row lock; `null_after` = `null_before` -
 `updated`; the 3,000 ms bound still times from just before the UPDATE to the end of the request.
 
@@ -205,6 +211,10 @@ Reuse: in the rolled-back order (call d1) the space a rolled-back 2,500 chunk wr
 in the same transaction: each 1,250 chunk still grew the heap 50 pages, as in k2. That space is reusable only after a
 vacuum records it as free. The mechanism of reuse after autovacuum is UNTRACED: no call measured it; it is PostgreSQL's
 documented behavior (vacuum marks dead tuples' space free for new rows; files do not shrink), not observed here.
+Against the stop line: production's database was 415,419,539 bytes at 095, 44.6 MB under 460,000,000. With no reuse that
+is about 208 chunks at 214 kB: the size read at 302 (after 200 chunks) reads about 458 MB, the one at 353 (after 250) over
+the line, so without a vacuum in between the stop rule is expected to fire there (earlier if the database has grown
+since 095). Whether autovacuum runs during the fill on production, and how much it reclaims, is UNTRACED.
 
 ### The chunk requests
 
@@ -316,11 +326,34 @@ row. The ANALYZE writes no ledger row and is repeatable: `resolve <seq> applied`
 - `SW/apply-20261220120000.sql`, `SW/chunk-2500.sql` (no longer listed), `SW/rehearsal/*`, the harness, timing, probe and
   two-session files, the rollbacks and `readback-after-rollback-*`.
 
-### Test-database rehearsal of the earlier list (written, not sent; each send needs the coordinator's go)
+### Test-database rehearsal (written, not sent; each send needs the coordinator's go)
 
-The `SW/rehearsal/send-*.sql` files rehearse the 2,500 chunk request and the final request on the test database; they
-are unchanged. The chunk-500-pre statement shape (count before t0) was measured on the test database in the chunk kit
-(`../backlog-4271-chunk`, call x1), not as this file's bytes.
+The same bytes are sent to the test database: each `SW/rehearsal/send-*.sql` file is the request body with the prefix
+already applied. Order: 0, 3, 1, 2a with 2b, 4, 3b, 5. 5 only after 3b has passed.
+
+| file | proves | does not prove | expected answer | expected time |
+|---|---|---|---|---|
+| `send-0-pre-read.sql` | the test database state the others rely on | anything about a send | one row: `sort_at_not_null` true, `sort_key_null` 0, `writer_at_20261220110000` true, `ledger_20261220120000` true, `track_activity_query_size` | under 1 s |
+| `send-3-one-transaction.sql` | one request is one transaction (SET LOCAL holds; `now()` is the request start) | anything about the chunk | `lt` = `3s`, `gap_ms` >= 200 | about 0.2 s |
+| `send-1-chunk-2500-noop.sql` | the chunk request on PostgreSQL 17: pre-check on a real catalog, the returned row, `update_ms` and `in_db_ms` against wall time | timing at production size, the updated counter with real NULL keys, the short-chunk term | `chunk` = `updated` 0, `null_after` 0, `limit` 2500 | under 1 s |
+| `send-2a-marked-sleep.sql` + `send-2b-marker-read.sql` (2b while 2a runs) | where a line-1 marker sits in `pg_stat_activity.query` for a request sent this way | the value on production (compare `track_activity_query_size`) | 2b: `marker_pos` about 43, `query_len` = the body length, `track_activity_query_size` | 2a 20 s; 2b under 1 s |
+| `send-4-stop0.sql` | the stop path and its message (limit 0 ms) | timing; the short-chunk term | P0001 `CHUNK 20261220120000 STOPPED, rolled back: ...` | under 1 s |
+| `send-3b-one-transaction.sql` | one request is one transaction: the `SET LOCAL` still holds on the last statement and `now()` is the request start, 0.2 s before `clock_timestamp()` | anything about the chunk | `lt` = `3s` AND `gap_ms` >= 200 | about 0.2 s |
+| `send-5-final-envelope.sql` | the final request's checks run and its ledger INSERT is accepted | the red path (no NULL keys to plant) | P0001 `REHEARSAL-ANSWER {...}`, `ledger_row` true | under 1 s |
+
+`send-3b` can fail. If each statement ran in its own transaction, the `SET LOCAL` would have ended with the first
+statement, so `lt` would not be `3s` (the session default), and `now()` would be that last statement's own start, so
+`gap_ms` would be near 0 (the sleep is in an earlier statement). Either term failing stops the sequence before `send-5`.
+`send-3` was sent first and answered `lt` `3s`, `gap_ms` 0; its gap term, `statement_timestamp() - now()`, is 0 by
+construction inside one query message, so it could not fail and is superseded by `send-3b` (its `lt` term still counts).
+
+`send-1` writes nothing because the test database's `sort_at` is NOT NULL (20261220130000 is applied there), so no
+NULL key can exist; `send-0` shows it before `send-1` is sent. `send-4` and `send-5` refuse unless the database is
+the test database.
+
+
+`chunk-500-pre.sql` itself has not been sent to any database: the rehearsal above sent the 2,500 request, and the chunk
+kit (`../backlog-4271-chunk`, call x1) measured the count-before-t0 shape on a copy, not this file's bytes.
 
 <!-- gen_4271b end -->
 
