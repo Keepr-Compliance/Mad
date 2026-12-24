@@ -1,0 +1,82 @@
+# BACKLOG-4295 PR-1 kit: web read wrappers (migration 20261225100000)
+
+Generated files in this folder are written by `gen.py` (with `harness.py`); do not hand-edit them. This README is
+hand-written.
+
+| Migration | Generator | Apply file | Rollback |
+|---|---|---|---|
+| 20261225100000 (four web_ read wrappers) | `gen.py` | `apply-20261225100000.sql` | `rollback-20261225100000.sql` |
+
+Checks: `python3 -I gen.py check`, `python3 -I gen.py selftest`, and the negative control
+`python3 -I gen.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part rest).
+`python3 -I gen.py bodies` prints every pinned body md5; `python3 -I gen.py footprint` what the calls write.
+
+## What the migration does
+
+New functions only; no existing function, table or grant changes:
+
+| Function | Reader(s) | Answer |
+|---|---|---|
+| `web_list_deals(p_status text, p_address_contains text, p_limit integer, p_cursor text)` | `_mcp_r_list_deals` | `{ok, result: <list_deals frame>}` |
+| `web_get_deal(p_deal_id text, p_checklist_id text)` | `_mcp_r_get_deal`, `_mcp_r_deal_checklists` | `{ok, result: {deal, checklists}}` |
+| `web_list_deal_messages(p_deal_id text, p_channel text, p_review text, p_limit integer, p_cursor text)` | `_mcp_r_list_deal_messages` | `{ok, result: <list_deal_messages frame>}` |
+| `web_get_message(p_message_id text, p_part integer)` | `_mcp_r_get_message` | `{ok, result: <get_message frame>}` |
+
+Each is VOLATILE SECURITY DEFINER, search_path '', owner postgres, EXECUTE authenticated only (REVOKE ALL from PUBLIC,
+anon, authenticated, service_role first). The owner is `auth.uid()` from the caller's own JWT. Refusals
+(`{ok: false, error}`), in order: `not_signed_in`, `impersonating`, `not_entitled` (`cloud_autosave_entitled()`),
+`invalid_input`, `rate_limited` / `busy` (120 a minute, 10000 a UTC day, buckets `web_read_min:<user>` and
+`web_read_day:<user>`), then the reader's `not_entitled` / `not_found` / `too_large`, `timeout`, `error`.
+
+The pre-check pins the ten dependency bodies (five readers, `_mcp_bump`, `_mcp_impersonating`, `_mcp_reader_ok`,
+`_mcp_refuse`, `cloud_autosave_entitled`); a later migration that changes one of them must re-pin here.
+
+Portal callers (PR-2) must call with POST (`supabase.rpc` default): a GET runs read-only and the budget write fails.
+
+## Hosted-test calls (WRITTEN, NOT SENT)
+
+For the hosted test database only, never production, with the ten dependencies at the pinned bodies and 20261225100000
+NOT applied. Each call file is many top-level statements sent as one call (one implicit transaction):
+statement_timeout 45 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; exactly one main block, ending in an
+unconditional `RAISE EXCEPTION '<KIND>-ANSWER <json>'`: nothing persists. The fixture refuses (no answer) if the ledger
+row or a web_ function is already present, or if AG's state is not entitled with messages upload on and AG's install
+active.
+
+| Order | File | Units (each undone) | Expected |
+|---|---|---|---|
+| 1 | `harness-4295-s0-structure.sql` | structure: fixture, migration, one call of each wrapper as AG, one refusal, the budget rows, the rollback | 2 to 5 s |
+| 2 | `harness-4295-controls-1.sql` | clean, M_owner_from_request, M_no_entitlement_list, M_no_entitlement_deal, M_support_list, M_support_deal, M_support_msgs | 5 to 15 s |
+| 3 | `harness-4295-controls-2.sql` | clean, M_support_msg, M_labels_dropped, M_needs_review_hidden, M_grant_anon, M_no_budget, M_invoker | 5 to 15 s |
+| 4 | `harness-4295-controls-3.sql` | clean, M_no_signed_in | 2 to 6 s |
+
+Timings are estimates, not measured. Send one call at a time from the repo root, appending each answer to `answers.txt`:
+
+1. `python3 -I supabase/tests/backlog-4295/gen.py check`.
+2. Send s0; `python3 -I supabase/tests/backlog-4295/gen.py judge answers.txt s0`. **Stop unless it prints `s0: structure OK`.**
+3. Send controls 1, 2, 3; then `python3 -I supabase/tests/backlog-4295/gen.py judge answers.txt` (exit 0 only when every
+   clean unit is all PASS and every mutation unit is red on its named checks).
+
+Each call is expected to answer with an error (HTTP 400) carrying the ANSWER. An HTTP 200 answer means something
+committed: stop and report.
+
+### Tables written (all rolled back)
+
+- Fixture, direct (`SET LOCAL session_replication_role` around the inserts, never `set_config()`): auth.users,
+  public.users, public.organizations, public.organization_plans, public.organization_members, public.cloud_deals,
+  public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_messages, public.cloud_message_links;
+  UPDATE public.cloud_autosave_settings (the fixture users' rows: active install, notice version).
+- Fixture, through product functions: member_addons (`assign_member_addon` as service_role), cloud_autosave_settings
+  (`set_my_cloud_autosave` as the user).
+- Controls: public.impersonation_sessions (one row for AG, inserted and deleted per wrapper), public.mcp_rate_counters
+  (the web_ buckets of the fixture users, written by the wrappers; cleared and set by the harness, keyed to them).
+- The migration and rollback under test: CREATE / DROP FUNCTION of the four web_ wrappers, their grants, DELETE of the
+  ledger row (0 rows).
+
+### Locks
+
+- `public.cloud_release_switches`: the singleton row is updated (messages_upload on) only when the switch is off; its row
+  lock is held until the call ends. Other sessions that change the switch wait; readers do not.
+- `_mcp_bump` prunes up to 200 `mcp_rate_counters` rows older than a day (row locks, SKIP LOCKED), undone with the call.
+- No table lock; the catalog rows of the four new functions per unit.
+
+Reasons and the review of this design: the BACKLOG-4295 tracker comments.
