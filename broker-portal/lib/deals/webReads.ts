@@ -31,6 +31,8 @@ export interface DealRow {
   deadlines: { closing_deadline: string | null } | null;
 }
 export interface DealsListFrame {
+  /** copy.computers: how many computers this person's saved deals come from (reader 20261118160000:76). */
+  copy: { computers: number } | null;
   deals: DealRow[];
   page: { next_cursor: string | null };
 }

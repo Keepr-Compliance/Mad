@@ -134,7 +134,8 @@ describe('My deals list', () => {
     expect(screen.getByText(PENDING_WORDING.deals_first_page.text).getAttribute('href')).toBe('/dashboard/deals?status=active');
   });
 
-  it("shows each row's saved_from computer number (the same deal saved from two computers is two rows)", async () => {
+  it("with more than one computer (copy.computers 2), each row shows its saved_from computer number", async () => {
+    expect(LIST_A.result.copy.computers).toBe(2);
     mockHandler = answers({ web_list_deals: LIST_A });
     await listPage();
     const nums = (LIST_A.result.deals as { saved_from: number }[]).map((d) => d.saved_from);
@@ -146,6 +147,15 @@ describe('My deals list', () => {
         nums.map((n) => `Saved from computer ${n}`)
       );
     }
+  });
+
+  it('with one computer (copy.computers 1, value flip), no row shows a computer number', async () => {
+    const one = clone(LIST_A);
+    one.result.copy.computers = 1;
+    mockHandler = answers({ web_list_deals: one });
+    await listPage();
+    expect(screen.getAllByText('1847 Alder Ridge Ln, Fernhollow, WA 98999').length).toBe(2);
+    expect(screen.queryAllByTestId('deal-saved-from')).toHaveLength(0);
   });
 
   it('shows the empty text when no deal is saved', async () => {

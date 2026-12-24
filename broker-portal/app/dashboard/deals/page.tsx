@@ -22,7 +22,7 @@ interface PageProps {
 
 const STATUSES = ['active', 'pending', 'closed'] as const;
 
-function DealsTable({ rows }: { rows: DealRow[] }) {
+function DealsTable({ rows, showSavedFrom }: { rows: DealRow[]; showSavedFrom: boolean }) {
   const th = 'px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500';
   return (
     <table className="min-w-full divide-y divide-gray-200">
@@ -42,7 +42,7 @@ function DealsTable({ rows }: { rows: DealRow[] }) {
                 {d.address ?? '-'}
               </a>
               <div className="text-xs text-gray-500">{DEALS_TEXT.savedAt(formatDate(d.saved_at))}</div>
-              {typeof d.saved_from === 'number' ? (
+              {showSavedFrom && typeof d.saved_from === 'number' ? (
                 <div className="text-xs text-gray-500" data-testid="deal-saved-from">{DEALS_TEXT.savedFrom(d.saved_from)}</div>
               ) : null}
             </td>
@@ -67,6 +67,10 @@ export default async function MyDealsPage({ searchParams }: PageProps) {
 
   const reader = await openDealsReader();
   const answer = reader.ok ? await listDeals(reader.client, { status, cursor }) : reader;
+
+  // The same deal saved from two computers is two rows; their computer number tells them apart. With one computer
+  // (copy.computers, reader 20261118160000:76) there is nothing to tell apart, so nothing extra is shown.
+  const showSavedFrom = answer.ok && (answer.result.copy?.computers ?? 0) > 1;
 
   const tabs = [
     { value: 'all', label: DEALS_TEXT.statusAll, href: DEALS_BASE },
@@ -100,7 +104,7 @@ export default async function MyDealsPage({ searchParams }: PageProps) {
                           <span className="block">
                             {d.todos_open_required ? DEALS_TEXT.openTodos(d.todos_open_required) : DEALS_TEXT.savedAt(formatDate(d.saved_at))}
                           </span>
-                          {typeof d.saved_from === 'number' ? (
+                          {showSavedFrom && typeof d.saved_from === 'number' ? (
                             <span className="block" data-testid="deal-saved-from">{DEALS_TEXT.savedFrom(d.saved_from)}</span>
                           ) : null}
                         </>
@@ -113,7 +117,7 @@ export default async function MyDealsPage({ searchParams }: PageProps) {
                 className="hidden md:block overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm"
                 data-testid="deals-wide-list"
               >
-                <DealsTable rows={answer.result.deals} />
+                <DealsTable rows={answer.result.deals} showSavedFrom={showSavedFrom} />
               </div>
             </>
           )}

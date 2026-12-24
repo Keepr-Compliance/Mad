@@ -45,7 +45,12 @@ export default async function DashboardLayout({
   // started now so it runs alongside the reads below, not after them. Any failure hides the entry (never throws);
   // the pages refuse on their own.
   const myDealsP: Promise<boolean> =
-    !isImpersonating && portal && access && portal.suspended !== true && mayOpenDashboardPath(access, MY_DEALS_PATHS[0])
+    !isImpersonating &&
+    portal &&
+    access &&
+    portal.suspended !== true &&
+    portal.orgSuspended !== true &&
+    mayOpenDashboardPath(access, MY_DEALS_PATHS[0])
       ? myDealsNavVisible(portal.supabase).catch(() => false)
       : Promise.resolve(false);
   const role = access && (access.kind === 'full' || access.kind === 'floor') ? access.role : undefined;
