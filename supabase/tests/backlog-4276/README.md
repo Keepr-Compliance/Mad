@@ -1,6 +1,6 @@
-# BACKLOG-4276 kit: team settings, team readers, team wording, team switch read
+# BACKLOG-4276 kit: team settings, team readers, team wording, team switch read, IT admin switch read
 
-Generated files in this folder are written by `gen_t1.py` to `gen_t5.py`, `probe_t2.py` and `probe_vis.py`; do not hand-edit them. This
+Generated files in this folder are written by `gen_t1.py` to `gen_t6.py`, `probe_t2.py` and `probe_vis.py`; do not hand-edit them. This
 README is hand-written.
 
 | Migration | Generator | Apply file | Rollback |
@@ -10,6 +10,7 @@ README is hand-written.
 | 20261220170000 (team wording, approval page version 4) | `gen_t3.py` | `apply-20261220170000.sql` | `rollback-20261220170000.sql` |
 | 20261220180000 (team switch read: `get_org_ai_team_tools`) | `gen_t4.py` | `apply-20261220180000.sql` | `rollback-20261220180000.sql` |
 | 20261220190000 (team visible, read once: `_mcp_team_visible` body) | `gen_t5.py` | `apply-20261220190000.sql` | `rollback-20261220190000.sql` |
+| 20261229110000 (q27: IT admins read the switch, `get_org_ai_team_tools` role line) | `gen_t6.py` | `apply-20261229110000.sql` | `rollback-20261229110000.sql` |
 
 Checks: `python3 -I gen_t<n>.py check` and `python3 -I gen_t<n>.py selftest` (both run in CI).
 
@@ -171,5 +172,68 @@ session_replication_role` statements in the main block only (never `set_config()
 unit and undone with it: `CREATE OR REPLACE FUNCTION public._mcp_team_visible(uuid)`, its REVOKE / GRANT, the rollback's
 restore and its ledger DELETE (0 rows: the harness applies the migration without its ledger row). Each holds a lock on
 that function until the unit ends.
+
+### 20261229110000 (q27: IT admins read the switch)
+
+- Changes one line of `public.get_org_ai_team_tools(uuid)`'s member check: the role may be `admin` or `it_admin` (was
+  `admin`), plus that line's comment. Everything else is 20261220180000's statement byte for byte (guards and their
+  order, this organization, active licence, not a personal organization, the five answer keys, SECURITY DEFINER,
+  search_path '', REVOKE ALL from PUBLIC, anon, authenticated, service_role, EXECUTE to authenticated). Body md5 before
+  `71a83e5ededd57137f7c415ea98e9813`, after `3e9ebfef0b4da0db748b1c8c32d370a0` (`python3 -I gen_t6.py bodies`).
+- `set_org_ai_team_tools` is not written: it still admits an active admin only; pinned (`cd24338598397e6ec644ccb315ca30a3`)
+  in the pre-check and the post-check.
+- Applied after 20261220180000 (its pre-check refuses otherwise, and unless the getter is at 20261220180000's body).
+  Deploy order: either. A portal built for q27 shows an IT admin no card while the getter still refuses one (fails closed
+  to hidden); the q27 portal is needed for the read-only card.
+- Rollback: `rollback-20261229110000.sql` restores 20261220180000's statement byte for byte; refuses unless the getter is
+  this migration's body and no later version is in the ledger.
+- Order with 20261229100000 (q30, `../backlog-4276-q30/`): 20261229100000 first, then this one, on every database. This
+  pre-check does not look at 20261229100000 and pins nothing it changes. Rollback in reverse: q30's rollback refuses while
+  this version is in the ledger; this one's refuses only for a version later than 20261229110000.
+- After it is applied, the post-checks that pin the 20261220180000 body report a difference on the getter's md5:
+  `postcheck-20261220180000.sql`, `postcheck-final-4276t4.sql`, `postcheck-final-4276t5.sql` (in `../backlog-4263-prod/`),
+  and, on the 4275 branches, `postcheck-final-4275f1/f2/f3.sql`. They are checks of earlier states;
+  `postcheck-20261229110000.sql` and `postcheck-final-4276t6.sql` are the checks for this state.
+
+#### T6 controls (`gen_t6.py` writes two staged calls; WRITTEN, NOT SENT)
+
+For the hosted test database with 20261220180000 applied and kept and 20261229110000 NOT applied; never production. Each
+call is one transaction that ends in `RAISE EXCEPTION 'CONTROLS-ANSWER <call> <json>'`: nothing persists;
+statement_timeout 45 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s. The fixture
+(T1's users, brokerages, plans and members as T4 cuts them, plus IX, an active IT admin of OX, and IS, a suspended IT
+admin of OT) refuses unless 20261220180000 is in the ledger, 20261229110000 is not, the getter is at 20261220180000's
+body and no fixture organization has a switch row.
+
+| Order | File | Units (each undone) |
+|---|---|---|
+| 1 | `harness-4276t6-s0-structure.sql` | structure, every mechanism once (fixture, migration, every check, a statement on top, the put-back, the rollback): clean, M_get_admin_only |
+| 2 | `harness-4276t6-controls-1.sql` | clean, M_get_any_role, M_get_broker_too, M_get_any_org, M_get_inactive_ok, M_get_personal_ok, M_get_no_support, M_get_no_signed_in, M_get_grant_anon, M_set_it_admin |
+
+Per unit: the committed migration (plus the unit's statement on top); AD turns OT on through the setter; IT reads it (on,
+AD, the row's time, plan allowed); AD reads the same; IX reads OX (off, nobody); IT reads plan_allows false with OT's
+plan override off; refused with ok and error only: broker, agent, an admin and an IT admin of another brokerage, a
+suspended admin and a suspended IT admin, a personal organization, no user id, no organization, IT and SP during a
+support session; anon and service_role cannot execute; the setter refuses IT and is at its pin; a second run refuses;
+the rollback restores the old body, IT is refused again and AD still reads.
+
+Send one call at a time from the repo root, appending each raw saved answer to `answers.txt` as it is:
+1. `python3 -I supabase/tests/backlog-4276/gen_t6.py check`.
+2. Send s0; `python3 -I supabase/tests/backlog-4276/gen_t6.py judge answers.txt s0`. **Stop unless it prints `s0: structure OK`.**
+3. Send c1; then `python3 -I supabase/tests/backlog-4276/gen_t6.py judge answers.txt` (exit 0 only when every clean unit
+   is all PASS and every mutation unit is red on its named checks).
+
+Each call is expected to answer with an error (HTTP 400) carrying `CONTROLS-ANSWER`. An HTTP 200 answer means something
+committed: stop and report.
+
+The answer's meta holds `total_s`, `fixture_ms`, `unit_ms` and `later_version` (a ledger version later than this one, or
+null); `judge` prints the times and calls a later version a problem, because the rollback refuses then by design.
+
+Tables written, all rolled back (`python3 -I gen_t6.py footprint`): INSERT into auth.users, users, organizations,
+organization_plans, organization_members (triggers off) and impersonation_sessions; UPDATE organization_plans (OT only,
+feature_overrides); DELETE impersonation_sessions (this call's session only); through the setter, org_ai_settings and
+org_ai_settings_audit (OT only); the rollback's ledger DELETE matches 0 rows (the harness applies the migration without
+its ledger row). Locks on existing tables are ROW EXCLUSIVE or weaker, until the call ends. No table, policy or trigger is
+created, altered or dropped. Per unit the catalog row of `get_org_ai_team_tools` (and, in M_set_it_admin, of
+`set_org_ai_team_tools`) is rewritten and undone with the unit.
 
 Reasons and the review that set this condition: the BACKLOG-4276 tracker comments.

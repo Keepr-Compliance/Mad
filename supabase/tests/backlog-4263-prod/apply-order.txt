@@ -57,3 +57,4 @@
 20261220180000 | 20261220180000_backlog_4276_team_switch_read.sql | 098517f27fbb705e31f6084a347c9975 | transport_lock_timeout: false | postcheck: postcheck-20261220180000.sql | creates: function public.get_org_ai_team_tools
 20261220190000 | 20261220190000_backlog_4276_team_visible_linear.sql | 8538dab92bd249eb07848fe4a3ccff20 | transport_lock_timeout: false | postcheck: postcheck-20261220190000.sql | creates: function public._mcp_team_visible
 20261229100000 | 20261229100000_backlog_4276_submissions_rows_linear.sql | 6c2c8c082d581f3f38e26198a564ac03 | transport_lock_timeout: false | postcheck: - | creates: function public.broker_report_submissions_rows_multi
+20261229110000 | 20261229110000_backlog_4276_it_admin_switch_read.sql | b9fa105ba63b4e3c5ebdcc651a06cc62 | transport_lock_timeout: false | postcheck: postcheck-20261229110000.sql | creates: function public.get_org_ai_team_tools
