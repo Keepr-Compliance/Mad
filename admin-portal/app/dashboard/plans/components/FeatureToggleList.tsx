@@ -20,6 +20,8 @@ import { Card } from '@keepr/design-system';
 import { updatePlanFeature, type FeatureDefinition, type PlanFeature, type FeatureDependency } from '@/lib/admin-queries';
 import { ConfirmationDialog } from '@/components/shared/ConfirmationDialog';
 import { TIER_LABELS } from '@/lib/plan-constants';
+import { filterFeatures, isFeatureSearchActive } from '@/lib/plan-feature-search';
+import { FeatureSearchBox } from './FeatureSearchBox';
 
 interface FeatureState {
   enabled: boolean;
@@ -129,6 +131,14 @@ export function FeatureToggleList({
     relatedNames: string[];
     relatedIds: string[];
   } | null>(null);
+  // BACKLOG-4299: the search only decides which rows render. State, dirty check, dependency
+  // confirmations and save all keep working on every feature.
+  const [query, setQuery] = useState('');
+  const searching = isFeatureSearchActive(query);
+  const shownIds = useMemo(
+    () => new Set(filterFeatures(allFeatures, query).map((fd) => fd.id)),
+    [allFeatures, query],
+  );
 
   // Build lookup maps for dependencies
   const keyToFeature = useMemo(() => {
@@ -564,10 +574,12 @@ export function FeatureToggleList({
   const renderCategorySection = (category: string) => {
     const categoryFeatures = grouped[category];
     if (!categoryFeatures) return null;
+    const shownFeatures = categoryFeatures.filter((fd) => shownIds.has(fd.id));
+    if (shownFeatures.length === 0) return null;
 
     // Split features into platform groups and regular features
-    const platformFeatures = categoryFeatures.filter((fd) => isPlatformKey(fd.key));
-    const regularFeatures = categoryFeatures.filter((fd) => !isPlatformKey(fd.key));
+    const platformFeatures = shownFeatures.filter((fd) => isPlatformKey(fd.key));
+    const regularFeatures = shownFeatures.filter((fd) => !isPlatformKey(fd.key));
 
     const hasPlatformGroups = platformFeatures.length > 0;
     const brokerFeatures = platformFeatures.filter((fd) => getPlatformGroup(fd.key) === 'broker');
@@ -584,7 +596,12 @@ export function FeatureToggleList({
           {canManage && toggleableFeatures.length > 0 && (
             <button
               onClick={() => handleToggleCategory(categoryFeatures)}
-              className="text-xs font-medium text-primary-600 hover:text-primary-700 transition-colors"
+              // Bulk changes skip the dependency confirmation, so they are off while rows are hidden.
+              disabled={searching}
+              title={searching ? 'Clear the search to select all' : undefined}
+              className={`text-xs font-medium ${
+                searching ? 'text-gray-400 cursor-not-allowed' : 'text-primary-600 hover:text-primary-700'
+              } transition-colors`}
             >
               {toggleableFeatures.every((fd) => featureState[fd.id]?.enabled) ? 'Deselect All' : 'Select All'}
             </button>
@@ -670,8 +687,23 @@ export function FeatureToggleList({
         </Card>
       )}
 
+      {allFeatures.length > 0 && (
+        <FeatureSearchBox
+          query={query}
+          onQueryChange={setQuery}
+          shownCount={shownIds.size}
+          totalCount={allFeatures.length}
+        />
+      )}
+
       {/* Feature groups */}
       {sortedCategories.map(renderCategorySection)}
+
+      {searching && shownIds.size === 0 && (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
+          <p className="text-gray-500 text-sm">No features match your search.</p>
+        </div>
+      )}
 
       {allFeatures.length === 0 && (
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
