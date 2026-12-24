@@ -13,10 +13,9 @@ Checks: `python3 -I gen_p2.py check`, `python3 -I gen_p2.py selftest` and the ne
 Text checks in jest: `broker-portal/__tests__/migrations/brokerage-groups-4293-p2.test.ts`.
 
 **s0 was sent once to the test database, rolled back (2026-12-24, pm_comments 399f8314): red, 71 of 2,081 checks, and too
-slow (two units, 22.1 s).** Both were defects of this kit, not of the migration (md5 96d77ec8, unchanged): the fixture
+slow (two units, 22.1 s).** The red was a defect of this kit, not of the migration (md5 96d77ec8, unchanged): the fixture
 wrote the `submission_attempts` rows under random ids, so the `ATT_` probes could not map any row back to its key and
-answered `[]`; and every check extended one jsonb value, which costs quadratic time. The files below are the corrected
-kit and have NOT been sent. The truth tables come from a model of the predicate (`pred` in
+answered `[]`. The files below are the corrected, cheaper kit and have NOT been sent. The truth tables come from a model of the predicate (`pred` in
 `gen_p2.py`) that the generator checks cell by cell against P1's specification (`gen.TRUTH`) before writing anything.
 
 ## What the migration changes
@@ -92,7 +91,10 @@ mutation; then
 7. a second run refuses; the rollback runs and restores every function fingerprint and policy fingerprint to the
    baseline; P1 stays.
 
-The clean unit runs all of it, once per call. A mutation unit runs the group setup, the probe families its named checks
+s0 runs all of it clean, in two units (`clean_zero`: 1, 4, 5; `clean_groups`: 3, 6, 7) so that neither holds the locks for the
+whole matrix. c1 to c4 run clean the families their mutation units use, so every named check is shown green in the call
+where it must go red. In `Z0_` the four functions are probed on two deals (another person's and the viewer BN's own):
+before any group exists the answer depends on nothing else. A mutation unit runs the group setup, the probe families its named checks
 belong to, the catalog checks and the rollback (`unit_families` in `gen_p2.py`); the judge knows how many checks each
 unit must record. Every probe runs in its own block that is always undone, so cells do not depend on order. Checks are
 rows of a temporary table. The answer is compact: per unit the check count, the failing checks (first 40, and counted by
@@ -100,19 +102,21 @@ kind), the controls' named checks and `ms`, the time of each phase (apply, setup
 
 | Order | File | Units | Projected (not measured) |
 |---|---|---|---|
-| 1 | `harness-4293p2-s0-structure.sql` | clean, M_sel_orgwide | 4.7 s |
-| 2 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | 6.4 s |
-| 3 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 6.4 s |
-| 4 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 6.9 s |
-| 5 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | 8.4 s |
-| 6 | `harness-4293p2-cost.sql` | cost | 4 to 15 s |
+| 1 | `harness-4293p2-s0-structure.sql` | clean_zero, clean_groups, M_sel_orgwide | 10.9 s |
+| 2 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | 5.1 s |
+| 3 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 5.3 s |
+| 4 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 9.5 s |
+| 5 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | 15.6 s |
+| 6 | `harness-4293p2-cost.sql` | cost | at most 14 s |
 
-How the projection is made: in the first s0, everything outside the units took 1.58 s, of which 0.50 s was the fixture; the
-other 1.08 s held the 341 baseline probes, so a probe costs at most 3.2 ms. A unit = 0.54 s (P1's clean unit: apply, 300
-checks, rollback) + 3.2 ms x its probes: 615 in the clean unit (2.5 s), 0 to 222 in a mutation unit (0.55 to 1.25 s).
-A call = 1.58 s + its units. The recording of the checks is not in that sum. Re-project from the next s0 before sending c1
-to c4: (total_s - sum of unit_ms) + clean + the slowest mutation unit x their number. The `UPD_` probes scan the whole
-table (`n_submissions` in the meta; 36 on 2026-12-24). A unit is skipped (and judged a failure) after 22 s of call time.
+How the projection is made: every millisecond of the first kit's clean unit (9,754 ms) beyond P1's own clean unit (544 ms)
+is charged to its 615 probes: 15.0 ms a probe. A unit = 0.54 s + 15.0 ms x its probes; a call = 1.58 s (everything
+outside the units in the first s0) + its units. If the row-reading probes (SEL, ATT, UPD) carried all of it instead, no
+call would pass 17 s either. Where those milliseconds go is NOT proven: the likely part is the predicate itself, called once
+per row, with every SQL function nested in it planned again on each call (measured read-only on the test database:
+`can_review_submission` alone 0.20 ms a call); recording the checks is not it (500 appends to one jsonb value: 21 ms). The
+`ms` of the next s0 will say. Re-project from it before sending c1 to c4. The `UPD_` probes scan the whole table
+(`n_submissions` in the meta; 36 on 2026-12-24). A unit is skipped (and judged a failure) after 22 s of call time.
 
 Send (hosted test database only; never production), from the repo root, one call at a time:
 
@@ -147,7 +151,7 @@ stop and report.
 
 ### Cost (call k): UNMEASURED
 
-OG grows by N = 1,000 submitted rows (SA, SB, SN, S2 in turn), then by another 1,000. Before any unit: EXPLAIN (ANALYZE,
+OG grows by N = 500 submitted rows (SA, SB, SN, S2 in turn), then by another 500. Before any unit: EXPLAIN (ANALYZE,
 BUFFERS) of the submissions list (`SELECT id, status, created_at ... WHERE organization_id = OG ORDER BY created_at DESC`)
 as BA (group broker), BN (broker in no group) and AD (admin), under today's policy, at N and 2N. In the unit (P1 + P2,
 groups set up): the same at 2N, then with the second batch deleted, at N. Thresholds, per viewer:
@@ -160,7 +164,8 @@ inflate hits at N (the ratio check is easier to pass than a clean N would make i
 thresholds is judge-level only (selftest plant), not a runtime mutant.
 
 The predicate is SECURITY DEFINER with a search_path, so it is never inlined and runs per row with per-row arguments; the
-old policy's `can_review_submission` already ran per row. The 4276 T5 cost check (`_mcp_team_visible` as mcp_reader)
+old policy's `can_review_submission` already ran per row. **Expect `K_delta_*` to be close or red:** the first s0 suggests
+the new predicate costs several times the old one per row (not proven; this call measures it). The 4276 T5 cost check (`_mcp_team_visible` as mcp_reader)
 also reads this policy and will see the new per-row cost: re-run it at P4. Not measured anywhere yet.
 
 ### Locks
@@ -169,7 +174,8 @@ also reads this policy and will see the new per-row cost: re-run it at P4. Not m
   run P1's rollback, so not its ACCESS EXCLUSIVE); P2's ALTER POLICY
   takes **ACCESS EXCLUSIVE on `public.transaction_submissions` and `public.submission_attempts` until the unit ends**:
   other sessions' reads AND writes of those two tables wait meanwhile. Measured on the first kit: 9.8 and 10.8 s per
-  unit. Projected now: at most 2.5 s in the clean unit, 0.55 to 1.25 s in a mutation unit.
+  unit. Projected now: at most 3.9 and 4.6 s in s0's clean units, 0.8 to 3.9 s in the others' clean unit, 0.5 to 1.3 s
+  in most mutation units (3.9 and 3.6 s in M_own_dropped and M_own_ungated).
 - The baseline block (before the units) and the `TRX_` / `WCX_` probes also run ALTER POLICY / DISABLE TRIGGER on
   `public.transaction_submissions` inside undone blocks: ACCESS EXCLUSIVE for each probe (milliseconds).
 - The fixture: row locks on its own new rows for the whole call.
@@ -185,7 +191,7 @@ also reads this policy and will see the new per-row cost: re-run it at P4. Not m
 - per unit: P1's tables and group rows, P1's ledger row in `supabase_migrations.schema_migrations`;
 - probes: UPDATE of `public.transaction_submissions` as authenticated / anon, and the four reviewer functions (each stops
   at its reviewer or status gate before writing), every one inside a block that is always undone;
-- call k: 2,000 more `transaction_submissions` rows (triggers off), and a DELETE of the second 1,000 inside the unit.
+- call k: 1,000 more `transaction_submissions` rows (triggers off), and a DELETE of the second 500 inside the unit.
 
 ## Apply and rollback
 
