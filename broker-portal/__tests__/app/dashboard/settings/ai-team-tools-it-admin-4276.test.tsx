@@ -59,7 +59,8 @@ describe('IT admin: the card is read-only', () => {
     expect(sw).toHaveAttribute('aria-checked', 'true');
     expect(sw).toBeDisabled();
     expect(sw).toHaveAttribute('aria-readonly', 'true');
-    expect(sw.className.split(/\s+/)).toContain('cursor-default');
+    // the same look as the settings page's other switches when they cannot be changed (the JIT switch in a support session)
+    expect(sw.className.split(/\s+/)).toEqual(expect.arrayContaining(['disabled:opacity-50', 'disabled:cursor-not-allowed']));
     expect(sw.className.split(/\s+/)).not.toContain('cursor-pointer');
     await userEvent.click(sw);
     expect(mockSet).not.toHaveBeenCalled();
