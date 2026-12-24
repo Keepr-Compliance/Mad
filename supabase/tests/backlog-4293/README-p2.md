@@ -122,7 +122,7 @@ kind), the controls' named checks and `ms`, the time of each phase (apply, setup
 | Order | File | Units | Projected: whole call, longest unit |
 |---|---|---|---|
 | 1 | `harness-4293p2-s0-structure.sql` | clean_zero, clean_groups, M_sel_orgwide | 5.9 s, 2.3 s |
-| 2 | `harness-4293p2-cost.sql` | cost_10x, cost_slow_set, cost_100x, cost_100x_row | 5.5 s, 1.9 s |
+| 2 | `harness-4293p2-cost.sql` | cost_10x, cost_slow_set, cost_100x, cost_100x_row | about 6.5 s, 2.1 s |
 | 3 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | 3.2 s, 0.3 s |
 | 4 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 3.3 s, 0.4 s |
 | 5 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 4.6 s, 1.0 s |
@@ -219,7 +219,7 @@ three viewers held the lock for 5.3 s.
 | `set` against `today` | no slower at 214 deals (measured 1 to 2 against 26 ms); at most + 25 ms at 2,194 (3 to 4 against 330) |
 | growth of `set` | hits at 2,194 < 15 x hits at 214 (linear 10, quadratic 100; measured 2.6) |
 | `row` against `set`, BA at 2,194 | over 3 x (measured about 420 x): a migration that went back to judging row by row is red |
-| `slow` | must break at least one rule above, or the rules cannot see a per-row build |
+| `slow` | must break at least one rule above, or the rules cannot see a per-row build. Its cost has never been measured; only the 214-deal limit applies to it |
 
 Before production: a read-only EXPLAIN (ANALYZE, BUFFERS) of the list read and of the unscoped read at
 `broker-portal/lib/submissions/allowedOrgs.ts:52-55`, at the largest real brokerage, as a group reviewer, a broker in no
@@ -232,7 +232,7 @@ group and an admin. The 4276 T5 cost check also reads this policy: re-run it at 
   takes **ACCESS EXCLUSIVE on `public.transaction_submissions` and `public.submission_attempts` until the unit ends**:
   other sessions' reads AND writes of those two tables wait meanwhile. Measured with the first draft: s0 1.45, 1.31 and
   0.24 s a unit; the cost call 0.28, 1.64, 1.38 and 5.35 s. Projected now: the longest unit of each call is in the table
-  above, at most 2.3 s; in the cost call 0.7, 0.5, 0.2 and 1.9 s.
+  above, at most 2.3 s; in the cost call about 0.8, 0.5, 0.3 and 2.1 s.
 - The baseline block (before the units) and the `TRX_` / `WCX_` probes also run ALTER POLICY / DISABLE TRIGGER on
   `public.transaction_submissions` inside undone blocks: ACCESS EXCLUSIVE for each probe (milliseconds).
 - The fixture: row locks on its own new rows for the whole call.

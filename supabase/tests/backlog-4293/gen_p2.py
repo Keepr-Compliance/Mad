@@ -1132,7 +1132,7 @@ CALLS = {  # call -> (mutation units after clean, expected seconds, file)
     'c4': (['M_rs_orgwide', 'M_rb_keeps_select', 'M_own_dropped', 'M_own_ungated', 'M_upd_own_any_role'], 'about 10 (projected)', 'harness-4293p2-controls-4.sql'),
     'c5': (['M_set_orgs_any_caller', 'M_set_pairs_any_caller', 'M_set_invoker', 'M_set_own_lost', 'M_set_archived_pairs', 'M_set_archived_counts',
             'M_set_ended_reviewer', 'M_set_service_off', 'M_set_grant_anon'], 'about 16 (projected)', 'harness-4293p2-controls-5.sql'),
-    'k': ([], 'about 6 (projected)', 'harness-4293p2-cost.sql'),
+    'k': ([], 'about 7 (projected)', 'harness-4293p2-cost.sql'),
 }
 
 
