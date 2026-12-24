@@ -31,7 +31,18 @@ anon, authenticated, service_role first). The owner is `auth.uid()` from the cal
 The pre-check pins the ten dependency bodies (five readers, `_mcp_bump`, `_mcp_impersonating`, `_mcp_reader_ok`,
 `_mcp_refuse`, `cloud_autosave_entitled`); a later migration that changes one of them must re-pin here.
 
-Portal callers (PR-2) must call with POST (`supabase.rpc` default): a GET runs read-only and the budget write fails.
+## Notes for PR-2 (the portal pages)
+
+- Call with POST (`supabase.rpc` default) and the signed-in session client: a GET runs read-only and the budget write
+  fails; a service or support-session client has no EXECUTE.
+- Call the read functions one after another, or retry once on `busy`: `_mcp_bump` holds the person's minute row until
+  the call's transaction commits, and a second call waits 1 s for it before answering `busy`. A deal page that fires
+  `web_get_deal` and `web_list_deal_messages` at the same time can get `busy` on one of them.
+- `not_entitled` also means the messages upload switch is off (message wrappers), the same code as no licence.
+- `checklists.more` true: a reader cut applied (30 lists, 500 items, 60 KB); re-call with `p_checklist_id`. There is no
+  only-open option. A todo's `due_date` is in frame v2 only (the AI writes switch on).
+- Known differences from the AI path: the web path has no global off switch (the AI path has `mcp_settings.enabled`;
+  here only the rollback removes the functions) and writes no call-log row (`mcp_call_log`) and no message-read row.
 
 ## Hosted-test calls (WRITTEN, NOT SENT)
 
@@ -67,6 +78,7 @@ committed: stop and report.
   UPDATE public.cloud_autosave_settings (the fixture users' rows: active install, notice version).
 - Fixture, through product functions: member_addons (`assign_member_addon` as service_role), cloud_autosave_settings
   (`set_my_cloud_autosave` as the user).
+- Fixture, singleton: UPDATE public.cloud_release_switches (messages_upload on, only when it is off; see Locks).
 - Controls: public.impersonation_sessions (one row for AG, inserted and deleted per wrapper), public.mcp_rate_counters
   (the web_ buckets of the fixture users, written by the wrappers; cleared and set by the harness, keyed to them).
 - The migration and rollback under test: CREATE / DROP FUNCTION of the four web_ wrappers, their grants, DELETE of the

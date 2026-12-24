@@ -27,6 +27,7 @@ The calls are valid only on a database where the ten dependencies have the pinne
 the migration's own pre-check and the fixture stop the call otherwise (fail closed).
 """
 import json
+import os
 import re
 
 CALL_SIZE = 6  # mutation units per call (clean is in every call)
@@ -469,6 +470,13 @@ def static_problems(files_, g):
             bad.append(f'{p}: a forbidden statement')
         if re.search(r'@(?!example\.test)[a-z0-9.-]+\.[a-z]+', own):
             bad.append(f'{p}: an email address outside example.test')
+    # every table a call writes is named in the README's "Tables written" section (a sitting failed on this omission)
+    rp = f'{g.REL}/README.md'
+    readme = files_.get(rp) if rp in files_ else open(os.path.join(g.REPO, rp), encoding='utf-8').read()
+    sec = readme.split('### Tables written', 1)[1].split('\n### ', 1)[0] if '### Tables written' in readme else ''
+    for tb in written_tables(hs):
+        if tb not in sec:
+            bad.append(f'README: "Tables written" does not name {tb}')
     names = check_names()
     for u, (stmt, red) in mutations(g).items():
         if stmt in g.STMTS.values():
@@ -479,6 +487,11 @@ def static_problems(files_, g):
     if len(set(names)) != len(names):
         bad.append('duplicate check names')
     return bad
+
+
+def written_tables(hs):
+    own = harness_own('\n'.join(hs.values()))
+    return sorted({m.group(2) for m in re.finditer(r'\b(INSERT\s+INTO|(?<!DO )UPDATE|DELETE\s+FROM)\s+' + TABLE, own)})
 
 
 def footprint(g):
@@ -635,6 +648,8 @@ def static_plants(g):
         ('needs-review left out by default', sub(mk, "p_review IS NOT DISTINCT FROM 'linked_only'", "p_review IS DISTINCT FROM 'all'")),
         ('lock_timeout missing', sub(mk, "SET LOCAL lock_timeout = '3s';\n", '')),
         ('rollback drop removed', sub(rk, g.RB_DROP, '')),
+        ('README omits a table the calls write', {**base, f'{g.REL}/README.md': open(os.path.join(g.REPO, g.REL, 'README.md'), encoding='utf-8').read()
+            .replace('public.cloud_release_switches', 'the switch row')}),
         ('harness update not keyed to this call', {**base, f'{g.REL}/harness-4295-controls-1.sql': base[f'{g.REL}/harness-4295-controls-1.sql'].replace(
             "SET notice_version = NULL WHERE user_id = pg_temp.f('AG');", "SET notice_version = NULL WHERE true;", 1)}),
     ]
