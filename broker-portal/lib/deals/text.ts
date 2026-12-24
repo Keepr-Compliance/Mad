@@ -44,6 +44,8 @@ export const DEALS_TEXT = {
   messagesHidden: W.deals_messages_hidden.text,
   messagesMore: W.deals_messages_more.text,
   messagesShort: W.deals_messages_short.text,
+  messagesEarlier: W.deals_messages_earlier.text,
+  messagesLater: W.deals_messages_later.text,
   labelNeedsReview: W.deals_label_needs_review.text,
   labelHidden: W.deals_label_hidden.text,
   labelUnknown: W.deals_label_unknown.text,

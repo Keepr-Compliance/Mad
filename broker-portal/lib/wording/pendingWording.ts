@@ -135,6 +135,8 @@ export const PENDING_WORDING: {
   readonly deals_message_back: PendingText;
   readonly deals_messages_more: PendingText;
   readonly deals_messages_short: PendingText;
+  readonly deals_messages_earlier: PendingText;
+  readonly deals_messages_later: PendingText;
   readonly deals_label_needs_review: PendingText;
   readonly deals_label_hidden: PendingText;
   readonly deals_label_unknown: PendingText;
@@ -816,6 +818,18 @@ export const PENDING_WORDING: {
     id: 'DEALS-104',
     servedAt: 'app/dashboard/deals/[id]/page.tsx (in an open conversation)',
     text: 'Long messages are shortened here. View Full shows the whole message.',
+    approved: false,
+  },
+  deals_messages_earlier: {
+    id: 'DEALS-105',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (before the first message of an open conversation, when there is a next page)',
+    text: 'Earlier messages of this conversation may be on the next page.',
+    approved: false,
+  },
+  deals_messages_later: {
+    id: 'DEALS-106',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (after the last message of an open conversation, when there is a previous page)',
+    text: 'Later messages of this conversation may be on the previous page.',
     approved: false,
   },
   // desktop: src/components/transactionDetailsModule/components/ReviewQueueSection.tsx:453

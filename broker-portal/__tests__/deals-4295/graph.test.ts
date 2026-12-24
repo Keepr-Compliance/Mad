@@ -95,6 +95,7 @@ describe('what the My deals pages can reach', () => {
     expect(files).toEqual(
       expect.arrayContaining([
         'components/submission/ChecklistParts.tsx',
+        'components/submission/ConversationParts.tsx',
         'components/submission/ListParts.tsx',
         'components/submission/PropertyParts.tsx',
         'lib/deals/webReads.ts',
@@ -109,6 +110,8 @@ describe('what the My deals pages can reach', () => {
 
   it.each([
     ['components/submission/ChecklistParts.tsx', "import { setReviewerCheck } from '@/lib/actions/submissionChecklists';", 'ChecklistParts.tsx -> lib/actions/submissionChecklists.ts'],
+    ['components/submission/ConversationParts.tsx', "import { AttachmentViewerModal } from './AttachmentViewerModal';", 'ConversationParts.tsx -> components/submission/AttachmentViewerModal.tsx'],
+    ['lib/submissions/threads.ts', "import { ReviewActions } from '@/components/submission/ReviewActions';", 'threads.ts -> components/submission/ReviewActions.tsx'],
     ['components/deals/DealChecklists.tsx', "import { ChecklistReview } from '@/components/submission/ChecklistReview';", 'DealChecklists.tsx -> components/submission/ChecklistReview.tsx'],
     ['components/deals/DealsParts.tsx', "import { createServiceClient } from '@/lib/supabase/service';", 'DealsParts.tsx -> lib/supabase/service.ts'],
     ['components/deals/DealFilters.tsx', "import { listDeals } from '@/lib/deals/webReads';", 'a client file reaches lib/deals/webReads.ts'],

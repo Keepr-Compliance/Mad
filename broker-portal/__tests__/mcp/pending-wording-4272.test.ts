@@ -173,6 +173,8 @@ describe('the pending-wording registry', () => {
       ['deals_message_back', 'DEALS-49'], // BACKLOG-4295
       ['deals_messages_more', 'DEALS-103'], // BACKLOG-4295
       ['deals_messages_short', 'DEALS-104'], // BACKLOG-4295
+      ['deals_messages_earlier', 'DEALS-105'], // BACKLOG-4295
+      ['deals_messages_later', 'DEALS-106'], // BACKLOG-4295
       ['deals_label_needs_review', 'DEALS-45'], // BACKLOG-4295
       ['deals_label_hidden', 'DEALS-46'], // BACKLOG-4295
       ['deals_label_unknown', 'DEALS-47'], // BACKLOG-4295

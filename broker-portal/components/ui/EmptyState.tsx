@@ -113,12 +113,16 @@ export function EmptySubmissions({
 /**
  * Empty Messages State
  */
-export function EmptyMessages() {
+export function EmptyMessages({
+  description = "This submission doesn't have any attached messages.",
+}: {
+  description?: string;
+}) {
   return (
     <EmptyState
       icon={<MessagesIcon />}
       title="No messages"
-      description="This submission doesn't have any attached messages."
+      description={description}
     />
   );
 }

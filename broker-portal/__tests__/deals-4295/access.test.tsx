@@ -42,6 +42,7 @@ describe('static: My deals reads only through the web_* functions with the sessi
       'components/deals/DealChecklists.tsx',
       'components/deals/DealContacts.tsx',
       'components/deals/DealFilters.tsx',
+      'components/deals/DealMessages.tsx',
       'components/deals/DealsAutoRefresh.tsx',
       'components/deals/DealsParts.tsx',
       'lib/deals/listUrl.ts',
