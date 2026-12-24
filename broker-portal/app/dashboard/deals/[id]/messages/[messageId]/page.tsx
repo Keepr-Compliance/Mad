@@ -34,7 +34,7 @@ export default async function MyDealMessagePage({ params, searchParams }: PagePr
   if (!answer.ok || link === null) {
     return (
       <div className="max-w-5xl mx-auto">
-        <BackLink href={back}>{DEALS_TEXT.messageBack}</BackLink>
+        <BackLink href={back} />
         <DealRefusal refusal={answer.ok ? 'not_found' : answer.refusal} />
       </div>
     );
@@ -47,7 +47,7 @@ export default async function MyDealMessagePage({ params, searchParams }: PagePr
   return (
     <div className="max-w-5xl mx-auto space-y-4">
       <DealsAutoRefresh />
-      <BackLink href={back}>{DEALS_TEXT.messageBack}</BackLink>
+      <BackLink href={back} />
       <div className="flex flex-wrap items-center gap-1.5" data-testid="message-labels">
         <StatusPill hue={m.channel === 'email' ? 'blue' : 'purple'}>{DEALS_TEXT.channel[m.channel] ?? m.channel}</StatusPill>
         <MessageLabels link={link} />

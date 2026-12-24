@@ -29,14 +29,20 @@ const ENTRIES = Object.entries(PENDING_WORDING) as Array<[string, PendingText]>;
  * keeps the normal length floor and must have a 15+ character fragment found only in the registry.
  */
 const SHORT_LABELS = new Set([
-  'deals_title', 'deals_status_all', 'deals_status_active', 'deals_status_pending', 'deals_status_closed',
-  'deals_next_page', 'deals_first_page', 'deals_saved_at', 'deals_back', 'deals_tab_details', 'deals_tab_people',
-  'deals_tab_todos', 'deals_field_status', 'deals_field_type', 'deals_field_sale_price', 'deals_field_listing_price',
-  'deals_field_accepted', 'deals_field_inspection', 'deals_field_financing', 'deals_field_closing',
-  'deals_todos_required', 'deals_todos_done', 'deals_todos_private', 'deals_sign_in', 'deals_field_address',
-  // BACKLOG-4295 PR-2b (messages)
-  'deals_tab_messages', 'deals_channel_email', 'deals_channel_text', 'deals_label_needs_review', 'deals_label_hidden',
-  'deals_no_subject', 'deals_message_back', 'deals_message_from', 'deals_message_to', 'deals_message_cc',
+  'deals_title', 'deals_status_all', 'deals_status_active', 'deals_status_pending',
+  'deals_status_closed', 'deals_next_page', 'deals_first_page', 'deals_back',
+  'deals_tab_overview', 'deals_key_contacts', 'deals_tab_checklist', 'deals_field_status',
+  'deals_field_type', 'deals_field_sale_price', 'deals_field_listing_price', 'deals_field_closing',
+  'deals_contacts_empty', 'deals_item_required', 'deals_checklist_private', 'deals_sign_in',
+  'deals_summary', 'deals_field_audit_period', 'deals_audit_ongoing', 'deals_audit_through',
+  'deals_type_listing', 'deals_type_sale', 'deals_type_other', 'deals_contact_primary',
+  'deals_contact_deleted', 'deals_contact_no_name', 'deals_item_optional', 'deals_checklists',
+  'deals_checklist_none_required', 'deals_checklist_items', 'deals_checklist_count', 'deals_item_note',
+  'deals_item_due', 'deals_checklist_no_items', 'deals_open_checklist', 'deals_role_client_purchase',
+  'deals_role_client_sale', 'deals_role_agent', 'deals_role_buyers_agent', 'deals_role_listing_agent',
+  'deals_role_co_agent', 'deals_role_hoa_management', 'deals_role_unknown', 'deals_tab_messages',
+  'deals_channel_email', 'deals_channel_text', 'deals_label_needs_review', 'deals_label_hidden',
+  'deals_no_subject', 'deals_message_from', 'deals_message_to', 'deals_message_cc',
   'deals_message_sent', 'deals_message_part', 'deals_message_prev_part', 'deals_message_next_part',
 ]);
 
@@ -120,65 +126,93 @@ describe('the pending-wording registry', () => {
       ['ai_team_switch_failed', 'TEAM-S5'], // BACKLOG-4276 PR-4
       ['ai_team_switch_unconfirmed', 'TEAM-S6'], // BACKLOG-4276 follow-up
       ['ai_team_agent_notice', 'TEAM-N1'], // BACKLOG-4276 PR-4 (not served yet)
-      ['deals_title', 'DEALS-1'], // BACKLOG-4295 PR-2
-      ['deals_subtitle', 'DEALS-2'], // BACKLOG-4295 PR-2
-      ['deals_empty', 'DEALS-3'], // BACKLOG-4295 PR-2
-      ['deals_status_all', 'DEALS-4'], // BACKLOG-4295 PR-2
-      ['deals_status_active', 'DEALS-5'], // BACKLOG-4295 PR-2
-      ['deals_status_pending', 'DEALS-6'], // BACKLOG-4295 PR-2
-      ['deals_status_closed', 'DEALS-7'], // BACKLOG-4295 PR-2
-      ['deals_next_page', 'DEALS-8'], // BACKLOG-4295 PR-2
-      ['deals_first_page', 'DEALS-9'], // BACKLOG-4295 PR-2
-      ['deals_open_todos', 'DEALS-10'], // BACKLOG-4295 PR-2
-      ['deals_saved_at', 'DEALS-11'], // BACKLOG-4295 PR-2
-      ['deals_back', 'DEALS-12'], // BACKLOG-4295 PR-2
-      ['deals_tab_details', 'DEALS-13'], // BACKLOG-4295 PR-2
-      ['deals_tab_people', 'DEALS-14'], // BACKLOG-4295 PR-2
-      ['deals_tab_todos', 'DEALS-15'], // BACKLOG-4295 PR-2
-      ['deals_field_status', 'DEALS-16'], // BACKLOG-4295 PR-2
-      ['deals_field_type', 'DEALS-17'], // BACKLOG-4295 PR-2
-      ['deals_field_sale_price', 'DEALS-18'], // BACKLOG-4295 PR-2
-      ['deals_field_listing_price', 'DEALS-19'], // BACKLOG-4295 PR-2
-      ['deals_field_accepted', 'DEALS-20'], // BACKLOG-4295 PR-2
-      ['deals_field_inspection', 'DEALS-21'], // BACKLOG-4295 PR-2
-      ['deals_field_financing', 'DEALS-22'], // BACKLOG-4295 PR-2
-      ['deals_field_closing', 'DEALS-23'], // BACKLOG-4295 PR-2
-      ['deals_people_empty', 'DEALS-24'], // BACKLOG-4295 PR-2
-      ['deals_people_withheld', 'DEALS-25'], // BACKLOG-4295 PR-2
-      ['deals_people_more', 'DEALS-26'], // BACKLOG-4295 PR-2
-      ['deals_todos_empty', 'DEALS-27'], // BACKLOG-4295 PR-2
-      ['deals_todos_required', 'DEALS-28'], // BACKLOG-4295 PR-2
-      ['deals_todos_done', 'DEALS-29'], // BACKLOG-4295 PR-2
-      ['deals_todos_private', 'DEALS-30'], // BACKLOG-4295 PR-2
-      ['deals_todos_more', 'DEALS-31'], // BACKLOG-4295 PR-2
-      ['deals_refused_not_signed_in', 'DEALS-32'], // BACKLOG-4295 PR-2
-      ['deals_sign_in', 'DEALS-33'], // BACKLOG-4295 PR-2
-      ['deals_refused_impersonating', 'DEALS-34'], // BACKLOG-4295 PR-2
-      ['deals_refused_not_entitled', 'DEALS-35'], // BACKLOG-4295 PR-2
-      ['deals_refused_rate_limited', 'DEALS-36'], // BACKLOG-4295 PR-2
-      ['deals_refused_not_found', 'DEALS-37'], // BACKLOG-4295 PR-2
-      ['deals_refused_busy', 'DEALS-38'], // BACKLOG-4295 PR-2
-      ['deals_refused_error', 'DEALS-39'], // BACKLOG-4295 PR-2
-      ['deals_field_address', 'DEALS-40'], // BACKLOG-4295 PR-2
-      ['deals_tab_messages', 'DEALS-41'], // BACKLOG-4295 PR-2
-      ['deals_messages_empty', 'DEALS-42'], // BACKLOG-4295 PR-2
-      ['deals_channel_email', 'DEALS-43'], // BACKLOG-4295 PR-2
-      ['deals_channel_text', 'DEALS-44'], // BACKLOG-4295 PR-2
-      ['deals_label_needs_review', 'DEALS-45'], // BACKLOG-4295 PR-2
-      ['deals_label_hidden', 'DEALS-46'], // BACKLOG-4295 PR-2
-      ['deals_label_unknown', 'DEALS-47'], // BACKLOG-4295 PR-2
-      ['deals_no_subject', 'DEALS-48'], // BACKLOG-4295 PR-2
-      ['deals_message_back', 'DEALS-49'], // BACKLOG-4295 PR-2
-      ['deals_message_from', 'DEALS-50'], // BACKLOG-4295 PR-2
-      ['deals_message_to', 'DEALS-51'], // BACKLOG-4295 PR-2
-      ['deals_message_cc', 'DEALS-52'], // BACKLOG-4295 PR-2
-      ['deals_message_sent', 'DEALS-53'], // BACKLOG-4295 PR-2
-      ['deals_message_no_body', 'DEALS-54'], // BACKLOG-4295 PR-2
-      ['deals_message_part', 'DEALS-55'], // BACKLOG-4295 PR-2
-      ['deals_message_prev_part', 'DEALS-56'], // BACKLOG-4295 PR-2
-      ['deals_message_next_part', 'DEALS-57'], // BACKLOG-4295 PR-2
-      ['deals_saved_from', 'DEALS-58'], // BACKLOG-4295 PR-2
-      ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295 PR-2
+      ['deals_title', 'DEALS-1'], // BACKLOG-4295
+      ['deals_subtitle', 'DEALS-2'], // BACKLOG-4295
+      ['deals_empty', 'DEALS-3'], // BACKLOG-4295
+      ['deals_status_all', 'DEALS-4'], // BACKLOG-4295
+      ['deals_status_active', 'DEALS-5'], // BACKLOG-4295
+      ['deals_status_pending', 'DEALS-6'], // BACKLOG-4295
+      ['deals_status_closed', 'DEALS-7'], // BACKLOG-4295
+      ['deals_next_page', 'DEALS-8'], // BACKLOG-4295
+      ['deals_first_page', 'DEALS-9'], // BACKLOG-4295
+      ['deals_open_todos', 'DEALS-10'], // BACKLOG-4295
+      ['deals_saved_at', 'DEALS-11'], // BACKLOG-4295
+      ['deals_back', 'DEALS-12'], // BACKLOG-4295
+      ['deals_tab_overview', 'DEALS-13'], // BACKLOG-4295
+      ['deals_key_contacts', 'DEALS-14'], // BACKLOG-4295
+      ['deals_tab_checklist', 'DEALS-15'], // BACKLOG-4295
+      ['deals_field_status', 'DEALS-16'], // BACKLOG-4295
+      ['deals_field_type', 'DEALS-17'], // BACKLOG-4295
+      ['deals_field_sale_price', 'DEALS-18'], // BACKLOG-4295
+      ['deals_field_listing_price', 'DEALS-19'], // BACKLOG-4295
+      ['deals_field_closing', 'DEALS-23'], // BACKLOG-4295
+      ['deals_contacts_empty', 'DEALS-24'], // BACKLOG-4295
+      ['deals_contact_withheld', 'DEALS-25'], // BACKLOG-4295
+      ['deals_contacts_more', 'DEALS-26'], // BACKLOG-4295
+      ['deals_checklist_empty', 'DEALS-27'], // BACKLOG-4295
+      ['deals_item_required', 'DEALS-28'], // BACKLOG-4295
+      ['deals_checklist_private', 'DEALS-30'], // BACKLOG-4295
+      ['deals_checklist_more', 'DEALS-31'], // BACKLOG-4295
+      ['deals_refused_not_signed_in', 'DEALS-32'], // BACKLOG-4295
+      ['deals_sign_in', 'DEALS-33'], // BACKLOG-4295
+      ['deals_refused_impersonating', 'DEALS-34'], // BACKLOG-4295
+      ['deals_refused_not_entitled', 'DEALS-35'], // BACKLOG-4295
+      ['deals_refused_rate_limited', 'DEALS-36'], // BACKLOG-4295
+      ['deals_refused_not_found', 'DEALS-37'], // BACKLOG-4295
+      ['deals_refused_busy', 'DEALS-38'], // BACKLOG-4295
+      ['deals_refused_error', 'DEALS-39'], // BACKLOG-4295
+      ['deals_saved_from', 'DEALS-58'], // BACKLOG-4295
+      ['deals_summary', 'DEALS-60'], // BACKLOG-4295
+      ['deals_field_audit_period', 'DEALS-61'], // BACKLOG-4295
+      ['deals_audit_ongoing', 'DEALS-62'], // BACKLOG-4295
+      ['deals_audit_through', 'DEALS-63'], // BACKLOG-4295
+      ['deals_type_listing', 'DEALS-64'], // BACKLOG-4295
+      ['deals_type_sale', 'DEALS-65'], // BACKLOG-4295
+      ['deals_type_other', 'DEALS-66'], // BACKLOG-4295
+      ['deals_contact_primary', 'DEALS-67'], // BACKLOG-4295
+      ['deals_contact_deleted', 'DEALS-68'], // BACKLOG-4295
+      ['deals_contact_no_name', 'DEALS-69'], // BACKLOG-4295
+      ['deals_item_optional', 'DEALS-70'], // BACKLOG-4295
+      ['deals_checklists', 'DEALS-71'], // BACKLOG-4295
+      ['deals_checklist_progress', 'DEALS-72'], // BACKLOG-4295
+      ['deals_checklist_none_required', 'DEALS-73'], // BACKLOG-4295
+      ['deals_checklist_items', 'DEALS-74'], // BACKLOG-4295
+      ['deals_checklist_count', 'DEALS-76'], // BACKLOG-4295
+      ['deals_item_note', 'DEALS-77'], // BACKLOG-4295
+      ['deals_item_due', 'DEALS-78'], // BACKLOG-4295
+      ['deals_my_items_line', 'DEALS-79'], // BACKLOG-4295
+      ['deals_my_items_done', 'DEALS-80'], // BACKLOG-4295
+      ['deals_checklist_no_items', 'DEALS-81'], // BACKLOG-4295
+      ['deals_open_checklist', 'DEALS-82'], // BACKLOG-4295
+      ['deals_no_address', 'DEALS-84'], // BACKLOG-4295
+      ['deals_role_client_purchase', 'DEALS-85'], // BACKLOG-4295
+      ['deals_role_client_sale', 'DEALS-86'], // BACKLOG-4295
+      ['deals_role_client', 'DEALS-87'], // BACKLOG-4295
+      ['deals_role_agent', 'DEALS-88'], // BACKLOG-4295
+      ['deals_role_buyers_agent', 'DEALS-89'], // BACKLOG-4295
+      ['deals_role_listing_agent', 'DEALS-90'], // BACKLOG-4295
+      ['deals_role_co_agent', 'DEALS-91'], // BACKLOG-4295
+      ['deals_role_mortgage_broker', 'DEALS-92'], // BACKLOG-4295
+      ['deals_role_transaction_coordinator', 'DEALS-93'], // BACKLOG-4295
+      ['deals_role_hoa_management', 'DEALS-94'], // BACKLOG-4295
+      ['deals_role_unknown', 'DEALS-95'], // BACKLOG-4295
+      ['deals_tab_messages', 'DEALS-41'], // BACKLOG-4295
+      ['deals_messages_empty', 'DEALS-42'], // BACKLOG-4295
+      ['deals_channel_email', 'DEALS-43'], // BACKLOG-4295
+      ['deals_channel_text', 'DEALS-44'], // BACKLOG-4295
+      ['deals_label_needs_review', 'DEALS-45'], // BACKLOG-4295
+      ['deals_label_hidden', 'DEALS-46'], // BACKLOG-4295
+      ['deals_label_unknown', 'DEALS-47'], // BACKLOG-4295
+      ['deals_no_subject', 'DEALS-48'], // BACKLOG-4295
+      ['deals_message_from', 'DEALS-50'], // BACKLOG-4295
+      ['deals_message_to', 'DEALS-51'], // BACKLOG-4295
+      ['deals_message_cc', 'DEALS-52'], // BACKLOG-4295
+      ['deals_message_sent', 'DEALS-53'], // BACKLOG-4295
+      ['deals_message_no_body', 'DEALS-54'], // BACKLOG-4295
+      ['deals_message_part', 'DEALS-55'], // BACKLOG-4295
+      ['deals_message_prev_part', 'DEALS-56'], // BACKLOG-4295
+      ['deals_message_next_part', 'DEALS-57'], // BACKLOG-4295
+      ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.
