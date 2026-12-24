@@ -4,7 +4,7 @@
 `next`: the first entry with no `ok` result. Kinds are `apply` and `read` only. Every entry is sent when its turn comes, so a
 file that must not be sent is not listed.
 
-Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084.
+Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084 and 085-095.
 
 ## Entries 077-084: migrations 20261217100000 and 20261217110000
 
@@ -36,9 +36,97 @@ Order, newest first:
 1. `../backlog-4284/rollback-20261217110000.sql` (md5 `3a1b1eebacc934f77990af7f6c1cc618`)
 2. `../backlog-4284/rollback-20261217100000.sql` (md5 `0c9b1b393b3e96895502beff48d43f55`)
 
-### Held and never listed
+### Never listed
 
-- **Migration 20261217120000 is held** until a portal with approval page 3 is live in production. None of its files
-  (`apply-20261217120000.sql`, `postcheck-20261217120000.sql`, `postcheck-final-4284c.sql`, `rollback-20261217120000.sql`)
-  is a list entry. `scripts/__tests__/prodApply-4272.test.ts` fails if any listed path names it.
-- `harness-4284-g2-cold.sql` is never listed. The same test fails if it is.
+- `harness-4284-g2-cold.sql` is never listed. `scripts/__tests__/prodApply-4272.test.ts` fails if it is.
+- Migration 20261217120000 was held out of 077-084. It is listed from entry 087 (below).
+
+## Entries 085-095: sitting A (migration 20261217120000, then 20261220100000 and 20261220110000)
+
+Order (coordinator ruling): the portal release is live in production, then BACKLOG-4284 20261217120000, then BACKLOG-4271
+20261220100000, 110000, 120000 and 130000. This list ends at 095, so after an ok 095 the sender deletes the arm by itself.
+Sitting B (20261220120000, 20261220130000 and an ANALYZE) is a later list change, merged only after sitting A's results
+have been read.
+
+| entry | kind | file |
+|---|---|---|
+| 085 | read | `state-read-4271.sql`: state read before the first apply |
+| 086 | read | `../backlog-4263-prod/postcheck-final-4284w.sql`: starting-state final (as 083) |
+| 087 | apply | `../backlog-4284/apply-20261217120000.sql` (approval page version 2 -> 3) |
+| 088 | read | `../backlog-4263-prod/postcheck-20261217120000.sql`: post-check of 087 |
+| 089 | read | `../backlog-4263-prod/postcheck-final-4284c.sql`: final, state through 20261217120000 |
+| 090 | apply | `../backlog-4271-s3a/apply-20261220100000.sql` (message consent) |
+| 091 | read | `../backlog-4263-prod/postcheck-20261220100000.sql`: post-check of 090 |
+| 092 | read | `../backlog-4263-prod/postcheck-final-s3b1.sql`: final, state through 20261220100000 |
+| 093 | apply | `../backlog-4271-sw/apply-20261220110000.sql` (upload single write) |
+| 094 | read | `../backlog-4263-prod/postcheck-20261220110000.sql`: post-check of 093 |
+| 095 | read | `state-read-4271.sql`: state read after the last apply of sitting A |
+
+### Preconditions for sitting A
+
+- **A1.** The production portal deployment contains approval page 3 (`NOTICE_TEXT[3]`) and the widened parsers for the
+  approval view, the connection access list and the connect-notice claim. The coordinator reads the deployed commit.
+  087 must not be sent before approval page 3 is live: every new AI-app connection would stop at the approval page.
+  090 must not be sent before the widened parsers are live.
+- **A2.** Armed from the merged SHA, with the list md5 that the merged SHA actually has.
+- **A3.** 085 shows the production state the finals were generated against (the expected values are in the tracker),
+  in particular the ledger ending at 20261217110000. Any difference: stop.
+- **A4.** The list ends at 095 (this list). Confirm after 095 that `next` answers `refused: no arm`.
+- **A5.** 090 and 093 are sent inside the window the coordinator names (outside the scheduled jobs that touch these
+  tables).
+
+### The state read
+
+`state-read-4271.sql` reports values and pins none; it is the same file at 085 and 095 (and later in sitting B).
+It reads the 4271 columns through `pg_attribute` and the link sort key through `to_jsonb(row)`, so it cannot raise
+where they do not exist yet.
+
+Link sort-key fields, by position:
+
+| position | `sort_key_null` | `sort_key_off_message_key` |
+|---|---|---|
+| 085 (no `sort_at` column) | null | null |
+| 095 and the first read of sitting B (column added by 093, not yet filled) | the links written before 093 | 0 |
+| sitting B, after 20261220120000 | 0 | 0 |
+
+`sort_key_off_message_key` counts only links that HAVE a key and whose key differs from their message's key; a link
+without a key is counted once, in `sort_key_null`.
+
+### Stop rules
+
+- **A red POST-CHECK (088, 091, 094): stop.** No rollback until the coordinator has read the answer.
+- **A red FINAL (086, 089, 092): hold and read.** No rollback; report it. The sender cannot pass a red read, so every
+  later entry is unreachable until a list change. A red 086 ends the sitting with nothing applied. 089 and 092 have
+  never run on any database.
+- A non-empty `report_only` comes back as `ok`. The operator reads every answer before the next `next`.
+- No rollback entries in this list. A rollback replaces the entries from the red one onward, in its own list PR, with
+  its own review and arm. Order: `../backlog-4271-sw/rollback-20261220110000.sql`, then
+  `../backlog-4271-s3a/rollback-20261220100000.sql`, then `../backlog-4284/rollback-20261217120000.sql`. Each 4284
+  rollback refuses while a later version is in the ledger, so they run newest first. From 090 on,
+  `rollback-20261217120000.sql` refuses, and with it the whole 4284 chain. It also refuses once a connection holds
+  approval page version 3.
+- No rollback-and-re-apply rehearsal on production.
+
+### Lost answer on an apply (result unknown, client timeout)
+
+1. Do not run `next`; the arm is already deleted. Never re-send before step 3.
+2. Wait until no database backend is still running the entry: send `marker-read-4271.sql` (read-only, outside the
+   sender) until the entry's `running` count is 0. Markers: 087 `pre4284c`, 090 `pre4271v4a`, 093 `pre4271sw`, each on
+   line 1 of its file. The test checks every apply from 085 on: marker on line 1, under 900 bytes with the sender's
+   prefix, in no other listed apply file, and matched by a pattern of `marker-read-4271.sql`.
+3. Only then read the ledger for that version, and report to the coordinator.
+4. On the coordinator's go: new arm, `state`, then `resolve <seq> applied` if the ledger row is present or
+   `resolve <seq> not-applied` if it is absent (the whole body rolled back), with `--read` on that state answer; then
+   `next`.
+
+Every migration apply here refuses a second send once it has committed, with nothing changed: 087 and 093 on their own
+ledger row, 090 on its objects and its replaced bodies. A re-send after a missed commit is therefore fail-closed.
+
+### Never listed (085-095)
+
+- The harness, timing, probe and two-session files (`harness-*`, `two-session/*`), the rollbacks and
+  `readback-after-rollback-*`. The test fails on any of them.
+- `marker-read-4271.sql`: sent outside the sender. The test fails if it is listed.
+- 20261220120000 and 20261220130000 belong to sitting B; the test fails on any version above 20261220110000.
+- BACKLOG-4276 (20261220150000-20261220190000) and BACKLOG-4275 (20261221100000, 20261221110000) come after sitting B.
+  The test fails if an entry names one of those versions.
