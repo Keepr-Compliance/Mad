@@ -7,8 +7,8 @@ Writes (python3 -I gen_p2.py):
   supabase/migrations/20261230110000_backlog_4293_wire_readers.sql   the migration
   supabase/tests/backlog-4293/apply-20261230110000.sql               the migration text unchanged, then its ledger row
   supabase/tests/backlog-4293/rollback-20261230110000.sql            the five functions and three policies as before P2
-  supabase/tests/backlog-4293/harness-4293p2-s0-structure.sql        staged rolled-back calls: s0 first, then c1, c2, c3
-  supabase/tests/backlog-4293/harness-4293p2-controls-{1,2,3}.sql    (the mutation controls) and k (the cost check)
+  supabase/tests/backlog-4293/harness-4293p2-s0-structure.sql        staged rolled-back calls: s0 first, then c1 to c4
+  supabase/tests/backlog-4293/harness-4293p2-controls-{1,2,3,4}.sql  (the mutation controls) and k (the cost check)
   supabase/tests/backlog-4293/harness-4293p2-cost.sql
 
   python3 -I gen_p2.py                 write the files
@@ -252,6 +252,8 @@ HEADER = f"""-- ================================================================
 --     remove_submission_checklist_at_review, restore_submission_checklist_at_review: the gate; their row read also
 --     selects submitted_by. Each body is the last definition with exact edits; header, owner and grants unchanged.
 -- A brokerage with no live group: the predicate equals can_review_submission(org), so every reader answers as before.
+-- The caller's own submission: the predicate also equals can_review_submission(org), with or without groups, so there too
+--   every reader answers as before (the UPDATE policy's role list still decides who approves).
 -- can_review_submission, broker_report_scope, org_report_scope and broker_report_submissions_rows_multi are not
 --   redefined; their bodies are checked unchanged before and after.
 -- Locks: ALTER POLICY takes ACCESS EXCLUSIVE on public.transaction_submissions (two policies) and on
@@ -331,7 +333,7 @@ def pred(o, v, s, groups=True):
     if not gate(o, v):
         return False
     live = [g for g in LIVE if GROUP_ORG[g] == o] if groups else []
-    if MEM[(o, v)][0] in ('admin', 'it_admin') or not live:
+    if s == v or MEM[(o, v)][0] in ('admin', 'it_admin') or not live:   # s == v: his own submission (ruling q40)
         return True
     return any(any(u == v and r in ('broker', 'admin') for u, r in GROUP_ROWS[g]) and any(u == s for u, _ in GROUP_ROWS[g]) for g in live)
 
@@ -341,8 +343,9 @@ for _name, (_o, _v, _s, _want) in G1.TT.items():   # the model must reproduce P1
 
 ORGS3 = ['OG', 'OZ', 'OE']
 SUBMITTED = {o: [s for s in G1.SUBS[o] if s is not None] for o in ORGS3}   # submitted_by is NOT NULL (20260122:113)
-APPROVED = {'OG': ['SA', 'SB', 'SN', 'S2'], 'OZ': ['AZ', 'BZ'], 'OE': ['AE', 'BE']}
-UPLOADING = {'OG': ['BN', 'BA', 'BC', 'AG', 'AD'], 'OZ': ['BZ'], 'OE': ['BE']}
+SUBMITTED['OG'].append('IT')       # an IT admin's own submission: he reviews it, and still cannot approve it
+APPROVED = {'OG': ['SA', 'SB', 'SN', 'S2', 'BN'], 'OZ': ['AZ', 'BZ'], 'OE': ['AE', 'BE']}
+UPLOADING = {'OG': ['BN', 'BA', 'BC', 'AG', 'AD', 'IT'], 'OZ': ['BZ'], 'OE': ['BE']}
 ROWS = {}   # key -> (org, submitter, status)
 for _o in ORGS3:
     ROWS.update({f'S_{_o}_{s}': (_o, s, 'submitted') for s in SUBMITTED[_o]})
@@ -351,9 +354,12 @@ for _o in ORGS3:
 ATTEMPTS = {f'T_{o}_{s}': (o, s, f'S_{o}_{s}') for o in ORGS3 for s in SUBMITTED[o]}
 P2KEYS = list(ROWS) + list(ATTEMPTS) + [f'H_{o}_{s}' for o in ORGS3 for s in APPROVED[o]] + [f'I_{o}_{s}' for o in ORGS3 for s in APPROVED[o]] + ['TPL']
 SELV = {o: list(G1.TRUTH[o]) for o in ORGS3}
-UPDV = ['AD', 'IT', 'BA', 'BB', 'BN', 'BC', 'AGB', 'BS', 'BXA', 'ADZ', 'BZ', 'AZ', 'BE', 'AE']
-UPDV_ORG = {'OG': UPDV[:9], 'OZ': ['ADZ', 'BZ', 'AZ'], 'OE': ['BE', 'AE']}
-FNV = {'OG': ['AD', 'IT', 'BA', 'BB', 'BN', 'BC', 'AGB', 'BXP', 'BS'], 'OZ': ['ADZ', 'BZ', 'AZ'], 'OE': ['BE', 'AE']}
+# the isolated probes: the guard alone (TRX: another person's row, the two policies as before P2 inside the probe) and WITH
+# CHECK alone (WCX: his own uploading row handed to another submitter and approved, the guard off and SELECT as before P2)
+ISO_TRG = {'OG': [(v, s) for v in ('AD', 'BA', 'BB', 'BN', 'BC') for s in ('SA', 'SB', 'SN')], 'OZ': [('BZ', 'AZ')], 'OE': [('BE', 'AE')]}
+ISO_WCK = {'OG': [(v, 'SB') for v in ('AD', 'BA', 'BN', 'BC', 'AG')], 'OZ': [('BZ', 'AZ')], 'OE': [('BE', 'AE')]}
+UPDV_ORG = {'OG': ['AD', 'IT', 'BA', 'BB', 'BN', 'BC', 'AGB', 'BS', 'BXA', 'SA'], 'OZ': ['ADZ', 'BZ', 'AZ'], 'OE': ['BE', 'AE']}
+FNV = {'OG': ['AD', 'IT', 'BA', 'BB', 'BN', 'BC', 'AGB', 'BXP', 'BS', 'SA'], 'OZ': ['ADZ', 'BZ', 'AZ'], 'OE': ['BE', 'AE']}
 FNS = {'tick': 'set_submission_checklist_reviewer_check', 'add': 'add_submission_checklist_at_review',
        'rm': 'remove_submission_checklist_at_review', 'rs': 'restore_submission_checklist_at_review'}
 for _o in ORGS3:
@@ -381,6 +387,7 @@ def exp_upd(v, groups=True):
 
 exp_trg = lambda o, u, groups=True: pred(o, u, u, groups)
 exp_wck = lambda o, u, groups=True: gate(o, u, ('broker', 'admin')) and pred(o, u, u, groups)
+exp_iso = lambda o, v, s, groups=True: gate(o, v, ('broker', 'admin')) and pred(o, v, s, groups)
 
 # ================================================================================================ the harness
 MARK = 'GROUPS2-ANSWER'
@@ -447,6 +454,25 @@ BEGIN
   END;
   RETURN coalesce(err, out);
 END $h$;
+-- p2_iso: a one-row update as user k with the stored statements ks run first (as postgres), all in a block that is ALWAYS
+-- undone: one reader is measured alone, with the readers in front of it opened as they were before P2
+CREATE FUNCTION pg_temp.p2_iso(ks text[], k text, q text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE x text; st text; out text; err text;
+BEGIN
+  BEGIN
+    FOREACH x IN ARRAY ks LOOP
+      FOREACH st IN ARRAY (SELECT t.v FROM pg_temp.t_sql t WHERE t.k = x) LOOP
+        EXECUTE st;
+      END LOOP;
+    END LOOP;
+    out := pg_temp.p2_as(k, 'authenticated', q, 'dml', NULL);
+    RAISE EXCEPTION USING ERRCODE = 'MC095', MESSAGE = 'p2 iso undo';
+  EXCEPTION
+    WHEN SQLSTATE 'MC095' THEN NULL;
+    WHEN OTHERS THEN err := 'X iso ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+  RETURN coalesce(err, out);
+END $h$;
 -- p2_explain: EXPLAIN (ANALYZE, BUFFERS) of the submissions list of brokerage o as user k (authenticated), undone
 CREATE FUNCTION pg_temp.p2_explain(k text, o text) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE j text; p jsonb; err text;
@@ -491,6 +517,12 @@ R_TRG = lambda o, u: (f"pg_temp.cls1(pg_temp.p2_as('{u}', 'authenticated', forma
                       f" 'fx4293p2-note', pg_temp.s('U_{o}_{u}')), 'dml', NULL))")
 R_WCK = lambda o, u: (f"pg_temp.cls1(pg_temp.p2_as('{u}', 'authenticated', format('UPDATE public.transaction_submissions SET status = %L WHERE id = %L::uuid',"
                       f" 'approved', pg_temp.s('U_{o}_{u}')), 'dml', NULL))")
+R_TRX = lambda o, v, s: (f"pg_temp.cls1(pg_temp.p2_iso(ARRAY['iso_sel', 'iso_upd'], '{v}', format('UPDATE public.transaction_submissions SET review_notes = %L WHERE id = %L::uuid',"
+                         f" 'fx4293p2-note', pg_temp.s('S_{o}_{s}'))))")
+R_WCX = lambda o, v, s: (f"pg_temp.cls1(pg_temp.p2_iso(ARRAY['iso_sel', 'iso_guard_off'], '{v}', format('UPDATE public.transaction_submissions SET status = %L, submitted_by = %L::uuid WHERE id = %L::uuid',"
+                         f" 'approved', pg_temp.s('{s}'), pg_temp.s('U_{o}_{v}'))))")
+ISO = {'iso_sel': SEL_OLD, 'iso_upd': UPD_OLD,
+       'iso_guard_off': 'ALTER TABLE public.transaction_submissions DISABLE TRIGGER status_history_append_only;\n'}
 FN_ARGS = {'tick': lambda o, s: f"format('SELECT to_jsonb(public.set_submission_checklist_reviewer_check(%L::uuid, true))', pg_temp.s('I_{o}_{s}'))",
            'add': lambda o, s: f"format('SELECT to_jsonb(public.add_submission_checklist_at_review(%L::uuid, %L::uuid))', pg_temp.s('A_{o}_{s}'), pg_temp.s('TPL'))",
            'rm': lambda o, s: f"format('SELECT to_jsonb(public.remove_submission_checklist_at_review(%L::uuid))', pg_temp.s('H_{o}_{s}'))",
@@ -507,6 +539,8 @@ def readers(o, z_orgs_upd=True):
     out += [(f'UPD_{o}_{v}', R_UPD(v), 'set') for v in UPDV_ORG[o]]
     out += [(f'TRG_{o}_{u}', R_TRG(o, u), 'cls') for u in UPLOADING[o]]
     out += [(f'WCK_{o}_{u}', R_WCK(o, u), 'cls') for u in UPLOADING[o]]
+    out += [(f'TRX_{o}_{v}_{s}', R_TRX(o, v, s), 'cls') for v, s in ISO_TRG[o]]
+    out += [(f'WCX_{o}_{v}_{s}', R_WCX(o, v, s), 'cls') for v, s in ISO_WCK[o]]
     out += [(f'FN_{f}_{o}_{v}_{s}', R_FN(f, o, v, s), 'cls') for f in FNS for v in FNV[o] for s in APPROVED[o]]
     return out
 
@@ -524,6 +558,8 @@ def expected(key, groups):
         return 'T' if exp_trg(p[1], p[2], groups) else 'F'
     if kind == 'WCK':
         return 'T' if exp_wck(p[1], p[2], groups) else 'F'
+    if kind in ('TRX', 'WCX'):
+        return 'T' if exp_iso(p[1], p[2], p[3], groups) else 'F'
     if kind == 'FN':
         return 'T' if pred(p[2], p[3], p[4], groups) else 'F'
     raise KeyError(key)
@@ -757,16 +793,21 @@ def mutations():
     live_md5 = lambda n, body: f"{fnmd5(n)} = {lit(md5(body))}"
     wrong_sub = edit(NEW['set_submission_checklist_reviewer_check'][1], f'{PRED}(v_row.organization_id, v_row.submitted_by)',
                      f'{PRED}(v_row.organization_id, v_uid)', 'M_tick_wrong_submitter')
+    # the likely wrong build of ruling q40: the own-submission case put beside the role list instead of inside the predicate
+    own_any, n = re.subn(r"(\(organization_id IN \(\n\s+SELECT reviewer_(using|check)\.organization_id.*?\(reviewer_\2\.license_status\)::text\)\)\)\))",
+                         r'((submitted_by = (SELECT auth.uid())) OR \1)', UPD_NEW, flags=re.S)
+    assert n == 2 and own_any.count('(') == own_any.count(')'), n
+    p1 = G1.mutations()
     out = {
         'M_sel_orgwide': ([SEL_OLD], ROLLBACK, ['SEL_OG_BA_S_OG_SB', 'SEL_OG_BN_S_OG_SA', 'SEL_OG_BC_A_OG_SN', 'G_select_predicate'],
                           'the list reverted to the brokerage-wide check: every broker reads every deal', f"{polq('select')} !~ {lit(OF)}"),
-        'M_upd_orgwide': ([UPD_OLD], ROLLBACK, ['UPD_OG_BA_S_OG_SB', 'UPD_OG_BB_S_OG_SA', 'WCK_OG_BN', 'G_update_using_predicate'],
+        'M_upd_orgwide': ([UPD_OLD], ROLLBACK, ['UPD_OG_BA_S_OG_SB', 'UPD_OG_BB_S_OG_SA', 'WCX_OG_BA_SB', 'G_update_using_predicate'],
                           'approve / reject reverted to the brokerage-wide check', f"{polq('update')} !~ {lit(OF)} AND {polq('update', 'with_check')} !~ {lit(OF)}"),
         'M_upd_using_orgwide': ([U_OLD + C_NEW], ROLLBACK, ['UPD_OG_BA_S_OG_SA', 'UPD_OG_BB_S_OG_SB', 'G_update_using_predicate'],
                                 'only USING reverted: another group\'s row passes USING and the check refuses the whole statement',
                                 f"{polq('update')} !~ {lit(OF)} AND {polq('update', 'with_check')} ~ {lit(OF)}"),
-        'M_upd_check_orgwide': ([U_NEW + C_OLD], ROLLBACK, ['WCK_OG_BN', 'WCK_OG_BC', 'G_update_check_predicate'],
-                                'only WITH CHECK reverted: a broker in no group approves his own deal', f"{polq('update')} ~ {lit(OF)} AND {polq('update', 'with_check')} !~ {lit(OF)}"),
+        'M_upd_check_orgwide': ([U_NEW + C_OLD], ROLLBACK, ['WCX_OG_BA_SB', 'WCX_OG_BN_SB', 'G_update_check_predicate'],
+                                'only WITH CHECK reverted: a row may be approved into another group\'s submitter', f"{polq('update')} ~ {lit(OF)} AND {polq('update', 'with_check')} !~ {lit(OF)}"),
         'M_upd_roles_replaced': ([roles_gone], ROLLBACK, ['UPD_OG_IT_S_OG_SA', 'UPD_OG_IT_S_OG_SN', 'G_update_roles_kept'],
                                  'the role list replaced by the predicate: IT admins gain approve / reject (ruling 4)',
                                  f"{polq('update')} !~ 'reviewer_using' AND {polq('update')} ~ {lit(OF)}"),
@@ -777,9 +818,15 @@ def mutations():
                           'attempts reverted to the brokerage-wide check', f"{polq('attempts')} !~ {lit(OF)}"),
         'M_att_report_arm_dropped': ([edit(ATT_NEW, REPORT_ARM, '', 'M_att_report_arm_dropped')], ROLLBACK, ['G_att_report_arm'],
                                      'the internal report-access arm dropped (no runtime persona: catalog only)', f"{polq('attempts')} !~ 'report_my_access'"),
-        'M_trg_orgwide': ([fstmt(*OLD['guard_status_history_append_only'])], ROLLBACK, ['TRG_OG_BN', 'TRG_OG_BC', 'G_body_guard_status_history_append_only'],
-                          'the review-field gate reverted: a broker in no group writes review fields on his own deal',
+        'M_trg_orgwide': ([fstmt(*OLD['guard_status_history_append_only'])], ROLLBACK, ['TRX_OG_BN_SA', 'TRX_OG_BA_SB', 'G_body_guard_status_history_append_only'],
+                          'the review-field gate reverted: a broker writes review fields on another group\'s deal',
                           live_md5('guard_status_history_append_only', OLD['guard_status_history_append_only'][1])),
+        'M_own_dropped': (p1['M_own_arm_dropped'][0], ROLLBACK, ['UPD_OG_BN_S_OG_BN', 'UPD_OG_BC_S_OG_BC', 'WCK_OG_BN', 'TRG_OG_BN']
+                          + [f'FN_{f}_OG_BN_BN' for f in FNS], 'P1\'s own-submission arm dropped: a broker in no group cannot approve his own deal', p1['M_own_arm_dropped'][4]),
+        'M_own_ungated': (p1['M_own_arm_ungated'][0], ROLLBACK, ['TRG_OG_AG'] + [f'FN_{f}_OG_SA_SA' for f in FNS],
+                          'P1\'s own-submission arm outside the role gate: an agent reviews his own deal', p1['M_own_arm_ungated'][4]),
+        'M_upd_own_any_role': ([own_any], ROLLBACK, ['WCK_OG_IT', 'UPD_OG_IT_S_OG_IT'],
+                               'the own case beside the role list: an IT admin approves his own deal', f"{polq('update')} ~ 'OR \\(organization_id IN'"),
         'M_rb_keeps_select': ([], rollback(edit(RB_STMTS, SEL_OLD, '', 'M_rb_keeps_select')), ['RB_select_restored'],
                               'the rollback leaves the narrowed list in place', 'true'),
         'M_tick_wrong_submitter': ([fnm('set_submission_checklist_reviewer_check', wrong_sub)], ROLLBACK,
@@ -795,10 +842,11 @@ def mutations():
 
 CALLS = {  # call -> (mutation units after clean, expected seconds, file)
     's0': (['M_sel_orgwide'], '6 to 14 (unmeasured)', 'harness-4293p2-s0-structure.sql'),
-    'c1': (['M_upd_orgwide', 'M_upd_using_orgwide', 'M_upd_check_orgwide', 'M_upd_roles_replaced', 'M_select_to_public'],
+    'c1': (['M_upd_orgwide', 'M_upd_using_orgwide', 'M_upd_check_orgwide', 'M_upd_roles_replaced'],
            '12 to 30 (unmeasured)', 'harness-4293p2-controls-1.sql'),
-    'c2': (['M_att_orgwide', 'M_att_report_arm_dropped', 'M_trg_orgwide', 'M_rb_keeps_select'], '10 to 26 (unmeasured)', 'harness-4293p2-controls-2.sql'),
-    'c3': (['M_tick_orgwide', 'M_tick_wrong_submitter', 'M_add_orgwide', 'M_rm_orgwide', 'M_rs_orgwide'], '12 to 30 (unmeasured)', 'harness-4293p2-controls-3.sql'),
+    'c2': (['M_select_to_public', 'M_att_orgwide', 'M_att_report_arm_dropped', 'M_trg_orgwide'], '12 to 30 (unmeasured)', 'harness-4293p2-controls-2.sql'),
+    'c3': (['M_tick_orgwide', 'M_tick_wrong_submitter', 'M_add_orgwide', 'M_rm_orgwide'], '12 to 30 (unmeasured)', 'harness-4293p2-controls-3.sql'),
+    'c4': (['M_rs_orgwide', 'M_rb_keeps_select', 'M_own_dropped', 'M_own_ungated', 'M_upd_own_any_role'], '14 to 34 (unmeasured)', 'harness-4293p2-controls-4.sql'),
     'k': ([], '4 to 15 (unmeasured)', 'harness-4293p2-cost.sql'),
 }
 
@@ -807,7 +855,7 @@ def head(call):
     units = ', '.join((['cost'] if call == 'k' else ['clean']) + CALLS[call][0])
     return (f"-- (generated by {REL}/gen_p2.py; do not hand-edit). Many statements sent as one call (one transaction). Ends in RAISE: nothing persists.\n"
             "-- A call that answers HTTP 200 COMMITTED: stop and report.\n"
-            f"-- BACKLOG-4293 P2 controls, call {call} (send order s0, c1, c2, c3, k; stop unless s0 is OK). Expected {CALLS[call][1]} s.\n"
+            f"-- BACKLOG-4293 P2 controls, call {call} (send order s0, c1, c2, c3, c4, k; stop unless s0 is OK). Expected {CALLS[call][1]} s.\n"
             f"-- Needs: {G1.PREV} APPLIED, {P1V} and {V} NOT applied. Test database only, never production.\n"
             f"-- Units: {units}. Migration {V} md5 {MIG_MD5} on {P1V} md5 {G1.MIG_MD5}.\n"
             f"-- Answer: ERROR P0001 {MARK} <json>; read it with: python3 -I {REL}/gen_p2.py judge <saved answers> [call]\n"
@@ -889,6 +937,8 @@ def call_text(call):
     first = 'cost' if cost else 'clean'
     units = [first] + CALLS[call][0]
     store = {'m1': (G1.MIGRATION, '$m$'), 'l1': (P1_LEDGER, '$m$'), 'm2': (MIGRATION, '$m$'), 'rb': (ROLLBACK, '$r$')}
+    if not cost:
+        store.update({k: (v, '$m$') for k, v in ISO.items()})
     fns = unit_fn(first, None, 'true', 'rb', [])
     for u in units[1:]:
         extra, rbt, red, _, live = muts[u]
@@ -1142,8 +1192,8 @@ def judge(text, want=None, green_ok=False):
                 if green and not green_ok:
                     probs.append(f'{c}/{u}: the mutation stays green on {green}')
                 lines.append(f'{c}/{u}: red on {[k for k in need if k in named and named[k] != "PASS"]}')
-        if c == 'c1' and meta.get('anon_select_priv') == 'false':
-            probs.append('c1: anon holds no SELECT on transaction_submissions: M_select_to_public cannot be told from clean (read A_anon_select)')
+        if c == 'c2' and meta.get('anon_select_priv') == 'false':
+            probs.append('c2: anon holds no SELECT on transaction_submissions: M_select_to_public cannot be told from clean (read A_anon_select)')
     return probs, lines
 
 
@@ -1211,7 +1261,7 @@ def selftest(green_ok=False):
     J = lambda text, want=None: judge(text, want, green_ok)[0]
     first = CALLS['c1'][0][0]
     cases = [
-        ('five good answers', good, None, False),
+        ('six good answers', good, None, False),
         ('only s0, judged as s0', {'s0': good['s0']}, 's0', False),
         ('s0 alone judged as all calls', {'s0': good['s0']}, None, True),
         ('another migration md5', mutate(good, ['c2', 'meta', 'migration_md5'], '0' * 32), None, True),
@@ -1225,9 +1275,9 @@ def selftest(green_ok=False):
         ('a mutation that did not apply', mutate(good, ['c2', 'units', 'M_trg_orgwide', 'T_applied'], 'FAIL: ERR'), None, True),
         ('a named check missing', mutate(good, ['c3', 'units', 'M_add_orgwide', 'named'], {}), None, True),
         ('a unit errored', mutate(good, ['c3', 'units', 'M_tick_orgwide'], 'ERROR 42601 x'), None, True),
-        ('a unit skipped for time', mutate(good, ['c2', 'units', 'M_rb_keeps_select'], 'SKIPPED: the call has run 38.4 s'), None, True),
+        ('a unit skipped for time', mutate(good, ['c4', 'units', 'M_rb_keeps_select'], 'SKIPPED: the call has run 38.4 s'), None, True),
         ('a main-block error', mutate(good, ['c1', 'main_err'], 'ERROR 42501 x'), None, True),
-        ('anon holds no SELECT (c1 control vacuous)', mutate(good, ['c1', 'meta', 'anon_select_priv'], 'false'), None, True),
+        ('anon holds no SELECT (c2 control vacuous)', mutate(good, ['c2', 'meta', 'anon_select_priv'], 'false'), None, True),
         ('a missing call', mutate(good, ['k'], KeyError), None, True),
         ('no answer', None, None, True),
     ]
@@ -1249,7 +1299,8 @@ def selftest(green_ok=False):
             base_stmt = None
             m = FN_RE.match(text)
             if m:
-                base_stmt = fstmt(*NEW[m.group(1).split('.')[1]])
+                fname = m.group(1).split('.')[1]   # P2's function, or P1's (the own-submission arm)
+                base_stmt = fstmt(*NEW[fname]) if fname in NEW else G1.fn_only(G1.Q.F[fname][1]) + '\n'
             else:
                 for _, new in POLS.values():
                     if text.split('\n')[0] == new.split('\n')[0]:

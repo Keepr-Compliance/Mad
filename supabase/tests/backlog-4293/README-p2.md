@@ -42,6 +42,12 @@ A brokerage with no live group: the predicate equals `can_review_submission(org)
 broker / admin / it_admin, licence active, billing on) is already in the UPDATE policy's reviewer arm or wider, so ANDing
 it in narrows nothing there.
 
+A person's own submission (owner ruling q40, pm_comments d995d169): the predicate also equals `can_review_submission(org)`
+there, with or without groups (P1's own-submission arm, inside the role gate). So a broker or admin approves and reviews
+his own deal exactly as today in all eight readers; an agent does not (the gate is false for him, and an agent's own row
+is updatable only while it is uploading, as today); an IT admin still cannot approve his own deal (the role list). P2's
+SQL text does not change for this: the case is in one place, P1's `_org_group_clause`.
+
 ## Anon
 
 - `transaction_submissions_select_public` is `TO authenticated` (3759:89), not `TO public`: anon never evaluates it. The
@@ -71,7 +77,9 @@ mutation; then
 2. groups through P1's functions (P1's setup: A, B live; C archived; Z in OZ archived);
 3. per-reader truth tables for OG: `SEL_`, `ATT_` (one cell per row per viewer), `UPD_` (every row the UPDATE policy
    admits: a constant SET with no WHERE, so the SELECT policy does not mask it), `TRG_` (the owner writes review_notes on
-   his own uploading row), `WCK_` (the owner moves his own uploading row to approved: WITH CHECK), `FN_<tick|add|rm|rs>_`
+   his own uploading row), `WCK_` (the owner moves his own uploading row to approved: WITH CHECK), `TRX_` and `WCX_` (one reader
+   alone: the guard with the SELECT and UPDATE policies put back inside the probe; WITH CHECK with the guard switched off
+   and SELECT put back, the row handed to another submitter. Without that the readers in front hide the one measured), `FN_<tick|add|rm|rs>_`
    (each function on an approved deal: T = past the reviewer gate, the status gate answers; F = `not_authorized`);
 4. `Z1_*`: OZ (only an archived group) and OE (never a group): every reader equals the baseline, plus their truth cells;
 5. `A_anon_*`; `B_*`: the baseline equals the model of today's rules (the fixture is what it claims);
@@ -86,13 +94,14 @@ unit the check count, the failing checks (first 40) and the controls' named chec
 | Order | File | Units | Expected (unmeasured) |
 |---|---|---|---|
 | 1 | `harness-4293p2-s0-structure.sql` | clean, M_sel_orgwide | 6 to 14 s |
-| 2 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced, M_select_to_public | 12 to 30 s |
-| 3 | `harness-4293p2-controls-2.sql` | clean, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide, M_rb_keeps_select | 10 to 26 s |
-| 4 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide, M_rs_orgwide | 12 to 30 s |
-| 5 | `harness-4293p2-cost.sql` | cost | 4 to 15 s |
+| 2 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | 12 to 30 s |
+| 3 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 12 to 30 s |
+| 4 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 12 to 30 s |
+| 5 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | 14 to 34 s |
+| 6 | `harness-4293p2-cost.sql` | cost | 4 to 15 s |
 
-Per unit about 450 probe calls (P1's units: about 250); the `UPD_` probes scan the whole table (cost grows with
-`n_submissions`, recorded in every answer's meta). Read `unit_ms` from s0 and split c1 to c3 before sending if a unit is
+Per unit about 615 probe calls (P1's units: about 250); the `UPD_` probes scan the whole table (cost grows with
+`n_submissions`, recorded in every answer's meta). Read `unit_ms` from s0 and split c1 to c4 before sending if a unit is
 over about 4 s. A unit is skipped (and judged a failure) after 38 s of call time.
 
 Send (hosted test database only; never production), from the repo root, one call at a time:
@@ -100,7 +109,7 @@ Send (hosted test database only; never production), from the repo root, one call
 1. `python3 -I supabase/tests/backlog-4293/gen_p2.py check`.
 2. Send s0, append the answer to `answers-p2.txt`, then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt s0`.
    **Stop unless it prints `s0: structure OK`.**
-3. Send c1, c2, c3, k, appending; then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt`.
+3. Send c1, c2, c3, c4, k, appending; then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt`.
 
 Each call is expected to answer with an error (HTTP 400) carrying `GROUPS2-ANSWER`. HTTP 200 means something committed:
 stop and report.
@@ -110,14 +119,17 @@ stop and report.
 | Unit | What it breaks | Must go red |
 |---|---|---|
 | M_sel_orgwide | the SELECT policy back to brokerage-wide | SEL_OG_BA_S_OG_SB, SEL_OG_BN_S_OG_SA, SEL_OG_BC_A_OG_SN, G_select_predicate |
-| M_upd_orgwide | the UPDATE policy back to brokerage-wide | UPD_OG_BA_S_OG_SB, UPD_OG_BB_S_OG_SA, WCK_OG_BN |
+| M_upd_orgwide | the UPDATE policy back to brokerage-wide | UPD_OG_BA_S_OG_SB, UPD_OG_BB_S_OG_SA, WCX_OG_BA_SB |
 | M_upd_using_orgwide | USING only | UPD_OG_BA_S_OG_SA, UPD_OG_BB_S_OG_SB (the check then refuses the whole statement) |
-| M_upd_check_orgwide | WITH CHECK only (the likely wrong build) | WCK_OG_BN, WCK_OG_BC (a broker in no group approves his own deal) |
+| M_upd_check_orgwide | WITH CHECK only (the likely wrong build) | WCX_OG_BA_SB, WCX_OG_BN_SB (a row approved into another group's submitter) |
 | M_upd_roles_replaced | the role list REPLACED by the predicate | UPD_OG_IT_S_OG_SA, UPD_OG_IT_S_OG_SN (IT admin gains approve), G_update_roles_kept |
 | M_select_to_public | the anon-safe handling dropped | A_anon_select, G_polset_transaction_submissions |
 | M_att_orgwide | attempts back to brokerage-wide | ATT_OG_BA_T_OG_SB, ATT_OG_BN_T_OG_SA |
 | M_att_report_arm_dropped | the report-access arm removed | G_att_report_arm (catalog only: no internal-report persona in the fixture) |
-| M_trg_orgwide | the guard trigger back to brokerage-wide | TRG_OG_BN, TRG_OG_BC |
+| M_trg_orgwide | the guard trigger back to brokerage-wide | TRX_OG_BN_SA, TRX_OG_BA_SB |
+| M_own_dropped | P1's own-submission arm dropped | UPD_OG_BN_S_OG_BN, UPD_OG_BC_S_OG_BC, WCK_OG_BN, TRG_OG_BN, FN_<f>_OG_BN_BN |
+| M_own_ungated | P1's own-submission arm outside the role gate (agents) | TRG_OG_AG, FN_<f>_OG_SA_SA |
+| M_upd_own_any_role | the own case put beside the UPDATE policy's role list | WCK_OG_IT, UPD_OG_IT_S_OG_IT (an IT admin approves his own deal) |
 | M_tick_orgwide / M_add_orgwide / M_rm_orgwide / M_rs_orgwide | one reviewer function back to brokerage-wide | FN_<f>_OG_BA_SB, FN_<f>_OG_BN_SA, FN_<f>_OG_BC_S2 |
 | M_tick_wrong_submitter | the tick passes the caller as the submitter | FN_tick_OG_BA_SB, FN_tick_OG_BB_SA |
 | M_rb_keeps_select | the rollback leaves the narrowed SELECT policy | RB_select_restored |
@@ -145,6 +157,8 @@ also reads this policy and will see the new per-row cost: re-run it at P4. Not m
 - Each unit: P1's SHARE ROW EXCLUSIVE on `public.organizations` and `public.organization_members`; P2's ALTER POLICY
   takes **ACCESS EXCLUSIVE on `public.transaction_submissions` and `public.submission_attempts` until the unit ends**:
   other sessions' reads AND writes of those two tables wait meanwhile (unlike P1, reads block too).
+- The baseline block (before the units) and the `TRX_` / `WCX_` probes also run ALTER POLICY / DISABLE TRIGGER on
+  `public.transaction_submissions` inside undone blocks: ACCESS EXCLUSIVE for each probe (milliseconds).
 - The fixture: row locks on its own new rows for the whole call.
 - The real migration: the same ACCESS EXCLUSIVE locks until it commits (the policy statements come last; lock_timeout
   3 s, so a session holding either table makes it refuse: retry).
@@ -153,8 +167,8 @@ also reads this policy and will see the new per-row cost: re-run it at P4. Not m
 
 - fixture, triggers off (`SET LOCAL session_replication_role` inside the fixture DO blocks): P1's (`auth.users`,
   `public.users`, `public.organizations`, `public.organization_members`) plus `public.organization_plans` (OG, OZ, OE:
-  the highest tier, `transaction_checklists` on), `public.transaction_submissions` (27 rows), `public.submission_checklists`
-  and `public.submission_checklist_items` (8 each), `public.submission_attempts` (12); ids `00000000-0000-4293-8002-*`;
+  the highest tier, `transaction_checklists` on), `public.transaction_submissions` (33 rows), `public.submission_checklists`
+  and `public.submission_checklist_items` (9 each), `public.submission_attempts` (16); ids `00000000-0000-4293-8002-*`;
 - per unit: P1's tables and group rows, P1's ledger row in `supabase_migrations.schema_migrations`;
 - probes: UPDATE of `public.transaction_submissions` as authenticated / anon, and the four reviewer functions (each stops
   at its reviewer or status gate before writing), every one inside a block that is always undone;

@@ -22,6 +22,7 @@ const FUNCS: Record<string, { args: string; definer: boolean; grant: boolean }> 
   _org_group_admin_ok: { args: 'uuid, uuid', definer: false, grant: false },
   _org_group_clause: { args: 'uuid, uuid, uuid', definer: false, grant: false },
   can_review_submission_of: { args: 'uuid, uuid', definer: true, grant: true },
+  my_reviewed_organization_groups: { args: '', definer: true, grant: true },
   create_organization_group: { args: 'uuid, text', definer: true, grant: true },
   rename_organization_group: { args: 'uuid, text', definer: true, grant: true },
   archive_organization_group: { args: 'uuid', definer: true, grant: true },
@@ -97,9 +98,21 @@ function problems(mig: string, rb: string): string[] {
     'AND r.user_id = p_viewer',
     'AND a.user_id = p_submitter))',
     'WHERE r.organization_id = p_org',
+    '    p_submitter IS NOT DISTINCT FROM p_viewer ',
   ]) {
     if (!clause.includes(term)) out.push(`clause lacks ${term}`);
   }
+  // who reads a group's membership: the person, a brokerage admin / IT admin, a reviewer of that live group
+  const roster = stmt(mig, 'my_reviewed_organization_groups');
+  for (const term of ['WHERE v.user_id = (SELECT auth.uid())', "AND v.group_role IN ('broker', 'admin')", 'AND lg.archived_at IS NULL', 'AND public.can_review_submission(v.organization_id)']) {
+    if (!roster.includes(term)) out.push(`reviewed groups lacks ${term}`);
+  }
+  const at = mig.indexOf('CREATE POLICY organization_group_members_select ON public.organization_group_members\n  FOR SELECT TO authenticated\n');
+  const policy = at < 0 ? '' : mig.slice(at, mig.indexOf(';\n', at));
+  if (!policy.includes('    user_id = (SELECT auth.uid())\n') || !policy.endsWith('    OR group_id IN (SELECT public.my_reviewed_organization_groups())\n  )')) out.push('membership policy arms');
+  if (policy.includes('FROM public.organization_group_members')) out.push('membership policy reads its own table (recursion)');
+  if (at < mig.indexOf('CREATE OR REPLACE FUNCTION public.my_reviewed_organization_groups(')) out.push('membership policy before the function it calls');
+  if (!rb.includes('DROP POLICY organization_group_members_select ON public.organization_group_members;\n')) out.push('rollback keeps the membership policy');
   const pred = stmt(mig, 'can_review_submission_of');
   if (!/SELECT public\.can_review_submission\(p_org_id\)\s+\/\*CRO:gate\*\/\n\s+AND public\._org_group_clause\(\(SELECT auth\.uid\(\)\), p_org_id, p_submitter\)/.test(pred)) {
     out.push('predicate is not can_review_submission(org) AND the clause for auth.uid()');
@@ -159,6 +172,13 @@ describe('BACKLOG-4293 P1 mutation controls (each edit must turn a rule red)', (
     ['wide arm in any organization', 'mig', 'WHERE w.organization_id = p_org AND w.user_id = p_viewer', 'WHERE w.user_id = p_viewer'],
     ['admins narrowed', 'mig', "w.role IN ('admin', 'it_admin')", 'false'],
     ['org gate dropped', 'mig', 'SELECT public.can_review_submission(p_org_id)                                                    /*CRO:gate*/\n     AND ', 'SELECT '],
+    ['own arm dropped', 'mig', 'p_submitter IS NOT DISTINCT FROM p_viewer ', 'false '],
+    ['own arm outside the role gate', 'mig', '  SELECT public.can_review_submission(p_org_id) ', '  SELECT p_submitter IS NOT DISTINCT FROM (SELECT auth.uid()) OR public.can_review_submission(p_org_id) '],
+    ['a reviewer reads every group', 'mig', 'WHERE v.user_id = (SELECT auth.uid()) ', 'WHERE true '],
+    ['any member reads the group', 'mig', "v.group_role IN ('broker', 'admin')", 'true'],
+    ['archived group roster', 'mig', 'AND lg.archived_at IS NULL', 'AND true'],
+    ['suspended reviewer reads the roster', 'mig', 'AND public.can_review_submission(v.organization_id)', 'AND true'],
+    ['membership policy open', 'mig', 'OR group_id IN (SELECT public.my_reviewed_organization_groups())', 'OR true'],
     ['predicate invoker', 'mig', 'RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER', 'RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER'],
     ['writer any role', 'mig', "       AND m.role IN ('admin', 'it_admin')  ", "       AND m.role IN ('admin', 'it_admin', 'broker')  "],
     ['writer any org', 'mig', 'WHERE m.organization_id = p_org ', 'WHERE true '],

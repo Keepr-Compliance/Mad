@@ -92,6 +92,10 @@ function problems(mig: string, rb: string): string[] {
   if (upd.split(`AND ${PRED}(organization_id, submitted_by))`).length !== 3) out.push('update: predicate not ANDed into both arms');
   if (upd.split(ROLE_LIST).length !== 3 || upd.includes('it_admin')) out.push('update: role list not kept (IT admins must not approve)');
   if (!upd.includes('  WITH CHECK (')) out.push('update: WITH CHECK missing');
+  // apart from the predicate the policy is the 4019 text, word for word (no own-submission case beside the role list)
+  const upd4019 = policy(read('supabase/migrations/20261020220000_backlog_4019_auto_renew.sql'), 'transaction_submissions_update_public');
+  if (!upd4019 || upd.split(`(NOT public.org_billing_service_off(organization_id))\n        AND ${PRED}(organization_id, submitted_by))`).join('(NOT public.org_billing_service_off(organization_id)))') !== upd4019)
+    out.push('update: more than the predicate changed');
   const sel = policy(mig, 'transaction_submissions_select_public');
   if (!sel.includes('USING (submitted_by = (SELECT auth.uid())') || !sel.includes(`OR ${PRED}(organization_id, submitted_by));`)) out.push('select: own + predicate');
   const att = policy(mig, 'submission_attempts_select');
@@ -130,6 +134,7 @@ describe('BACKLOG-4293 P2 migration 20261230110000', () => {
     ['the role list replaced by the predicate', 'mig', "AND ((reviewer_using.role)::text = ANY ((ARRAY['broker'::character varying, 'admin'::character varying])::text[]))", 'AND true'],
     ['it_admin added', 'mig', "ARRAY['broker'::character varying, 'admin'::character varying])::text[]))\n             AND public.member_status_grants_access((reviewer_check",
       "ARRAY['broker'::character varying, 'admin'::character varying, 'it_admin'::character varying])::text[]))\n             AND public.member_status_grants_access((reviewer_check"],
+    ['the own case beside the role list', 'mig', '        AND (organization_id IN (\n          SELECT reviewer_check.organization_id', '        AND (submitted_by = (SELECT auth.uid()) OR organization_id IN (\n          SELECT reviewer_check.organization_id'],
     ['the select policy re-targeted', 'mig', 'ALTER POLICY transaction_submissions_select_public ON public.transaction_submissions\n',
       'ALTER POLICY transaction_submissions_select_public ON public.transaction_submissions TO public\n'],
     ['the report arm dropped', 'mig', REPORT_ARM, ''],

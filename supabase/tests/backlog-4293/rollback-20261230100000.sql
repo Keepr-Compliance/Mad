@@ -8,8 +8,9 @@ DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
     ('_org_group_admin_ok at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_group_admin_ok(uuid,uuid)')) IS NOT DISTINCT FROM 'a0531f1bf91e746bd974ba50c9837bfd'),
-    ('_org_group_clause at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_group_clause(uuid,uuid,uuid)')) IS NOT DISTINCT FROM '713115f085efbab7c6a1c969740a885b'),
+    ('_org_group_clause at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_group_clause(uuid,uuid,uuid)')) IS NOT DISTINCT FROM 'b3ff9eae1268c12cab15d0517412074c'),
     ('can_review_submission_of at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission_of(uuid,uuid)')) IS NOT DISTINCT FROM 'f75e3afe6d74db2e67b4b930932755c3'),
+    ('my_reviewed_organization_groups at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.my_reviewed_organization_groups()')) IS NOT DISTINCT FROM 'cca4a2337d633657da2518768b10d5cb'),
     ('create_organization_group at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.create_organization_group(uuid,text)')) IS NOT DISTINCT FROM '2fd6db6fd63c89138bedf503112ce3db'),
     ('rename_organization_group at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.rename_organization_group(uuid,text)')) IS NOT DISTINCT FROM 'ca9abb1a87afa5744ba9a2e9ac1db81b'),
     ('archive_organization_group at this migration''s body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.archive_organization_group(uuid)')) IS NOT DISTINCT FROM '004c48bc1dd1a3c405fe5812e05afa1a'),
@@ -25,14 +26,16 @@ BEGIN
 END
 $pre4293p1rb$;
 
+DROP POLICY organization_group_members_select ON public.organization_group_members;
+DROP POLICY organization_groups_select ON public.organization_groups;
 DROP FUNCTION public.set_organization_group_members(uuid, jsonb);
 DROP FUNCTION public.archive_organization_group(uuid);
 DROP FUNCTION public.rename_organization_group(uuid, text);
 DROP FUNCTION public.create_organization_group(uuid, text);
+DROP FUNCTION public.my_reviewed_organization_groups();
 DROP FUNCTION public.can_review_submission_of(uuid, uuid);
 DROP FUNCTION public._org_group_clause(uuid, uuid, uuid);
 DROP FUNCTION public._org_group_admin_ok(uuid, uuid);
-DROP POLICY organization_groups_select ON public.organization_groups;
 DROP TABLE public.organization_group_members;
 DROP TABLE public.organization_groups;
 DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261230100000';
@@ -46,6 +49,7 @@ BEGIN
     ('_org_group_admin_ok gone', pg_catalog.to_regprocedure('public._org_group_admin_ok(uuid,uuid)') IS NULL),
     ('_org_group_clause gone', pg_catalog.to_regprocedure('public._org_group_clause(uuid,uuid,uuid)') IS NULL),
     ('can_review_submission_of gone', pg_catalog.to_regprocedure('public.can_review_submission_of(uuid,uuid)') IS NULL),
+    ('my_reviewed_organization_groups gone', pg_catalog.to_regprocedure('public.my_reviewed_organization_groups()') IS NULL),
     ('create_organization_group gone', pg_catalog.to_regprocedure('public.create_organization_group(uuid,text)') IS NULL),
     ('rename_organization_group gone', pg_catalog.to_regprocedure('public.rename_organization_group(uuid,text)') IS NULL),
     ('archive_organization_group gone', pg_catalog.to_regprocedure('public.archive_organization_group(uuid)') IS NULL),
