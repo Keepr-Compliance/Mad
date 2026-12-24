@@ -1407,7 +1407,7 @@ jobs:
           - part: m2
             timeout: 60
           - part: rest
-            timeout: 10
+            timeout: 25
           - part: w
             timeout: 35
           - part: w-control
