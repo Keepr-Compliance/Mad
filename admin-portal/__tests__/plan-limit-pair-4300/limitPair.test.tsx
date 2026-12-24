@@ -79,6 +79,12 @@ describe('transaction limit and Unlimited as one row (BACKLOG-4300)', () => {
     expect(screen.queryByText(/^Not applied while/)).toBeNull();
   });
 
+  it.each([true, false])('shows what Unlimited does on the row, with Unlimited on = %s', (on) => {
+    renderPlan(on);
+    const limitRow = screen.getByText('max_transaction_size').closest('div[class*="px-6"]')!;
+    expect(limitRow.contains(screen.getByText(UNLIMITED.description))).toBe(true);
+  });
+
   it('greys the number while Unlimited is on, keeps its value, and gives it back when off', () => {
     renderPlan(false);
     expect(number().disabled).toBe(false);

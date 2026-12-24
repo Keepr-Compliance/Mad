@@ -585,7 +585,7 @@ export function FeatureToggleList({
           <p className="text-xs text-gray-400 mt-0.5 font-mono">{fd.key}</p>
         </div>
 
-        <div className="flex items-center gap-4 shrink-0">
+        <div className={`flex ${unlimited ? 'items-start' : 'items-center'} gap-4 shrink-0`}>
           {/* Value input for non-boolean types */}
           {fd.value_type === 'integer' && (
             <input
@@ -608,10 +608,16 @@ export function FeatureToggleList({
 
           {/* Toggle switch */}
           {unlimited ? (
-            <div className="flex items-center gap-2" title={unlimitedLock?.tooltip || undefined}>
-              <span id={`${unlimited.id}-label`} className="text-sm text-gray-700">Unlimited</span>
-              {unlimitedLock && renderLockBadges(unlimited, unlimitedLock)}
-              {renderSwitch(unlimited, unlimitedLock?.isLocked ?? false, `${unlimited.id}-label`)}
+            <div className="w-64 max-md:w-40" title={unlimitedLock?.tooltip || undefined}>
+              <div className="flex min-h-[30px] items-center justify-end gap-2">
+                <span id={`${unlimited.id}-label`} className="text-sm text-gray-700">Unlimited</span>
+                {unlimitedLock && renderLockBadges(unlimited, unlimitedLock)}
+                {renderSwitch(unlimited, unlimitedLock?.isLocked ?? false, `${unlimited.id}-label`)}
+              </div>
+              {/* Always shown: the switch does more than lift this limit. */}
+              {unlimited.description && (
+                <p className="text-xs text-gray-500 mt-0.5 text-right">{unlimited.description}</p>
+              )}
             </div>
           ) : (
             renderSwitch(fd, isLocked)
