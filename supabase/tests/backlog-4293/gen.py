@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""BACKLOG-4293 P1: migration 20261224100000 "brokerage groups" (tables, write functions, the group predicate), its apply
+"""BACKLOG-4293 P1: migration 20261230100000 "brokerage groups" (tables, write functions, the group predicate), its apply
 and rollback files, and its rolled-back hosted-test calls (WRITTEN, NOT SENT).
 
 Writes (python3 -I gen.py):
-  supabase/migrations/20261224100000_backlog_4293_groups.sql       the migration (SQL text in sqltext.py)
-  supabase/tests/backlog-4293/apply-20261224100000.sql              the migration text unchanged, then its ledger row
-  supabase/tests/backlog-4293/rollback-20261224100000.sql           drops what the migration created, deletes the ledger row
+  supabase/migrations/20261230100000_backlog_4293_groups.sql       the migration (SQL text in sqltext.py)
+  supabase/tests/backlog-4293/apply-20261230100000.sql              the migration text unchanged, then its ledger row
+  supabase/tests/backlog-4293/rollback-20261230100000.sql           drops what the migration created, deletes the ledger row
   supabase/tests/backlog-4293/harness-4293p1-s0-structure.sql       staged rolled-back calls: s0 first (every mechanism
   supabase/tests/backlog-4293/harness-4293p1-controls-1.sql         once, one mutation), then c1 and c2 (the mutation
   supabase/tests/backlog-4293/harness-4293p1-controls-2.sql         controls)
@@ -41,15 +41,23 @@ lit = lambda s: "'" + s.replace("'", "''") + "'"
 rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
 
 V, NAME, PREV = Q.V, Q.NAME, Q.PREV
-RANGE = ('20261224100000', '20261224190000')
+RANGE = ('20261230100000', '20261230190000')   # claimed pm_comments 1237307f (was 20261224100000-190000, released)
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
 APPLY_P = f'{REL}/apply-{V}.sql'
 RB_P = f'{REL}/rollback-{V}.sql'
 
 # the four bodies other items pin (BACKLOG-4276 pre-check): never redefined here, asserted unchanged before and after
+# BACKLOG-4276 q30 (migration 20261229100000) replaces broker_report_submissions_rows_multi's body (08ea5308 -> c1dc3b9c)
+# and reaches every database first: this migration requires it in the ledger and pins its body. The other three keep
+# their 4276 pins (q30 does not touch them).
+Q30 = '20261229100000'
+Q30_RM_PIN = 'c1dc3b9ccb70ddb66a75aa7bd92697ae'   # md5 of q30's prosrc (its gen.py NEW_PIN; recomputed from the q30 migration text)
+RM_SIG = 'public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamptz,timestamptz,text,integer,integer)'
+assert G2.DEP_PINS[RM_SIG] == '08ea53083ce7d6f57a3a735617fcb4ef'   # the body before q30
 PINNED = {k: G2.DEP_PINS[k] for k in ('public.can_review_submission(uuid)', 'public.broker_report_scope(uuid,uuid)',
-                                      'public.org_report_scope(uuid)',
-                                      'public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamptz,timestamptz,text,integer,integer)')}
+                                      'public.org_report_scope(uuid)')}
+PINNED[RM_SIG] = Q30_RM_PIN
+Q30_TERM = f'ledger {Q30} present (BACKLOG-4276 q30 must be applied first)'
 assert PINNED['public.can_review_submission(uuid)'] == 'f9af201be08e1509986b2f7e4d98c6bc'
 NEVER = ('_cloud_todo_apply_op', '_mcp_todo_call', 'FUNCTION public.can_review_submission(', 'FUNCTION public.broker_report_scope(',
          'FUNCTION public.org_report_scope(', 'FUNCTION public.broker_report_submissions_rows_multi(')
@@ -122,7 +130,8 @@ MEMBER_KEY = ("EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = pg
               " AND (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_catalog.pg_attribute a"
               " WHERE a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey::int2[])) = ARRAY['organization_id', 'user_id'])")
 
-PRE_ROWS = ([f"    ('ledger {V} absent', NOT {ledger(V)})", f"    ('ledger {PREV} present', {ledger(PREV)})"]
+PRE_ROWS = ([f"    ('ledger {V} absent', NOT {ledger(V)})", f"    ('ledger {PREV} present', {ledger(PREV)})",
+             f"    ('{Q30_TERM}', {ledger(Q30)})"]
             + [f"    ('{t} absent', pg_catalog.to_regclass({lit(t)}) IS NULL)" for t in Q.TABLES]
             + [f"    ('{n} absent', {proc(s)} IS NULL)" for n, s in SIGS.items()]
             + ["    ('organization_members unique (organization_id, user_id)', " + MEMBER_KEY + ")",
@@ -396,6 +405,9 @@ BEGIN
   -- fixed fixture ids 00000000-0000-4293-8000-<n>, one per key
   PERFORM pg_temp.put(x.k, format('00000000-0000-4293-8000-%s', lpad(to_hex(x.n::int), 12, '0'))::uuid)
      FROM unnest(ARRAY[{keys}]) WITH ORDINALITY x(k, n);
+  -- precondition: BACKLOG-4276 q30 is applied on this database first (this kit does not apply it)
+  PERFORM pg_temp.fx_check('precondition {Q30} (BACKLOG-4276 q30) in the ledger: apply q30 to this database before sending this kit',
+    {ledger(Q30)}, NULL);
   PERFORM pg_temp.fx_check('{PREV} applied, {V} not, no group objects, the pinned bodies',
     {ledger(PREV)}
     AND NOT {ledger(V)}
@@ -796,6 +808,10 @@ def migration_problems(mig):
             bad.append('migration: order is not pre-check, tables, functions, post-check')
     except ValueError:
         bad.append('migration: a section is missing')
+    if f"    ('{Q30_TERM}', {ledger(Q30)})" not in mig.split('$pre4293p1$;')[0]:
+        bad.append(f'migration: the pre-check does not require {Q30} (q30) in the ledger')
+    if lit('08ea53083ce7d6f57a3a735617fcb4ef') in mig or mig.count(lit(Q30_RM_PIN)) < 2:
+        bad.append('migration: broker_report_submissions_rows_multi not pinned at the q30 body c1dc3b9c in the pre- and post-check')
     if not re.search(r"'organization_members unique \(organization_id, user_id\)'", mig):
         bad.append('migration: the pre-check does not assert the foreign key target')
     if 'ON DELETE CASCADE ON UPDATE CASCADE' not in mig:
@@ -871,6 +887,8 @@ def harness_one(text, call):
     fx = o[o.index('DO $fx$'):o.index('$fx$;')] if 'DO $fx$' in o else ''
     if f'NOT {ledger(V)}' not in fx or ledger(PREV) not in fx:
         bad.append(f'{call}: the fixture does not refuse unless {PREV} is applied and {V} is not')
+    if f"precondition {Q30} (BACKLOG-4276 q30) in the ledger" not in fx or ledger(Q30) not in fx:
+        bad.append(f'{call}: the fixture does not refuse unless {Q30} (q30) is in the ledger')
     for u in re.findall(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', o):
         if u != '00000000-0000-0000-0000-000000000000':
             bad.append(f'{call}: a UUID literal other than the all-zero one: {u}')
@@ -1034,6 +1052,9 @@ def static_plants():
         ('harness: DDL in the call text', 'DDL on a public object', sub(h, tail, "  CREATE OR REPLACE FUNCTION public.x() RETURNS int LANGUAGE sql AS 'SELECT 1';\n" + tail)),
         ('harness: a real-looking UUID', 'UUID literal', sub(h, tail, "  PERFORM '12345678-1234-1234-1234-123456789abc'::uuid;\n" + tail)),
         ('harness: an email outside example.test', 'email address', sub(h, tail, "  PERFORM 'someone@keepr.example.com';\n" + tail)),
+        ('the q30 ledger term dropped', 'does not require 20261229100000', sub(MIG, f"    ('{Q30_TERM}', {ledger(Q30)}),\n", '')),
+        ('the pre-q30 rows_multi pin back', 'not pinned at the q30 body', {**base, MIG: base[MIG].replace(lit(Q30_RM_PIN), lit('08ea53083ce7d6f57a3a735617fcb4ef'))}),
+        ('harness: the q30 precondition dropped', 'unless 20261229100000 (q30)', sub(h, f"    {ledger(Q30)}, NULL);\n", "    true, NULL);\n")),
         ('harness: the fixture precondition inverted', 'fixture does not refuse', sub(h, f'    AND NOT {ledger(V)}\n', f'    AND {ledger(V)}\n')),
         ('harness: statement_timeout 120s', 'statement_timeout', sub(h, f"SET LOCAL statement_timeout = '{TIMEOUT}';", "SET LOCAL statement_timeout = '120s';")),
         ('harness: a sql helper naming a new object', 'LANGUAGE sql helper', sub(h, 'CREATE FUNCTION pg_temp.s(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT v::text FROM pg_temp.t_fx WHERE t_fx.k = s.k $h$;\n',

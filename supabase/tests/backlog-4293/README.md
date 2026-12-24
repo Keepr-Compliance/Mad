@@ -5,7 +5,7 @@ hand-written.
 
 | Migration | Generator | Apply file | Rollback |
 |---|---|---|---|
-| 20261224100000 (groups: tables, functions, predicate) | `gen.py` | `apply-20261224100000.sql` | `rollback-20261224100000.sql` |
+| 20261230100000 (groups: tables, functions, predicate) | `gen.py` | `apply-20261230100000.sql` | `rollback-20261230100000.sql` |
 
 Checks: `python3 -I gen.py check`, `python3 -I gen.py selftest` and the negative control
 `python3 -I gen.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part `rest`).
@@ -33,7 +33,11 @@ compare against, built on the owner's rulings below; the predicate's behaviour i
 - Internal, EXECUTE for nobody but the owner: `_org_group_clause(viewer, org, submitter)` (the clause, viewer as a
   parameter so P3's support-session path can reuse it through a service-role wrapper) and `_org_group_admin_ok`.
 - `can_review_submission`, `broker_report_scope`, `org_report_scope`, `broker_report_submissions_rows_multi` are not
-  redefined; the pre-check and post-check assert their 4276 pins (imported from `backlog-4276/gen_t2.py`).
+  redefined; the pre-check and post-check assert their pins: the first three at their 4276 pins (imported from
+  `backlog-4276/gen_t2.py`), `broker_report_submissions_rows_multi` at the BACKLOG-4276 q30 body `c1dc3b9c`.
+- Version 20261230100000 (range 20261230100000-190000, pm_comments 1237307f; was 20261224100000, released). The pre-check
+  refuses unless 20261229100000 (BACKLOG-4276 q30) is in the ledger: q30 replaces `broker_report_submissions_rows_multi`
+  (08ea5308 -> c1dc3b9c) and reaches every database first (decision pm_comments 5388b491).
 
 The group clause is true when the viewer is a brokerage admin or IT admin, or the brokerage has no live group, or the
 viewer is a broker / admin of a live group the submitter is in (any role).
@@ -65,9 +69,13 @@ brokers at once; archiving the last group restores today's behaviour.
 
 ## Hosted-test calls (WRITTEN, NOT SENT)
 
+**Precondition: BACKLOG-4276 q30 (20261229100000) is applied on the test database before any of these calls.** The kit
+does not apply it; every call's fixture refuses first, with `precondition 20261229100000 (BACKLOG-4276 q30) in the
+ledger`, when it is missing.
+
 Each call file is many top-level statements sent as one call (one implicit transaction): statement_timeout 45 s,
 lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; a fixture that refuses unless 20261220190000 is in the ledger,
-20261224100000 is not, no group object exists and the four pinned bodies are live; then exactly one main block that ends
+20261230100000 is not, no group object exists and the four pinned bodies are live; then exactly one main block that ends
 in an unconditional `RAISE EXCEPTION 'GROUPS-ANSWER <json>'`: nothing persists.
 
 Per unit, in a subtransaction that undoes itself: the migration as committed (its statements, in order, without the
@@ -107,12 +115,12 @@ committed: stop and report.
   emails `fx4293p1-*@example.test`);
 - per unit: `public.organization_groups`, `public.organization_group_members` (created by the unit, through the product
   functions and one direct row), and the rollback's `DELETE` of its own ledger row (0 rows).
-- The rollback under test refuses if any version later than 20261224100000 is in the ledger.
+- The rollback under test refuses if any version later than 20261230100000 is in the ledger.
 
 ## Apply and rollback
 
-- Apply: `apply-20261224100000.sql` (the migration text unchanged, then its ledger row), one call. Needs 20261220190000.
-- Rollback: `rollback-20261224100000.sql` drops both tables (every group and membership row is lost), the functions and
+- Apply: `apply-20261230100000.sql` (the migration text unchanged, then its ledger row), one call. Needs 20261220190000 and 20261229100000 (q30).
+- Rollback: `rollback-20261230100000.sql` drops both tables (every group and membership row is lost), the functions and
   the ledger row. It refuses while a later version is in the ledger (P2 will depend on the predicate) or if any function
   is not at this migration's body. No CASCADE: a later dependent object stops it.
 
@@ -121,9 +129,8 @@ committed: stop and report.
 - **UPDATE policy (P2):** `transaction_submissions_update_public` allows brokers and admins only today. P2 must AND
   `can_review_submission_of` into it and never replace its role list with the predicate, or IT admins gain approve /
   reject (ruling 4).
-- **Anon reads (P2):** `transaction_submissions_select_public` is `FOR SELECT TO public`, and anon has no EXECUTE on
-  `can_review_submission_of`. P2 must make sure an anon read returns no rows rather than a permission error (guard the
-  arm or re-target the policy `TO authenticated`), and confirm the target role of every policy that will call it.
+- **Anon reads (P2):** `transaction_submissions_select_public` is `TO authenticated` (since 20261008120000:89), so anon
+  never evaluates it; P2 keeps that role list and its pre-check refuses on any other. See `README-p2.md`.
 - **Cost (P2):** the predicate is SECURITY DEFINER with a search_path, so it is never inlined and runs per row with
   per-row arguments (about two extra function calls and three index probes per row). P2 runs EXPLAIN (ANALYZE, BUFFERS)
   of the submissions list as a group broker, a no-group broker and an admin, and the 4276 T5 cost check, and records
