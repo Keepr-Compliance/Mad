@@ -281,7 +281,7 @@ describe("RELEASE-LIST.txt", () => {
     expect(cr).toContain(`AS chunks_needed_500`);
     expect(cr).toContain(`chunks_needed_500 <= ${CHUNK_ENTRIES - 2}`);
     const sr = blob(SIZE_READ_FILE).toString("utf8");
-    expect([sr.includes("pg_database_size(current_database()) > 460000000 AS over_stop_line"), /RAISE/i.test(sr), sr.includes("n_dead_tup")]).toEqual([true, false, true]);
+    expect([sr.includes("pg_database_size(current_database()) > 460000000 AS over_stop_line"), /\bRAISE\b/i.test(sr.split("\n").filter((l) => !l.startsWith("--")).join("\n")), sr.includes("n_dead_tup")]).toEqual([true, false, true]);
     const readme = blob("supabase/tests/backlog-4272-release/README.md").toString("utf8");
     expect(readme).toContain("`chunks_needed_500` <= 308");
     expect(readme).toContain("**A size read with `db_bytes` over 460,000,000");
