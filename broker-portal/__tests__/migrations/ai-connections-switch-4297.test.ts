@@ -1,0 +1,186 @@
+/**
+ * BACKLOG-4297 P1: migration 20261228100000, the brokerage switch for AI app connections (foundation). Text checks on
+ * the generated files (supabase/tests/backlog-4297/gen.py writes them; `gen.py check` and `selftest` run in CI). The
+ * runtime controls are the rolled-back harness calls in supabase/tests/backlog-4297 (written, not sent).
+ *
+ * Rules: ADDS objects only (no existing function, table or policy is created, replaced, altered or dropped); every
+ * function REVOKE ALL from PUBLIC, anon, authenticated, service_role, then EXECUTE only to its callers (setter and
+ * reader: authenticated; predicate: nobody); both tables REVOKE ALL (TRUNCATE included) with row security on; the
+ * setter and reader are SECURITY DEFINER with an empty search_path and refuse a NULL auth.uid(), a support session and
+ * anyone who is not an active admin or IT admin of that brokerage, before the table is touched; the predicate reads its
+ * argument only, never auth.uid(), and a missing row means on.
+ */
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const REPO = join(__dirname, '..', '..', '..');
+const normalise = (text: string): string => text.replace(/\r\n?/g, '\n');
+const read = (p: string) => normalise(readFileSync(join(REPO, p), 'utf8'));
+const V = '20261228100000';
+const MIG_PATH = `supabase/migrations/${V}_backlog_4297_ai_connections_switch.sql`;
+const MIG = read(MIG_PATH);
+const RB = read(`supabase/tests/backlog-4297/rollback-${V}.sql`);
+const NEW_FUNCS = ['ai_connections_allowed', 'get_org_ai_connections', 'set_org_ai_connections'];
+const NEW_TABLES = ['org_ai_connection_settings', 'org_ai_connection_settings_audit'];
+
+/** the CREATE statement of public.<fn>, through its closing $fn$; line, plus the REVOKE / GRANT lines right after it */
+function stmt(text: string, fn: string): string {
+  const i = text.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`);
+  if (i < 0) return '';
+  const end = text.indexOf('\n$fn$;\n', i) + 7;
+  let out = text.slice(i, end);
+  for (const line of text.slice(end).split('\n')) {
+    if (line.startsWith('REVOKE ') || line.startsWith('GRANT ')) out += `${line}\n`;
+    else break;
+  }
+  return out;
+}
+const body = (s: string) => s.slice(s.indexOf('$fn$') + 4, s.lastIndexOf('$fn$'));
+const grantsOf = (s: string) => s.split('\n').filter((l) => l.startsWith('REVOKE ') || l.startsWith('GRANT '));
+function memberCheck(s: string): string {
+  const a = s.indexOf('  IF NOT EXISTS (SELECT 1\n');
+  const endMark = "    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n  END IF;\n";
+  const b = s.indexOf(endMark, a);
+  if (a < 0 || b < 0) return '';
+  return s.slice(a, b + endMark.length);
+}
+
+/** function and table names that earlier migrations already write */
+function earlierNames(): { fns: Set<string>; tabs: Set<string> } {
+  const fns = new Set<string>();
+  const tabs = new Set<string>();
+  for (const f of readdirSync(join(REPO, 'supabase', 'migrations')).sort()) {
+    if (!f.endsWith('.sql') || f.slice(0, 14) >= V) continue;
+    const t = read(`supabase/migrations/${f}`);
+    for (const m of t.matchAll(/FUNCTION\s+(?:public\.)?"?([a-z_0-9]+)"?\s*\(/gi)) fns.add(m[1].toLowerCase());
+    for (const m of t.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?"?([a-z_0-9]+)/gi)) tabs.add(m[1].toLowerCase());
+  }
+  return { fns, tabs };
+}
+const EARLIER = earlierNames();
+
+/** every rule, as one list of problems (empty = all hold): the mutation controls below run it on edited copies */
+function problems(mig: string, rb: string): string[] {
+  const out: string[] = [];
+  const made = [...mig.matchAll(/CREATE OR REPLACE FUNCTION public\.([a-z_0-9]+)\(/g)].map((m) => m[1]).sort();
+  if (made.join() !== NEW_FUNCS.join()) out.push(`creates functions ${made.join()}`);
+  const madeTabs = [...mig.matchAll(/CREATE TABLE public\.([a-z_0-9]+) /g)].map((m) => m[1]).sort();
+  if (madeTabs.join() !== NEW_TABLES.join()) out.push(`creates tables ${madeTabs.join()}`);
+  for (const n of NEW_FUNCS) if (EARLIER.fns.has(n)) out.push(`${n} already written by an earlier migration`);
+  for (const n of NEW_TABLES) if (EARLIER.tabs.has(n)) out.push(`table ${n} already exists in an earlier migration`);
+  for (const m of mig.matchAll(/^\s*(ALTER\s+TABLE|ALTER\s+FUNCTION|DROP\s+\w+|CREATE\s+(?:OR\s+REPLACE\s+)?(?:POLICY|TRIGGER|VIEW|RULE))\s+([^\s;]+)/gim)) {
+    const target = m[2].replace('public.', '');
+    if (!(/^ALTER\s+TABLE/i.test(m[1]) && NEW_TABLES.includes(target))) out.push(`${m[1]} ${m[2]}: changes an object this run may not change`);
+  }
+  for (const t of NEW_TABLES) {
+    if (!mig.includes(`REVOKE ALL ON TABLE public.${t} FROM PUBLIC, anon, authenticated, service_role;`)) out.push(`${t}: privileges not revoked`);
+    if (!mig.includes(`ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY;`)) out.push(`${t}: row security off`);
+  }
+  if (/GRANT\s+[^;]*\bON\s+TABLE\b/i.test(mig)) out.push('a GRANT on a table');
+
+  const want: Record<string, string[]> = {
+    ai_connections_allowed: ['REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUBLIC, anon, authenticated, service_role;'],
+    set_org_ai_connections: [
+      'REVOKE ALL ON FUNCTION public.set_org_ai_connections(uuid, boolean) FROM PUBLIC, anon, authenticated, service_role;',
+      'GRANT EXECUTE ON FUNCTION public.set_org_ai_connections(uuid, boolean) TO authenticated;',
+    ],
+    get_org_ai_connections: [
+      'REVOKE ALL ON FUNCTION public.get_org_ai_connections(uuid) FROM PUBLIC, anon, authenticated, service_role;',
+      'GRANT EXECUTE ON FUNCTION public.get_org_ai_connections(uuid) TO authenticated;',
+    ],
+  };
+  for (const fn of NEW_FUNCS) {
+    const s = stmt(mig, fn);
+    if (grantsOf(s).join('\n') !== want[fn].join('\n')) out.push(`${fn} grants: ${grantsOf(s).join(' | ')}`);
+  }
+  const allMigGrants = mig.split('\n').filter((l) => l.startsWith('GRANT '));
+  if (allMigGrants.length !== 2) out.push(`${allMigGrants.length} GRANT lines, expected 2`);
+
+  // the predicate
+  const a = stmt(mig, 'ai_connections_allowed');
+  if (!/LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS \$fn\$/.test(a)) out.push('predicate: not a SECURITY INVOKER sql function with an empty search_path');
+  if (/auth\./.test(body(a))) out.push('predicate: reads auth.* (it must answer for its argument only)');
+  // the whole answer is "a person, AND no off row": nothing may be OR-ed in front of or around it
+  if (!/^\n  SELECT p_user IS NOT NULL\s+\/\*ALLOW:person\*\/\n     AND NOT EXISTS \(\n/.test(body(a)) || /\bOR\b/.test(body(a)))
+    out.push('predicate: not exactly "p_user IS NOT NULL AND NOT EXISTS (an off row)"');
+  if (!/NOT EXISTS \(/.test(body(a)) || !/JOIN public\.org_ai_connection_settings s ON/.test(body(a)) || /LEFT JOIN/.test(body(a)))
+    out.push('predicate: a missing row is not read as on (an off row must be required to refuse)');
+  if (!/s\.connections_enabled IS FALSE\)/.test(body(a))) out.push('predicate: does not refuse on an off row');
+  if (/license_status|m\.role/.test(body(a))) out.push('predicate: filters members by role or license status (every membership counts)');
+  if (!/o\.personal_owner_user_id IS NULL/.test(body(a))) out.push('predicate: personal organizations count');
+
+  // setter and reader
+  const check = memberCheck(stmt(mig, 'set_org_ai_connections'));
+  if (!check.includes("AND m.role IN ('admin', 'it_admin')") || !check.includes("AND m.license_status = 'active'")
+      || !check.includes('AND m.user_id = v_uid') || !check.includes('WHERE m.organization_id = p_org')
+      || !check.includes('AND o.personal_owner_user_id IS NULL'))
+    out.push('setter: the member check is not an active admin or IT admin of that brokerage');
+  for (const fn of ['set_org_ai_connections', 'get_org_ai_connections']) {
+    const s = stmt(mig, fn);
+    if (!/SECURITY DEFINER SET search_path = '' AS \$fn\$/.test(s)) out.push(`${fn}: not SECURITY DEFINER with an empty search_path`);
+    if (memberCheck(s) !== check || !check) out.push(`${fn}: the member check is not the shared block`);
+    const at = (needle: string) => s.indexOf(needle);
+    const order = [
+      at('  IF v_uid IS NULL THEN\n'),
+      at('  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN'),
+      at('  IF p_org IS NULL'),
+      at('  IF NOT EXISTS (SELECT 1\n'),
+      at('public.org_ai_connection_settings '),
+    ];
+    if (order.some((x) => x < 0) || order.join() !== [...order].sort((x, y) => x - y).join()) out.push(`${fn}: a refusal is missing or runs after the table is read`);
+  }
+  if (!stmt(mig, 'get_org_ai_connections').includes("'connections_enabled', coalesce(v_on, true)")) out.push('reader: a missing row is not read as on');
+  if (!/connections_enabled boolean NOT NULL DEFAULT true/.test(mig)) out.push('table: the default is not on');
+
+  // rollback
+  if (!/s\.connections_enabled IS FALSE\) THEN\n\s*bad := bad \|\| 'a brokerage has AI app connections off/.test(rb)) out.push('rollback: does not refuse while a brokerage is off');
+  if (!rb.includes('p.prosrc ~ \'(ai_connections_allowed|org_ai_connection_settings)\'')) out.push('rollback: does not refuse while another function names the predicate');
+  if (rb.indexOf('$pre4297p1rb$;') < 0 || rb.indexOf('DROP FUNCTION public.get_org_ai_connections(uuid);') < rb.indexOf('$pre4297p1rb$;'))
+    out.push('rollback: drops before its pre-check');
+  return out;
+}
+
+describe('BACKLOG-4297 P1 migration 20261228100000 (AI app connections switch)', () => {
+  it('holds every rule', () => {
+    expect(problems(MIG, RB)).toEqual([]);
+  });
+
+  it('the apply file is the migration unchanged, then exactly one ledger row', () => {
+    const apply = read(`supabase/tests/backlog-4297/apply-${V}.sql`);
+    expect(apply).toContain(MIG);
+    expect(apply.match(/INSERT INTO supabase_migrations\.schema_migrations/g)).toHaveLength(1);
+    expect(apply).toContain(`VALUES ('${V}', 'backlog_4297_ai_connections_switch', ARRAY[]::text[]);`);
+  });
+
+  it('the version is inside the range claimed for BACKLOG-4297 and no other migration uses it', () => {
+    expect(V >= '20261228100000' && V <= '20261228190000').toBe(true);
+    const same = readdirSync(join(REPO, 'supabase', 'migrations')).filter((f) => f.startsWith(V));
+    expect(same).toEqual([`${V}_backlog_4297_ai_connections_switch.sql`]);
+  });
+
+  // Mutation controls: each edit must apply (asserted) and must turn the rules red.
+  const controls: Array<[string, 'mig' | 'rb', string, string]> = [
+    ['the predicate answers true always', 'mig', '  SELECT p_user IS NOT NULL ', '  SELECT true OR p_user IS NOT NULL '],
+    ['the predicate reads auth.uid()', 'mig', 'WHERE m.user_id = p_user ', 'WHERE m.user_id = auth.uid() '],
+    ['the default flipped in the predicate (no row = off)', 'mig', '         JOIN public.org_ai_connection_settings s ON', '         LEFT JOIN public.org_ai_connection_settings s ON'],
+    ['the default flipped in the reader', 'mig', "coalesce(v_on, true)", "coalesce(v_on, false)"],
+    ['the default flipped in the table', 'mig', 'connections_enabled boolean NOT NULL DEFAULT true', 'connections_enabled boolean NOT NULL DEFAULT false'],
+    ['the predicate counts active members only', 'mig', '          AND o.personal_owner_user_id IS NULL ', "          AND m.license_status = 'active' AND o.personal_owner_user_id IS NULL "],
+    ['the setter caller check dropped', 'mig', "                    AND m.role IN ('admin', 'it_admin')                                          /*SET:role*/\n                    AND m.license_status = 'active'                                              /*SET:active*/\n                    AND o.personal_owner_user_id IS NULL) THEN                                   /*SET:brokerage*/\n    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n  END IF;\n  -- create", "                    AND true) THEN\n    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n  END IF;\n  -- create"],
+    ['the setter support guard dropped', 'mig', "  END IF;\n  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*SET:support*/\n    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n  IF p_org IS NULL OR p_enabled IS NULL", "  END IF;\n  IF p_org IS NULL OR p_enabled IS NULL"],
+    ['the predicate granted to authenticated', 'mig', 'FROM PUBLIC, anon, authenticated, service_role;\n\n-- ============================================================================ new: the switch\n', 'FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public.ai_connections_allowed(uuid) TO authenticated;\n\n-- ============================================================================ new: the switch\n'],
+    ['TRUNCATE granted on the switch table', 'mig', 'REVOKE ALL ON TABLE public.org_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;\n', 'REVOKE ALL ON TABLE public.org_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;\nGRANT TRUNCATE ON TABLE public.org_ai_connection_settings TO authenticated;\n'],
+    ['an existing function replaced', 'mig', '-- ============================================================================ post-check\n', 'CREATE OR REPLACE FUNCTION public._mcp_enter(p bytea)\nRETURNS void LANGUAGE sql AS $fn$ SELECT 1 $fn$;\n-- ============================================================================ post-check\n'],
+    ['an existing table altered', 'mig', '-- ============================================================================ post-check\n', 'ALTER TABLE public.org_ai_settings ADD COLUMN x boolean;\n-- ============================================================================ post-check\n'],
+    ['the rollback off-row refusal dropped', 'rb', "  IF EXISTS (SELECT 1 FROM public.org_ai_connection_settings s WHERE s.connections_enabled IS FALSE) THEN\n", "  IF false THEN\n"],
+  ];
+  it.each(controls)('control: %s turns the rules red', (_what, where, from, to) => {
+    const src = where === 'mig' ? MIG : RB;
+    expect(src.split(from).length - 1).toBe(1); // the mutation applies exactly once
+    const mutated = src.replace(from, to);
+    expect(mutated).not.toBe(src);
+    const got = where === 'mig' ? problems(mutated, RB) : problems(MIG, mutated);
+    expect(got.length).toBeGreaterThan(0);
+  });
+});

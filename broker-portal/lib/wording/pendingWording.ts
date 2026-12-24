@@ -82,6 +82,12 @@ export const PENDING_WORDING: {
   readonly ai_team_switch_unconfirmed: PendingText;
   readonly ai_team_switch_failed: PendingText;
   readonly ai_team_agent_notice: PendingText;
+  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). Drafts, NOT approved, NOT SERVED YET
+  readonly ai_conn_switch_title: PendingText;
+  readonly ai_conn_switch_line: PendingText;
+  readonly ai_conn_refused_tool: PendingText;
+  readonly ai_conn_refused_connect: PendingText;
+  readonly ai_conn_desktop_off: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -408,5 +414,36 @@ export const PENDING_WORDING: {
     servedAt: 'NOT SERVED YET: the one-time notice to a brokerage\'s agents when the switch is turned on. No notice queue or sender exists for it; a later PR adds them',
     text: 'Your brokerage turned on AI team tools. Its admins and brokers can now use an AI app to read the deals you submit for review.',
     approved: true,
+  },
+  // BACKLOG-4297: drafts written for the owner, not approved, not served anywhere yet (P2 wires them)
+  ai_conn_switch_title: {
+    id: 'CONN-S1',
+    servedAt: 'NOT SERVED YET: the brokerage settings card for the AI app connections switch (title)',
+    text: 'Allow AI app connections',
+    approved: false,
+  },
+  ai_conn_switch_line: {
+    id: 'CONN-S2',
+    servedAt: 'NOT SERVED YET: the brokerage settings card for the AI app connections switch (the line under the title)',
+    text: 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.',
+    approved: false,
+  },
+  ai_conn_refused_tool: {
+    id: 'CONN-R1',
+    servedAt: 'NOT SERVED YET: the answer an AI app gets to a tool call while the brokerage has the switch off',
+    text: 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.',
+    approved: false,
+  },
+  ai_conn_refused_connect: {
+    id: 'CONN-R2',
+    servedAt: 'NOT SERVED YET: the approval page, when someone tries to connect an AI app while the switch is off',
+    text: 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.',
+    approved: false,
+  },
+  ai_conn_desktop_off: {
+    id: 'CONN-D1',
+    servedAt: 'NOT SERVED YET: the desktop AI apps screen, while the brokerage has the switch off',
+    text: 'Your brokerage has turned off AI app connections.',
+    approved: false,
   },
 };
