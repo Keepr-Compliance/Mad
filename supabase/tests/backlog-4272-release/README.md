@@ -4,7 +4,7 @@
 `next`: the first entry with no `ok` result. Kinds are `apply` and `read` only. Every entry is sent when its turn comes, so a
 file that must not be sent is not listed.
 
-Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084.
+Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084, 085-095 and 096-179.
 
 ## Entries 077-084: migrations 20261217100000 and 20261217110000
 
@@ -36,9 +36,353 @@ Order, newest first:
 1. `../backlog-4284/rollback-20261217110000.sql` (md5 `3a1b1eebacc934f77990af7f6c1cc618`)
 2. `../backlog-4284/rollback-20261217100000.sql` (md5 `0c9b1b393b3e96895502beff48d43f55`)
 
-### Held and never listed
+### Never listed
 
-- **Migration 20261217120000 is held** until a portal with approval page 3 is live in production. None of its files
-  (`apply-20261217120000.sql`, `postcheck-20261217120000.sql`, `postcheck-final-4284c.sql`, `rollback-20261217120000.sql`)
-  is a list entry. `scripts/__tests__/prodApply-4272.test.ts` fails if any listed path names it.
-- `harness-4284-g2-cold.sql` is never listed. The same test fails if it is.
+- `harness-4284-g2-cold.sql` is never listed. `scripts/__tests__/prodApply-4272.test.ts` fails if it is.
+- Migration 20261217120000 was held out of 077-084. It is listed from entry 087 (below).
+
+## Entries 085-095: sitting A (migration 20261217120000, then 20261220100000 and 20261220110000)
+
+Order (coordinator ruling): the portal release is live in production, then BACKLOG-4284 20261217120000, then BACKLOG-4271
+20261220100000, 110000, 120000 and 130000. Sitting A was armed from a list that ended at 095, so after an ok 095 the sender deleted the arm by itself.
+Sitting B (096-179) was appended only after sitting A's results had been read; `next` starts at 096, the first entry
+without an ok result.
+
+| entry | kind | file |
+|---|---|---|
+| 085 | read | `state-read-4271.sql`: state read before the first apply |
+| 086 | read | `../backlog-4263-prod/postcheck-final-4284w.sql`: starting-state final (as 083) |
+| 087 | apply | `../backlog-4284/apply-20261217120000.sql` (approval page version 2 -> 3) |
+| 088 | read | `../backlog-4263-prod/postcheck-20261217120000.sql`: post-check of 087 |
+| 089 | read | `../backlog-4263-prod/postcheck-final-4284c.sql`: final, state through 20261217120000 |
+| 090 | apply | `../backlog-4271-s3a/apply-20261220100000.sql` (message consent) |
+| 091 | read | `../backlog-4263-prod/postcheck-20261220100000.sql`: post-check of 090 |
+| 092 | read | `../backlog-4263-prod/postcheck-final-s3b1.sql`: final, state through 20261220100000 |
+| 093 | apply | `../backlog-4271-sw/apply-20261220110000.sql` (upload single write) |
+| 094 | read | `../backlog-4263-prod/postcheck-20261220110000.sql`: post-check of 093 |
+| 095 | read | `state-read-4271.sql`: state read after the last apply of sitting A |
+
+### Preconditions for sitting A
+
+- **A1.** The production portal deployment contains approval page 3 (`NOTICE_TEXT[3]`) and the widened parsers for the
+  approval view, the connection access list and the connect-notice claim. The coordinator reads the deployed commit.
+  087 must not be sent before approval page 3 is live: every new AI-app connection would stop at the approval page.
+  090 must not be sent before the widened parsers are live.
+- **A2.** Armed from the merged SHA, with the list md5 that the merged SHA actually has.
+- **A3.** 085 shows the production state the finals were generated against (the expected values are in the tracker),
+  in particular the ledger ending at 20261217110000. Any difference: stop.
+- **A4.** The list ends at 095 (this list). Confirm after 095 that `next` answers `refused: no arm`.
+- **A5.** 090 and 093 are sent inside the window the coordinator names (outside the scheduled jobs that touch these
+  tables).
+
+### The state read
+
+`state-read-4271.sql` reports values and pins none; it is the same file at 085 and 095 (and later in sitting B).
+It reads the 4271 columns through `pg_attribute` and the link sort key through `to_jsonb(row)`, so it cannot raise
+where they do not exist yet.
+
+Link sort-key fields, by position:
+
+| position | `sort_key_null` | `sort_key_off_message_key` |
+|---|---|---|
+| 085 (no `sort_at` column) | null | null |
+| 095 and the first read of sitting B (column added by 093, not yet filled) | the links written before 093 | 0 |
+| sitting B, after 20261220120000 | 0 | 0 |
+
+`sort_key_off_message_key` counts only links that HAVE a key and whose key differs from their message's key; a link
+without a key is counted once, in `sort_key_null`.
+
+### Stop rules
+
+- **A red POST-CHECK (088, 091, 094): stop.** No rollback until the coordinator has read the answer.
+- **A red FINAL (086, 089, 092): hold and read.** No rollback; report it. The sender cannot pass a red read, so every
+  later entry is unreachable until a list change. A red 086 ends the sitting with nothing applied. 089 and 092 have
+  never run on any database.
+- A non-empty `report_only` comes back as `ok`. The operator reads every answer before the next `next`.
+- No rollback entries in this list. A rollback replaces the entries from the red one onward, in its own list PR, with
+  its own review and arm. Order: `../backlog-4271-sw/rollback-20261220110000.sql`, then
+  `../backlog-4271-s3a/rollback-20261220100000.sql`, then `../backlog-4284/rollback-20261217120000.sql`. Each 4284
+  rollback refuses while a later version is in the ledger, so they run newest first. From 090 on,
+  `rollback-20261217120000.sql` refuses, and with it the whole 4284 chain. It also refuses once a connection holds
+  approval page version 3.
+- No rollback-and-re-apply rehearsal on production.
+
+### Lost answer on an apply (result unknown, client timeout)
+
+1. Do not run `next`; the arm is already deleted. Never re-send before step 3.
+2. Wait until no database backend is still running the entry: send `marker-read-4271.sql` (read-only, outside the
+   sender) until the entry's `running` count is 0. Markers: 087 `pre4284c`, 090 `pre4271v4a`, 093 `pre4271sw`, each on
+   line 1 of its file. The test checks every apply from 085 on: marker on line 1, under 900 bytes with the sender's
+   prefix, in no other listed apply file, and matched by a pattern of `marker-read-4271.sql`.
+3. Only then read the ledger for that version, and report to the coordinator.
+4. On the coordinator's go: new arm, `state`, then `resolve <seq> applied` if the ledger row is present or
+   `resolve <seq> not-applied` if it is absent (the whole body rolled back), with `--read` on that state answer; then
+   `next`.
+
+Every migration apply here refuses a second send once it has committed, with nothing changed: 087 and 093 on their own
+ledger row, 090 on its objects and its replaced bodies. A re-send after a missed commit is therefore fail-closed.
+
+### Never listed (085-095)
+
+- The harness, timing, probe and two-session files (`harness-*`, `two-session/*`), the rollbacks and
+  `readback-after-rollback-*`. The test fails on any of them.
+- `marker-read-4271.sql`: sent outside the sender. The test fails if it is listed.
+- 20261220120000 and 20261220130000 belong to sitting B; the test fails on any version above 20261220110000.
+- BACKLOG-4276 (20261220150000-20261220190000) and BACKLOG-4275 (20261221100000, 20261221110000) come after sitting B.
+  The test fails if an entry names one of those versions.
+
+## Entries 096-179: sitting B (20261220120000 as chunk requests and a final request, then 20261220130000, an ANALYZE and a reader-plan read)
+
+On a new arm, at a quiet moment inside the window the coordinator names. `SW` = `../backlog-4271-sw`.
+The rules below name entries by role; the table gives their numbers in this list.
+
+| entry | kind | file |
+|---|---|---|
+| 096 | read | `state-read-4271.sql`: state read opening sitting B |
+| 097-168 | apply | `SW/chunk-2500.sql`, the same file 72 times: up to 2,500 NULL sort keys filled per request |
+| 169 | apply | `SW/final-20261220120000.sql` (the final request): the migration's pre-check and post-check (no NULL, no mismatch), then its ledger row |
+| 170 | read | `../backlog-4263-prod/postcheck-20261220120000.sql`: post-check of 20261220120000 |
+| 171 | read | `state-read-4271.sql`: read-back of the fill |
+| 172 | read | `../backlog-4263-prod/postcheck-final-4271sw.sql`: final, state through 20261220120000 |
+| 173 | read | `vacuum-read-4271.sql`: dead and live rows, last vacuum and analyze times of `cloud_message_links` (information only) |
+| 174 | apply | `SW/apply-20261220130000.sql` (the 130000 apply: NOT NULL, index and reader) |
+| 175 | read | `../backlog-4263-prod/postcheck-20261220130000.sql`: post-check of the 130000 apply |
+| 176 | apply | `analyze-after-20261220130000.sql`: `ANALYZE public.cloud_message_links;` |
+| 177 | read | `SW/reader-plan-read-4271.sql`: the reader's page-1 plan; raises unless it uses `cloud_message_links_deal_sort_idx` |
+| 178 | read | `../backlog-4263-prod/postcheck-final-x3.sql`: final, state through 20261220130000 |
+| 179 | read | `state-read-4271.sql`: state read after the last apply |
+
+`SW/apply-20261220120000.sql` (the whole fill in one statement) is not listed; the test fails if it is. Production's
+20261220120000 is the chunk requests plus the final request: its ledger row records the effect (no NULL key, no
+mismatch, checked by the final request), not the migration file's single statement.
+
+### The chunk requests
+
+Every chunk request is the same file: NULL-only, so a re-send, or a send after the last NULL is gone, changes nothing.
+Each one refuses unless 20261220110000 is applied, notes the time just before the UPDATE, runs the UPDATE as its own
+statement, and then raises, rolling the whole request back, when more than 3,000 ms have passed since just before the
+UPDATE (`update_ms`, the time its row locks are held) or when it updated fewer than 2,500 links while NULL keys remain.
+Otherwise it answers one row: `chunk` = `updated`, `null_after`, `update_ms`, `in_db_ms` (since the request started),
+`limit`. A chunk after the last NULL is gone answers `updated` 0 and `null_after` 0: expected, not a stop.
+
+**Arm only if** `chunk-read-4271.sql` (sent outside the sender immediately before the arm) shows: quiet (as below);
+`null_without_message` = 0; `null_message_key` = 0; `chunks_needed_2500` <= 70 (72 entries less 2). Otherwise do not
+arm; the coordinator decides.
+
+Send no chunk request at minutes :20-:30 of any hour, nor between 03:30 and 04:40 UTC.
+
+After every chunk `next`, before the next one, the operator reads both:
+- the answer (`NNN.A.answer`, also printed): `update_ms`, `in_db_ms`, `updated`, `null_after`;
+- the result (`NNN.A.result`): `elapsed_ms`, the wall time of the call.
+
+### Stop rules for the chunk requests
+
+- A chunk that raises (over 3,000 ms since just before its UPDATE, or short with NULLs left) is refused and rolled
+  back; the sender deletes the arm. Stop. Send `chunk-read-4271.sql` and report. Resume only on the coordinator's word.
+- A chunk whose `elapsed_ms` is over 6,000 with an ok result: stop, delete the arm by hand, send `chunk-read-4271.sql`,
+  report. Same resume rule.
+- Any other refusal: stop and report; the arm is already deleted.
+- A stop leaves the fill part-done: the keys set so far stay, no ledger row is written. Nothing reads them before
+  20261220130000; the rollback files below still apply.
+- Resuming at 1,250 links a request is the fallback list: branch `chore/BACKLOG-4271-prod-release-list-b-fallback1250`,
+  one commit on this branch that changes only the sitting B lines of `RELEASE-LIST.txt`, this README section and the
+  test's constants. Entries 001-096 are byte-identical to this list. It is armed with its own list md5 and commit;
+  chunk entries already ok under this list are sent again as 1,250-link chunks (NULL-only), 001-096 stay done.
+
+### No known result on a chunk request
+
+1. Do not run `next`; the arm is already deleted.
+2. Send `chunk-read-4271.sql` until `chunk_running` = 0 (the chunk marker is on line 1 of the file).
+3. Compare its `sort_key_null` with the reference: the previous chunk's `null_after`, or, for the first chunk of an
+   arm (097, or the first chunk after a re-arm), the `sort_key_null` of the chunk read taken before that arm. Lower by
+   exactly min(2,500, reference) means the chunk committed: `resolve <seq> applied`. Equal means it rolled back:
+   `resolve <seq> not-applied`. Anything else (a concurrent writer): report and wait. At 0 NULLs both read equal:
+   `not-applied`.
+4. On the coordinator's go: new arm, `state`, then the `resolve` from step 3 with `--read` on that state answer, then
+   `next`. After `not-applied` the sender sends the entry again.
+
+A refusal with 55P03 or 40P01 (lock or deadlock) is a separate case: the sender keeps the arm for one re-send of that
+entry after a state read and `resolve <seq> --read <state answer>`.
+
+The final request follows the sitting A rule: send `marker-read-4271.sql` until its `running` count is 0, then read
+the ledger for 20261220120000; the final request refuses a second send once committed, on its own ledger row.
+
+### Preconditions for sitting B
+
+- **B1.** The chunk size is the one measured on the test database (2,500 links, rolled-back probe kit
+  `backlog-4271-idx`, call c5). The 130000 apply's lock window was measured on a 90,000-link copy (328.6 ms and
+  271.4 ms), not at production size; the figure at production size is an estimate.
+- **B2.** Sitting A finished with an ok 095 and its values as expected.
+- **B3.** The quiet gate passes immediately before the first chunk (097) and again immediately before the 130000 apply.
+- The vacuum read before the 130000 apply is information only: it is not a gate.
+- A draft rollback list for 20261220130000 exists before the arm: it replaces the entries from the 130000 post-check
+  with a state read, `SW/rollback-20261220130000.sql` and a state read.
+
+### The quiet gate before the first chunk and before the 130000 apply
+
+096 is a record of the sitting's start, not the gate. The gate is `quiet-read-4271.sql` (or the same columns in
+`chunk-read-4271.sql`), a read-only query sent outside the sender immediately before the `next` that sends 097, and
+again immediately before the `next` that sends the 130000 apply. Not before every chunk. Every time, fresh.
+
+Quiet means all of:
+- the last write to `cloud_message_links` and to `cloud_messages` is more than 10 minutes old;
+- no active API session (`api_active` = 0);
+- no session idle in a transaction (`idle_tx` = 0);
+- no waiting lock (`waiting` = 0).
+
+Not quiet: do not send. Wait and read again, or delete the arm.
+
+### The ANALYZE file
+
+`analyze-after-20261220130000.sql` is kind `apply`: it writes planner statistics. It writes no ledger row and changes no
+definition. The last state read reports `last_analyze`.
+
+### The reader-plan read
+
+In its own request after the 130000 apply committed and after the ANALYZE. Red (the plan does not use
+`cloud_message_links_deal_sort_idx`, or the index is not valid): hold and read; no rollback; report.
+
+### Stop rules after the chunk requests
+
+- **A red POST-CHECK (the 120000 or the 130000 post-check): stop.** No rollback until the coordinator has read the
+  answer. For the 130000 post-check, the draft rollback list for 20261220130000 is the path, on the coordinator's read.
+- **A red FINAL (final-4271sw, final-x3) or a red reader-plan read: hold and read.** No rollback; report it.
+- **A red final request** (a NULL or a mismatch left, or the pre-check): nothing applied; stop; report.
+- Rollback order for sitting B (each in its own list PR): `SW/rollback-20261220130000.sql`, then
+  `SW/rollback-20261220110000.sql` (also removes 20261220120000), then the sitting A order above. Keys filled by the
+  chunks stay until `rollback-20261220110000.sql` drops the column; nothing else needs undoing.
+
+### No known result on the 130000 apply or the ANALYZE
+
+The rule of sitting A applies: send `marker-read-4271.sql` until the entry's `running` count is 0 (markers
+`pre4271x3`, `analyze4271x3`, each on line 1). The 130000 apply refuses a second send once committed, on its own ledger
+row. The ANALYZE writes no ledger row and is repeatable: `resolve <seq> applied` if `last_analyze` of
+`cloud_message_links` is later than its intent time, otherwise `resolve <seq> not-applied` and `next`.
+
+### Never listed (sitting B)
+
+- `quiet-read-4271.sql`, `chunk-read-4271.sql` and `marker-read-4271.sql`: sent outside the sender. The test fails if
+  any is listed.
+- `SW/apply-20261220120000.sql`, `SW/rehearsal/*`, the harness, timing, probe and two-session files, the rollbacks and
+  `readback-after-rollback-*`.
+- BACKLOG-4276 and BACKLOG-4275 versions come after sitting B, in a later list.
+
+### Test-database rehearsal (written, not sent; each send needs the coordinator's go)
+
+The same bytes are sent to the test database: each `SW/rehearsal/send-*.sql` file is the request body with the prefix
+already applied. Order: 0, 3, 1, 2a with 2b, 4, 3b, 5. 5 only after 3b has passed.
+
+| file | proves | does not prove | expected answer | expected time |
+|---|---|---|---|---|
+| `send-0-pre-read.sql` | the test database state the others rely on | anything about a send | one row: `sort_at_not_null` true, `sort_key_null` 0, `writer_at_20261220110000` true, `ledger_20261220120000` true, `track_activity_query_size` | under 1 s |
+| `send-3-one-transaction.sql` | one request is one transaction (SET LOCAL holds; `now()` is the request start) | anything about the chunk | `lt` = `3s`, `gap_ms` >= 200 | about 0.2 s |
+| `send-1-chunk-2500-noop.sql` | the chunk request on PostgreSQL 17: pre-check on a real catalog, the returned row, `update_ms` and `in_db_ms` against wall time | timing at production size, the updated counter with real NULL keys, the short-chunk term | `chunk` = `updated` 0, `null_after` 0, `limit` 2500 | under 1 s |
+| `send-2a-marked-sleep.sql` + `send-2b-marker-read.sql` (2b while 2a runs) | where a line-1 marker sits in `pg_stat_activity.query` for a request sent this way | the value on production (compare `track_activity_query_size`) | 2b: `marker_pos` about 43, `query_len` = the body length, `track_activity_query_size` | 2a 20 s; 2b under 1 s |
+| `send-4-stop0.sql` | the stop path and its message (limit 0 ms) | timing; the short-chunk term | P0001 `CHUNK 20261220120000 STOPPED, rolled back: ...` | under 1 s |
+| `send-3b-one-transaction.sql` | one request is one transaction: the `SET LOCAL` still holds on the last statement and `now()` is the request start, 0.2 s before `clock_timestamp()` | anything about the chunk | `lt` = `3s` AND `gap_ms` >= 200 | about 0.2 s |
+| `send-5-final-envelope.sql` | the final request's checks run and its ledger INSERT is accepted | the red path (no NULL keys to plant) | P0001 `REHEARSAL-ANSWER {...}`, `ledger_row` true | under 1 s |
+
+`send-3b` can fail. If each statement ran in its own transaction, the `SET LOCAL` would have ended with the first
+statement, so `lt` would not be `3s` (the session default), and `now()` would be that last statement's own start, so
+`gap_ms` would be near 0 (the sleep is in an earlier statement). Either term failing stops the sequence before `send-5`.
+`send-3` was sent first and answered `lt` `3s`, `gap_ms` 0; its gap term, `statement_timestamp() - now()`, is 0 by
+construction inside one query message, so it could not fail and is superseded by `send-3b` (its `lt` term still counts).
+
+`send-1` writes nothing because the test database's `sort_at` is NOT NULL (20261220130000 is applied there), so no
+NULL key can exist; `send-0` shows it before `send-1` is sent. `send-4` and `send-5` refuse unless the database is
+the test database.
+
+<!-- gen_4276 begin: generated by supabase/tests/backlog-4272-release/gen_4276.py; do not hand-edit -->
+## Entries 180-202: sitting C (BACKLOG-4276, 20261220150000..20261220190000)
+
+Order (coordinator ruling): the portal release is live in production (its commit contains 7458776a7), then BACKLOG-4284
+20261217120000, then BACKLOG-4271 20261220100000..20261220130000 (sittings A and B), then BACKLOG-4276 20261220150000,
+160000, 170000, 180000 and 190000 in ONE sitting, on a new arm. BACKLOG-4275 (20261221*) and BACKLOG-4292 (20261222*)
+come later, in their own lists; the later change to the submissions report comes after 20261220190000 and is not here.
+
+| entry | kind | file | role |
+|---|---|---|---|
+| 180 | read | `supabase/tests/backlog-4272-release/state-read-4276.sql` | state read |
+| 181 | read | `supabase/tests/backlog-4263-prod/postcheck-final-x3.sql` | starting-state final (state through 20261220130000, as the last final of sitting B) |
+| 182 | read | `supabase/tests/backlog-4272-release/preread-4276.sql` | pre-read: raises unless every pin and absence the five pre-checks need holds (nothing is sent before it is ok) |
+| 183 | apply | `supabase/tests/backlog-4276/apply-20261220150000.sql` | apply 20261220150000 (line 1 marker `pre4276t1`) |
+| 184 | read | `supabase/tests/backlog-4263-prod/postcheck-20261220150000.sql` | post-check of 20261220150000 |
+| 185 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4276t1.sql` | final, state through 20261220150000 |
+| 186 | read | `supabase/tests/backlog-4272-release/guard-read-4276.sql` | guard: raises when an organization holds more than 50 transaction_submissions |
+| 187 | apply | `supabase/tests/backlog-4276/apply-20261220160000.sql` | apply 20261220160000 (line 1 marker `pre4276t2`) |
+| 188 | read | `supabase/tests/backlog-4263-prod/postcheck-20261220160000.sql` | post-check of 20261220160000 |
+| 189 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4276t2.sql` | final, state through 20261220160000 |
+| 190 | read | `supabase/tests/backlog-4272-release/guard-read-4276.sql` | guard: raises when an organization holds more than 50 transaction_submissions |
+| 191 | apply | `supabase/tests/backlog-4276/apply-20261220170000.sql` | apply 20261220170000 (line 1 marker `pre4276t3`) |
+| 192 | read | `supabase/tests/backlog-4263-prod/postcheck-20261220170000.sql` | post-check of 20261220170000 |
+| 193 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4276t3.sql` | final, state through 20261220170000 |
+| 194 | read | `supabase/tests/backlog-4272-release/guard-read-4276.sql` | guard: raises when an organization holds more than 50 transaction_submissions |
+| 195 | apply | `supabase/tests/backlog-4276/apply-20261220180000.sql` | apply 20261220180000 (line 1 marker `pre4276t4`) |
+| 196 | read | `supabase/tests/backlog-4263-prod/postcheck-20261220180000.sql` | post-check of 20261220180000 |
+| 197 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4276t4.sql` | final, state through 20261220180000 |
+| 198 | read | `supabase/tests/backlog-4272-release/guard-read-4276.sql` | guard: raises when an organization holds more than 50 transaction_submissions |
+| 199 | apply | `supabase/tests/backlog-4276/apply-20261220190000.sql` | apply 20261220190000 (line 1 marker `pre4276t5`) |
+| 200 | read | `supabase/tests/backlog-4263-prod/postcheck-20261220190000.sql` | post-check of 20261220190000 |
+| 201 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4276t5.sql` | final, state through 20261220190000 |
+| 202 | read | `supabase/tests/backlog-4272-release/state-read-4276.sql` | state read after the last apply |
+
+### One sitting
+
+- All five applies are sent in this one sitting, in this order, each followed by its post-check and its final. Do not
+  end the sitting between two 4276 applies. A stop rule below is the only reason to stop.
+- Each post-check and final runs right after its own apply, never later: after 20261220190000 the 20261220160000
+  post-check and the finals t2-t4 report a difference on `_mcp_team_visible`.
+- 20261220160000 refuses while any ledger version from 20261220160000 up exists, so nothing of 4275 or 4292 may be
+  applied before this sitting.
+
+### Preconditions for sitting C
+
+- **C1.** The production portal deployment's commit contains 7458776a7 (approval page 4, the claim parser with the team
+  key). The coordinator reads the deployed commit. 20261220170000 must not be sent before it is live.
+- **C2.** Sitting B finished with an ok last entry and its values as expected; the ledger ends at 20261220130000.
+- **C3.** Armed from the merged SHA, with the list md5 that the merged SHA actually has.
+- **C4.** The opening state read shows `max_submissions_per_organization` at most 50 (the pre-read and every guard raise
+  above 50: owner first).
+
+### Stop rules
+
+- **A red PRE-READ or GUARD: stop.** Nothing of that step was sent. Report the refused terms.
+- **A red POST-CHECK: stop.** No rollback until the coordinator has read the answer.
+- **A red FINAL: hold and read.** No rollback; report it. The finals report F-12b as report-only.
+- A non-empty `report_only` comes back as `ok`. The operator reads every answer before the next `next`.
+- No rollback-and-re-apply rehearsal on production.
+
+### Lost answer on an apply
+
+As sitting A, with `marker-read-4276.sql` (never listed): send it until the entry's `running` count is 0, then read the
+ledger for that version and report. Markers: line 1 of each apply file, `pre4276t1` .. `pre4276t5`. Every apply refuses a
+second send once committed, on its own ledger row, with nothing changed.
+
+### Apply files
+
+Line 1 of each ends with ` marker: pre4276tN` (the shape of `../backlog-4271-s3a/apply-20261220100000.sql`). Without
+that suffix each file is byte for byte the file sent on the test database in sittings T1-T5
+(`sed '1s/ marker: pre4276t[1-5]$//' <file> | md5`).
+
+| version | file md5 | md5 without the marker (sent on the test database) | migration and its md5 |
+|---|---|---|---|
+| 20261220150000 | `7cbaab3b5ffdce189691f3f8675e6ee8` | `eda816d7f1a43cf6b9b3e1659348d154` | `supabase/migrations/20261220150000_backlog_4276_team_settings.sql` `25e24af07660a6593460c6eb957e54b4` |
+| 20261220160000 | `46ab1ed5507aba707adb9fd581919ff5` | `ae1370112b2b87a4adebadd0f87bcdcb` | `supabase/migrations/20261220160000_backlog_4276_team_readers.sql` `841345752acf5e6449aee09c5314fc1b` |
+| 20261220170000 | `926613447dec46d13a5a63bc32395bd6` | `738b4ec0ce734df37f80196af2ec6c96` | `supabase/migrations/20261220170000_backlog_4276_team_wording.sql` `308c3ca4385feba0044553a15e3e880b` |
+| 20261220180000 | `e4b279dd2ac34fc71fb3e93d465210d0` | `e0b52c216bd3b5af412805fb78d9ce61` | `supabase/migrations/20261220180000_backlog_4276_team_switch_read.sql` `098517f27fbb705e31f6084a347c9975` |
+| 20261220190000 | `a14d268a6cc986d58b8834300cab1e2c` | `c5373aee87bf0672ba2b4bc1eab8c3d1` | `supabase/migrations/20261220190000_backlog_4276_team_visible_linear.sql` `8538dab92bd249eb07848fe4a3ccff20` |
+
+### Rollback files (not list entries)
+
+Not listed: the sender would send them in turn. A rollback replaces the entries from the red one onward, in its own list
+PR, with its own review and arm. Order, newest first (each refuses while a later version is in the ledger):
+
+1. `supabase/tests/backlog-4276/rollback-20261220190000.sql` (md5 `0259712b65f1e68d42931bdb76a26986`)
+2. `supabase/tests/backlog-4276/rollback-20261220180000.sql` (md5 `49664eb6034b5d7cf4bfd40aade5feba`)
+3. `supabase/tests/backlog-4276/rollback-20261220170000.sql` (md5 `8cde1e344598e9bf7f1a8539bcb06886`)
+4. `supabase/tests/backlog-4276/rollback-20261220160000.sql` (md5 `6004f3fa2c4d8602b6cbef4a4a9c4e21`)
+5. `supabase/tests/backlog-4276/rollback-20261220150000.sql` (md5 `3b5ebfcfdc2425ee9738fe83ec6cb92b`)
+
+20261220170000's rollback closes at the first approval after the apply; 20261220150000's apply closes the 4271
+20261220100000 rollback.
+<!-- gen_4276 end -->

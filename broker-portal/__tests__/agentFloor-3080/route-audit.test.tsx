@@ -571,6 +571,35 @@ const MCP_GATED_PAGES: Record<string, PageEntry> = {
   },
 };
 
+/**
+ * BACKLOG-4295 PR-2: My deals. No portal-side role or plan gate: every read is a web_* function through the session
+ * client, and the DATABASE refuses (not_signed_in, impersonating, not_entitled). So every persona gets the page
+ * element (here the emulator answers null, which the page shows as its error text), and the checks are that it reads
+ * no table, calls nothing but web_* functions and writes nothing. Refusal states: __tests__/deals-4295.
+ */
+const CLOUD_GATED_PAGES: Record<string, PageEntry> = {
+  'app/dashboard/deals/page.tsx': {
+    invoke: async () => (await import('@/app/dashboard/deals/page')).default({ searchParams: Promise.resolve({}) }),
+    refused: { element: 'div' },
+  },
+  'app/dashboard/deals/[id]/page.tsx': {
+    invoke: async () =>
+      (await import('@/app/dashboard/deals/[id]/page')).default({
+        params: Promise.resolve({ id: OWN_SUBMISSION_ID }),
+        searchParams: Promise.resolve({}),
+      }),
+    refused: { element: 'div' },
+  },
+  'app/dashboard/deals/[id]/messages/[messageId]/page.tsx': {
+    invoke: async () =>
+      (await import('@/app/dashboard/deals/[id]/messages/[messageId]/page')).default({
+        params: Promise.resolve({ id: OWN_SUBMISSION_ID, messageId: OWN_SUBMISSION_ID }),
+        searchParams: Promise.resolve({}),
+      }),
+    refused: { element: 'div' },
+  },
+};
+
 const PLAN_GATED_ADMITTED = {
   'brokerage agent': [brokerageMembership('agent')],
   '[brokerage agent, personal-org owner]': [brokerageMembership('agent'), personalMembership()],
@@ -1182,7 +1211,7 @@ describe('discovery can see what it claims to see', () => {
     const pages = discoverDashboardPages();
     expect(pages).toContain('app/dashboard/page.tsx');
     expect(pages).toContain('app/dashboard/users/[id]/page.tsx');
-    expect(pages.length).toBe(24); // base 19; BACKLOG-4238: + account/ai-apps, account/ai-apps/connect/[requestId]; BACKLOG-3513 PR-3b: + reports/d/[id]; BACKLOG-3962: + settings/domain; BACKLOG-3513 PR-3a: + reports/submissions; BACKLOG-3505: + reports; BACKLOG-4007: - people (now a card on settings, /dashboard/people redirects in next.config.mjs); BACKLOG-4007 PR-3: + setup
+    expect(pages.length).toBe(27); // base 19; BACKLOG-4295 PR-2: + deals, deals/[id], deals/[id]/messages/[messageId]; BACKLOG-4238: + account/ai-apps, account/ai-apps/connect/[requestId]; BACKLOG-3513 PR-3b: + reports/d/[id]; BACKLOG-3962: + settings/domain; BACKLOG-3513 PR-3a: + reports/submissions; BACKLOG-3505: + reports; BACKLOG-4007: - people (now a card on settings, /dashboard/people redirects in next.config.mjs); BACKLOG-4007 PR-3: + setup
   });
 
   it('finds route handlers, keyed POSIX on any OS (R8)', () => {
@@ -1246,6 +1275,23 @@ describe('reports pages with the shipped registry (BACKLOG-3505, BACKLOG-3513 PR
   });
 });
 
+describe('My deals pages (BACKLOG-4295 PR-2): the database decides, the portal reads no table', () => {
+  const personas = { ...PERSONAS, 'brokerage admin': ADMIN } as Record<string, readonly Row[]>;
+  const cases = Object.keys(CLOUD_GATED_PAGES).flatMap((file) => Object.keys(personas).map((n) => [file, n] as const));
+  it.each(cases)('%s for the %s: renders, reads no table, calls only web_* functions, writes nothing', async (file, n) => {
+    given(personas[n]);
+    const from = jest.spyOn(mockEmulator, 'from');
+    const rpcBefore = mockRpc.mock.calls.length;
+    expect(await run(CLOUD_GATED_PAGES[file].invoke)).toEqual(CLOUD_GATED_PAGES[file].refused);
+    expect(from).not.toHaveBeenCalled();
+    const names = mockRpc.mock.calls.slice(rpcBefore).map((c) => c[0]);
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toMatch(/^web_/);
+    expect(mockEmulator.state.writes).toEqual([]);
+    from.mockRestore();
+  });
+});
+
 describe('set completeness', () => {
   it('every dashboard page is classified exactly once', () => {
     const classified = [
@@ -1256,6 +1302,7 @@ describe('set completeness', () => {
       ...Object.keys(BILLING_PAGES),
       ...Object.keys(REPORTS_PAGES),
       ...Object.keys(MCP_GATED_PAGES),
+      ...Object.keys(CLOUD_GATED_PAGES),
     ];
     expect(new Set(classified).size).toBe(classified.length);
     expect(discoverDashboardPages()).toEqual([...classified].sort());

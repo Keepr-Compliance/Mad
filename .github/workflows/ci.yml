@@ -1407,7 +1407,7 @@ jobs:
           - part: m2
             timeout: 60
           - part: rest
-            timeout: 10
+            timeout: 25
           - part: w
             timeout: 35
           - part: w-control
@@ -1531,6 +1531,43 @@ jobs:
               gate "$T/backlog-4276/gen_t5.py" check
               gate "$T/backlog-4276/gen_t5.py" selftest
               negative "$T/backlog-4276/gen_t5.py" selftest --control-green-ok
+              # BACKLOG-4275 PR-0 measurement of the existing file code: the call files match probe_files.py; its static
+              # rules and its judge on planted answers; negative control
+              gate "$T/backlog-4275/probe_files.py" check
+              gate "$T/backlog-4275/probe_files.py" selftest
+              negative "$T/backlog-4275/probe_files.py" selftest --control-green-ok
+              # BACKLOG-4275 PR-1 (migration 20261221100000): files match gen_f1.py; judge on planted answers; negative control
+              gate "$T/backlog-4275/gen_f1.py" check
+              gate "$T/backlog-4275/gen_f1.py" selftest
+              negative "$T/backlog-4275/gen_f1.py" selftest --control-green-ok
+              # BACKLOG-4275 PR-2a (migration 20261221110000): files match gen_f2.py; judge on planted answers; negative control
+              gate "$T/backlog-4275/gen_f2.py" check
+              gate "$T/backlog-4275/gen_f2.py" selftest
+              negative "$T/backlog-4275/gen_f2.py" selftest --control-green-ok
+              # BACKLOG-4275 PR-2b (migration 20261221115000): files match gen_f3.py; judge on planted answers; negative control
+              gate "$T/backlog-4275/gen_f3.py" check
+              gate "$T/backlog-4275/gen_f3.py" selftest
+              negative "$T/backlog-4275/gen_f3.py" selftest --control-green-ok
+              # BACKLOG-4276 q30 (migration 20261229100000): files match gen.py; judge on planted answers; negative control
+              gate "$T/backlog-4276-q30/gen.py" check
+              gate "$T/backlog-4276-q30/gen.py" selftest
+              negative "$T/backlog-4276-q30/gen.py" selftest --control-green-ok
+              # BACKLOG-4276 q27 T6 (migration 20261229110000): files match gen_t6.py; judge on planted answers; negative control
+              gate "$T/backlog-4276/gen_t6.py" check
+              gate "$T/backlog-4276/gen_t6.py" selftest
+              negative "$T/backlog-4276/gen_t6.py" selftest --control-green-ok
+              # BACKLOG-4293 P1 (migration 20261230100000): files match gen.py; judge on planted answers; negative control
+              gate "$T/backlog-4293/gen.py" check
+              gate "$T/backlog-4293/gen.py" selftest
+              negative "$T/backlog-4293/gen.py" selftest --control-green-ok
+              # BACKLOG-4293 P2 (migration 20261230110000): files match gen_p2.py; judge on planted answers; negative control
+              gate "$T/backlog-4293/gen_p2.py" check
+              gate "$T/backlog-4293/gen_p2.py" selftest
+              negative "$T/backlog-4293/gen_p2.py" selftest --control-green-ok
+              # BACKLOG-4295 PR-1 (migration 20261231100000, web read wrappers): files match gen.py; judge on planted answers; negative control
+              gate "$T/backlog-4295/gen.py" check
+              gate "$T/backlog-4295/gen.py" selftest
+              negative "$T/backlog-4295/gen.py" selftest --control-green-ok
               # BACKLOG-4284 committed sitting kit: the three apply files (migration bytes + one ledger INSERT, pinned md5s)
               # and the G2 call match build_sitting.py; pre-send and keyed rules on the G2 call; the G2 judge on planted answers
               gate "$T/backlog-4284/build_sitting.py" check
@@ -1584,6 +1621,24 @@ jobs:
               gate "$T/backlog-4271-idx/probe_idx.py" check
               gate "$T/backlog-4271-idx/probe_idx.py" selftest
               negative "$T/backlog-4271-idx/probe_idx.py" selftest --control-green-ok
+              # BACKLOG-4276 release list sitting C: the list block, pre-read, guard, state and marker reads and the README section
+              # match gen_4276.py; pins derived from the five pre-checks; selftest on planted faults; negative control
+              gate "$T/backlog-4272-release/gen_4276.py" check
+              gate "$T/backlog-4272-release/gen_4276.py" selftest
+              negative "$T/backlog-4272-release/gen_4276.py" selftest --control-green-ok
+              # BACKLOG-4292 PR-1 (migrations 20261222100000, 20261222110000): files match gen.py, static rules on the calls
+              # and the migrations, the judge on planted answers, planted migration faults; negative control
+              gate "$T/backlog-4292/gen.py" check
+              gate "$T/backlog-4292/gen.py" selftest
+              negative "$T/backlog-4292/gen.py" selftest --control-green-ok
+              # BACKLOG-4292 migration 20261222120000: the migration, its apply / rollback and calls match gen_r.py; rules; negative control
+              gate "$T/backlog-4292/gen_r.py" check
+              gate "$T/backlog-4292/gen_r.py" selftest
+              negative "$T/backlog-4292/gen_r.py" selftest --control-green-ok
+              # BACKLOG-4292 migration 20261222130000: files match gen_v.py; rules; negative control
+              gate "$T/backlog-4292/gen_v.py" check
+              gate "$T/backlog-4292/gen_v.py" selftest
+              negative "$T/backlog-4292/gen_v.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

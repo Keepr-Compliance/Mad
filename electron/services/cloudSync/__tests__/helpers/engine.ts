@@ -7,6 +7,7 @@ import { CloudSyncService } from "../../cloudSyncService";
 import { SessionIdentity } from "../../session";
 import { WATCH_INTERVAL_MS } from "../../todoOutboxWatcher";
 import { FakeServer } from "./fakeServer";
+import type { FileIo } from "../../files";
 import { PROJECT, USER_A } from "./fixtures";
 import type { TestDb } from "./sqlite";
 
@@ -47,6 +48,8 @@ export function makeEngine(
     server?: FakeServer;
     /** BACKLOG-4274 (L2b): the identity's "held by main" rule (absent: today's rule only). */
     isHeldByMain?: (token: string, userId: string) => boolean;
+    /** BACKLOG-4275 PR-5: the attachments step's file io (absent: the step does not run). */
+    files?: FileIo;
   } = {},
 ): Engine {
   const user = opts.user ?? USER_A;
@@ -128,6 +131,7 @@ export function makeEngine(
       warn: (message, meta) => logs.push({ level: "warn", message, meta }),
     },
     reportFailure: (code) => reports.push(code),
+    ...(opts.files ? { files: opts.files } : {}),
     auditRestore: (e) => {
       if (audits.fail) throw new Error("audit insert failed");
       audits.push(e);
