@@ -492,9 +492,9 @@ $h$;
 # T1's fixtures through its Keepr Cloud steps; its last line (a 20261220150000 ledger check) is replaced by this call's
 _FX_LAST = "  PERFORM pg_temp.fx_check('20261220150000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220150000'), NULL);\n"
 once(H1.FIXTURES, _FX_LAST, 'T1 fixture last line')
-EXTRA_USERS = ['TW', 'NB', 'UA', 'EX']
+EXTRA_USERS = ['TW', 'NB', 'UA', 'EX', 'IX']
 EXTRA_MEMBERS = [('OT', 'TW', 'agent', 'active'), ('OX', 'TW', 'agent', 'active'), ('OT', 'UA', 'agent', 'unassigned'),
-                 ('OT', 'EX', 'agent', 'expired')]
+                 ('OT', 'EX', 'agent', 'expired'), ('OX', 'IX', 'it_admin', 'active')]
 FIXTURES = (H1.FIXTURES.replace(_FX_LAST,
                                 f"  PERFORM pg_temp.fx_check('{V} not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V}'), NULL);\n")
             .replace('fx4276t1', 'fx4297').replace('Fixture 4276', 'Fixture 4297')
@@ -525,7 +525,7 @@ assert 'fx4276t1' not in FIXTURES and 'p4276t1' not in HELPERS
 ALL_KEYS = H1.USERS + EXTRA_USERS
 OT_ACTIVE = ['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SP', 'TW']      # active members of OT, every role
 OT_NONACTIVE = ['SA', 'SU', 'UA', 'EX']                         # suspended, suspended, unassigned, expired
-OUTSIDERS = ['X', 'PA', 'NS', 'NP', 'NB']                       # other brokerages, personal organization only, none
+OUTSIDERS = ['X', 'IX', 'PA', 'NS', 'NP', 'NB']                 # other brokerages, personal organization only, none
 
 
 def P(name, cond, detail):
@@ -559,6 +559,7 @@ CHECK_BODY = (
     + refused('C_set_broker_refused', "pg_temp.setc('BK', 'OT', false)", 'not_allowed')
     + refused('C_set_agent_refused', "pg_temp.setc('AG', 'OT', false)", 'not_allowed')
     + refused('C_set_other_brokerage_refused', "pg_temp.setc('X', 'OT', false)", 'not_allowed')
+    + refused('C_set_other_it_admin_refused', "pg_temp.setc('IX', 'OT', false)", 'not_allowed')
     + refused('C_set_suspended_admin_refused', "pg_temp.setc('SA', 'OT', false)", 'not_allowed')
     + refused('C_set_outsider_refused', "pg_temp.setc('NB', 'OT', false)", 'not_allowed')
     + refused('C_set_personal_refused', "pg_temp.setc('PA', 'OP', false)", 'not_allowed')
@@ -573,6 +574,8 @@ CHECK_BODY = (
     + "  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('SP');\n"
     + refused('C_get_broker_refused', "pg_temp.getc('BK', 'OT')", 'not_allowed')
     + refused('C_get_outsider_refused', "pg_temp.getc('NB', 'OT')", 'not_allowed')
+    + refused('C_get_other_admin_refused', "pg_temp.getc('X', 'OT')", 'not_allowed')
+    + refused('C_get_other_it_admin_refused', "pg_temp.getc('IX', 'OT')", 'not_allowed')
     + P('C_refusals_no_audit', "pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL",
         "jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT'))")
     + P('C_refusals_change_nothing', "pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE", "pg_temp.al('AG')")
@@ -689,6 +692,10 @@ def mutations():
                                  "    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n"), ['C_refusals_no_audit']),
         'M_get_no_member_check': (G('M_get_no_member_check', "  IF NOT EXISTS (SELECT 1\n", "  IF false AND NOT EXISTS (SELECT 1\n"),
                                   ['C_get_broker_refused', 'C_get_outsider_refused']),
+        # SR review b1693a88 S1, the reviewer's exact text in both statements: an IT admin of ANY brokerage may set or read ANY brokerage
+        'M_set_any_org_it_admin': (S('M_set_any_org_it_admin s', "AND m.user_id = v_uid ", "AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin' ")
+                                   + G('M_set_any_org_it_admin g', "AND m.user_id = v_uid ", "AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin' "),
+                                   ['C_set_other_it_admin_refused', 'C_get_other_it_admin_refused', 'C_refusals_no_audit']),
         'M_get_no_support': (G('M_get_no_support', "  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN", "  IF false THEN"), ['C_get_support_refused']),
         # the likely wrong predicates
         'M_pred_auth_uid': (A('M_pred_auth_uid', "WHERE m.user_id = p_user ", "WHERE m.user_id = auth.uid() "),
@@ -698,11 +705,11 @@ def mutations():
         'M_pred_role_filter': (A('M_pred_role_filter', "          AND o.personal_owner_user_id IS NULL ",
                                  "          AND m.role IN ('broker', 'admin', 'it_admin') AND o.personal_owner_user_id IS NULL "),
                                ['C_off_active_members', 'C_conn_kept_off']),
-        'M_pred_on_wins': (A('M_pred_on_wins', "     AND NOT EXISTS (\n",
-                             "     AND (EXISTS (SELECT 1 FROM public.organization_members m2 JOIN public.org_ai_connection_settings s2 ON s2.organization_id = m2.organization_id\n"
-                             "                   WHERE m2.user_id = p_user AND s2.connections_enabled) OR NOT EXISTS (\n")
-                           .replace("s.connections_enabled IS FALSE)                                                /*ALLOW:off*/\n",
-                                    "s.connections_enabled IS FALSE))                                               /*ALLOW:off*/\n"),
+        'M_pred_on_wins': (edit(A('M_pred_on_wins a', "     AND NOT EXISTS (\n",
+                                  "     AND (EXISTS (SELECT 1 FROM public.organization_members m2 JOIN public.org_ai_connection_settings s2 ON s2.organization_id = m2.organization_id\n"
+                                  "                   WHERE m2.user_id = p_user AND s2.connections_enabled) OR NOT EXISTS (\n"),
+                                "s.connections_enabled IS FALSE)                                                /*ALLOW:off*/\n",
+                                "s.connections_enabled IS FALSE))                                               /*ALLOW:off*/\n", 'M_pred_on_wins b'),
                            ['C_two_other_off']),
         'M_pred_personal_counts': (A('M_pred_personal_counts', "          AND o.personal_owner_user_id IS NULL ", "          AND true "),
                                    ['C_personal_row_ignored']),
@@ -727,7 +734,7 @@ CALLS = {
            'harness-4297-controls-1.sql'),
     'c2': (['M_set_inactive_ok', 'M_set_personal_ok', 'M_audit_on_refusal', 'M_get_no_member_check', 'M_get_no_support', 'M_pred_auth_uid', 'M_pred_active_only'],
            'harness-4297-controls-2.sql'),
-    'c3': (['M_pred_role_filter', 'M_pred_on_wins', 'M_pred_personal_counts', 'M_pred_grant_authenticated', 'M_table_truncate', 'M_rb_off_ignored'],
+    'c3': (['M_set_any_org_it_admin', 'M_pred_role_filter', 'M_pred_on_wins', 'M_pred_personal_counts', 'M_pred_grant_authenticated', 'M_table_truncate', 'M_rb_off_ignored'],
            'harness-4297-controls-3.sql'),
 }
 MARK = 'CONTROLS-ANSWER'
@@ -817,8 +824,37 @@ def _earlier_objects():
     return fns, tabs
 
 
-def static_problems(files):
+README = f'{REL}/README.md'
+README_SECTION = '## Locks and tables written'
+
+
+def written_tables(files):
+    """every table a call file writes by its own statements or by the embedded migration and rollback (INSERT, UPDATE,
+    DELETE, DROP TABLE): the README's tables-written section must name each one"""
+    out = set()
+    for p, t in files.items():
+        if '/harness-4297-' not in p:
+            continue
+        for m in re.finditer(r'(?:\bINSERT\s+INTO|(?<!DO )\bUPDATE|\bDELETE\s+FROM|\bDROP\s+TABLE)\s+' + H1.TABLE, t):
+            out.add(m.group(1))
+    return out
+
+
+def readme_problems(files, readme):
+    if README_SECTION not in readme:
+        return [f'README: no section {README_SECTION!r}']
+    sec = readme.split(README_SECTION, 1)[1].split('\n## ', 1)[0]
     bad = []
+    for t in sorted(written_tables(files)):
+        name = t.split('.', 1)[1] if t.startswith('public.') else t
+        pre = r'(?:public\.)?' if t.startswith('public.') else ''
+        if not re.search(r'(?<![a-z_.])' + pre + re.escape(name) + r'(?![a-z_])', sec):
+            bad.append(f'README: the tables-written section does not name {t}')
+    return bad
+
+
+def static_problems(files, readme=None):
+    bad = readme_problems(files, rd(README) if readme is None else readme)
     mig, rb = files[MIG], files[f'{REL}/rollback-{V}.sql']
     for fn, want in STMTS.items():
         got = _stmt_in(mig, fn)
@@ -935,7 +971,10 @@ def footprint():
         ' get_org_ai_connections, ai_connections_allowed (read)',
         'locks: the fixture UPDATE of the mcp_settings row (row lock until the call ends); the migration per unit: SHARE ROW EXCLUSIVE on'
         ' public.organizations and auth.users (foreign keys) until the unit is undone; the rollback per unit: ACCESS EXCLUSIVE on the two new tables',
+        'the rollback under test (per unit, rolled back): DROP of the three new functions and the two new tables; DELETE FROM'
+        ' supabase_migrations.schema_migrations (0 rows: the units apply the migration without its ledger row), RowExclusive on that table',
         f'the migration under test (per unit, rolled back): {", ".join(NEW_TABLES)} and {", ".join(NEW_FUNCS)}; no existing object',
+        'tables a call file writes (derived, embedded migration and rollback included): ' + ', '.join(sorted(written_tables(harness_files()))),
     ])
 
 
@@ -1075,6 +1114,12 @@ def selftest(green_ok=False):
             print(f'MUTATION APPLIED {u}: removed {gone[0].strip()[:100]}')
         else:
             print(f'MUTATION APPLIED {u}: {diff[0].strip()[:110]}')
+    readme = rd(README)
+    plant_rm = readme.replace('supabase_migrations.schema_migrations', 'the ledger')
+    assert plant_rm != readme, 'README plant did not apply'
+    got = static_problems(all_files(), plant_rm)
+    wrong += 0 if got else 1
+    print(('STATIC RED ' if got else 'BAD static stayed green: ') + 'README omits supabase_migrations.schema_migrations' + (f': {got[0][:100]}' if got else ''))
     for what, plant in static_plants():
         got = static_problems(plant)
         ok = bool(got)

@@ -46,6 +46,36 @@ function memberCheck(s: string): string {
   return s.slice(a, b + endMark.length);
 }
 
+/** the caller check's WHERE condition split on top-level AND; null when there is none. An OR anywhere, or any
+ *  parenthesis inside the condition, is returned as one term so the comparison below fails. */
+const CALLER_TERMS = [
+  "m.license_status = 'active'",
+  "m.organization_id = p_org",
+  "m.role IN ('admin', 'it_admin')",
+  'm.user_id = v_uid',
+  'o.personal_owner_user_id IS NULL',
+];
+function callerTerms(check: string): string[] | null {
+  const m = check.match(/\bWHERE\b([\s\S]*?)\) THEN\b/);
+  if (!m) return null;
+  const cond = m[1].replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim();
+  if (/\bOR\b/i.test(cond)) return [`OR in: ${cond}`];
+  const terms: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const word of cond.split(' ')) {
+    if (depth === 0 && /^AND$/i.test(word)) {
+      terms.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    depth += (word.match(/\(/g) ?? []).length - (word.match(/\)/g) ?? []).length;
+    cur += ` ${word}`;
+  }
+  terms.push(cur.trim());
+  return terms.sort();
+}
+
 /** function and table names that earlier migrations already write */
 function earlierNames(): { fns: Set<string>; tabs: Set<string> } {
   const fns = new Set<string>();
@@ -116,6 +146,14 @@ function problems(mig: string, rb: string): string[] {
       || !check.includes('AND m.user_id = v_uid') || !check.includes('WHERE m.organization_id = p_org')
       || !check.includes('AND o.personal_owner_user_id IS NULL'))
     out.push('setter: the member check is not an active admin or IT admin of that brokerage');
+  // SR review b1693a88 S1: the caller check, parsed. Its WHERE condition must be exactly these five terms joined by AND,
+  // with no OR anywhere (an OR widens it: "AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin'" lets an IT
+  // admin of any brokerage through, and every term still appears in the text)
+  for (const fn of ['set_org_ai_connections', 'get_org_ai_connections']) {
+    const terms = callerTerms(memberCheck(stmt(mig, fn)));
+    if (terms === null) out.push(`${fn}: the caller check has no WHERE ... ) THEN condition`);
+    else if (terms.join(' | ') !== CALLER_TERMS.join(' | ')) out.push(`${fn}: the caller check is not exactly ${CALLER_TERMS.join(' AND ')}: ${terms.join(' | ')}`);
+  }
   for (const fn of ['set_org_ai_connections', 'get_org_ai_connections']) {
     const s = stmt(mig, fn);
     if (!/SECURITY DEFINER SET search_path = '' AS \$fn\$/.test(s)) out.push(`${fn}: not SECURITY DEFINER with an empty search_path`);
@@ -160,7 +198,7 @@ describe('BACKLOG-4297 P1 migration 20261228100000 (AI app connections switch)',
   });
 
   // Mutation controls: each edit must apply (asserted) and must turn the rules red.
-  const controls: Array<[string, 'mig' | 'rb', string, string]> = [
+  const controls: Array<[string, 'mig' | 'mig2' | 'rb', string, string]> = [
     ['the predicate answers true always', 'mig', '  SELECT p_user IS NOT NULL ', '  SELECT true OR p_user IS NOT NULL '],
     ['the predicate reads auth.uid()', 'mig', 'WHERE m.user_id = p_user ', 'WHERE m.user_id = auth.uid() '],
     ['the default flipped in the predicate (no row = off)', 'mig', '         JOIN public.org_ai_connection_settings s ON', '         LEFT JOIN public.org_ai_connection_settings s ON'],
@@ -168,6 +206,8 @@ describe('BACKLOG-4297 P1 migration 20261228100000 (AI app connections switch)',
     ['the default flipped in the table', 'mig', 'connections_enabled boolean NOT NULL DEFAULT true', 'connections_enabled boolean NOT NULL DEFAULT false'],
     ['the predicate counts active members only', 'mig', '          AND o.personal_owner_user_id IS NULL ', "          AND m.license_status = 'active' AND o.personal_owner_user_id IS NULL "],
     ['the setter caller check dropped', 'mig', "                    AND m.role IN ('admin', 'it_admin')                                          /*SET:role*/\n                    AND m.license_status = 'active'                                              /*SET:active*/\n                    AND o.personal_owner_user_id IS NULL) THEN                                   /*SET:brokerage*/\n    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n  END IF;\n  -- create", "                    AND true) THEN\n    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n  END IF;\n  -- create"],
+    // SR review b1693a88 S1, the reviewer's exact text (setter and reader: both lines, so the shared-block rule alone holds)
+    ['an IT admin of any brokerage passes the caller check (reviewer mutation, both statements)', 'mig2', 'AND m.user_id = v_uid ', "AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin' "],
     ['the setter support guard dropped', 'mig', "  END IF;\n  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*SET:support*/\n    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n  IF p_org IS NULL OR p_enabled IS NULL", "  END IF;\n  IF p_org IS NULL OR p_enabled IS NULL"],
     ['the predicate granted to authenticated', 'mig', 'FROM PUBLIC, anon, authenticated, service_role;\n\n-- ============================================================================ new: the switch\n', 'FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public.ai_connections_allowed(uuid) TO authenticated;\n\n-- ============================================================================ new: the switch\n'],
     ['TRUNCATE granted on the switch table', 'mig', 'REVOKE ALL ON TABLE public.org_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;\n', 'REVOKE ALL ON TABLE public.org_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;\nGRANT TRUNCATE ON TABLE public.org_ai_connection_settings TO authenticated;\n'],
@@ -176,11 +216,12 @@ describe('BACKLOG-4297 P1 migration 20261228100000 (AI app connections switch)',
     ['the rollback off-row refusal dropped', 'rb', "  IF EXISTS (SELECT 1 FROM public.org_ai_connection_settings s WHERE s.connections_enabled IS FALSE) THEN\n", "  IF false THEN\n"],
   ];
   it.each(controls)('control: %s turns the rules red', (_what, where, from, to) => {
-    const src = where === 'mig' ? MIG : RB;
-    expect(src.split(from).length - 1).toBe(1); // the mutation applies exactly once
-    const mutated = src.replace(from, to);
+    const src = where === 'rb' ? RB : MIG;
+    // the mutation applies exactly once ('mig2': exactly twice, in the setter and the reader)
+    expect(src.split(from).length - 1).toBe(where === 'mig2' ? 2 : 1);
+    const mutated = src.split(from).join(to);
     expect(mutated).not.toBe(src);
-    const got = where === 'mig' ? problems(mutated, RB) : problems(MIG, mutated);
+    const got = where === 'rb' ? problems(MIG, mutated) : problems(mutated, RB);
     expect(got.length).toBeGreaterThan(0);
   });
 });

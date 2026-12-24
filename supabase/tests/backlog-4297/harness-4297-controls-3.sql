@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- BACKLOG-4297 P1 controls, call c3 (send order s0, c1, c2, c3; stop unless s0 is OK): fixtures, then per unit
 -- migration 20261228100000 (md5 9ba3c53eb3a0dd67b91172760d87ff82) as committed or with one named mutation on top, and its rollback.
--- Units: clean, M_pred_role_filter, M_pred_on_wins, M_pred_personal_counts, M_pred_grant_authenticated, M_table_truncate, M_rb_off_ignored.
+-- Units: clean, M_set_any_org_it_admin, M_pred_role_filter, M_pred_on_wins, M_pred_personal_counts, M_pred_grant_authenticated, M_table_truncate, M_rb_off_ignored.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4297/gen.py judge <saved answers> [s0]
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
@@ -547,22 +547,22 @@ $fx$;
 -- expired (EX) member of OT
 DO $fx4297b$
 BEGIN
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['TW', 'NB', 'UA', 'EX']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['TW', 'NB', 'UA', 'EX', 'IX']) x;
   SET LOCAL session_replication_role = replica;
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   SELECT pg_temp.f(u), 'fx4297-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test', 'authenticated', 'authenticated',
          '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now()
-    FROM unnest(ARRAY['TW', 'NB', 'UA', 'EX']) u;
+    FROM unnest(ARRAY['TW', 'NB', 'UA', 'EX', 'IX']) u;
   INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
   SELECT pg_temp.f(u), 'fx4297-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test', 'email', pg_temp.s(u), 'Fixture 4297 ' || u
-    FROM unnest(ARRAY['TW', 'NB', 'UA', 'EX']) u ON CONFLICT (id) DO NOTHING;
+    FROM unnest(ARRAY['TW', 'NB', 'UA', 'EX', 'IX']) u ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
   SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], m[4], now() - interval '10 days'
-    FROM (VALUES (ARRAY['OT', 'TW', 'agent', 'active']), (ARRAY['OX', 'TW', 'agent', 'active']), (ARRAY['OT', 'UA', 'agent', 'unassigned']), (ARRAY['OT', 'EX', 'agent', 'expired'])) x(m);
+    FROM (VALUES (ARRAY['OT', 'TW', 'agent', 'active']), (ARRAY['OX', 'TW', 'agent', 'active']), (ARRAY['OT', 'UA', 'agent', 'unassigned']), (ARRAY['OT', 'EX', 'agent', 'expired']), (ARRAY['OX', 'IX', 'it_admin', 'active'])) x(m);
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('no BACKLOG-4297 object yet', pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL
                            AND pg_catalog.to_regprocedure('public.ai_connections_allowed(uuid)') IS NULL, NULL);
-  PERFORM pg_temp.fx_check('the members', (SELECT count(*) FROM public.organization_members m WHERE m.user_id IN (SELECT v FROM pg_temp.t_fx) AND m.organization_id IN (SELECT v FROM pg_temp.t_fx)) = 17, NULL);
+  PERFORM pg_temp.fx_check('the members', (SELECT count(*) FROM public.organization_members m WHERE m.user_id IN (SELECT v FROM pg_temp.t_fx) AND m.organization_id IN (SELECT v FROM pg_temp.t_fx)) = 18, NULL);
 END
 $fx4297b$;
 CREATE FUNCTION pg_temp.u_clean() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -576,8 +576,8 @@ BEGIN
   ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
   res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
   -- never set: everyone is allowed; the reader says on
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   a := pg_temp.getc('AD', 'OT');
   res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
   -- the setter's refusals (nothing written)
@@ -588,6 +588,8 @@ BEGIN
   res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('X', 'OT', false);
   res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('SA', 'OT', false);
   res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('NB', 'OT', false);
@@ -609,6 +611,10 @@ BEGIN
   res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.getc('NB', 'OT');
   res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
   res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
   -- API roles
@@ -630,8 +636,8 @@ BEGIN
   res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
   m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
   res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
-  m := pg_temp.al_map(ARRAY['X', 'PA', 'NS', 'NP', 'NB']);
-  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 5), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
   res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
   res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
   res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
@@ -644,8 +650,194 @@ BEGIN
   -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
+  res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
+  -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
+  a := pg_temp.setc('X', 'OX', false);
+  res := res || jsonb_build_object('C_two_one_off', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS FALSE AND pg_temp.al('X') IS FALSE AND pg_temp.al('AD') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW'), pg_temp.al('X'), pg_temp.al('AD')))::text, 900)));
+  a := pg_temp.setc('X', 'OX', true);
+  b := pg_temp.setc('AD', 'OT', false);
+  res := res || jsonb_build_object('C_two_other_off', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND b -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS FALSE AND pg_temp.al('X') IS TRUE, left((jsonb_build_array(a, b, pg_temp.al('TW'), pg_temp.al('X')))::text, 900)));
+  a := pg_temp.setc('AD', 'OT', true);
+  res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
+  -- a second run refuses
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261228100000 REFUSED%', left((t)::text, 900)));
+  -- the rollback refuses while a brokerage is off, then runs
+  a := pg_temp.setc('AD', 'OT', false);
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261228100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
+  a := pg_temp.setc('AD', 'OT', true);
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')) AND (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_impersonating(uuid)'::regprocedure) = '4acea2daf391be7e3d2e5d7cca11c069' AND pg_temp.active_conns('AG') = 1, left((t)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_set_any_org_it_admin() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; m jsonb; ch jsonb; applied text; t text; n0 bigint;
+BEGIN
+  -- the migration (as committed, or with this unit's statements on top)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.set_org_ai_connections(p_org uuid, p_enabled boolean)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_old boolean;
+  v_created boolean;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'not_signed_in');                             /*SET:signed_in*/
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*SET:support*/
+    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');
+  END IF;
+  IF p_org IS NULL OR p_enabled IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  IF NOT EXISTS (SELECT 1
+                   FROM public.organization_members m
+                   JOIN public.organizations o ON o.id = m.organization_id
+                  WHERE m.organization_id = p_org                                                /*SET:org*/
+                    AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin'                                                        /*SET:caller*/
+                    AND m.role IN ('admin', 'it_admin')                                          /*SET:role*/
+                    AND m.license_status = 'active'                                              /*SET:active*/
+                    AND o.personal_owner_user_id IS NULL) THEN                                   /*SET:brokerage*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');
+  END IF;
+  -- create the row, or wait for a concurrent call that is creating it; enabled_before is NULL only for the call that
+  -- created the row (never set before: on). Otherwise read the row under a row lock, then change it.
+  INSERT INTO public.org_ai_connection_settings (organization_id, connections_enabled, updated_by, updated_at)
+  VALUES (p_org, p_enabled, v_uid, now())
+  ON CONFLICT (organization_id) DO NOTHING                                                       /*SET:create*/
+  RETURNING true INTO v_created;
+  IF v_created IS NULL THEN
+    SELECT s.connections_enabled INTO v_old FROM public.org_ai_connection_settings s WHERE s.organization_id = p_org FOR UPDATE;   /*SET:lock*/
+    UPDATE public.org_ai_connection_settings s
+       SET connections_enabled = p_enabled, updated_by = v_uid, updated_at = now()
+     WHERE s.organization_id = p_org;
+  END IF;
+  INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after)
+  VALUES (p_org, v_uid, v_old, p_enabled);                                                       /*SET:audit*/
+  RETURN jsonb_build_object('ok', true, 'connections_enabled', p_enabled);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.set_org_ai_connections(uuid, boolean) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.set_org_ai_connections(uuid, boolean) TO authenticated;$m$, $m$CREATE OR REPLACE FUNCTION public.get_org_ai_connections(p_org uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_on boolean;
+  v_by uuid;
+  v_at timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'not_signed_in');                             /*SET:signed_in*/
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*SET:support*/
+    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');
+  END IF;
+  IF p_org IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  -- the setter's member check, byte for byte
+  IF NOT EXISTS (SELECT 1
+                   FROM public.organization_members m
+                   JOIN public.organizations o ON o.id = m.organization_id
+                  WHERE m.organization_id = p_org                                                /*SET:org*/
+                    AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin'                                                        /*SET:caller*/
+                    AND m.role IN ('admin', 'it_admin')                                          /*SET:role*/
+                    AND m.license_status = 'active'                                              /*SET:active*/
+                    AND o.personal_owner_user_id IS NULL) THEN                                   /*SET:brokerage*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');
+  END IF;
+  SELECT s.connections_enabled, s.updated_by, s.updated_at INTO v_on, v_by, v_at
+    FROM public.org_ai_connection_settings s WHERE s.organization_id = p_org;                      /*GET:row*/
+  RETURN jsonb_build_object(
+      'ok', true,
+      'connections_enabled', coalesce(v_on, true),                                                 /*GET:default*/
+      'updated_by', v_by,
+      'updated_at', v_at);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.get_org_ai_connections(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.get_org_ai_connections(uuid) TO authenticated;$m$]::text[]);
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  -- an existing connection: AG (Keepr Cloud, agent of OT) connects through the real chain
+  ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
+  res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
+  -- never set: everyone is allowed; the reader says on
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
+  a := pg_temp.getc('AD', 'OT');
+  res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
+  -- the setter's refusals (nothing written)
+  n0 := pg_temp.caudit_n('OT');
+  a := pg_temp.setc('BK', 'OT', false);
+  res := res || jsonb_build_object('C_set_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('AG', 'OT', false);
+  res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('X', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('SA', 'OT', false);
+  res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('NB', 'OT', false);
+  res := res || jsonb_build_object('C_set_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('PA', 'OP', false);
+  res := res || jsonb_build_object('C_set_personal_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%L::uuid, false)', pg_temp.s('OT')), 'authenticated'));
+  res := res || jsonb_build_object('C_set_null_uid_refused', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AD', 'SELECT public.set_org_ai_connections(NULL::uuid, false)');
+  res := res || jsonb_build_object('C_set_invalid_input', pg_temp.pass(a = '{"ok": false, "error": "invalid_input"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('SP'), pg_temp.f('AG'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.setc('SP', 'OT', false);
+  res := res || jsonb_build_object('C_set_support_refused', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('SP', 'OT');
+  res := res || jsonb_build_object('C_get_support_refused', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('SP');
+  a := pg_temp.getc('BK', 'OT');
+  res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('NB', 'OT');
+  res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
+  res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
+  -- API roles
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%L::uuid, false)', pg_temp.s('OT')), 'anon'));
+  res := res || jsonb_build_object('C_set_anon_no_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501%', left((b)::text, 900)));
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.get_org_ai_connections(%L::uuid)', pg_temp.s('OT')), 'anon'));
+  res := res || jsonb_build_object('C_get_anon_no_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501%', left((b)::text, 900)));
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%L::uuid, false)', pg_temp.s('OT')), 'service_role'));
+  res := res || jsonb_build_object('C_set_service_role_no_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501%', left((b)::text, 900)));
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT to_jsonb(public.ai_connections_allowed(%L::uuid))', pg_temp.s('AG')), 'anon'));
+  c := pg_temp.j(pg_temp.call_as(pg_temp.f('AG'), format('SELECT to_jsonb(public.ai_connections_allowed(%L::uuid))', pg_temp.s('AG')), 'authenticated'));
+  d := pg_temp.j(pg_temp.call_as(NULL, format('SELECT to_jsonb(public.ai_connections_allowed(%L::uuid))', pg_temp.s('AG')), 'service_role'));
+  res := res || jsonb_build_object('C_pred_no_api_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501%' AND c #>> '{}' LIKE 'ERR 42501%' AND d #>> '{}' LIKE 'ERR 42501%', left((jsonb_build_array(b, c, d))::text, 900)));
+  res := res || jsonb_build_object('C_tables_no_api', pg_temp.pass(NOT has_table_privilege('anon', 'public.org_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('authenticated', 'public.org_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('service_role', 'public.org_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('anon', 'public.org_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('authenticated', 'public.org_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'), left(('privileges')::text, 900)));
+  -- AD (admin) turns OT off
+  a := pg_temp.setc('AD', 'OT', false);
+  res := res || jsonb_build_object('C_set_admin_off', pg_temp.pass(a = '{"ok": true, "connections_enabled": false}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 1 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('AD'), 'before', NULL, 'after', false) AND pg_temp.cs('OT') IS FALSE, left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SP', 'TW']);
+  res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
+  res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
+  res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
+  res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
+  -- a forged off row for a personal organization does not count (the setter cannot write one)
+  INSERT INTO public.org_ai_connection_settings (organization_id, connections_enabled) VALUES (pg_temp.f('OP'), false);
+  res := res || jsonb_build_object('C_personal_row_ignored', pg_temp.pass(pg_temp.al('PA') IS TRUE, left((pg_temp.al('PA'))::text, 900)));
+  DELETE FROM public.org_ai_connection_settings WHERE organization_id = pg_temp.f('OP');
+  b := pg_temp.getc('IT', 'OT');
+  res := res || jsonb_build_object('C_get_after_off', pg_temp.pass(b -> 'ok' = 'true'::jsonb AND b -> 'connections_enabled' = 'false'::jsonb AND b ->> 'updated_by' = pg_temp.s('AD') AND (b ->> 'updated_at')::timestamptz = pg_temp.cs_at('OT'), left((b)::text, 900)));
+  -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
+  a := pg_temp.setc('IT', 'OT', true);
+  res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
   -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
   a := pg_temp.setc('X', 'OX', false);
@@ -689,8 +881,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
   res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
   -- never set: everyone is allowed; the reader says on
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   a := pg_temp.getc('AD', 'OT');
   res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
   -- the setter's refusals (nothing written)
@@ -701,6 +893,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('X', 'OT', false);
   res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('SA', 'OT', false);
   res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('NB', 'OT', false);
@@ -722,6 +916,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.getc('NB', 'OT');
   res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
   res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
   -- API roles
@@ -743,8 +941,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
   m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
   res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
-  m := pg_temp.al_map(ARRAY['X', 'PA', 'NS', 'NP', 'NB']);
-  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 5), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
   res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
   res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
   res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
@@ -757,8 +955,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
   -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
   a := pg_temp.setc('X', 'OX', false);
@@ -803,8 +1001,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
   res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
   -- never set: everyone is allowed; the reader says on
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   a := pg_temp.getc('AD', 'OT');
   res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
   -- the setter's refusals (nothing written)
@@ -815,6 +1013,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('X', 'OT', false);
   res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('SA', 'OT', false);
   res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('NB', 'OT', false);
@@ -836,6 +1036,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.getc('NB', 'OT');
   res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
   res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
   -- API roles
@@ -857,8 +1061,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
   m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
   res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
-  m := pg_temp.al_map(ARRAY['X', 'PA', 'NS', 'NP', 'NB']);
-  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 5), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
   res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
   res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
   res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
@@ -871,8 +1075,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
   -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
   a := pg_temp.setc('X', 'OX', false);
@@ -916,8 +1120,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
   res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
   -- never set: everyone is allowed; the reader says on
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   a := pg_temp.getc('AD', 'OT');
   res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
   -- the setter's refusals (nothing written)
@@ -928,6 +1132,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('X', 'OT', false);
   res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('SA', 'OT', false);
   res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('NB', 'OT', false);
@@ -949,6 +1155,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.getc('NB', 'OT');
   res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
   res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
   -- API roles
@@ -970,8 +1180,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
   m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
   res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
-  m := pg_temp.al_map(ARRAY['X', 'PA', 'NS', 'NP', 'NB']);
-  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 5), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
   res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
   res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
   res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
@@ -984,8 +1194,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
   -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
   a := pg_temp.setc('X', 'OX', false);
@@ -1029,8 +1239,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
   res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
   -- never set: everyone is allowed; the reader says on
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   a := pg_temp.getc('AD', 'OT');
   res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
   -- the setter's refusals (nothing written)
@@ -1041,6 +1251,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('X', 'OT', false);
   res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('SA', 'OT', false);
   res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('NB', 'OT', false);
@@ -1062,6 +1274,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.getc('NB', 'OT');
   res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
   res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
   -- API roles
@@ -1083,8 +1299,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
   m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
   res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
-  m := pg_temp.al_map(ARRAY['X', 'PA', 'NS', 'NP', 'NB']);
-  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 5), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
   res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
   res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
   res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
@@ -1097,8 +1313,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
   -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
   a := pg_temp.setc('X', 'OX', false);
@@ -1131,8 +1347,8 @@ BEGIN
   ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
   res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
   -- never set: everyone is allowed; the reader says on
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   a := pg_temp.getc('AD', 'OT');
   res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
   -- the setter's refusals (nothing written)
@@ -1143,6 +1359,8 @@ BEGIN
   res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('X', 'OT', false);
   res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('SA', 'OT', false);
   res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('NB', 'OT', false);
@@ -1164,6 +1382,10 @@ BEGIN
   res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.getc('NB', 'OT');
   res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
   res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
   -- API roles
@@ -1185,8 +1407,8 @@ BEGIN
   res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
   m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
   res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
-  m := pg_temp.al_map(ARRAY['X', 'PA', 'NS', 'NP', 'NB']);
-  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 5), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
   res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
   res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
   res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
@@ -1199,8 +1421,8 @@ BEGIN
   -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
   -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
   a := pg_temp.setc('X', 'OX', false);
@@ -1233,8 +1455,8 @@ BEGIN
   ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
   res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
   -- never set: everyone is allowed; the reader says on
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   a := pg_temp.getc('AD', 'OT');
   res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
   -- the setter's refusals (nothing written)
@@ -1245,6 +1467,8 @@ BEGIN
   res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('X', 'OT', false);
   res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('SA', 'OT', false);
   res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.setc('NB', 'OT', false);
@@ -1266,6 +1490,10 @@ BEGIN
   res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.getc('NB', 'OT');
   res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
   res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
   -- API roles
@@ -1287,8 +1515,8 @@ BEGIN
   res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
   m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
   res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
-  m := pg_temp.al_map(ARRAY['X', 'PA', 'NS', 'NP', 'NB']);
-  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 5), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
   res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
   res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
   res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
@@ -1301,8 +1529,8 @@ BEGIN
   -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true), left((jsonb_build_array(a, pg_temp.caudit_last('OT')))::text, 900)));
-  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX']);
-  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 17), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
   res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
   -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
   a := pg_temp.setc('X', 'OX', false);
@@ -1333,6 +1561,13 @@ BEGIN
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('clean', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    RAISE NOTICE 'MUTATION APPLIED M_set_any_org_it_admin';
+    res := res || jsonb_build_object('M_set_any_org_it_admin', pg_temp.u_m_set_any_org_it_admin());
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_set_any_org_it_admin', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_pred_role_filter';
