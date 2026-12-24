@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- BACKLOG-4293 P1 controls, call c1 (send order s0, c1, c2; stop unless s0 is OK). Expected 8 to 20 s.
 -- Needs: 20261220190000 APPLIED, 20261224100000 NOT applied. Test database only, never production.
--- Units: clean, M_archived_counts, M_archived_grants, M_reviewer_any_role, M_admin_not_wide, M_zero_arm_dropped, M_submitter_ignored, M_viewer_ignored, M_gate_dropped, M_predicate_invoker. Migration 20261224100000 md5 ad375aa571cafe46ee860caca83a5f51.
+-- Units: clean, M_archived_counts, M_archived_grants, M_reviewer_any_role, M_admin_not_wide, M_zero_arm_dropped, M_submitter_ignored, M_viewer_ignored, M_gate_dropped, M_predicate_invoker. Migration 20261224100000 md5 200bebf89af89fd03341cbdc38b4f6e0.
 -- Answer: ERROR P0001 GROUPS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4293/gen.py judge <saved answers> [s0]
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
@@ -170,7 +170,7 @@ $pre4293p1$;$m$, $m$CREATE TABLE public.organization_groups (
   CONSTRAINT organization_group_members_member_fkey FOREIGN KEY (organization_id, user_id)
     REFERENCES public.organization_members (organization_id, user_id) ON DELETE CASCADE ON UPDATE CASCADE
 );$m$, $m$CREATE INDEX organization_group_members_org_user_idx
-  ON public.organization_group_members (organization_id, user_id);$m$, $m$ALTER TABLE public.organization_groups ENABLE ROW LEVEL SECURITY;$m$, $m$ALTER TABLE public.organization_group_members ENABLE ROW LEVEL SECURITY;$m$, $m$REVOKE ALL ON TABLE public.organization_groups FROM PUBLIC, anon, authenticated;$m$, $m$REVOKE ALL ON TABLE public.organization_group_members FROM PUBLIC, anon, authenticated;$m$, $m$GRANT SELECT ON TABLE public.organization_groups TO authenticated;$m$, $m$GRANT SELECT ON TABLE public.organization_group_members TO authenticated;$m$, $m$CREATE POLICY organization_group_members_select ON public.organization_group_members
+  ON public.organization_group_members (organization_id, user_id);$m$, $m$ALTER TABLE public.organization_groups ENABLE ROW LEVEL SECURITY;$m$, $m$ALTER TABLE public.organization_group_members ENABLE ROW LEVEL SECURITY;$m$, $m$REVOKE ALL ON TABLE public.organization_groups FROM PUBLIC, anon, authenticated, service_role;$m$, $m$REVOKE ALL ON TABLE public.organization_group_members FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT SELECT ON TABLE public.organization_groups TO authenticated;$m$, $m$GRANT SELECT ON TABLE public.organization_group_members TO authenticated;$m$, $m$CREATE POLICY organization_group_members_select ON public.organization_group_members
   FOR SELECT TO authenticated
   USING (
     user_id = (SELECT auth.uid())
@@ -383,10 +383,12 @@ BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
     ('organization_groups rls', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.organization_groups')) IS TRUE),
     ('organization_groups anon none', NOT has_table_privilege('anon', 'public.organization_groups', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
+    ('organization_groups service_role none', NOT has_table_privilege('service_role', 'public.organization_groups', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_groups authenticated select only', has_table_privilege('authenticated', 'public.organization_groups', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_groups', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_groups policy', (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_groups') = 1 AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_groups' AND p.policyname = 'organization_groups_select' AND p.cmd = 'SELECT' AND p.roles = '{authenticated}' AND p.permissive = 'PERMISSIVE')),
     ('organization_group_members rls', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.organization_group_members')) IS TRUE),
     ('organization_group_members anon none', NOT has_table_privilege('anon', 'public.organization_group_members', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
+    ('organization_group_members service_role none', NOT has_table_privilege('service_role', 'public.organization_group_members', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_group_members authenticated select only', has_table_privilege('authenticated', 'public.organization_group_members', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_group_members', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_group_members policy', (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_group_members') = 1 AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_group_members' AND p.policyname = 'organization_group_members_select' AND p.cmd = 'SELECT' AND p.roles = '{authenticated}' AND p.permissive = 'PERMISSIVE')),
     ('_org_group_admin_ok body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_group_admin_ok(uuid,uuid)')) IS NOT DISTINCT FROM 'a0531f1bf91e746bd974ba50c9837bfd'),
@@ -1005,9 +1007,9 @@ BEGIN
   res := res || jsonb_build_object('G_mode_set_organization_group_members', pg_temp.pass(fp -> 'secdef' = 'true'::jsonb, fp::text));
   res := res || jsonb_build_object('G_exec_set_organization_group_members', pg_temp.pass(fp -> 'exec' = '{"anon": false, "authenticated": true, "public": false, "service_role": false}'::jsonb, fp::text));
   res := res || jsonb_build_object('G_rls_organization_groups', pg_temp.pass((SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.organization_groups')) IS TRUE, NULL));
-  res := res || jsonb_build_object('G_table_organization_groups', pg_temp.pass(NOT has_table_privilege('anon', 'public.organization_groups', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND has_table_privilege('authenticated', 'public.organization_groups', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_groups', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), NULL));
+  res := res || jsonb_build_object('G_table_organization_groups', pg_temp.pass(NOT has_table_privilege('anon', 'public.organization_groups', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.organization_groups', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND has_table_privilege('authenticated', 'public.organization_groups', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_groups', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), NULL));
   res := res || jsonb_build_object('G_rls_organization_group_members', pg_temp.pass((SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.organization_group_members')) IS TRUE, NULL));
-  res := res || jsonb_build_object('G_table_organization_group_members', pg_temp.pass(NOT has_table_privilege('anon', 'public.organization_group_members', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND has_table_privilege('authenticated', 'public.organization_group_members', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_group_members', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), NULL));
+  res := res || jsonb_build_object('G_table_organization_group_members', pg_temp.pass(NOT has_table_privilege('anon', 'public.organization_group_members', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.organization_group_members', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND has_table_privilege('authenticated', 'public.organization_group_members', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_group_members', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), NULL));
   res := res || jsonb_build_object('G_pinned_can_review_submission', pg_temp.pass((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission(uuid)')) IS NOT DISTINCT FROM 'f9af201be08e1509986b2f7e4d98c6bc', NULL));
   res := res || jsonb_build_object('G_pinned_broker_report_scope', pg_temp.pass((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.broker_report_scope(uuid,uuid)')) IS NOT DISTINCT FROM '86899bd79510d5c29d6f33374e1040ff', NULL));
   res := res || jsonb_build_object('G_pinned_org_report_scope', pg_temp.pass((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_report_scope(uuid)')) IS NOT DISTINCT FROM '5da18d4f3b62daca6e28860897db04c2', NULL));
@@ -1126,7 +1128,7 @@ DO $g4293c1$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; meta jsonb; main_err text; fin text; started numeric; t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'c1', 'migration_md5', 'ad375aa571cafe46ee860caca83a5f51', 'rollback_md5', 'ece03e018b9c9ec2673f9dbdfe14a212',
+  meta := jsonb_build_object('call', 'c1', 'migration_md5', '200bebf89af89fd03341cbdc38b4f6e0', 'rollback_md5', 'ece03e018b9c9ec2673f9dbdfe14a212',
     'can_review_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission(uuid)')),
     'fixture_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx1') - (SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0')) * 1000, 2));
   -- unit clean

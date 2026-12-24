@@ -21,7 +21,7 @@ compare against, built on the assumed rules below; the predicate's behaviour is 
 - `public.organization_group_members` (organization_id, group_id, user_id, group_role agent / broker / admin). Composite
   foreign keys: to the group in the same brokerage, and to `organization_members (organization_id, user_id)` with
   ON DELETE CASCADE (removing a member removes their group rows; existing member deletes keep working).
-- RLS on both. `authenticated` has SELECT only; `anon` nothing; no TRUNCATE for either. Reads: a brokerage admin or IT
+- RLS on both. `authenticated` has SELECT only; `anon` and `service_role` nothing; no TRUNCATE for either. Reads: a brokerage admin or IT
   admin reads the brokerage's groups and member rows; anyone reads their own member rows and the groups they are in.
 - Writes only through four SECURITY DEFINER functions (EXECUTE `authenticated` only), each checking inside that the caller
   is an active admin or IT admin of the group's brokerage (not a personal organization):

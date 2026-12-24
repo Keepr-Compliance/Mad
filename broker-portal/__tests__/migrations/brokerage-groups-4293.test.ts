@@ -71,7 +71,7 @@ function problems(mig: string, rb: string): string[] {
   for (const t of TABLES) {
     if (!mig.includes(`CREATE TABLE ${t} (`)) out.push(`${t} not created`);
     if (!mig.includes(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`)) out.push(`${t} without RLS`);
-    if (!mig.includes(`REVOKE ALL ON TABLE ${t} FROM PUBLIC, anon, authenticated;`)) out.push(`${t} without REVOKE ALL`);
+    if (!mig.includes(`REVOKE ALL ON TABLE ${t} FROM PUBLIC, anon, authenticated, service_role;`)) out.push(`${t} without REVOKE ALL`);
     if (!rb.includes(`DROP TABLE ${t};`)) out.push(`rollback keeps ${t}`);
   }
   const body = noComments(mig);

@@ -88,8 +88,8 @@ CREATE INDEX organization_group_members_org_user_idx
   ON public.organization_group_members (organization_id, user_id);
 ALTER TABLE public.organization_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.organization_group_members ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.organization_groups FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON TABLE public.organization_group_members FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.organization_groups FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.organization_group_members FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.organization_groups TO authenticated;
 GRANT SELECT ON TABLE public.organization_group_members TO authenticated;
 CREATE POLICY organization_group_members_select ON public.organization_group_members
@@ -332,10 +332,12 @@ BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
     ('organization_groups rls', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.organization_groups')) IS TRUE),
     ('organization_groups anon none', NOT has_table_privilege('anon', 'public.organization_groups', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
+    ('organization_groups service_role none', NOT has_table_privilege('service_role', 'public.organization_groups', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_groups authenticated select only', has_table_privilege('authenticated', 'public.organization_groups', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_groups', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_groups policy', (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_groups') = 1 AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_groups' AND p.policyname = 'organization_groups_select' AND p.cmd = 'SELECT' AND p.roles = '{authenticated}' AND p.permissive = 'PERMISSIVE')),
     ('organization_group_members rls', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.organization_group_members')) IS TRUE),
     ('organization_group_members anon none', NOT has_table_privilege('anon', 'public.organization_group_members', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
+    ('organization_group_members service_role none', NOT has_table_privilege('service_role', 'public.organization_group_members', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_group_members authenticated select only', has_table_privilege('authenticated', 'public.organization_group_members', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.organization_group_members', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),
     ('organization_group_members policy', (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_group_members') = 1 AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'organization_group_members' AND p.policyname = 'organization_group_members_select' AND p.cmd = 'SELECT' AND p.roles = '{authenticated}' AND p.permissive = 'PERMISSIVE')),
     ('_org_group_admin_ok body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_group_admin_ok(uuid,uuid)')) IS NOT DISTINCT FROM 'a0531f1bf91e746bd974ba50c9837bfd'),

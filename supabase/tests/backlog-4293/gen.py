@@ -99,6 +99,7 @@ def table_rows():
         short = t.split('.')[1]
         rows += [f"    ('{short} rls', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass({lit(t)})) IS TRUE)",
                  f"    ('{short} anon none', NOT has_table_privilege('anon', {lit(t)}, {lit(ALLPRIV)}))",
+                 f"    ('{short} service_role none', NOT has_table_privilege('service_role', {lit(t)}, {lit(ALLPRIV)}))",
                  f"    ('{short} authenticated select only', has_table_privilege('authenticated', {lit(t)}, 'SELECT')"
                  f" AND NOT has_table_privilege('authenticated', {lit(t)}, {lit(WRITEPRIV)}))",
                  f"    ('{short} policy', (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = {lit(short)}) = 1"
@@ -515,7 +516,7 @@ def check_body():
     for t in Q.TABLES:
         short = t.split('.')[1]
         out += P(f'G_rls_{short}', f"(SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass({lit(t)})) IS TRUE")
-        out += P(f'G_table_{short}', f"NOT has_table_privilege('anon', {lit(t)}, {lit(ALLPRIV)}) AND has_table_privilege('authenticated', {lit(t)}, 'SELECT')"
+        out += P(f'G_table_{short}', f"NOT has_table_privilege('anon', {lit(t)}, {lit(ALLPRIV)}) AND NOT has_table_privilege('service_role', {lit(t)}, {lit(ALLPRIV)}) AND has_table_privilege('authenticated', {lit(t)}, 'SELECT')"
                  f" AND NOT has_table_privilege('authenticated', {lit(t)}, {lit(WRITEPRIV)})")
     for k, v in PINNED.items():
         out += P(f"G_pinned_{k.split('(')[0][7:]}", f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = {proc(k)}) IS NOT DISTINCT FROM {lit(v)}")
@@ -760,8 +761,8 @@ def migration_problems(mig):
         if f'CREATE TABLE {t} (' in mig:
             if f'ALTER TABLE {t} ENABLE ROW LEVEL SECURITY;' not in mig:
                 bad.append(f'migration: {t} without RLS')
-            if f'REVOKE ALL ON TABLE {t} FROM PUBLIC, anon, authenticated;' not in mig:
-                bad.append(f'migration: {t}: no REVOKE ALL from PUBLIC, anon, authenticated')
+            if f'REVOKE ALL ON TABLE {t} FROM PUBLIC, anon, authenticated, service_role;' not in mig:
+                bad.append(f'migration: {t}: no REVOKE ALL from PUBLIC, anon, authenticated, service_role')
         else:
             bad.append(f'migration: {t} not created')
     if 'DISABLE ROW LEVEL SECURITY' in body or 'FORCE ROW LEVEL SECURITY' in body:

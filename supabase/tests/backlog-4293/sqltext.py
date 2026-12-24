@@ -46,8 +46,8 @@ CREATE INDEX organization_group_members_org_user_idx
   ON public.organization_group_members (organization_id, user_id);
 ALTER TABLE public.organization_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.organization_group_members ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.organization_groups FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON TABLE public.organization_group_members FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.organization_groups FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.organization_group_members FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.organization_groups TO authenticated;
 GRANT SELECT ON TABLE public.organization_group_members TO authenticated;
 CREATE POLICY organization_group_members_select ON public.organization_group_members
