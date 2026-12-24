@@ -16,6 +16,7 @@ import path from "path";
 import * as Sentry from "@sentry/electron/main";
 import { CloudClient, type RpcTransport } from "../services/cloudSync/cloudClient";
 import { CloudSyncService } from "../services/cloudSync/cloudSyncService";
+import { desktopFileIo } from "../services/cloudSync/fileIo";
 import { isAiAppId } from "../services/cloudSync/aiApps";
 import { CloudTodoScreens } from "../services/cloudSync/todoScreens";
 import { sendToMainWindow } from "../windowRegistry";
@@ -430,6 +431,8 @@ function installCloudSyncUnguarded(): CloudSyncService {
     onTodoDealsChanged: (transactionIds) => {
       for (const id of new Set(transactionIds)) notifyChecklistsChanged(id);
     },
+    // BACKLOG-4275 PR-5: the attachments step's file reads and storage upload.
+    files: desktopFileIo,
   });
   registerCloudSyncHandlers(service);
   registerCloudTodosHandlers(
