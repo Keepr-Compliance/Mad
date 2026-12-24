@@ -1048,6 +1048,8 @@ def harness_one(text, call):
     fx2 = o[o.index('DO $fx2$'):o.index('$fx2$;')] if 'DO $fx2$' in o else ''
     if f'NOT {G1.ledger(P1V)}' not in fx or G1.ledger(G1.PREV) not in fx or f'NOT {G1.ledger(V)}' not in fx2:
         bad.append(f'{call}: the fixture does not refuse unless {G1.PREV} is applied and {P1V}, {V} are not')
+    if f'precondition {G1.Q30} (BACKLOG-4276 q30) in the ledger' not in fx or G1.ledger(G1.Q30) not in fx:
+        bad.append(f'{call}: the fixture does not refuse unless {G1.Q30} (q30) is in the ledger')
     for u in re.findall(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', o):
         if u != '00000000-0000-0000-0000-000000000000':
             bad.append(f'{call}: a UUID literal other than the all-zero one: {u}')
@@ -1196,6 +1198,7 @@ def static_plants():
         ('harness: a real-looking UUID', 'UUID literal', sub(h, tail, "  PERFORM '12345678-1234-1234-1234-123456789abc'::uuid;\n" + tail)),
         ('harness: an email outside example.test', 'email address', sub(h, tail, "  PERFORM 'someone@keepr.example.com';\n" + tail)),
         ('harness: the P2 fixture precondition dropped', 'fixture does not refuse', sub(h, f'    NOT {G1.ledger(V)}\n', '    true\n')),
+        ('harness: the q30 precondition dropped', 'unless 20261229100000 (q30)', sub(h, f"    {G1.ledger(G1.Q30)}, NULL);\n", "    true, NULL);\n")),
         ('harness: statement_timeout 120s', 'statement_timeout', sub(h, f"SET LOCAL statement_timeout = '{TIMEOUT}';", "SET LOCAL statement_timeout = '120s';")),
         ('harness: the stored P2 migration edited', 'stored m2', sub(h, "OR public.can_review_submission_of(organization_id, submitted_by));$m$", "OR true);$m$")),
     ]
