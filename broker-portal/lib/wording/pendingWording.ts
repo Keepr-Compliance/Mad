@@ -123,6 +123,7 @@ export const PENDING_WORDING: {
   readonly deals_refused_busy: PendingText;
   readonly deals_refused_error: PendingText;
   readonly deals_field_address: PendingText;
+  readonly deals_saved_from: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -460,13 +461,13 @@ export const PENDING_WORDING: {
   deals_subtitle: {
     id: 'DEALS-2',
     servedAt: "app/dashboard/deals/page.tsx (under the heading)",
-    text: "Deals you saved to Keepr Cloud. View only: make changes in the Keepr app.",
+    text: "Your Keepr Cloud deals. To make changes, use the Keepr app.",
     approved: false,
   },
   deals_empty: {
     id: 'DEALS-3',
     servedAt: "app/dashboard/deals/page.tsx (no deal saved, or none with this status)",
-    text: "No deals here yet. Deals you save to Keepr Cloud from the Keepr app show up here.",
+    text: "No deals yet. Deals you save to Keepr Cloud show up here.",
     approved: false,
   },
   deals_status_all: {
@@ -508,7 +509,7 @@ export const PENDING_WORDING: {
   deals_open_todos: {
     id: 'DEALS-10',
     servedAt: "app/dashboard/deals/page.tsx (a deal's open required todos; {n} a number)",
-    text: "{n} required todos open",
+    text: "Required todos open: {n}",
     approved: false,
   },
   deals_saved_at: {
@@ -604,7 +605,7 @@ export const PENDING_WORDING: {
   deals_people_more: {
     id: 'DEALS-26',
     servedAt: "app/dashboard/deals/[id]/page.tsx people tab (the list was cut)",
-    text: "Some people are not shown here. The Keepr app has them all.",
+    text: "Some people are not shown. See them all in the Keepr app.",
     approved: false,
   },
   deals_todos_empty: {
@@ -634,7 +635,7 @@ export const PENDING_WORDING: {
   deals_todos_more: {
     id: 'DEALS-31',
     servedAt: "app/dashboard/deals/[id]/page.tsx todos tab (items were cut)",
-    text: "Some todos are not shown here. The Keepr app has them all.",
+    text: "Some todos are not shown. See them all in the Keepr app.",
     approved: false,
   },
   deals_refused_not_signed_in: {
@@ -658,7 +659,7 @@ export const PENDING_WORDING: {
   deals_refused_not_entitled: {
     id: 'DEALS-35',
     servedAt: "app/dashboard/deals pages (answer not_entitled: no Keepr Cloud, or messages upload off)",
-    text: "Not available on this account. Keepr Cloud, or saving emails and texts to it, may be off.",
+    text: "Not available. Keepr Cloud, or saving emails and texts, is off for this account.",
     approved: false,
   },
   deals_refused_rate_limited: {
@@ -689,6 +690,12 @@ export const PENDING_WORDING: {
     id: 'DEALS-40',
     servedAt: "app/dashboard/deals/page.tsx wide table (column heading)",
     text: "Address",
+    approved: false,
+  },
+  deals_saved_from: {
+    id: 'DEALS-58',
+    servedAt: "app/dashboard/deals/page.tsx (each row: the reader's saved_from computer number; {n} a number)",
+    text: "Saved from computer {n}",
     approved: false,
   },
 };

@@ -24,6 +24,7 @@ export const DEALS_TEXT = {
   firstPage: W.deals_first_page.text,
   openTodos: (n: number) => fill(W.deals_open_todos.text, { n }),
   savedAt: (when: string) => fill(W.deals_saved_at.text, { when }),
+  savedFrom: (n: number) => fill(W.deals_saved_from.text, { n }),
   back: W.deals_back.text,
   tabs: {
     details: W.deals_tab_details.text,

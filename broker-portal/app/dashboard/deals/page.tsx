@@ -42,6 +42,9 @@ function DealsTable({ rows }: { rows: DealRow[] }) {
                 {d.address ?? '-'}
               </a>
               <div className="text-xs text-gray-500">{DEALS_TEXT.savedAt(formatDate(d.saved_at))}</div>
+              {typeof d.saved_from === 'number' ? (
+                <div className="text-xs text-gray-500" data-testid="deal-saved-from">{DEALS_TEXT.savedFrom(d.saved_from)}</div>
+              ) : null}
             </td>
             <td className="px-6 py-4 whitespace-nowrap">
               <StatusTag status={d.status} />
@@ -93,7 +96,14 @@ export default async function MyDealsPage({ searchParams }: PageProps) {
                       title={d.address ?? '-'}
                       meta={<StatusTag status={d.status} />}
                       secondary={
-                        d.todos_open_required ? DEALS_TEXT.openTodos(d.todos_open_required) : DEALS_TEXT.savedAt(formatDate(d.saved_at))
+                        <>
+                          <span className="block">
+                            {d.todos_open_required ? DEALS_TEXT.openTodos(d.todos_open_required) : DEALS_TEXT.savedAt(formatDate(d.saved_at))}
+                          </span>
+                          {typeof d.saved_from === 'number' ? (
+                            <span className="block" data-testid="deal-saved-from">{DEALS_TEXT.savedFrom(d.saved_from)}</span>
+                          ) : null}
+                        </>
                       }
                     />
                   </li>

@@ -114,6 +114,20 @@ describe('My deals list', () => {
     expect(screen.getByText(PENDING_WORDING.deals_first_page.text).getAttribute('href')).toBe('/dashboard/deals?status=active');
   });
 
+  it("shows each row's saved_from computer number (the same deal saved from two computers is two rows)", async () => {
+    mockHandler = answers({ web_list_deals: LIST_A });
+    await listPage();
+    const nums = (LIST_A.result.deals as { saved_from: number }[]).map((d) => d.saved_from);
+    expect(nums).toEqual([1, 1, 2, 1]);
+    const phone = screen.getByTestId('deals-phone-list');
+    const wide = screen.getByTestId('deals-wide-list');
+    for (const block of [phone, wide]) {
+      expect(within(block).getAllByTestId('deal-saved-from').map((e) => e.textContent)).toEqual(
+        nums.map((n) => `Saved from computer ${n}`)
+      );
+    }
+  });
+
   it('shows the empty text when no deal is saved', async () => {
     const empty = clone(LIST_A);
     empty.result.deals = [];
@@ -202,12 +216,36 @@ describe('one deal', () => {
     expect(screen.getAllByText(PENDING_WORDING.deals_people_withheld.text).length).toBeGreaterThan(0);
   });
 
+  it('people tab: a null e-mail renders no link (never mailto:null)', async () => {
+    const d = clone(DEAL_ANSWER);
+    d.result.deal.people[0].emails[0].email = null; // the reader can emit email null (get_deal, 20261118110000)
+    mockHandler = answers({ web_get_deal: d });
+    const { container } = await dealPage(DEAL_ID, { tab: 'people' });
+    const hrefs = [...container.querySelectorAll('a[href^="mailto:"]')].map((a) => a.getAttribute('href'));
+    expect(hrefs).not.toContain('mailto:null');
+    expect(hrefs).toContain('mailto:owen@example.test');
+  });
+
   it('todos tab, more false: no re-call; the items are shown', async () => {
     mockHandler = answers({ web_get_deal: DEAL_ANSWER });
     await dealPage(DEAL_ID, { tab: 'todos' });
     expect(mockCalls).toHaveLength(1);
     expect(screen.getAllByTestId('todo-item')).toHaveLength(6);
     expect(screen.queryByTestId('todos-cut')).toBeNull();
+  });
+
+  it('todos tab, more false but fewer items shown than items_total (lists past the 30-list cut): the cut text', async () => {
+    const cut = clone(DEAL_ANSWER);
+    // The reader drops lists past 30 and keeps more false; items_total still counts their items. Shape: FX_cl_d1
+    // with its second list left out, items_total unchanged (6), as the reader answers when a list is past the cut.
+    cut.result.checklists.checklists = cut.result.checklists.checklists.slice(0, 1);
+    expect(cut.result.checklists.more).toBe(false);
+    expect(cut.result.checklists.items_total).toBe(6);
+    mockHandler = answers({ web_get_deal: cut });
+    await dealPage(DEAL_ID, { tab: 'todos' });
+    expect(mockCalls).toHaveLength(1);
+    expect(screen.getAllByTestId('todo-item')).toHaveLength(4);
+    expect(screen.getByTestId('todos-cut')).toHaveTextContent(PENDING_WORDING.deals_todos_more.text);
   });
 
   it('todos tab, more true (value flip): each checklist is read again with p_checklist_id, one after another', async () => {

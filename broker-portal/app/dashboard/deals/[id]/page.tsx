@@ -70,11 +70,13 @@ function People({ view }: { view: DealView }) {
                     </a>
                   ) : null
                 )}
-                {p.emails.map((em) => (
-                  <a key={em.email} href={`mailto:${em.email}`} className="inline-flex min-h-11 items-center break-all text-sm text-primary-600">
-                    {em.email}
-                  </a>
-                ))}
+                {p.emails.map((em) =>
+                  em.email ? (
+                    <a key={em.email} href={`mailto:${em.email}`} className="inline-flex min-h-11 items-center break-all text-sm text-primary-600">
+                      {em.email}
+                    </a>
+                  ) : null
+                )}
               </div>
             )}
           </li>
@@ -105,7 +107,7 @@ function Todos({ view }: { view: DealView }) {
             {cl.items.map((it) => (
               <li key={it.item_id} className="flex min-h-11 flex-col gap-1 px-4 py-2" data-testid="todo-item">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`text-sm ${it.done ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{it.title ?? '-'}</span>
+                  <span className={`text-sm ${it.done ? 'text-gray-500' : 'text-gray-900'}`}>{it.title ?? '-'}</span>
                   {it.done ? <StatusPill hue="green">{DEALS_TEXT.todosDone}</StatusPill> : null}
                   {it.required ? <StatusPill hue="blue">{DEALS_TEXT.todosRequired}</StatusPill> : null}
                 </div>

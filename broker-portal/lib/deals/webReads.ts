@@ -26,6 +26,8 @@ export interface DealRow {
   transaction_type: string | null;
   saved_at: string | null;
   todos_open_required: number | null;
+  /** The reader's number for the computer the deal was saved from (one row per computer: 20261118160000:55, :88). */
+  saved_from: number | null;
   deadlines: { closing_deadline: string | null } | null;
 }
 export interface DealsListFrame {
@@ -39,7 +41,7 @@ export interface DealPerson {
   role: string | null;
   company: string | null;
   details_withheld: boolean;
-  emails: { email: string }[];
+  emails: { email: string | null }[];
   phones: { display: string | null; e164: string | null }[];
 }
 export interface DealFrame {
@@ -72,6 +74,15 @@ export interface Checklist {
 export interface ChecklistsFrame {
   checklists: Checklist[];
   more: boolean;
+  /** Every live item on the deal, including lists past the reader's 30-list cut (which `more` does not signal). */
+  items_total: number;
+  items_returned: number;
+}
+
+/** Fewer items shown than the deal holds: the reader cut lists past 30 (more stays false) or items it could not fit. */
+function itemsMissing(f: ChecklistsFrame, lists: Checklist[]): boolean {
+  const shown = lists.reduce((n, c) => n + c.items.length, 0);
+  return typeof f.items_total === 'number' && shown < f.items_total;
 }
 export interface DealView {
   deal: DealFrame;
@@ -133,8 +144,10 @@ export function listDeals(client: RpcClient, opts: { status: string | null; curs
 export const MAX_CHECKLIST_RECALLS = 10;
 
 /**
- * One deal with its people and checklists. When checklists.more is true the reader cut items (30 lists, 500 items,
- * 60 KB): each listed checklist is read again on its own (p_checklist_id), one after another.
+ * One deal with its people and checklists. When checklists.more is true the reader cut items (500 items, 60 KB):
+ * each listed checklist is read again on its own (p_checklist_id), one after another. Lists past the reader's first 30
+ * are never returned and `more` does not say so; items_total does, so todosCut is also set when fewer items are shown
+ * than the deal holds.
  */
 export async function getDeal(client: RpcClient, dealId: string, opts: { recall: boolean }): Promise<WebAnswer<DealView>> {
   const first = await callWebRead<{ deal: DealFrame; checklists: ChecklistsFrame }>(client, 'web_get_deal', {
@@ -143,7 +156,7 @@ export async function getDeal(client: RpcClient, dealId: string, opts: { recall:
   });
   if (!first.ok) return first;
   const { deal, checklists } = first.result;
-  if (checklists.more !== true) return { ok: true, result: { deal, checklists, todosCut: false } };
+  if (checklists.more !== true) return { ok: true, result: { deal, checklists, todosCut: itemsMissing(checklists, checklists.checklists) } };
   if (!opts.recall) return { ok: true, result: { deal, checklists, todosCut: true } };
   let todosCut = checklists.checklists.length > MAX_CHECKLIST_RECALLS;
   const lists: Checklist[] = [];
@@ -160,5 +173,6 @@ export async function getDeal(client: RpcClient, dealId: string, opts: { recall:
     if (!again.ok || !one || again.result.checklists.more === true) todosCut = true;
     lists.push(one ?? list);
   }
+  todosCut = todosCut || itemsMissing(checklists, lists);
   return { ok: true, result: { deal, checklists: { ...checklists, checklists: lists }, todosCut } };
 }

@@ -15,6 +15,7 @@ import { loadCaptureNotice } from '@/lib/domain/captureView';
 import CaptureNoticeBanner from '@/components/CaptureNoticeBanner';
 import { mcpEnabled } from '@/lib/mcp/config';
 import { myDealsNavVisible } from '@/lib/deals/nav';
+import { MY_DEALS_PATHS, mayOpenDashboardPath } from '@/lib/auth/membership';
 
 export default async function DashboardLayout({
   children,
@@ -39,6 +40,14 @@ export default async function DashboardLayout({
   }
 
   const access = portal?.access;
+  // BACKLOG-4295: My deals in the nav only for someone middleware lets open it (lib/auth/membership.ts) and Keepr
+  // Cloud entitles; never while impersonating or suspended. One read (cloud_autosave_entitled, session client),
+  // started now so it runs alongside the reads below, not after them. Any failure hides the entry (never throws);
+  // the pages refuse on their own.
+  const myDealsP: Promise<boolean> =
+    !isImpersonating && portal && access && portal.suspended !== true && mayOpenDashboardPath(access, MY_DEALS_PATHS[0])
+      ? myDealsNavVisible(portal.supabase).catch(() => false)
+      : Promise.resolve(false);
   const role = access && (access.kind === 'full' || access.kind === 'floor') ? access.role : undefined;
   // Anyone who is not a full-portal user sees the floor navigation.
   const floorOnly = !isImpersonating && access?.kind !== 'full';
@@ -89,10 +98,11 @@ export default async function DashboardLayout({
   const orgSuspended = !suspended && portal?.orgSuspended === true && access?.kind === 'full';
   // BACKLOG-3962 PR3b: a personal owner whose account a brokerage has scheduled to move sees a
   // banner with the opt-out. Read only (caller_capture_notice); never while impersonating.
-  // BACKLOG-4295: My deals in the nav only for a signed-in person Keepr Cloud entitles; never while impersonating or
-  // suspended. One read (cloud_autosave_entitled, session client); any failure hides the entry. The pages refuse alone.
-  const showMyDeals = !isImpersonating && !suspended && !orgSuspended && portal ? await myDealsNavVisible(portal.supabase) : false;
-  const captureNotice = personalOwner && !isImpersonating && portal ? await loadCaptureNotice(portal.supabase) : null;
+  // BACKLOG-4295: the My deals read was started above, in parallel with the reads in between.
+  const [captureNotice, showMyDeals] = await Promise.all([
+    personalOwner && !isImpersonating && portal ? loadCaptureNotice(portal.supabase) : null,
+    myDealsP,
+  ]);
 
   return (
     <DashboardShell
@@ -106,7 +116,7 @@ export default async function DashboardLayout({
       checklistsUnavailableLabel={checklistsUnavailableLabel}
       showMyTransactions={showMyTransactions}
       showReports={showReports}
-      showMyDeals={showMyDeals}
+      showMyDeals={showMyDeals && !orgSuspended}
       showBilling={showBilling}
       suspended={suspended}
       orgSuspended={orgSuspended}
