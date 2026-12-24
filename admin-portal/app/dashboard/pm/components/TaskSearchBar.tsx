@@ -12,6 +12,12 @@ import { useState, useEffect } from 'react';
 interface TaskSearchBarProps {
   onSearch: (query: string) => void;
   placeholder?: string;
+  /**
+   * Controlled text (optional, BACKLOG-4292): pass both to share the text with another
+   * input (the decisions phone search). Without them the bar keeps its own text.
+   */
+  value?: string;
+  onValueChange?: (value: string) => void;
 }
 
 function useDebounce(value: string, delay: number): string {
@@ -28,8 +34,13 @@ function useDebounce(value: string, delay: number): string {
 export function TaskSearchBar({
   onSearch,
   placeholder = 'Search backlog items...',
+  value,
+  onValueChange,
 }: TaskSearchBarProps) {
-  const [query, setQuery] = useState('');
+  const [ownQuery, setOwnQuery] = useState('');
+  const controlled = value !== undefined && onValueChange !== undefined;
+  const query = controlled ? value : ownQuery;
+  const setQuery = controlled ? onValueChange : setOwnQuery;
   const debouncedQuery = useDebounce(query, 300);
 
   useEffect(() => {

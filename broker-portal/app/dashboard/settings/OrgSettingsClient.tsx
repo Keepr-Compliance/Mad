@@ -79,9 +79,17 @@ export interface OrgSettingsClientProps {
   verifiedDomains?: string[];
   /** BACKLOG-4276 PR-4: the brokerage switch for AI team tools, read server-side for an admin. Absent: no card. */
   aiTeamTools?: AiTeamToolsState | null;
+  /** BACKLOG-4276 q27: true for an admin only (set server-side). Absent or false: the card is read-only. */
+  aiTeamToolsCanChange?: boolean;
 }
 
-export default function OrgSettingsClient({ features, peopleOrganizationId, verifiedDomains = [], aiTeamTools = null }: OrgSettingsClientProps) {
+export default function OrgSettingsClient({
+  features,
+  peopleOrganizationId,
+  verifiedDomains = [],
+  aiTeamTools = null,
+  aiTeamToolsCanChange = false,
+}: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
   const [consent, setConsent] = useState<ConsentInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -439,9 +447,9 @@ export default function OrgSettingsClient({ features, peopleOrganizationId, veri
         </Link>
       )}
 
-      {/* AI team tools — BACKLOG-4276 PR-4. Admins only (the page reads it for role 'admin'); never during a support
-          session (the switch's functions refuse one, and the action blocks writes). */}
-      {aiTeamTools && !isImpersonating && <AiTeamToolsCard initial={aiTeamTools} />}
+      {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,
+          q27); never during a support session (the switch's functions refuse one, and the action blocks writes). */}
+      {aiTeamTools && !isImpersonating && <AiTeamToolsCard initial={aiTeamTools} canChange={aiTeamToolsCanChange} />}
 
       {/* People — BACKLOG-4007. Admin and IT admin here; a broker gets a People-only page. */}
       {peopleOrganizationId && <PeopleCard organizationId={peopleOrganizationId} linkUsers />}

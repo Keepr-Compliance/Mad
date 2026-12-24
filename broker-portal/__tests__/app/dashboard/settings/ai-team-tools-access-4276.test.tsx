@@ -1,8 +1,9 @@
 /**
  * BACKLOG-4276 PR-4: who reaches the brokerage switch for AI team tools.
  *
- *   - page.tsx reads the switch for role 'admin' only, and passes it to the settings client; IT admin, broker and a
- *     support session get no state (so no card). A failed read never takes Settings down.
+ *   - page.tsx reads the switch for role 'admin' (can change it) and, from q27, 'it_admin' (read-only), and passes it to
+ *     the settings client; broker, agent and a support session get no state (so no card). A failed read never takes
+ *     Settings down.
  *   - setAiTeamToolsEnabled refuses a support session and every role but admin BEFORE any database call, and takes the
  *     organization from the server.
  */
@@ -40,6 +41,8 @@ jest.mock('next/navigation', () => ({
 }));
 
 import type { ReactElement } from 'react';
+import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import SettingsPage from '@/app/dashboard/settings/page';
 import OrgSettingsClient from '@/app/dashboard/settings/OrgSettingsClient';
 import { setAiTeamToolsEnabled } from '@/lib/actions/aiTeamTools';
@@ -58,20 +61,43 @@ beforeEach(() => {
   mockCreateClient.mockClear();
 });
 
-describe('the settings page reads the switch for an admin only', () => {
-  it('admin: read once with the server-side organization, passed to the client', async () => {
+type PageProps = { aiTeamTools?: unknown; aiTeamToolsCanChange?: unknown };
+
+describe('the settings page reads the switch for an admin (can change) and an IT admin (read-only)', () => {
+  it('admin: read once with the server-side organization, passed to the client, can change it', async () => {
     mockAccess.mockResolvedValue(as('admin'));
-    const el = (await SettingsPage()) as ReactElement<{ aiTeamTools?: unknown }>;
+    const el = (await SettingsPage()) as ReactElement<PageProps>;
     expect(el.type).toBe(OrgSettingsClient);
     expect(el.props.aiTeamTools).toEqual(STATE);
+    expect(el.props.aiTeamToolsCanChange).toBe(true);
     expect(mockRead).toHaveBeenCalledTimes(1);
     expect(mockRead.mock.calls[0][1]).toBe('org-1');
   });
 
-  it.each(['it_admin', 'broker'])('%s: never read, no state', async (role) => {
+  it('it_admin (q27): read once with the server-side organization, passed to the client, read-only', async () => {
+    mockAccess.mockResolvedValue(as('it_admin'));
+    const el = (await SettingsPage()) as ReactElement<PageProps>;
+    expect(el.type).toBe(OrgSettingsClient);
+    expect(el.props.aiTeamTools).toEqual(STATE);
+    expect(el.props.aiTeamToolsCanChange).toBe(false);
+    expect(mockRead).toHaveBeenCalledTimes(1);
+    expect(mockRead.mock.calls[0][1]).toBe('org-1');
+  });
+
+  it.each(['broker', 'agent'])('%s: never read; the page it gets has no switch card', async (role) => {
     mockAccess.mockResolvedValue(as(role));
-    const el = (await SettingsPage()) as ReactElement<{ aiTeamTools?: unknown }>;
+    const el = (await SettingsPage()) as ReactElement<PageProps>;
+    expect(el.type).not.toBe(OrgSettingsClient);
     expect(el.props.aiTeamTools ?? null).toBeNull();
+    expect(mockRead).not.toHaveBeenCalled();
+    render(el);
+    expect(screen.queryByTestId('ai-team-tools-card')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('agent as checkOrgSettingsAccess really answers (not allowed): redirected, never read', async () => {
+    mockAccess.mockResolvedValue({ allowed: false, reason: 'unauthorized' });
+    await expect(SettingsPage()).rejects.toThrow('NEXT_REDIRECT');
     expect(mockRead).not.toHaveBeenCalled();
   });
 
