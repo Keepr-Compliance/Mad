@@ -14,8 +14,9 @@ import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 const mockRefresh = jest.fn();
+const mockRouter = { refresh: mockRefresh };
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ refresh: mockRefresh }),
+  useRouter: () => mockRouter, // one object, as Next's
   usePathname: () => '/dashboard/deals',
 }));
 
@@ -39,10 +40,12 @@ describe('static: My deals reads only through the web_* functions with the sessi
       'app/dashboard/deals/[id]/page.tsx',
       'app/dashboard/deals/page.tsx',
       'components/deals/DealChecklists.tsx',
-      'components/deals/DealMessages.tsx',
-      'components/deals/DealOverview.tsx',
+      'components/deals/DealContacts.tsx',
+      'components/deals/DealFilters.tsx',
       'components/deals/DealsAutoRefresh.tsx',
       'components/deals/DealsParts.tsx',
+      'lib/deals/listUrl.ts',
+      'lib/deals/messages.ts',
       'lib/deals/nav.ts',
       'lib/deals/text.ts',
       'lib/deals/types.ts',
@@ -125,25 +128,31 @@ describe('refresh on focus and every 60 s', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('refreshes every 60 s and on focus; not while the page is hidden', () => {
-    render(<DealsAutoRefresh />);
-    expect(DEALS_POLL_MS).toBe(60_000);
-    expect(mockRefresh).not.toHaveBeenCalled();
-    act(() => jest.advanceTimersByTime(60_000));
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  const back = () =>
     act(() => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    const vis = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    act(() => jest.advanceTimersByTime(60_000));
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    vis.mockRestore();
-    // focus and visibilitychange together (switching back to the tab): one refresh, not two at once
-    act(() => {
+      // switching back to the tab fires both
       window.dispatchEvent(new Event('focus'));
       document.dispatchEvent(new Event('visibilitychange'));
     });
+
+  it('every 60 s; on coming back, once and at most every 15 s; not while hidden', () => {
+    render(<DealsAutoRefresh />);
+    expect(DEALS_POLL_MS).toBe(60_000);
+    expect(mockRefresh).not.toHaveBeenCalled();
+    back();
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    act(() => jest.advanceTimersByTime(14_999));
+    back();
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    act(() => jest.advanceTimersByTime(1));
+    back();
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    act(() => jest.advanceTimersByTime(45_000)); // the 60 s tick
     expect(mockRefresh).toHaveBeenCalledTimes(3);
+    const vis = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => jest.advanceTimersByTime(60_000));
+    back();
+    expect(mockRefresh).toHaveBeenCalledTimes(3);
+    vis.mockRestore();
   });
 });

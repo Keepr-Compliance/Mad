@@ -33,10 +33,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  AlertTriangle,
   CheckCircle2,
-  ChevronRight,
-  Circle,
   FileText,
   Loader2,
   Mail,
@@ -52,7 +49,6 @@ import {
   changedSinceChecked,
   isRemovedSection,
   requestChangesAvailable,
-  formatRequired,
   overallRequiredCount,
   requiredCount,
   sectionKey,
@@ -62,7 +58,6 @@ import {
   type ChecklistLink,
   type ChecklistSectionView,
   type LinkedCounts,
-  type RequiredCount,
   type SupersededBy,
   type TemplateOption,
 } from '@/lib/submissions/checklistModel';
@@ -74,6 +69,20 @@ import {
   setReviewerCheck,
 } from '@/lib/actions/submissionChecklists';
 import { AttachmentViewerModal } from './AttachmentViewerModal';
+import {
+  CHECKLIST_CARD_CLASS,
+  ChecklistCount,
+  ChecklistHeader,
+  ChecklistNote,
+  EmptyChecklist,
+  ExpandCollapse,
+  ItemIcon,
+  ItemRow,
+  RequiredPill,
+  SectionBadge,
+  SectionBanner,
+  SectionHeader,
+} from './ChecklistParts';
 import {
   ConversationModal,
   groupMessagesIntoThreads,
@@ -182,26 +191,6 @@ function versionClosedReason(status: string, supersededBy: SupersededBy): string
 }
 
 const CLOSED_REASON_ID = 'checklist-closed-reason';
-
-function RequiredPill({ count }: { count: RequiredCount }) {
-  const done = count.done === count.total;
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[13px] font-semibold ${
-        done ? 'bg-green-100 text-green-800' : 'border border-amber-200 bg-amber-50 text-amber-700'
-      }`}
-    >
-      {done ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5" aria-hidden />}
-      {formatRequired(count)}
-    </span>
-  );
-}
-
-function ItemIcon({ item }: { item: ChecklistItemView }) {
-  if (item.isChecked) return <CheckCircle2 className="mt-0.5 h-[22px] w-[22px] shrink-0 text-green-600" aria-label="Checked by agent" />;
-  if (item.isRequired) return <AlertTriangle className="mt-0.5 h-[22px] w-[22px] shrink-0 text-amber-500" aria-label="Not checked" />;
-  return <Circle className="mt-0.5 h-[22px] w-[22px] shrink-0 text-gray-300" aria-label="Not checked" />;
-}
 
 interface ChipTarget {
   attachment: ChecklistAttachment | null;
@@ -379,41 +368,24 @@ export function ChecklistReview({
   };
 
   return (
-    <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm" data-testid="checklist-review">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 border-b border-gray-200 px-6 py-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-lg font-semibold text-gray-900">Checklists</h2>
-            {loaded && liveSections.length > 0 && <RequiredPill count={overall} />}
-          </div>
-          {loaded && (
-            <p className="mt-1 text-sm text-gray-500">
-              {liveSections.length} checklist{liveSections.length === 1 ? '' : 's'}
+    <div className={CHECKLIST_CARD_CLASS} data-testid="checklist-review">
+      <ChecklistHeader
+        pill={loaded && liveSections.length > 0 && <RequiredPill count={overall} />}
+        line={
+          loaded && (
+            <ChecklistCount count={liveSections.length}>
               {liveSections.length !== sections.length && ` · ${sections.length - liveSections.length} removed at review`}
-            </p>
-          )}
-        </div>
-        {loaded && (
+            </ChecklistCount>
+          )
+        }
+        controls={loaded && (
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setOpen(new Set(sections.map((s) => s.id)))}
-              disabled={allOpen || sections.length === 0}
-              className="rounded-md px-2 py-1 text-sm font-medium text-primary-600 hover:text-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:text-gray-400"
-            >
-              Expand all
-            </button>
-            <span className="text-gray-300" aria-hidden>
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => setOpen(new Set())}
-              disabled={allClosed}
-              className="rounded-md px-2 py-1 text-sm font-medium text-primary-600 hover:text-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:text-gray-400"
-            >
-              Collapse all
-            </button>
+            <ExpandCollapse
+              expandDisabled={allOpen || sections.length === 0}
+              collapseDisabled={allClosed}
+              onExpand={() => setOpen(new Set(sections.map((s) => s.id)))}
+              onCollapse={() => setOpen(new Set())}
+            />
             {showAdd && (
               <Button
                 variant="primary"
@@ -428,12 +400,13 @@ export function ChecklistReview({
             )}
           </div>
         )}
+      >
         {loaded && closedReason && (showAdd || sections.length > 0) && (
           <p id={CLOSED_REASON_ID} className="basis-full text-sm text-gray-500">
             {closedReason}
           </p>
         )}
-      </div>
+      </ChecklistHeader>
 
       {error && (
         <div role="alert" className="border-b border-red-200 bg-red-50 px-6 py-2 text-sm text-red-700">
@@ -493,9 +466,9 @@ export function ChecklistReview({
       )}
 
       {!loaded ? (
-        <p className="px-6 py-6 text-sm text-gray-500">The checklists for this submission could not be loaded. Refresh the page to try again.</p>
+        <ChecklistNote>The checklists for this submission could not be loaded. Refresh the page to try again.</ChecklistNote>
       ) : sections.length === 0 ? (
-        <p className="px-6 py-6 text-sm text-gray-500">No checklists were submitted with this transaction.</p>
+        <ChecklistNote>No checklists were submitted with this transaction.</ChecklistNote>
       ) : (
         <div>
           {sections.map((section, idx) => {
@@ -507,30 +480,23 @@ export function ChecklistReview({
             const sectionTickOpen = tickOpen && !removed;
             return (
               <section key={section.id} className={idx > 0 ? 'border-t border-gray-200' : ''}>
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  aria-controls={bodyId}
-                  onClick={() => toggle(section.id)}
-                  className="flex w-full flex-col items-start gap-2 md:flex-row md:items-center md:justify-between md:gap-3 bg-gray-50 px-6 py-[15px] text-left transition-colors hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <ChevronRight
-                      className={`h-4 w-4 shrink-0 text-gray-400 transition-transform ${isOpen ? 'rotate-90' : ''}`}
-                      aria-hidden
-                    />
-                    <span className="text-[15px] font-semibold text-gray-900">{section.name}</span>
-                    {section.addedAtReviewBy && !removed && (
-                      <span className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-800">Added</span>
-                    )}
-                    {removed && (
-                      <span className="rounded-full bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700">
-                        Removed at review
-                      </span>
-                    )}
-                  </span>
-                  {!removed && <RequiredPill count={requiredCount(section.items, viewerRole)} />}
-                </button>
+                <SectionHeader
+                  name={section.name}
+                  isOpen={isOpen}
+                  bodyId={bodyId}
+                  onToggle={() => toggle(section.id)}
+                  badges={
+                    <>
+                      {section.addedAtReviewBy && !removed && (
+                        <SectionBadge tone="purple">Added</SectionBadge>
+                      )}
+                      {removed && (
+                        <SectionBadge tone="gray">Removed at review</SectionBadge>
+                      )}
+                    </>
+                  }
+                  pill={!removed && <RequiredPill count={requiredCount(section.items, viewerRole)} />}
+                />
                 {isOpen && (
                   <div id={bodyId}>
                     {removed && (
@@ -566,7 +532,7 @@ export function ChecklistReview({
                       </div>
                     )}
                     {section.addedAtReviewBy && !removed && (
-                      <p className="bg-purple-100 px-6 py-3 text-[13px] text-purple-800">
+                      <SectionBanner>
                         {isAgent ? (
                           addedBy ? (
                             <>
@@ -589,11 +555,9 @@ export function ChecklistReview({
                             {' below to send this submission back.'}
                           </span>
                         )}
-                      </p>
+                      </SectionBanner>
                     )}
-                    {section.items.length === 0 && (
-                      <p className="px-6 py-4 text-sm text-gray-500">This checklist has no items.</p>
-                    )}
+                    {section.items.length === 0 && <EmptyChecklist />}
                     {section.items.map((item, itemIdx) => {
                       const reviewedBy = item.reviewerCheckedBy ? actorName(item.reviewerCheckedBy, nameMap) : undefined;
                       // Every item carries the broker's checkbox, including a
@@ -602,14 +566,11 @@ export function ChecklistReview({
                       const checkbox = !isAgent;
                       const changed = !isAgent && checkbox && changedSinceChecked(item);
                       return (
-                        <div
+                        <ItemRow
                           key={item.id}
-                          data-testid="checklist-item"
-                          className={`flex flex-wrap items-start gap-3.5 px-6 py-4 sm:flex-nowrap ${
-                            itemIdx > 0 || section.addedAtReviewBy ? 'border-t border-gray-200' : ''
-                          }`}
-                        >
-                          {checkbox ? (
+                          item={item}
+                          divider={itemIdx > 0 || !!section.addedAtReviewBy}
+                          mark={checkbox ? (
                             <span className="flex h-[22px] shrink-0 items-center">
                               {pendingItem === item.id ? (
                                 <Loader2 className="h-[18px] w-[18px] animate-spin text-primary-600" aria-hidden />
@@ -630,17 +591,7 @@ export function ChecklistReview({
                           ) : (
                             <ItemIcon item={item} />
                           )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-medium text-gray-900">{item.title}</span>
-                              <span
-                                className={`text-[11px] font-semibold uppercase tracking-wide ${
-                                  item.isRequired ? 'text-gray-600' : 'text-gray-400'
-                                }`}
-                              >
-                                {item.isRequired ? 'Required' : 'Optional'}
-                              </span>
-                              {changed && (
+                          badges={changed && (
                                 <span
                                   className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700"
                                   data-testid="changed-since-checked"
@@ -648,8 +599,7 @@ export function ChecklistReview({
                                   Changed since you checked
                                 </span>
                               )}
-                            </div>
-                            {checkbox && item.reviewerChecked && (reviewedBy || item.reviewerCheckedAt) && (
+                          meta={checkbox && item.reviewerChecked && (reviewedBy || item.reviewerCheckedAt) && (
                               <p className="mt-0.5 text-xs text-gray-500" data-testid="reviewer-meta">
                                 {[
                                   reviewedBy,
@@ -665,10 +615,7 @@ export function ChecklistReview({
                                   .join(' · ')}
                               </p>
                             )}
-                            {item.description && <p className="mt-1 text-[13px] text-gray-500">{item.description}</p>}
-                            {item.note && (
-                              <div className="mt-2 rounded-md bg-gray-50 px-3 py-2.5 text-[13px] text-gray-600">{item.note}</div>
-                            )}
+                        >
                             {item.links.length > 0 && (
                               <div className="mt-2.5 flex flex-wrap gap-2">
                                 {item.links.map((link) => {
@@ -699,8 +646,7 @@ export function ChecklistReview({
                                 })}
                               </div>
                             )}
-                          </div>
-                        </div>
+                        </ItemRow>
                       );
                     })}
                     {/* BACKLOG-3607: the broker removes a checklist at review. */}

@@ -1,18 +1,33 @@
+'use client';
+
 /**
- * My deals (BACKLOG-4295): a deal's Checklist tab, read-only, in the desktop's order (TransactionChecklistTab.tsx): the
- * total line, the person's private list first, then the others. A row reads as the desktop's (ChecklistItemRow.tsx): a
- * tick box, the title, Required or Optional (not on a private list), the due day, the note. The box is a picture of the
- * state, not a control. Server-renderable.
+ * My deals (BACKLOG-4295): a deal's checklists, read-only, drawn with the review page's own parts (ChecklistParts.tsx).
+ * ChecklistReview itself is not used: it imports the review page's writes, and nothing this page loads may reach them.
+ * What the review page has no counterpart for follows the desktop: the private list comes first, says who sees it and
+ * shows no Required / Optional; a due day is a pill.
  */
 
-import { StatusPill } from '@keepr/ui';
-import { Check } from 'lucide-react';
-import { EmptyState, InboxIcon } from '@/components/ui/EmptyState';
+import { useState } from 'react';
+import {
+  CHECKLIST_CARD_CLASS,
+  ChecklistCount,
+  ChecklistHeader,
+  ChecklistNote,
+  EmptyChecklist,
+  ExpandCollapse,
+  ItemIcon,
+  ItemRow,
+  RequiredPill,
+  SectionBadge,
+  SectionBanner,
+  SectionHeader,
+} from '@/components/submission/ChecklistParts';
 import { DEALS_TEXT } from '@/lib/deals/text';
-import type { Checklist, ChecklistItem, DealView } from '@/lib/deals/webReads';
+import type { Checklist } from '@/lib/deals/webReads';
+import type { RequiredCount } from '@/lib/submissions/checklistModel';
 
-/** The desktop's count (checklistDbService.ts): required items only, across every list given. */
-export function checklistCounts(lists: Checklist[]): { done: number; total: number } {
+/** Required items ticked, of those required (the review page's and the desktop's count). */
+function countRequired(lists: Checklist[]): RequiredCount {
   const required = lists.flatMap((l) => l.items).filter((i) => i.required === true);
   return { done: required.filter((i) => i.done === true).length, total: required.length };
 }
@@ -24,98 +39,79 @@ function shortDay(day: string): string {
   );
 }
 
-function Item({ it, isPrivate }: { it: ChecklistItem; isPrivate: boolean }) {
-  const title = it.title ?? '-';
+/** `cut`: the reader left items out, so no count is shown. */
+export function DealChecklists({ checklists, cut }: { checklists: Checklist[]; cut: boolean }) {
+  const lists = [...checklists.filter((l) => l.private === true), ...checklists.filter((l) => l.private !== true)];
+  const [open, setOpen] = useState<Set<string>>(() => new Set(lists.slice(0, 1).map((l) => l.checklist_id)));
+  const toggle = (id: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
   return (
-    <li className="flex items-start gap-3 px-4 py-3" data-testid="todo-item">
-      <span
-        role="checkbox"
-        aria-checked={it.done === true}
-        aria-readonly="true"
-        aria-label={title}
-        className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 ${
-          it.done ? 'border-blue-500 bg-blue-500' : 'border-gray-300 bg-white'
-        }`}
-      >
-        {it.done ? <Check className="h-4 w-4 text-white" aria-hidden="true" /> : null}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex min-h-7 flex-wrap items-center gap-2">
-          <span className={`break-words text-sm font-medium ${it.done ? 'text-gray-600' : 'text-gray-900'}`}>{title}</span>
-          {isPrivate ? null : (
-            <StatusPill hue={it.required ? 'indigo' : 'gray'}>{it.required ? DEALS_TEXT.itemRequired : DEALS_TEXT.itemOptional}</StatusPill>
-          )}
-          {it.due_date ? <StatusPill hue="gray">{DEALS_TEXT.itemDue(shortDay(it.due_date))}</StatusPill> : null}
-        </div>
-        {it.description ? <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{it.description}</p> : null}
-        {it.note ? (
-          <div className="mt-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
-            <span className="block text-xs font-medium uppercase tracking-wider text-gray-500">{DEALS_TEXT.itemNote}</span>
-            <p className="whitespace-pre-wrap break-words text-sm text-gray-700">{it.note}</p>
+    <div className={CHECKLIST_CARD_CLASS} data-testid="deal-checklists">
+      <ChecklistHeader
+        pill={!cut && lists.length > 0 ? <RequiredPill count={countRequired(lists)} /> : null}
+        line={
+          cut ? (
+            <p className="mt-1 text-sm text-gray-500" data-testid="todos-cut">
+              {DEALS_TEXT.checklistMore}
+            </p>
+          ) : (
+            <ChecklistCount count={lists.length} />
+          )
+        }
+        controls={
+          <div className="flex flex-wrap items-center gap-2">
+            <ExpandCollapse
+              expandDisabled={lists.every((l) => open.has(l.checklist_id))}
+              collapseDisabled={lists.every((l) => !open.has(l.checklist_id))}
+              onExpand={() => setOpen(new Set(lists.map((l) => l.checklist_id)))}
+              onCollapse={() => setOpen(new Set())}
+            />
           </div>
-        ) : null}
-      </div>
-    </li>
-  );
-}
-
-function List({ list, cut }: { list: Checklist; cut: boolean }) {
-  const isPrivate = list.private === true;
-  const { done, total } = checklistCounts([list]);
-  const count = !cut && total > 0 ? ` ${DEALS_TEXT.myItemsDone(done, total)}` : '';
-  return (
-    <section className="overflow-hidden rounded-lg border border-gray-200 bg-white" data-testid="deal-checklist">
-      <div className="flex items-start justify-between gap-2 border-b border-gray-200 px-4 py-3">
-        <div className="min-w-0">
-          <h3 className="break-words text-base font-semibold text-gray-900">{list.name ?? '-'}</h3>
-          {isPrivate ? (
-            <p className="text-xs text-gray-500">{`${DEALS_TEXT.myItemsLine}${count}`}</p>
-          ) : cut ? null : (
-            <p className="text-xs text-gray-500">{DEALS_TEXT.checklistItems(list.items.length)}</p>
-          )}
-        </div>
-        {isPrivate ? <StatusPill hue="purple">{DEALS_TEXT.checklistPrivate}</StatusPill> : null}
-      </div>
-      {list.items.length === 0 && !cut ? (
-        <p className="px-4 py-3 text-sm text-gray-500">{DEALS_TEXT.checklistNoItems}</p>
-      ) : (
-        <ul className="divide-y divide-gray-200">
-          {list.items.map((it) => (
-            <Item key={it.item_id} it={it} isPrivate={isPrivate} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-export function DealChecklists({ view }: { view: DealView }) {
-  const all = view.checklists.checklists;
-  const cut = view.todosCut;
-  if (all.length === 0 && !cut) {
-    return (
-      <div className="rounded-lg border border-gray-200 bg-white">
-        <EmptyState title={DEALS_TEXT.checklistEmpty} icon={<InboxIcon />} />
-      </div>
-    );
-  }
-  const { done, total } = checklistCounts(all);
-  const lists = [...all.filter((l) => l.private === true), ...all.filter((l) => l.private !== true)];
-  return (
-    <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-gray-900">{DEALS_TEXT.checklists}</h2>
-      {cut ? (
-        <p className="text-sm text-gray-500" data-testid="todos-cut">
-          {DEALS_TEXT.checklistMore}
-        </p>
-      ) : (
-        <p className="rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm font-medium text-gray-700" data-testid="checklist-progress">
-          {DEALS_TEXT.progress(done, total)}
-        </p>
-      )}
-      {lists.map((l) => (
-        <List key={l.checklist_id} list={l} cut={cut} />
-      ))}
+        }
+      />
+      {lists.length === 0 && !cut ? <ChecklistNote>{DEALS_TEXT.checklistEmpty}</ChecklistNote> : null}
+      {lists.map((list, idx) => {
+        const isPrivate = list.private === true;
+        const isOpen = open.has(list.checklist_id);
+        const count = countRequired([list]);
+        const bodyId = `checklist-section-${list.checklist_id}`;
+        return (
+          <section key={list.checklist_id} className={idx > 0 ? 'border-t border-gray-200' : ''} data-testid="deal-checklist">
+            <SectionHeader
+              name={list.name ?? '-'}
+              isOpen={isOpen}
+              bodyId={bodyId}
+              onToggle={() => toggle(list.checklist_id)}
+              badges={isPrivate ? <SectionBadge tone="purple">{DEALS_TEXT.checklistPrivate}</SectionBadge> : null}
+              pill={cut || (isPrivate && count.total === 0) ? null : <RequiredPill count={count} />}
+            />
+            {isOpen ? (
+              <div id={bodyId}>
+                {isPrivate ? <SectionBanner>{DEALS_TEXT.myItemsLine}</SectionBanner> : null}
+                {list.items.length === 0 && !cut ? <EmptyChecklist /> : null}
+                {list.items.map((it, itemIdx) => {
+                  const item = { title: it.title ?? '-', description: it.description, note: it.note, isRequired: it.required === true };
+                  return (
+                    <ItemRow
+                      key={it.item_id}
+                      item={item}
+                      divider={itemIdx > 0 || isPrivate}
+                      required={!isPrivate}
+                      mark={<ItemIcon item={{ isChecked: it.done === true, isRequired: item.isRequired }} />}
+                      badges={it.due_date ? <SectionBadge tone="gray">{DEALS_TEXT.itemDue(shortDay(it.due_date))}</SectionBadge> : null}
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
+          </section>
+        );
+      })}
     </div>
   );
 }

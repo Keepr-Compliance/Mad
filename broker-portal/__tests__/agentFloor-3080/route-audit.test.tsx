@@ -586,7 +586,6 @@ const CLOUD_GATED_PAGES: Record<string, PageEntry> = {
     invoke: async () =>
       (await import('@/app/dashboard/deals/[id]/page')).default({
         params: Promise.resolve({ id: OWN_SUBMISSION_ID }),
-        searchParams: Promise.resolve({}),
       }),
     refused: { element: 'div' },
   },

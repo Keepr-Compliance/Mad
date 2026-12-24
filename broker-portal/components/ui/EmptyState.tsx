@@ -75,6 +75,17 @@ export function AttachmentIcon({ className }: { className?: string }) {
   return <Paperclip className={cn('w-12 h-12 text-gray-300', className)} />;
 }
 
+/** A list with nothing under the current search or filter. */
+export function EmptyFiltered({ title }: { title: string }) {
+  return (
+    <EmptyState
+      icon={<SearchIcon />}
+      title={title}
+      description="Try adjusting your filters or search criteria to find what you're looking for."
+    />
+  );
+}
+
 /**
  * Empty Submissions State
  */
@@ -87,13 +98,7 @@ export function EmptySubmissions({
   emptyDescription?: string;
 }) {
   if (filtered) {
-    return (
-      <EmptyState
-        icon={<SearchIcon />}
-        title="No matching submissions"
-        description="Try adjusting your filters or search criteria to find what you're looking for."
-      />
-    );
+    return <EmptyFiltered title="No matching submissions" />;
   }
 
   return (

@@ -1,15 +1,14 @@
 /**
- * My deals (BACKLOG-4295): the small pieces the three pages share. Server-renderable (no handlers, no function
- * props), so links are plain anchors: a full page load, and no prefetch that would spend the read budget.
+ * My deals (BACKLOG-4295): the refusal notice, the status words and colours, and date-only formatting. Server-renderable.
  */
 
 import { Alert } from '@keepr/design-system';
 import { StatusPill } from '@keepr/ui';
-import { DEALS_TEXT, REFUSAL_TEXT, typeLabel } from '@/lib/deals/text';
+import { DEALS_TEXT, REFUSAL_TEXT } from '@/lib/deals/text';
 import type { WebRefusal } from '@/lib/deals/types';
 import type { MessageLink } from '@/lib/deals/webReads';
-
-export const DEALS_BASE = '/dashboard/deals';
+import { formatUsAddress } from '@/lib/submissions/formatUsAddress';
+import { getStatusColor } from '@/lib/utils';
 
 /** One refusal, in plain words; each code has its own text and test id. */
 export function DealRefusal({ refusal }: { refusal: WebRefusal }) {
@@ -35,23 +34,18 @@ export function formatDay(value: unknown): string {
   );
 }
 
-export function statusLabel(status: string | null): string {
+/** Street and city line, by the Submissions list's rule; a trailing country is dropped as the desktop does. */
+export function dealAddress(d: { address: string | null; city: string | null; state: string | null }) {
+  return formatUsAddress(d.address?.replace(/,\s*(USA|US)$/i, ''), d.city, d.state);
+}
+
+export function dealStatusLabel(status: string | null): string {
   return (status && DEALS_TEXT.status[status]) || status || '-';
 }
 
-export function StatusTag({ status }: { status: string | null }) {
-  const hue = status === 'active' ? 'green' : status === 'pending' ? 'yellow' : 'gray';
-  return <StatusPill hue={hue}>{statusLabel(status)}</StatusPill>;
-}
-
-/** The deal type beside the status, as on the desktop's deal card; nothing when the deal has no type. */
-export function TypeTag({ type }: { type: string | null }) {
-  return type ? <span>{typeLabel(type)}</span> : null;
-}
-
-/** The desktop drops a trailing ", USA" / ", US" and names a deal with no address (formatAddress, noAddress). */
-export function addressLabel(address: string | null): string {
-  return (address ?? '').replace(/,\s*(USA|US)$/i, '') || DEALS_TEXT.noAddress;
+/** The review page's pill colours (lib/utils getStatusColor) for a deal's own statuses, matched to the desktop's hues. */
+export function dealStatusClass(status: string | null): string {
+  return getStatusColor(status === 'active' ? 'approved' : status === 'pending' ? 'under_review' : '');
 }
 
 /** The review labels of one message on one deal (q18): needs review and hidden from export, each in words. */
@@ -72,41 +66,4 @@ export function MessageLabels({ link }: { link: Pick<MessageLink, 'review_state'
       ) : null}
     </>
   );
-}
-
-const pagingLink =
-  'inline-flex min-h-11 items-center rounded-md border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 [@media(hover:hover)]:hover:bg-gray-50';
-
-/** Cursor paging: First page (when on a later page) and Next page (when the answer has page.next_cursor). */
-export function CursorPaging({ firstHref, nextHref }: { firstHref: string | null; nextHref: string | null }) {
-  if (!firstHref && !nextHref) return null;
-  return (
-    <nav className="flex flex-wrap gap-2 pt-4" data-testid="deals-paging">
-      {firstHref ? (
-        <a href={firstHref} className={pagingLink}>
-          {DEALS_TEXT.firstPage}
-        </a>
-      ) : null}
-      {nextHref ? (
-        <a href={nextHref} className={pagingLink} data-testid="deals-next-page">
-          {DEALS_TEXT.nextPage}
-        </a>
-      ) : null}
-    </nav>
-  );
-}
-
-export function BackLink({ href }: { href: string }) {
-  return (
-    <a href={href} className="mb-4 inline-flex min-h-11 items-center text-sm font-medium text-primary-600 hover:text-primary-700">
-      {DEALS_TEXT.back}
-    </a>
-  );
-}
-
-export function withQuery(path: string, q: Record<string, string | null | undefined>): string {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
-  const s = p.toString();
-  return s ? `${path}?${s}` : path;
 }

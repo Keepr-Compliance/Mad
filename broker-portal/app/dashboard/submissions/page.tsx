@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { PageHeader } from '@keepr/design-system';
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { formatCurrency, formatRelativeTime, getStatusColor, formatStatus } from '@/lib/utils';
@@ -7,6 +6,7 @@ import { EmptySubmissions } from '@/components/ui/EmptyState';
 import { SubmissionPagination } from '@/components/submission/SubmissionPagination';
 import { SubmissionRow } from '@/components/submission/SubmissionRow';
 import { SubmissionCard } from '@/components/submission/SubmissionCard';
+import { LIST_HEADERS, LIST_ROW_CLASS, ListTable, PropertyCell, StatusCell, listFrameClass } from '@/components/submission/ListParts';
 import { getDataClient, getTargetOrganizationId } from '@/lib/impersonation-guards';
 import { getAllowedOrgIds } from '@/lib/submissions/allowedOrgs';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -31,6 +31,7 @@ import {
   parseViewParam,
   type ListFilters,
 } from '@/lib/submissions/listUrl';
+import { FILTER_WORDS } from '@/lib/submissions/listWords';
 import { compareHeads, parseSortParam } from '@/lib/submissions/listSort';
 import { CLOSED_LANES, OPEN_LANES, laneSets } from '@/lib/submissions/boardLanes';
 import { SubmissionBoard, type BoardLaneData } from '@/components/submission/SubmissionBoard';
@@ -74,7 +75,7 @@ interface PageProps {
 const PAGE_SIZE = 25;
 
 const STATUSES = [
-  { value: 'all', label: 'All' },
+  { value: 'all', label: FILTER_WORDS.all },
   { value: 'submitted', label: 'Pending' },
   { value: 'new', label: 'New' },
   { value: 'resubmitted', label: 'Resubmitted' },
@@ -416,9 +417,7 @@ export default async function SubmissionsPage({ searchParams }: PageProps) {
           left and right edges are the search field's; the frame stays from md up. */}
       {/* BACKLOG-3914: on the board, the list below is the phone's only (md:hidden). */}
       <div
-        className={`bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden md:overflow-x-auto${
-          displaySubmissions.length > 0 ? ' max-md:overflow-visible max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:shadow-none' : ''
-        }${board ? ' md:hidden' : ''}`}
+        className={`${listFrameClass(displaySubmissions.length > 0)}${board ? ' md:hidden' : ''}`}
       >
         {loadError ? (
           <p role="alert" className="p-6 text-sm text-red-600">
@@ -439,30 +438,7 @@ export default async function SubmissionsPage({ searchParams }: PageProps) {
                 />
               ))}
             </div>
-            <table className="min-w-full divide-y divide-gray-200 max-md:hidden">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Property
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Agent
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Type
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Price
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Submitted
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
+            <ListTable headers={[LIST_HEADERS.property, 'Agent', LIST_HEADERS.type, 'Price', LIST_HEADERS.status, 'Submitted']}>
                 {displaySubmissions.map((submission) => {
                   const href = `/dashboard/submissions/${submission.id}`;
                   const agent = (submission.submitted_by && agentLabels.get(submission.submitted_by)) || '—';
@@ -475,21 +451,11 @@ export default async function SubmissionsPage({ searchParams }: PageProps) {
                   <SubmissionRow
                     key={submission.id}
                     href={href}
-                    className="hover:bg-gray-50 transition-colors cursor-pointer group"
+                    className={LIST_ROW_CLASS}
                   >
                     {/* The street is the row's keyboard stop and accessible name (the row itself is
                         a <tr>, which cannot be a link); the row click covers pointer users. */}
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm font-medium text-gray-900">
-                        <Link
-                          href={href}
-                          className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1"
-                        >
-                          {street}
-                        </Link>
-                      </div>
-                      {cityLine && <div className="text-sm text-gray-500">{cityLine}</div>}
-                    </td>
+                    <PropertyCell href={href} street={street} cityLine={cityLine} />
                     {/* BACKLOG-3977: the submitter, labelled as in the agent filter and the
                         phone card (a support session gets neutral "Agent N" labels). */}
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700" data-slot="submission-agent">
@@ -505,23 +471,14 @@ export default async function SubmissionsPage({ searchParams }: PageProps) {
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                       {formatCurrency(submission.sale_price || submission.listing_price)}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(
-                          submission.status
-                        )}`}
-                      >
-                        {formatStatus(submission.status)}
-                      </span>
-                    </td>
+                    <StatusCell label={formatStatus(submission.status)} colorClass={getStatusColor(submission.status)} />
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                       {formatRelativeTime(submission.created_at)}
                     </td>
                   </SubmissionRow>
                   );
                 })}
-              </tbody>
-            </table>
+            </ListTable>
 
             {/* Pagination */}
             {totalPages > 1 && (
