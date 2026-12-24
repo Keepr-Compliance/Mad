@@ -181,12 +181,12 @@ describe('the date line is UTC, "D Month YYYY at HH:MM UTC"', () => {
   });
 });
 
-describe('only the six inputs can reach the email', () => {
-  it('the parameter type has exactly provider, replaced, connectedAt, portalOrigin, canChangeTodos and late', () => {
+describe('only the seven inputs can reach the email', () => {
+  it('the parameter type has exactly provider, replaced, connectedAt, portalOrigin, canChangeTodos, team and late', () => {
     // Compile-time: a key added to or removed from AiAppConnectedParams breaks this line (ts-jest).
-    // BACKLOG-4268 added `late` (a boolean: the late sentence first).
-    const keys: Record<keyof AiAppConnectedParams, true> = { provider: true, replaced: true, connectedAt: true, portalOrigin: true, canChangeTodos: true, late: true };
-    expect(Object.keys(keys).sort()).toEqual(['canChangeTodos', 'connectedAt', 'late', 'portalOrigin', 'provider', 'replaced']);
+    // BACKLOG-4268 added `late` (a boolean: the late sentence first); BACKLOG-4276 PR-3 `team` (a boolean: the team line).
+    const keys: Record<keyof AiAppConnectedParams, true> = { provider: true, replaced: true, connectedAt: true, portalOrigin: true, canChangeTodos: true, team: true, late: true };
+    expect(Object.keys(keys).sort()).toEqual(['canChangeTodos', 'connectedAt', 'late', 'portalOrigin', 'provider', 'replaced', 'team']);
   });
 
   it('a notice object carrying extra keys renders exactly as one without them', () => {

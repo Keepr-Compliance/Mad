@@ -8,6 +8,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import {
+  ATTACH_SHAPE,
   CHECKLISTS_SHAPE,
   CHECKLISTS_SHAPE_V2,
   checkShape,
@@ -17,7 +18,14 @@ import {
   LIST_DEAL_MESSAGES_SHAPES,
   LIST_ALL_DEALS_SHAPE,
   LIST_DEALS_SHAPE,
+  LIST_TEMPLATES_SHAPE,
   LIST_TODOS_SHAPE,
+  TEAM_BROKERAGE_PROPS,
+  TEAM_BROKERAGES_SHAPE,
+  TEAM_MISSING_SHAPE,
+  TEAM_REPORT_SHAPE,
+  TEAM_SUBMISSION_SHAPE,
+  TEAM_SUBMISSIONS_SHAPE,
   TODO_CHANGE_SHAPE,
   type Shape,
 } from '@/lib/mcp/tools/shapes';
@@ -387,6 +395,9 @@ export const DATA_TOOL_ERRORS = [
   // BACKLOG-4272 M2 (migration 20261203110000) _mcp_todo_call: a todo change to a deal saved from a computer that is
   // not the person's active Keepr Cloud computer. Nothing is written.
   'computer_not_active',
+  // BACKLOG-4284 (migrations 20261217100000, 20261217110000): list_checklist_templates and attach_template on a connection
+  // approved on an approval-page version before the one the template tools need. Logged refused; nothing is written.
+  'reconnect_needed',
 ] as const;
 export type DataToolError = (typeof DATA_TOOL_ERRORS)[number];
 
@@ -710,4 +721,241 @@ export async function getMessageFor(cfg: ClientConfig, a: GetMessageArgs): Promi
   });
   if ('kind' in res) return res;
   return checkDataToolEnvelope(res.data, GET_MESSAGE_SHAPES);
+}
+
+// ---------------------------------------------------------------------------
+// Checklist templates (BACKLOG-4284), supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql and
+// 20261217110000_backlog_4284_templates_write_side.sql
+// mcp_template_access(p_secret text, p_at_digest bytea, p_resource text)
+//   -> {ok:true, templates:boolean} | {ok:false, error:'not_connected'}
+// mcp_list_checklist_templates(p_secret, p_at_digest, p_resource, p_include_items boolean, p_cursor text)
+//   -> {ok:true, result:<keepr.checklist_templates v1>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+// mcp_attach_template(p_secret, p_at_digest, p_resource, p_deal_id text, p_template_id text, p_request_id text)
+//   -> {ok:true, result:<keepr.checklist_attach v1>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+// ---------------------------------------------------------------------------
+
+type TemplateAccessResult = { kind: 'ok'; templates: boolean } | { kind: 'not_connected' } | Transport;
+
+/** Only exactly {ok:true, templates:<boolean>} is a success; anything else (an older database included) is not. */
+export function checkTemplateAccessEnvelope(v: unknown): TemplateAccessResult {
+  if (!isObject(v)) return transport(null);
+  if (v.ok === true && hasExactKeys(v, ['ok', 'templates']) && typeof v.templates === 'boolean') return { kind: 'ok', templates: v.templates };
+  if (hasExactKeys(v, ['ok', 'error']) && refusal(v, ['not_connected'] as const)) return { kind: 'not_connected' };
+  return transport(null);
+}
+
+export async function templateAccess(cfg: ClientConfig, a: AccessArgs): Promise<TemplateAccessResult> {
+  const res = await call(cfg, 'mcp_template_access', { p_secret: a.secret, p_at_digest: a.atDigest, p_resource: a.resource });
+  if ('kind' in res) return res;
+  return checkTemplateAccessEnvelope(res.data);
+}
+
+export interface ListChecklistTemplatesArgs extends AccessArgs {
+  includeItems: boolean | null;
+  cursor: string | null;
+}
+
+export async function listChecklistTemplatesFor(cfg: ClientConfig, a: ListChecklistTemplatesArgs): Promise<DataToolResult> {
+  const res = await call(cfg, 'mcp_list_checklist_templates', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_include_items: a.includeItems,
+    p_cursor: a.cursor,
+  });
+  if ('kind' in res) return res;
+  return checkDataToolEnvelope(res.data, LIST_TEMPLATES_SHAPE);
+}
+
+export interface AttachTemplateArgs extends AccessArgs {
+  dealId: string;
+  templateId: string;
+  requestId: string | null;
+}
+
+export async function attachTemplateFor(cfg: ClientConfig, a: AttachTemplateArgs): Promise<DataToolResult> {
+  const res = await call(cfg, 'mcp_attach_template', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_deal_id: a.dealId,
+    p_template_id: a.templateId,
+    p_request_id: a.requestId,
+  });
+  if ('kind' in res) return res;
+  return checkDataToolEnvelope(res.data, ATTACH_SHAPE);
+}
+
+// ---------------------------------------------------------------------------
+// Team tools (BACKLOG-4276), supabase/migrations/20261220160000_backlog_4276_team_readers.sql
+// mcp_team_access(p_secret text, p_at_digest bytea, p_resource text)                 (:616-645)
+//   -> {ok:true, team:boolean} | {ok:false, error:'not_connected'}
+// mcp_team_list_brokerages(p_secret, p_at_digest, p_resource)                        (:648-676)
+// mcp_team_list_submissions(p_secret, p_at_digest, p_resource, p_organization_id uuid, p_statuses text[],
+//                           p_agent_ids uuid[], p_from timestamptz, p_to timestamptz, p_sort text, p_cursor text)   (:680-717)
+// mcp_team_get_submission(p_secret, p_at_digest, p_resource, p_organization_id uuid, p_submission_id uuid)     (:721-753)
+// mcp_team_list_missing_items(p_secret, p_at_digest, p_resource, p_organization_id uuid, p_statuses text[],
+//                             p_cursor text)                                                                   (:757-790)
+// mcp_team_report(p_secret, p_at_digest, p_resource, p_organization_id uuid, p_from timestamptz, p_to timestamptz) (:794-826)
+// The functions declare no defaults: every parameter is sent, null when the tool's argument is omitted.
+// Each tool returns {ok:true, result:<its frame v1>} | {ok:false, error:<TEAM_TOOL_ERRORS>}, or, from the brokerage
+// gate (_mcp_team_gate :534-537), {ok:false, error:'choose_brokerage', brokerages:[{organization_id, name, role}]} when
+// organization_id was omitted and the person may read more than one brokerage.
+// ---------------------------------------------------------------------------
+
+type TeamAccessResult = { kind: 'ok'; team: boolean } | { kind: 'not_connected' } | Transport;
+
+/** Only exactly {ok:true, team:<boolean>} is a success; anything else (an older database included) is not. */
+export function checkTeamAccessEnvelope(v: unknown): TeamAccessResult {
+  if (!isObject(v)) return transport(null);
+  if (v.ok === true && hasExactKeys(v, ['ok', 'team']) && typeof v.team === 'boolean') return { kind: 'ok', team: v.team };
+  if (hasExactKeys(v, ['ok', 'error']) && refusal(v, ['not_connected'] as const)) return { kind: 'not_connected' };
+  return transport(null);
+}
+
+export async function teamAccess(cfg: ClientConfig, a: AccessArgs): Promise<TeamAccessResult> {
+  const res = await call(cfg, 'mcp_team_access', { p_secret: a.secret, p_at_digest: a.atDigest, p_resource: a.resource });
+  if ('kind' in res) return res;
+  return checkTeamAccessEnvelope(res.data);
+}
+
+export const TEAM_TOOL_ERRORS = [
+  'not_connected',
+  'disabled',
+  'rate_limited',
+  'busy',
+  'not_entitled',
+  'invalid_input',
+  'not_found',
+  'too_large',
+  'timeout',
+  'error',
+  // a connection approved on an approval-page version before the team wording (_mcp_conn_team; logged 'refused')
+  'reconnect_needed',
+] as const;
+export type TeamToolError = (typeof TEAM_TOOL_ERRORS)[number];
+
+export interface TeamBrokerage {
+  organization_id: string;
+  name: string | null;
+  role: 'broker' | 'admin' | 'it_admin';
+}
+
+export type TeamToolResult =
+  | { kind: 'ok'; result: Record<string, unknown> }
+  | { kind: 'error'; error: TeamToolError }
+  | { kind: 'choose_brokerage'; brokerages: TeamBrokerage[] }
+  | Transport;
+
+const TEAM_BROKERAGE_LIST: Shape = { t: 'array', items: { t: 'object', props: TEAM_BROKERAGE_PROPS } };
+
+/** A success must match `shape` exactly; choose_brokerage must carry a list of at least two brokerages; else transport. */
+export function checkTeamToolEnvelope(v: unknown, shape: Shape): TeamToolResult {
+  if (!isObject(v)) return transport(null);
+  if (v.ok === true) {
+    const result = v.result;
+    if (hasExactKeys(v, ['ok', 'result']) && isObject(result) && checkShape(result, shape)) return { kind: 'ok', result };
+    return transport(null);
+  }
+  if (
+    v.ok === false &&
+    v.error === 'choose_brokerage' &&
+    hasExactKeys(v, ['ok', 'error', 'brokerages']) &&
+    Array.isArray(v.brokerages) &&
+    v.brokerages.length >= 2 &&
+    checkShape(v.brokerages, TEAM_BROKERAGE_LIST)
+  ) {
+    return { kind: 'choose_brokerage', brokerages: v.brokerages as TeamBrokerage[] };
+  }
+  if (!hasExactKeys(v, ['ok', 'error'])) return transport(null);
+  const code = refusal(v, TEAM_TOOL_ERRORS);
+  return code ? { kind: 'error', error: code } : transport(null);
+}
+
+export async function listTeamBrokeragesFor(cfg: ClientConfig, a: AccessArgs): Promise<TeamToolResult> {
+  const res = await call(cfg, 'mcp_team_list_brokerages', { p_secret: a.secret, p_at_digest: a.atDigest, p_resource: a.resource });
+  if ('kind' in res) return res;
+  return checkTeamToolEnvelope(res.data, TEAM_BROKERAGES_SHAPE);
+}
+
+export interface ListTeamSubmissionsArgs extends AccessArgs {
+  organizationId: string | null;
+  statuses: string[] | null;
+  agentIds: string[] | null;
+  from: string | null;
+  to: string | null;
+  sort: string | null;
+  cursor: string | null;
+}
+
+export async function listTeamSubmissionsFor(cfg: ClientConfig, a: ListTeamSubmissionsArgs): Promise<TeamToolResult> {
+  const res = await call(cfg, 'mcp_team_list_submissions', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_organization_id: a.organizationId,
+    p_statuses: a.statuses,
+    p_agent_ids: a.agentIds,
+    p_from: a.from,
+    p_to: a.to,
+    p_sort: a.sort,
+    p_cursor: a.cursor,
+  });
+  if ('kind' in res) return res;
+  return checkTeamToolEnvelope(res.data, TEAM_SUBMISSIONS_SHAPE);
+}
+
+export interface GetTeamSubmissionArgs extends AccessArgs {
+  organizationId: string | null;
+  submissionId: string;
+}
+
+export async function getTeamSubmissionFor(cfg: ClientConfig, a: GetTeamSubmissionArgs): Promise<TeamToolResult> {
+  const res = await call(cfg, 'mcp_team_get_submission', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_organization_id: a.organizationId,
+    p_submission_id: a.submissionId,
+  });
+  if ('kind' in res) return res;
+  return checkTeamToolEnvelope(res.data, TEAM_SUBMISSION_SHAPE);
+}
+
+export interface ListMissingItemsArgs extends AccessArgs {
+  organizationId: string | null;
+  statuses: string[] | null;
+  cursor: string | null;
+}
+
+export async function listMissingItemsFor(cfg: ClientConfig, a: ListMissingItemsArgs): Promise<TeamToolResult> {
+  const res = await call(cfg, 'mcp_team_list_missing_items', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_organization_id: a.organizationId,
+    p_statuses: a.statuses,
+    p_cursor: a.cursor,
+  });
+  if ('kind' in res) return res;
+  return checkTeamToolEnvelope(res.data, TEAM_MISSING_SHAPE);
+}
+
+export interface TeamReportArgs extends AccessArgs {
+  organizationId: string | null;
+  from: string | null;
+  to: string | null;
+}
+
+export async function teamReportFor(cfg: ClientConfig, a: TeamReportArgs): Promise<TeamToolResult> {
+  const res = await call(cfg, 'mcp_team_report', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_organization_id: a.organizationId,
+    p_from: a.from,
+    p_to: a.to,
+  });
+  if ('kind' in res) return res;
+  return checkTeamToolEnvelope(res.data, TEAM_REPORT_SHAPE);
 }

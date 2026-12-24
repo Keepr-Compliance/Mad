@@ -108,23 +108,58 @@ interface ConsentView {
   replacesExisting: boolean;
   /** BACKLOG-4263 PR-5: approving grants 'mcp:todos' (read, and change todos); the page shows that wording. */
   canChangeTodos: boolean;
+  /**
+   * BACKLOG-4276 PR-3: approving grants 'mcp:team' (deals submitted to the brokerage, no personal data); the page shows
+   * the team wording, and only on an approval-page version that has it (NOTICE_TEXT[v].team).
+   */
+  team: boolean;
   /** Seconds since the request was started, as the database computed it; absent when the answer has no age. */
   ageSeconds?: number;
 }
 
 type ViewResult = ConsentView | Refused<ViewError> | Transport;
 
+/**
+ * BACKLOG-4271 (migration 20261220100000, the CONSENT:view lines): the answer also carries the message level and
+ * windows stamped on the request. Accepted: either set above, or either set plus exactly these three keys.
+ * Domains from the same migration's column checks: level null, 'deal' or 'all'; each window null or 1..366.
+ */
+const VIEW_CONSENT_KEYS = ['message_scope', 'message_text_days', 'message_email_days'];
+
+/** A message window in days: null, or a whole number 1..366 (the migration's *_days CHECK constraints). */
+function isDaysOrNull(v: unknown): boolean {
+  return v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366);
+}
+
+function viewKeysOk(v: Record<string, unknown>, hasAge: boolean, hasConsent: boolean): boolean {
+  const base = hasAge ? VIEW_KEYS_WITH_AGE : VIEW_KEYS;
+  if (!hasExactKeys(v, hasConsent ? [...base, ...VIEW_CONSENT_KEYS] : base)) return false;
+  if (hasAge && !isAgeSeconds(v[VIEW_AGE_KEY])) return false;
+  if (
+    hasConsent &&
+    !(
+      (v.message_scope === null || v.message_scope === 'deal' || v.message_scope === 'all') &&
+      isDaysOrNull(v.message_text_days) &&
+      isDaysOrNull(v.message_email_days)
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function checkView(v: unknown, requestId: string): ViewResult {
   if (!isObject(v)) return transport(null);
   if (v.ok === true) {
     const hasAge = Object.prototype.hasOwnProperty.call(v, VIEW_AGE_KEY);
+    const hasConsent = Object.prototype.hasOwnProperty.call(v, 'message_scope');
     if (
-      (hasAge ? hasExactKeys(v, VIEW_KEYS_WITH_AGE) && isAgeSeconds(v[VIEW_AGE_KEY]) : hasExactKeys(v, VIEW_KEYS)) &&
+      viewKeysOk(v, hasAge, hasConsent) &&
       v.request_id === requestId &&
       isClientName(v.client_name) &&
       isProvider(v.provider) &&
       isHost(v.redirect_host) &&
-      (v.scope === 'mcp:read' || v.scope === 'mcp:todos') &&
+      (v.scope === 'mcp:read' || v.scope === 'mcp:todos' || v.scope === 'mcp:team') &&
       typeof v.notice_version === 'number' &&
       Number.isInteger(v.notice_version) &&
       isNonce(v.nonce) &&
@@ -139,6 +174,7 @@ function checkView(v: unknown, requestId: string): ViewResult {
         nonce: v.nonce,
         replacesExisting: v.replaces_existing,
         canChangeTodos: v.scope === 'mcp:todos',
+        team: v.scope === 'mcp:team',
       };
       if (hasAge) view.ageSeconds = v[VIEW_AGE_KEY] as number;
       return view;
@@ -345,12 +381,36 @@ type AccessResult = { kind: 'ok'; messages: ReadonlyMap<string, boolean> } | { k
 /** PostgREST's code for a function it cannot find (the migration is not applied). */
 const FUNCTION_NOT_FOUND = 'PGRST202';
 
+/**
+ * BACKLOG-4271 (migration 20261220100000, the ACCESSLIST:ceiling line): each row also carries the connection's
+ * message ceiling. A row is exactly ['id','messages'], or that plus exactly these three keys. Domains from the column
+ * checks: message_scope_max 'deal', 'people' or 'all' (20261203110000); each window null or 1..366 (20261220100000).
+ */
+const ACCESS_ROW_KEYS = ['id', 'messages'];
+const ACCESS_ROW_KEYS_CEILING = [...ACCESS_ROW_KEYS, 'message_scope_max', 'text_days', 'email_days'];
+
+function isAccessRow(row: unknown): row is { id: string; messages: boolean } {
+  if (!isObject(row)) return false;
+  if (hasExactKeys(row, ACCESS_ROW_KEYS_CEILING)) {
+    if (
+      !(row.message_scope_max === 'deal' || row.message_scope_max === 'people' || row.message_scope_max === 'all') ||
+      !isDaysOrNull(row.text_days) ||
+      !isDaysOrNull(row.email_days)
+    ) {
+      return false;
+    }
+  } else if (!hasExactKeys(row, ACCESS_ROW_KEYS)) {
+    return false;
+  }
+  return isConnectionId(row.id) && typeof row.messages === 'boolean';
+}
+
 export function checkConnectionAccess(v: unknown): AccessResult {
   if (!isObject(v)) return { kind: 'unknown', reason: 'transport' };
   if (v.ok === true && hasExactKeys(v, ['ok', 'connections']) && Array.isArray(v.connections)) {
     const out = new Map<string, boolean>();
     for (const row of v.connections) {
-      if (!isObject(row) || !hasExactKeys(row, ['id', 'messages']) || !isConnectionId(row.id) || typeof row.messages !== 'boolean') {
+      if (!isAccessRow(row)) {
         return { kind: 'unknown', reason: 'transport' };
       }
       out.set(row.id, row.messages);

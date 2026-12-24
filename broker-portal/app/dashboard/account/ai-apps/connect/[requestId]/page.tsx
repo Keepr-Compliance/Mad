@@ -88,6 +88,34 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
   if (email === null) return <Notice message={M_C.failed} />;
 
   const provider = PROVIDER_LABELS[view.provider];
+  // BACKLOG-4276 PR-3: a team connection ('mcp:team') is approved only on a version with the team wording; it never
+  // shows the personal wording, the messages read-log line or the todos lines
+  if (view.team) {
+    const team = copy.team;
+    if (team === undefined) return <Notice message={M_C.noticeVersion} />;
+    return (
+      <Shell>
+        <p className="text-base font-semibold text-gray-900">{team.lead(provider)}</p>
+        <p data-testid="consent-name-host">
+          {copy.nameLabel}
+          &ldquo;<bdi>{view.clientName}</bdi>&rdquo;{copy.nameHost(view.redirectHost)}
+        </p>
+        {view.replacesExisting && (
+          <p role="note" className="font-semibold text-gray-900">
+            {copy.replaces(provider)}
+          </p>
+        )}
+        <p>{copy.onlyIf(provider)}</p>
+        {view.ageSeconds !== undefined && <p className="text-gray-600">{copy.startedAgo(view.ageSeconds)}</p>}
+        <p data-testid="consent-team-scope">{team.scope}</p>
+        <p>{team.agreement(provider)}</p>
+        <p>{copy.disconnect}</p>
+        <p>{copy.whatDisconnects}</p>
+        <p className="pt-2 text-gray-600">{copy.signedInAs(email)}</p>
+        <ConsentForm requestId={requestId} nonce={view.nonce} />
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <p className="text-base font-semibold text-gray-900">

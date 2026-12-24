@@ -115,6 +115,48 @@ const CASES: Array<{
     version: '20261210100000',
     name: 'backlog_4268_notice_retry',
   },
+  {
+    // BACKLOG-4271 S3-B part 1 (V_4a): version 20261220100000, claimed
+    migration: 'supabase/migrations/20261220100000_backlog_4271_message_consent.sql',
+    apply: 'supabase/tests/backlog-4271-s3a/apply-20261220100000.sql',
+    version: '20261220100000',
+    name: 'backlog_4271_message_consent',
+  },
+  {
+    // BACKLOG-4276 PR-1 (T1): version 20261220150000, claimed (247, pm_comments 8b0944d2)
+    migration: 'supabase/migrations/20261220150000_backlog_4276_team_settings.sql',
+    apply: 'supabase/tests/backlog-4276/apply-20261220150000.sql',
+    version: '20261220150000',
+    name: 'backlog_4276_team_settings',
+  },
+  {
+    // BACKLOG-4276 PR-2 (T2): version 20261220160000, claimed (247, pm_comments 8b0944d2)
+    migration: 'supabase/migrations/20261220160000_backlog_4276_team_readers.sql',
+    apply: 'supabase/tests/backlog-4276/apply-20261220160000.sql',
+    version: '20261220160000',
+    name: 'backlog_4276_team_readers',
+  },
+  {
+    // BACKLOG-4276 PR-3 (T3): version 20261220170000, claimed (247, pm_comments 3b820590)
+    migration: 'supabase/migrations/20261220170000_backlog_4276_team_wording.sql',
+    apply: 'supabase/tests/backlog-4276/apply-20261220170000.sql',
+    version: '20261220170000',
+    name: 'backlog_4276_team_wording',
+  },
+  {
+    // BACKLOG-4276 PR-4 (T4): version 20261220180000, claimed (247, pm_comments ec8af5dc)
+    migration: 'supabase/migrations/20261220180000_backlog_4276_team_switch_read.sql',
+    apply: 'supabase/tests/backlog-4276/apply-20261220180000.sql',
+    version: '20261220180000',
+    name: 'backlog_4276_team_switch_read',
+  },
+  {
+    // BACKLOG-4276 T5: version 20261220190000, claimed on the tracker
+    migration: 'supabase/migrations/20261220190000_backlog_4276_team_visible_linear.sql',
+    apply: 'supabase/tests/backlog-4276/apply-20261220190000.sql',
+    version: '20261220190000',
+    name: 'backlog_4276_team_visible_linear',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {
