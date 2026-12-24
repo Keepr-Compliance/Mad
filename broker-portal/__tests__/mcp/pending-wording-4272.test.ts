@@ -104,9 +104,50 @@ describe('the pending-wording registry', () => {
       ['ai_team_switch_failed', 'TEAM-S5'], // BACKLOG-4276 PR-4
       ['ai_team_switch_unconfirmed', 'TEAM-S6'], // BACKLOG-4276 follow-up
       ['ai_team_agent_notice', 'TEAM-N1'], // BACKLOG-4276 PR-4 (not served yet)
+      ['deals_title', 'DEALS-1'], // BACKLOG-4295 PR-2
+      ['deals_subtitle', 'DEALS-2'], // BACKLOG-4295 PR-2
+      ['deals_empty', 'DEALS-3'], // BACKLOG-4295 PR-2
+      ['deals_status_all', 'DEALS-4'], // BACKLOG-4295 PR-2
+      ['deals_status_active', 'DEALS-5'], // BACKLOG-4295 PR-2
+      ['deals_status_pending', 'DEALS-6'], // BACKLOG-4295 PR-2
+      ['deals_status_closed', 'DEALS-7'], // BACKLOG-4295 PR-2
+      ['deals_next_page', 'DEALS-8'], // BACKLOG-4295 PR-2
+      ['deals_first_page', 'DEALS-9'], // BACKLOG-4295 PR-2
+      ['deals_open_todos', 'DEALS-10'], // BACKLOG-4295 PR-2
+      ['deals_saved_at', 'DEALS-11'], // BACKLOG-4295 PR-2
+      ['deals_back', 'DEALS-12'], // BACKLOG-4295 PR-2
+      ['deals_tab_details', 'DEALS-13'], // BACKLOG-4295 PR-2
+      ['deals_tab_people', 'DEALS-14'], // BACKLOG-4295 PR-2
+      ['deals_tab_todos', 'DEALS-15'], // BACKLOG-4295 PR-2
+      ['deals_field_status', 'DEALS-16'], // BACKLOG-4295 PR-2
+      ['deals_field_type', 'DEALS-17'], // BACKLOG-4295 PR-2
+      ['deals_field_sale_price', 'DEALS-18'], // BACKLOG-4295 PR-2
+      ['deals_field_listing_price', 'DEALS-19'], // BACKLOG-4295 PR-2
+      ['deals_field_accepted', 'DEALS-20'], // BACKLOG-4295 PR-2
+      ['deals_field_inspection', 'DEALS-21'], // BACKLOG-4295 PR-2
+      ['deals_field_financing', 'DEALS-22'], // BACKLOG-4295 PR-2
+      ['deals_field_closing', 'DEALS-23'], // BACKLOG-4295 PR-2
+      ['deals_people_empty', 'DEALS-24'], // BACKLOG-4295 PR-2
+      ['deals_people_withheld', 'DEALS-25'], // BACKLOG-4295 PR-2
+      ['deals_people_more', 'DEALS-26'], // BACKLOG-4295 PR-2
+      ['deals_todos_empty', 'DEALS-27'], // BACKLOG-4295 PR-2
+      ['deals_todos_required', 'DEALS-28'], // BACKLOG-4295 PR-2
+      ['deals_todos_done', 'DEALS-29'], // BACKLOG-4295 PR-2
+      ['deals_todos_private', 'DEALS-30'], // BACKLOG-4295 PR-2
+      ['deals_todos_more', 'DEALS-31'], // BACKLOG-4295 PR-2
+      ['deals_refused_not_signed_in', 'DEALS-32'], // BACKLOG-4295 PR-2
+      ['deals_sign_in', 'DEALS-33'], // BACKLOG-4295 PR-2
+      ['deals_refused_impersonating', 'DEALS-34'], // BACKLOG-4295 PR-2
+      ['deals_refused_not_entitled', 'DEALS-35'], // BACKLOG-4295 PR-2
+      ['deals_refused_rate_limited', 'DEALS-36'], // BACKLOG-4295 PR-2
+      ['deals_refused_not_found', 'DEALS-37'], // BACKLOG-4295 PR-2
+      ['deals_refused_busy', 'DEALS-38'], // BACKLOG-4295 PR-2
+      ['deals_refused_error', 'DEALS-39'], // BACKLOG-4295 PR-2
+      ['deals_field_address', 'DEALS-40'], // BACKLOG-4295 PR-2
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
-    for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(k === 'ai_team_switch_title' ? 10 : 20);
+    // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.
+    for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(k.startsWith('deals_') ? 1 : k === 'ai_team_switch_title' ? 10 : 20);
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272) and CONSENT-3 on 2026-12-20 (BACKLOG-4284).
@@ -129,9 +170,11 @@ describe('the pending-wording registry', () => {
     expect(e.approved).toBe(true);
   });
 
-  it.each(ENTRIES)('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (_k, e) => {
+  it.each(ENTRIES)('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
     const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
-    expect(fragments.length).toBeGreaterThan(0);
+    // BACKLOG-4295 PR-2: a My deals label shorter than 15 characters has no fragment to look for; its one reader is
+    // checked below (lib/deals/text.ts) instead.
+    if (!(k.startsWith('deals_') && e.text.length < 15)) expect(fragments.length).toBeGreaterThan(0);
     for (const f of fragments) expect([f, filesWith(f)]).toEqual([f, [REGISTRY]]);
   });
 
@@ -190,6 +233,15 @@ describe('the pending-wording registry', () => {
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
+
+  it.each(ENTRIES.filter(([k]) => k.startsWith('deals_')).map(([k]) => [k]))(
+    '%s (BACKLOG-4295 PR-2) is read from the registry in exactly one place: lib/deals/text.ts, and is not approved yet',
+    (key) => {
+      expect(filesWith(`W.${key}.text`)).toEqual(['lib/deals/text.ts']);
+      expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([]);
+      expect((PENDING_WORDING as Record<string, PendingText>)[key].approved).toBe(false);
+    }
+  );
 
   it('the BACKLOG-4284 tool texts (T-1..T-8) are not approved yet', () => {
     for (const k of ["reconnect_needed", "template_list_invalid_input", "template_list_too_large", "template_attach_invalid_input", "template_attach_not_found", "template_attach_too_large", "template_read_only", "template_busy"]) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(false);

@@ -1,0 +1,167 @@
+/**
+ * My deals reads (BACKLOG-4295 PR-2): the signed-in person's own Keepr Cloud deals, read ONLY through the four web_*
+ * functions of migration 20261225100000, with the SESSION client (lib/supabase/server), server-side.
+ *
+ * - Never the service client and never a table read: the functions check auth.uid(), a support session and the
+ *   Keepr Cloud entitlement inside, and that refusal is the gate. A support session is refused here first, before
+ *   any call (the database refuses it too).
+ * - supabase.rpc() posts (its default): a GET runs read-only and the functions' read-budget write fails.
+ * - One call at a time, and one retry on `busy`: the read budget holds the person's minute row until a call commits,
+ *   so a second call made at the same time waits 1 s and answers `busy` (supabase/tests/backlog-4295/README.md).
+ * - Frames are the readers' frames, unchanged; only the fields the pages show are typed here.
+ */
+
+import { createClient } from '@/lib/supabase/server';
+import { getImpersonationSession } from '@/lib/impersonation';
+
+/** What a page can show instead of data. invalid_input reads as not_found; too_large, timeout and no answer as error. */
+export type WebRefusal = 'not_signed_in' | 'impersonating' | 'not_entitled' | 'rate_limited' | 'not_found' | 'busy' | 'error';
+export type WebAnswer<T> = { ok: true; result: T } | { ok: false; refusal: WebRefusal };
+
+export interface RpcClient {
+  rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
+}
+
+export interface DealRow {
+  deal_id: string;
+  address: string | null;
+  status: string | null;
+  transaction_type: string | null;
+  saved_at: string | null;
+  todos_open_required: number | null;
+  deadlines: { closing_deadline: string | null } | null;
+}
+export interface DealsListFrame {
+  deals: DealRow[];
+  page: { next_cursor: string | null };
+}
+
+export interface DealPerson {
+  person_id: string;
+  name: string | null;
+  role: string | null;
+  company: string | null;
+  details_withheld: boolean;
+  emails: { email: string }[];
+  phones: { display: string | null; e164: string | null }[];
+}
+export interface DealFrame {
+  deal: {
+    deal_id: string;
+    address: string | null;
+    status: string | null;
+    transaction_type: string | null;
+    saved_at: string | null;
+    details: Record<string, unknown> | null;
+  };
+  people: DealPerson[];
+  people_total: number;
+  people_returned: number;
+}
+export interface ChecklistItem {
+  item_id: string;
+  title: string | null;
+  description: string | null;
+  required: boolean | null;
+  done: boolean | null;
+  note: string | null;
+}
+export interface Checklist {
+  checklist_id: string;
+  name: string | null;
+  private: boolean | null;
+  items: ChecklistItem[];
+}
+export interface ChecklistsFrame {
+  checklists: Checklist[];
+  more: boolean;
+}
+export interface DealView {
+  deal: DealFrame;
+  checklists: ChecklistsFrame;
+  /** Todos are still cut after the per-checklist re-calls (or a re-call was refused). */
+  todosCut: boolean;
+}
+
+
+const KNOWN: ReadonlySet<string> = new Set(['not_signed_in', 'impersonating', 'not_entitled', 'rate_limited', 'not_found', 'busy']);
+
+function toRefusal(code: unknown): WebRefusal {
+  if (typeof code === 'string' && KNOWN.has(code)) return code as WebRefusal;
+  if (code === 'invalid_input') return 'not_found';
+  return 'error';
+}
+
+async function callOnce(client: RpcClient, fn: string, args: Record<string, unknown>): Promise<WebAnswer<unknown>> {
+  let res: { data: unknown; error: unknown };
+  try {
+    res = await client.rpc(fn, args);
+  } catch {
+    console.warn('[deals] read failed', { code: 'WEB_READ_THREW', fn });
+    return { ok: false, refusal: 'error' };
+  }
+  const d = res?.data as { ok?: unknown; result?: unknown; error?: unknown } | null;
+  if (res?.error || !d || typeof d !== 'object') {
+    // Static code only: never the error text (a database message can carry values).
+    console.warn('[deals] read failed', { code: 'WEB_READ_NO_ANSWER', fn });
+    return { ok: false, refusal: 'error' };
+  }
+  if (d.ok === true && d.result && typeof d.result === 'object') return { ok: true, result: d.result };
+  return { ok: false, refusal: toRefusal(d.error) };
+}
+
+/** One web_* call; on `busy`, one retry. Callers await each call before the next. */
+export async function callWebRead<T>(client: RpcClient, fn: string, args: Record<string, unknown>): Promise<WebAnswer<T>> {
+  const first = await callOnce(client, fn, args);
+  if (first.ok || first.refusal !== 'busy') return first as WebAnswer<T>;
+  return (await callOnce(client, fn, args)) as WebAnswer<T>;
+}
+
+/** The reader for these pages: refused during a support session, else the signed-in session client. */
+export async function openDealsReader(): Promise<{ ok: true; client: RpcClient } | { ok: false; refusal: WebRefusal }> {
+  if (await getImpersonationSession()) return { ok: false, refusal: 'impersonating' };
+  return { ok: true, client: (await createClient()) as unknown as RpcClient };
+}
+
+export function listDeals(client: RpcClient, opts: { status: string | null; cursor: string | null }) {
+  return callWebRead<DealsListFrame>(client, 'web_list_deals', {
+    p_status: opts.status,
+    p_address_contains: null,
+    p_limit: 20,
+    p_cursor: opts.cursor,
+  });
+}
+
+/** At most this many per-checklist re-calls when the first answer was cut (each one is a read on the budget). */
+export const MAX_CHECKLIST_RECALLS = 10;
+
+/**
+ * One deal with its people and checklists. When checklists.more is true the reader cut items (30 lists, 500 items,
+ * 60 KB): each listed checklist is read again on its own (p_checklist_id), one after another.
+ */
+export async function getDeal(client: RpcClient, dealId: string, opts: { recall: boolean }): Promise<WebAnswer<DealView>> {
+  const first = await callWebRead<{ deal: DealFrame; checklists: ChecklistsFrame }>(client, 'web_get_deal', {
+    p_deal_id: dealId,
+    p_checklist_id: null,
+  });
+  if (!first.ok) return first;
+  const { deal, checklists } = first.result;
+  if (checklists.more !== true) return { ok: true, result: { deal, checklists, todosCut: false } };
+  if (!opts.recall) return { ok: true, result: { deal, checklists, todosCut: true } };
+  let todosCut = checklists.checklists.length > MAX_CHECKLIST_RECALLS;
+  const lists: Checklist[] = [];
+  for (const [i, list] of checklists.checklists.entries()) {
+    if (i >= MAX_CHECKLIST_RECALLS) {
+      lists.push(list);
+      continue;
+    }
+    const again = await callWebRead<{ deal: DealFrame; checklists: ChecklistsFrame }>(client, 'web_get_deal', {
+      p_deal_id: dealId,
+      p_checklist_id: list.checklist_id,
+    });
+    const one = again.ok ? again.result.checklists.checklists.find((c) => c.checklist_id === list.checklist_id) : undefined;
+    if (!again.ok || !one || again.result.checklists.more === true) todosCut = true;
+    lists.push(one ?? list);
+  }
+  return { ok: true, result: { deal, checklists: { ...checklists, checklists: lists }, todosCut } };
+}

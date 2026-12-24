@@ -109,6 +109,14 @@ export const BILLING_PATHS = ['/dashboard/billing'] as const;
  */
 export const REPORTS_PATHS = ['/dashboard/reports'] as const;
 
+/**
+ * My deals (BACKLOG-4295): passed through for a floor user routed on a brokerage row or the owner of a personal
+ * organization (the same floor users as the own-gate paths). Full-portal users are admitted above. Keepr Cloud
+ * entitlement is NOT read here: every read on these pages goes through the web_* functions, which refuse in the
+ * database (not_entitled, impersonating), and that refusal is the gate.
+ */
+export const MY_DEALS_PATHS = ['/dashboard/deals'] as const;
+
 /** `path` is `base` itself or a sub-path of it. Never a bare prefix match. */
 function isUnder(path: string, base: string): boolean {
   return path === base || path.startsWith(`${base}/`);
@@ -145,6 +153,9 @@ export function mayOpenDashboardPath(
   // reverted to pay-as-you-go is personal_owner, not this.
   if (access.kind === 'floor' && (access.via === 'deactivated' || access.via === 'unlicensed')) return false;
   for (const base of OWN_GATE_PATHS) {
+    if (isUnder(pathname, base)) return true;
+  }
+  for (const base of MY_DEALS_PATHS) {
     if (isUnder(pathname, base)) return true;
   }
   if (access.kind === 'floor' && access.via === 'brokerage') {

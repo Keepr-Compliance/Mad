@@ -82,6 +82,47 @@ export const PENDING_WORDING: {
   readonly ai_team_switch_unconfirmed: PendingText;
   readonly ai_team_switch_failed: PendingText;
   readonly ai_team_agent_notice: PendingText;
+  // BACKLOG-4295 PR-2: the My deals pages. Drafts, NOT approved
+  readonly deals_title: PendingText;
+  readonly deals_subtitle: PendingText;
+  readonly deals_empty: PendingText;
+  readonly deals_status_all: PendingText;
+  readonly deals_status_active: PendingText;
+  readonly deals_status_pending: PendingText;
+  readonly deals_status_closed: PendingText;
+  readonly deals_next_page: PendingText;
+  readonly deals_first_page: PendingText;
+  readonly deals_open_todos: PendingText;
+  readonly deals_saved_at: PendingText;
+  readonly deals_back: PendingText;
+  readonly deals_tab_details: PendingText;
+  readonly deals_tab_people: PendingText;
+  readonly deals_tab_todos: PendingText;
+  readonly deals_field_status: PendingText;
+  readonly deals_field_type: PendingText;
+  readonly deals_field_sale_price: PendingText;
+  readonly deals_field_listing_price: PendingText;
+  readonly deals_field_accepted: PendingText;
+  readonly deals_field_inspection: PendingText;
+  readonly deals_field_financing: PendingText;
+  readonly deals_field_closing: PendingText;
+  readonly deals_people_empty: PendingText;
+  readonly deals_people_withheld: PendingText;
+  readonly deals_people_more: PendingText;
+  readonly deals_todos_empty: PendingText;
+  readonly deals_todos_required: PendingText;
+  readonly deals_todos_done: PendingText;
+  readonly deals_todos_private: PendingText;
+  readonly deals_todos_more: PendingText;
+  readonly deals_refused_not_signed_in: PendingText;
+  readonly deals_sign_in: PendingText;
+  readonly deals_refused_impersonating: PendingText;
+  readonly deals_refused_not_entitled: PendingText;
+  readonly deals_refused_rate_limited: PendingText;
+  readonly deals_refused_not_found: PendingText;
+  readonly deals_refused_busy: PendingText;
+  readonly deals_refused_error: PendingText;
+  readonly deals_field_address: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -407,6 +448,247 @@ export const PENDING_WORDING: {
     id: 'TEAM-N1',
     servedAt: 'NOT SERVED YET: the one-time notice to a brokerage\'s agents when the switch is turned on. No notice queue or sender exists for it; a later PR adds them',
     text: 'Your brokerage turned on AI team tools. Its admins and brokers can now use an AI app to read the deals you submit for review.',
+    approved: false,
+  },
+  // BACKLOG-4295 PR-2: the My deals pages. Drafts, NOT approved
+  deals_title: {
+    id: 'DEALS-1',
+    servedAt: "components/layout/Sidebar.tsx nav entry, the page heading and the phone top bar (via lib/deals/text.ts)",
+    text: "My deals",
+    approved: false,
+  },
+  deals_subtitle: {
+    id: 'DEALS-2',
+    servedAt: "app/dashboard/deals/page.tsx (under the heading)",
+    text: "Deals you saved to Keepr Cloud. View only: make changes in the Keepr app.",
+    approved: false,
+  },
+  deals_empty: {
+    id: 'DEALS-3',
+    servedAt: "app/dashboard/deals/page.tsx (no deal saved, or none with this status)",
+    text: "No deals here yet. Deals you save to Keepr Cloud from the Keepr app show up here.",
+    approved: false,
+  },
+  deals_status_all: {
+    id: 'DEALS-4',
+    servedAt: "app/dashboard/deals/page.tsx (status filter)",
+    text: "All",
+    approved: false,
+  },
+  deals_status_active: {
+    id: 'DEALS-5',
+    servedAt: "app/dashboard/deals pages (status filter and pill)",
+    text: "Active",
+    approved: false,
+  },
+  deals_status_pending: {
+    id: 'DEALS-6',
+    servedAt: "app/dashboard/deals pages (status filter and pill)",
+    text: "Pending",
+    approved: false,
+  },
+  deals_status_closed: {
+    id: 'DEALS-7',
+    servedAt: "app/dashboard/deals pages (status filter and pill)",
+    text: "Closed",
+    approved: false,
+  },
+  deals_next_page: {
+    id: 'DEALS-8',
+    servedAt: "app/dashboard/deals pages (paging link)",
+    text: "Next page",
+    approved: false,
+  },
+  deals_first_page: {
+    id: 'DEALS-9',
+    servedAt: "app/dashboard/deals pages (paging link)",
+    text: "First page",
+    approved: false,
+  },
+  deals_open_todos: {
+    id: 'DEALS-10',
+    servedAt: "app/dashboard/deals/page.tsx (a deal's open required todos; {n} a number)",
+    text: "{n} required todos open",
+    approved: false,
+  },
+  deals_saved_at: {
+    id: 'DEALS-11',
+    servedAt: "app/dashboard/deals pages (when the deal was last saved; {when} a date)",
+    text: "Saved {when}",
+    approved: false,
+  },
+  deals_back: {
+    id: 'DEALS-12',
+    servedAt: "app/dashboard/deals/[id]/page.tsx (link back to the list)",
+    text: "Back to my deals",
+    approved: false,
+  },
+  deals_tab_details: {
+    id: 'DEALS-13',
+    servedAt: "app/dashboard/deals/[id]/page.tsx (tab)",
+    text: "Details",
+    approved: false,
+  },
+  deals_tab_people: {
+    id: 'DEALS-14',
+    servedAt: "app/dashboard/deals/[id]/page.tsx (tab)",
+    text: "People",
+    approved: false,
+  },
+  deals_tab_todos: {
+    id: 'DEALS-15',
+    servedAt: "app/dashboard/deals/[id]/page.tsx (tab)",
+    text: "Todos",
+    approved: false,
+  },
+  deals_field_status: {
+    id: 'DEALS-16',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Status",
+    approved: false,
+  },
+  deals_field_type: {
+    id: 'DEALS-17',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Type",
+    approved: false,
+  },
+  deals_field_sale_price: {
+    id: 'DEALS-18',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Sale price",
+    approved: false,
+  },
+  deals_field_listing_price: {
+    id: 'DEALS-19',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Listing price",
+    approved: false,
+  },
+  deals_field_accepted: {
+    id: 'DEALS-20',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Accepted on",
+    approved: false,
+  },
+  deals_field_inspection: {
+    id: 'DEALS-21',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Inspection by",
+    approved: false,
+  },
+  deals_field_financing: {
+    id: 'DEALS-22',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Financing by",
+    approved: false,
+  },
+  deals_field_closing: {
+    id: 'DEALS-23',
+    servedAt: "app/dashboard/deals/[id]/page.tsx details (label)",
+    text: "Closing by",
+    approved: false,
+  },
+  deals_people_empty: {
+    id: 'DEALS-24',
+    servedAt: "app/dashboard/deals/[id]/page.tsx people tab (no one on the deal)",
+    text: "No people on this deal yet.",
+    approved: false,
+  },
+  deals_people_withheld: {
+    id: 'DEALS-25',
+    servedAt: "app/dashboard/deals/[id]/page.tsx people tab (the contact's details are withheld)",
+    text: "Contact details not shown.",
+    approved: false,
+  },
+  deals_people_more: {
+    id: 'DEALS-26',
+    servedAt: "app/dashboard/deals/[id]/page.tsx people tab (the list was cut)",
+    text: "Some people are not shown here. The Keepr app has them all.",
+    approved: false,
+  },
+  deals_todos_empty: {
+    id: 'DEALS-27',
+    servedAt: "app/dashboard/deals/[id]/page.tsx todos tab (no checklist)",
+    text: "No checklists on this deal yet.",
+    approved: false,
+  },
+  deals_todos_required: {
+    id: 'DEALS-28',
+    servedAt: "app/dashboard/deals/[id]/page.tsx todos tab (pill)",
+    text: "Required",
+    approved: false,
+  },
+  deals_todos_done: {
+    id: 'DEALS-29',
+    servedAt: "app/dashboard/deals/[id]/page.tsx todos tab (pill)",
+    text: "Done",
+    approved: false,
+  },
+  deals_todos_private: {
+    id: 'DEALS-30',
+    servedAt: "app/dashboard/deals/[id]/page.tsx todos tab (a private checklist)",
+    text: "Private",
+    approved: false,
+  },
+  deals_todos_more: {
+    id: 'DEALS-31',
+    servedAt: "app/dashboard/deals/[id]/page.tsx todos tab (items were cut)",
+    text: "Some todos are not shown here. The Keepr app has them all.",
+    approved: false,
+  },
+  deals_refused_not_signed_in: {
+    id: 'DEALS-32',
+    servedAt: "app/dashboard/deals pages (answer not_signed_in)",
+    text: "You are signed out. Sign in again to see your deals.",
+    approved: false,
+  },
+  deals_sign_in: {
+    id: 'DEALS-33',
+    servedAt: "app/dashboard/deals pages (link under the signed-out notice)",
+    text: "Sign in",
+    approved: false,
+  },
+  deals_refused_impersonating: {
+    id: 'DEALS-34',
+    servedAt: "app/dashboard/deals pages (a support session; nothing is read)",
+    text: "My deals is not available during a support session.",
+    approved: false,
+  },
+  deals_refused_not_entitled: {
+    id: 'DEALS-35',
+    servedAt: "app/dashboard/deals pages (answer not_entitled: no Keepr Cloud, or messages upload off)",
+    text: "Not available on this account. Keepr Cloud, or saving emails and texts to it, may be off.",
+    approved: false,
+  },
+  deals_refused_rate_limited: {
+    id: 'DEALS-36',
+    servedAt: "app/dashboard/deals pages (answer rate_limited)",
+    text: "Too many requests. Wait a minute, then reload the page.",
+    approved: false,
+  },
+  deals_refused_not_found: {
+    id: 'DEALS-37',
+    servedAt: "app/dashboard/deals pages (answer not_found or invalid_input)",
+    text: "Not found. It may have been removed, or the link is wrong.",
+    approved: false,
+  },
+  deals_refused_busy: {
+    id: 'DEALS-38',
+    servedAt: "app/dashboard/deals pages (answer busy, after one retry)",
+    text: "Keepr is busy right now. Reload the page in a moment.",
+    approved: false,
+  },
+  deals_refused_error: {
+    id: 'DEALS-39',
+    servedAt: "app/dashboard/deals pages (too_large, timeout, error, or no answer)",
+    text: "This page could not be loaded. Reload to try again.",
+    approved: false,
+  },
+  deals_field_address: {
+    id: 'DEALS-40',
+    servedAt: "app/dashboard/deals/page.tsx wide table (column heading)",
+    text: "Address",
     approved: false,
   },
 };

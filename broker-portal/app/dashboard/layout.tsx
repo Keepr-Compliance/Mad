@@ -14,6 +14,7 @@ import { listMyReports } from '@/lib/reports/report-gate';
 import { loadCaptureNotice } from '@/lib/domain/captureView';
 import CaptureNoticeBanner from '@/components/CaptureNoticeBanner';
 import { mcpEnabled } from '@/lib/mcp/config';
+import { myDealsNavVisible } from '@/lib/deals/nav';
 
 export default async function DashboardLayout({
   children,
@@ -88,6 +89,9 @@ export default async function DashboardLayout({
   const orgSuspended = !suspended && portal?.orgSuspended === true && access?.kind === 'full';
   // BACKLOG-3962 PR3b: a personal owner whose account a brokerage has scheduled to move sees a
   // banner with the opt-out. Read only (caller_capture_notice); never while impersonating.
+  // BACKLOG-4295: My deals in the nav only for a signed-in person Keepr Cloud entitles; never while impersonating or
+  // suspended. One read (cloud_autosave_entitled, session client); any failure hides the entry. The pages refuse alone.
+  const showMyDeals = !isImpersonating && !suspended && !orgSuspended && portal ? await myDealsNavVisible(portal.supabase) : false;
   const captureNotice = personalOwner && !isImpersonating && portal ? await loadCaptureNotice(portal.supabase) : null;
 
   return (
@@ -102,6 +106,7 @@ export default async function DashboardLayout({
       checklistsUnavailableLabel={checklistsUnavailableLabel}
       showMyTransactions={showMyTransactions}
       showReports={showReports}
+      showMyDeals={showMyDeals}
       showBilling={showBilling}
       suspended={suspended}
       orgSuspended={orgSuspended}
