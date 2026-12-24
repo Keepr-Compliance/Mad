@@ -15,7 +15,9 @@ Text checks in jest: `broker-portal/__tests__/migrations/brokerage-groups-4293-p
 **s0 was sent once to the test database, rolled back (2026-12-24, pm_comments 399f8314): red, 71 of 2,081 checks, and too
 slow (two units, 22.1 s).** The red was a defect of this kit, not of the migration (md5 96d77ec8, unchanged): the fixture
 wrote the `submission_attempts` rows under random ids, so the `ATT_` probes could not map any row back to its key and
-answered `[]`. The files below are the corrected, cheaper kit and have NOT been sent. The truth tables come from a model of the predicate (`pred` in
+answered `[]`. **The corrected s0 is green (pm_comments e4bb8150):** clean_zero 834/834, clean_groups 1,138/1,138,
+M_sel_orgwide red as named, 4.6 s in all. The first cost call measured nothing (its probe read the kit's own table while it
+ran as `authenticated`: 42501); it is rebuilt below and NOT sent. c1 to c4 are NOT sent. The truth tables come from a model of the predicate (`pred` in
 `gen_p2.py`) that the generator checks cell by cell against P1's specification (`gen.TRUTH`) before writing anything.
 
 ## What the migration changes
@@ -100,23 +102,21 @@ unit must record. Every probe runs in its own block that is always undone, so ce
 rows of a temporary table. The answer is compact: per unit the check count, the failing checks (first 40, and counted by
 kind), the controls' named checks and `ms`, the time of each phase (apply, setup, each probe family, catalog, rollback).
 
-| Order | File | Units | Projected (not measured) |
+| Order | File | Units | Whole call |
 |---|---|---|---|
-| 1 | `harness-4293p2-s0-structure.sql` | clean_zero, clean_groups, M_sel_orgwide | 10.9 s |
-| 2 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | 5.1 s |
-| 3 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 5.3 s |
-| 4 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 9.5 s |
-| 5 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | 15.6 s |
-| 6 | `harness-4293p2-cost.sql` | cost | at most 14 s |
+| 1 | `harness-4293p2-s0-structure.sql` | clean_zero, clean_groups, M_sel_orgwide | 4.6 s, measured |
+| 2 | `harness-4293p2-cost.sql` | set_same, cost_1x, cost_10x, cost_100x | about 11 s, projected |
+| 3 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | about 4 s, projected |
+| 4 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | about 4 s, projected |
+| 5 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | about 5 s, projected |
+| 6 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | about 7 s, projected |
 
-How the projection is made: every millisecond of the first kit's clean unit (9,754 ms) beyond P1's own clean unit (544 ms)
-is charged to its 615 probes: 15.0 ms a probe. A unit = 0.54 s + 15.0 ms x its probes; a call = 1.58 s (everything
-outside the units in the first s0) + its units. If the row-reading probes (SEL, ATT, UPD) carried all of it instead, no
-call would pass 17 s either. Where those milliseconds go is NOT proven: the likely part is the predicate itself, called once
-per row, with every SQL function nested in it planned again on each call (measured read-only on the test database:
-`can_review_submission` alone 0.20 ms a call); recording the checks is not it (500 appends to one jsonb value: 21 ms). The
-`ms` of the next s0 will say. Re-project from it before sending c1 to c4. The `UPD_` probes scan the whole table
-(`n_submissions` in the meta; 36 on 2026-12-24). A unit is skipped (and judged a failure) after 22 s of call time.
+c1 to c4 wait for the decision on the cost call: the policy text may change. (The "Expected" line in the headers of s0 and
+c1 to c4 is the older, higher projection; those files are left byte-identical.)
+
+Projection of c1 to c4: outside the units 1.6 s as in s0; a unit = about 0.24 s (apply, setup, catalog, rollback) + 4.8 ms
+a probe (clean_groups: 1,312 ms for 274 probes). The first run's 10 s a unit was mostly the old kit's own overhead, not the
+predicate: the same migration now runs in 1.3 to 1.4 s a unit. A unit is skipped (and judged a failure) after 22 s.
 
 Send (hosted test database only; never production), from the repo root, one call at a time:
 
@@ -124,7 +124,7 @@ Send (hosted test database only; never production), from the repo root, one call
 2. Send s0, append the answer to `answers-p2.txt`, then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt s0`.
    **Stop unless it prints `s0: structure OK`.** The judge reads the file as `kt-sql` saved it (no unwrapping by hand);
    `answers/p2-s0-2026-12-24.raw` is the real first (red) answer and a selftest case.
-3. Send c1, c2, c3, c4, k, appending; then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt`.
+3. Send k and judge it alone (`judge <file> k`); stop for the decision. Later c1, c2, c3, c4, appending; then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt`.
 
 Each call is expected to answer with an error (HTTP 400) carrying `GROUPS2-ANSWER`. HTTP 200 means something committed:
 stop and report.
@@ -149,33 +149,55 @@ stop and report.
 | M_tick_wrong_submitter | the tick passes the caller as the submitter | FN_tick_OG_BA_SB, FN_tick_OG_BB_SA |
 | M_rb_keeps_select | the rollback leaves the narrowed SELECT policy | RB_select_restored |
 
-### Cost (call k): UNMEASURED
+### Cost (call k): rebuilt, NOT SENT
 
-OG grows by N = 500 submitted rows (SA, SB, SN, S2 in turn), then by another 500. Before any unit: EXPLAIN (ANALYZE,
-BUFFERS) of the submissions list (`SELECT id, status, created_at ... WHERE organization_id = OG ORDER BY created_at DESC`)
-as BA (group broker), BN (broker in no group) and AD (admin), under today's policy, at N and 2N. In the unit (P1 + P2,
-groups set up): the same at 2N, then with the second batch deleted, at N. Thresholds, per viewer:
+What it answers (SR 1564c1fb, B1): what a deal of the brokerage costs in the list read under three forms of the policies.
 
-- `K_linear_*`: buffer hits at 2N < 3 x hits at N (per-row, not quadratic);
-- `K_delta_*`: execution time at 2N <= 4 x today's at 2N + 25 ms.
+- `old`: today's policies, measured before each unit, no lock held;
+- `new`: the migration as written: `can_review_submission_of(organization_id, submitted_by)` once per row;
+- `set`: the SR's set-based form, applied on top inside the rolled-back unit. **It is not part of the migration.** Two
+  functions without parameters, `my_fully_reviewed_organizations()` and `my_reviewable_submitters()` (STABLE, SECURITY
+  DEFINER, search_path '', bound to `auth.uid()`, REVOKE from PUBLIC / anon / authenticated / service_role, EXECUTE
+  `authenticated` only), read once per statement by the three policies as `organization_id IN (SELECT ...) OR
+  (organization_id, submitter) IN (SELECT ...)`. The trigger and the four functions keep `can_review_submission_of`.
 
-Known leniency: the N reading comes after a DELETE in the same transaction, so the dead rows are still visited and
-inflate hits at N (the ratio check is easier to pass than a clean N would make it). The negative control for the
-thresholds is judge-level only (selftest plant), not a runtime mutant.
+The query is read 1 of the Submissions page (`broker-portal/app/dashboard/submissions/page.tsx:180-191`, columns
+`lib/submissions/dealList.ts:30`): every deal head of the brokerage, `status <> 'uploading'`, `organization_id` in the
+allowed list, `ORDER BY id`. The page reads it in blocks of 1,000 rows; here it runs without LIMIT / OFFSET, so every deal is
+judged exactly once. For a brokerage of up to 999 readable deals that is the page's own statement in all but the LIMIT.
 
-The predicate is SECURITY DEFINER with a search_path, so it is never inlined and runs per row with per-row arguments; the
-old policy's `can_review_submission` already ran per row. **Expect `K_delta_*` to be close or red:** the first s0 suggests
-the new predicate costs several times the old one per row (not proven; this call measures it). The 4276 T5 cost check (`_mcp_team_visible` as mcp_reader)
-also reads this policy and will see the new per-row cost: re-run it at P4. Not measured anywhere yet.
+Viewers: BA (a group's reviewer), BN (a broker in no group), AD (admin). Sizes: OG's rows x 1, 10 and 100 = 22, 220 and
+2,200 (16, 214 and 2,194 deals that are not uploading); the added rows are submitted deals of SA, SB, SN and S2 in turn. Per
+cell: Execution Time, shared hit blocks, rows returned, rows read (returned + removed by the filter). Three runs per cell at
+the two small sizes (the fastest counts), one at 2,200. The rows read stand for the number of predicate calls;
+`track_functions` is not used because its own timing would distort the times.
+
+Unit `set_same` shows the set form means the same: every probe of the OG truth tables (SEL, ATT, UPD, TRG, WCK, TRX, WCX,
+FN_*), and `SP_<viewer>`: over all 16 (brokerage, submitter) pairs the set form and `can_review_submission_of` must not
+differ once. Any cell that differs is named.
+
+What the judge applies:
+
+| Rule | Limit | Why |
+|---|---|---|
+| every cell measured, every deal read, the exact number of rows returned | none may fail | the first cost call measured nothing; a wrong count is a wrong policy |
+| growth, `new` and `set` | hits at 100x < 15 x hits at 10x | linear gives at most 10, quadratic 100 (the q30 check, `backlog-4276-q30`: < 3 x for a doubling) |
+| `set` against today | at most today's time + 25 ms at 100x | the set form has no reason to be dearer than today |
+| `new` against today | reported per viewer as `B1 ... OVER / within the x1.5 line` | this is the decision, so it does not fail the call |
+
+Projection: outside the units 0.6 s; `set_same` 1.5 s; `old` 1.8 s (0.20 ms a row); growing the rows 0.3 s; `cost_1x` 0.4 s,
+`cost_10x` 1.6 s, `cost_100x` 4.5 s (0.65 ms a row: s0's SEL phase, 227 ms for 352 row checks, everything charged to the
+predicate). Together about 11 s. `new` at 100x is not started after 14 s of the call (the cells then say SKIPPED: red).
+
+The 4276 T5 cost check (`_mcp_team_visible` as mcp_reader) also reads this policy: re-run it at P4.
 
 ### Locks
 
 - Each unit: P1's SHARE ROW EXCLUSIVE on `public.organizations` and `public.organization_members` (these units do not
   run P1's rollback, so not its ACCESS EXCLUSIVE); P2's ALTER POLICY
   takes **ACCESS EXCLUSIVE on `public.transaction_submissions` and `public.submission_attempts` until the unit ends**:
-  other sessions' reads AND writes of those two tables wait meanwhile. Measured on the first kit: 9.8 and 10.8 s per
-  unit. Projected now: at most 3.9 and 4.6 s in s0's clean units, 0.8 to 3.9 s in the others' clean unit, 0.5 to 1.3 s
-  in most mutation units (3.9 and 3.6 s in M_own_dropped and M_own_ungated).
+  other sessions' reads AND writes of those two tables wait meanwhile. Measured in s0: 1.45, 1.31 and 0.24 s per unit.
+  Projected in the cost call: 1.5, 0.4, 1.6 and 4.5 s; in c1 to c4 at most 1.4 s per unit.
 - The baseline block (before the units) and the `TRX_` / `WCX_` probes also run ALTER POLICY / DISABLE TRIGGER on
   `public.transaction_submissions` inside undone blocks: ACCESS EXCLUSIVE for each probe (milliseconds).
 - The fixture: row locks on its own new rows for the whole call.
@@ -191,7 +213,7 @@ also reads this policy and will see the new per-row cost: re-run it at P4. Not m
 - per unit: P1's tables and group rows, P1's ledger row in `supabase_migrations.schema_migrations`;
 - probes: UPDATE of `public.transaction_submissions` as authenticated / anon, and the four reviewer functions (each stops
   at its reviewer or status gate before writing), every one inside a block that is always undone;
-- call k: 1,000 more `transaction_submissions` rows (triggers off), and a DELETE of the second 500 inside the unit.
+- call k: 198, then 1,980 more `transaction_submissions` rows (triggers off).
 
 ## Apply and rollback
 

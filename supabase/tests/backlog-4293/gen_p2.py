@@ -393,9 +393,14 @@ exp_iso = lambda o, v, s, groups=True: gate(o, v, ('broker', 'admin')) and pred(
 MARK = 'GROUPS2-ANSWER'
 TIMEOUT = '30s'      # the coordinator's limit for one send
 SKIP_AFTER_S = 22
-N_COST = 500
-COSTV = ['BA', 'BN', 'AD']
-LINEAR_MAX, DELTA_MAX, DELTA_MS = 3, 4, 25   # hits(2N) < 3 x hits(N); exec_ms(2N) <= 4 x old exec_ms(2N) + 25 ms
+COSTV = ['BA', 'BN', 'AD']       # a group's reviewer, a broker in no group, the brokerage's admin
+# the cost call: OG's rows (fixture size x 1, 10, 100; the added ones are 'submitted', by SA, SB, SN, S2 in turn) and the
+# timed runs per cell (the fastest counts; one run at the largest size)
+SIZES = {'1x': (1, 3), '10x': (10, 3), '100x': (100, 1)}
+LINEAR_MAX = 15        # hits at 100x < 15 x hits at 10x: linear gives at most 10, quadratic 100 (q30: < 3 x for a doubling)
+SET_MS = 25            # the set form at 100x may take today's time plus this
+B1_MAX = 1.5           # the decision line for the migration as written: at most 1.5 x today's ms per row (reported, not a failure)
+COST_SKIP_S = 14       # the per-row form at 100x is not started after this many seconds of the call
 CITY_UPD = 'fx4293p2-upd'
 
 HELPERS2 = r"""-- P2 helpers (plpgsql where a table the migration changes is read; none names an object P1 or P2 adds)
@@ -518,6 +523,8 @@ $h$;
 """
 
 
+# the one text p2_as runs after RESET ROLE (its post argument): the only query text that may call pg_temp
+UPD_POST = f"SELECT pg_temp.keys(coalesce(jsonb_agg(s.id), '[]'::jsonb)) FROM public.transaction_submissions s WHERE s.property_city = '{CITY_UPD}'"
 # ------------------------------------------------------------------ reader expressions (plpgsql text expressions)
 def q_sel(o, table='transaction_submissions'):
     return (f"format('SELECT coalesce(jsonb_agg(s.id), ''[]''::jsonb) FROM public.{table} s WHERE s.organization_id = %L::uuid', pg_temp.s('{o}'))")
@@ -801,24 +808,164 @@ def clean_units(call):
 def units_of(call):
     """[(unit, families)] of a call, in run order (families None: the cost call)"""
     if call == 'k':
-        return [('cost', None)]
+        return [('set_same', OG_FAMS + ['SP'])] + [(f'cost_{size}', [f'K{size}']) for size in SIZES]
     muts = mutations()
     return list(clean_units(call).items()) + [(u, unit_families(muts[u][2])) for u in CALLS[call][0]]
 
 
-def cost_body():
-    out = SETUP + "  -- the cost check: the submissions list of OG at 2N, then at N (the second batch deleted), as BA, BN, AD\n"
-    for v in COSTV:
-        out += f"  PERFORM pg_temp.setbase('K|new2|{v}', pg_temp.p2_explain('{v}', 'OG')::text);\n"
-    out += "  DELETE FROM public.transaction_submissions s WHERE s.local_transaction_id LIKE 'fx4293p2-g2-%';\n"
-    for v in COSTV:
-        out += f"  PERFORM pg_temp.setbase('K|new1|{v}', pg_temp.p2_explain('{v}', 'OG')::text);\n"
-    for v in COSTV:
-        b = lambda w: f"pg_temp.base('K|{w}|{v}')::jsonb"
-        detail = f"'old2 ' || pg_temp.base('K|old2|{v}') || ' new2 ' || pg_temp.base('K|new2|{v}') || ' new1 ' || pg_temp.base('K|new1|{v}')"
-        out += P(f'K_ok_{v}', f"{b('old2')} ->> 'ok' = 'true' AND {b('new2')} ->> 'ok' = 'true' AND {b('new1')} ->> 'ok' = 'true'", detail)
-        out += P(f'K_linear_{v}', f"({b('new2')} ->> 'hits')::numeric < {LINEAR_MAX} * ({b('new1')} ->> 'hits')::numeric", detail)
-        out += P(f'K_delta_{v}', f"({b('new2')} ->> 'exec_ms')::numeric <= {DELTA_MAX} * ({b('old2')} ->> 'exec_ms')::numeric + {DELTA_MS}", detail)
+# ------------------------------------------------------------------ the cost call (k)
+# THE SET FORM (SR 1564c1fb, B1): measured here, on top of the migration, inside the rolled-back unit. NOT part of the
+# migration. Two caller-bound functions without parameters, read once per statement by the policies.
+SETF = {'my_fully_reviewed_organizations': """CREATE OR REPLACE FUNCTION public.my_fully_reviewed_organizations()
+RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
+  SELECT f.organization_id
+    FROM public.organization_members f
+   WHERE f.user_id = (SELECT auth.uid())
+     AND public.can_review_submission(f.organization_id)
+     AND (f.role IN ('admin', 'it_admin')
+          OR NOT EXISTS (SELECT 1 FROM public.organization_groups z
+                          WHERE z.organization_id = f.organization_id AND z.archived_at IS NULL))
+$fn$;
+REVOKE ALL ON FUNCTION public.my_fully_reviewed_organizations() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.my_fully_reviewed_organizations() TO authenticated;
+""", 'my_reviewable_submitters': """CREATE OR REPLACE FUNCTION public.my_reviewable_submitters()
+RETURNS TABLE (organization_id uuid, submitter_id uuid) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
+  SELECT r.organization_id, a.user_id
+    FROM public.organization_group_members r
+    JOIN public.organization_groups g ON g.id = r.group_id AND g.organization_id = r.organization_id
+    JOIN public.organization_group_members a ON a.group_id = r.group_id
+   WHERE r.user_id = (SELECT auth.uid())
+     AND r.group_role IN ('broker', 'admin')
+     AND g.archived_at IS NULL
+     AND public.can_review_submission(r.organization_id)
+  UNION
+  SELECT o.organization_id, o.user_id
+    FROM public.organization_members o
+   WHERE o.user_id = (SELECT auth.uid())
+     AND public.can_review_submission(o.organization_id)
+$fn$;
+REVOKE ALL ON FUNCTION public.my_reviewable_submitters() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.my_reviewable_submitters() TO authenticated;
+"""}
+in_sets = lambda sub: (f"(organization_id IN (SELECT public.my_fully_reviewed_organizations())"
+                       f" OR (organization_id, {sub}) IN (SELECT s.organization_id, s.submitter_id FROM public.my_reviewable_submitters() s))")
+SET_POL = {k: new.replace(f'{PRED}(organization_id, {sub})', in_sets(sub))
+           for (k, (_, new)), sub in zip(POLS.items(), ('submitted_by', 'submitted_by', 'user_id'))}
+for _k, _t in SET_POL.items():
+    assert PRED not in _t and _t.count('my_reviewable_submitters') == (2 if _k == 'update' else 1) and _t.count('(') == _t.count(')'), _k
+SET_SQL = ''.join(SETF.values()) + ''.join(SET_POL.values())
+SET_LIVE = ' AND '.join(f"{polq(k)} ~ 'my_reviewable_submitters' AND {polq(k)} !~ {lit(OF)}" for k in POLS)
+
+K_HELPERS = r"""-- the cost call's helpers. A probe's query is finished text before the role changes: the API role cannot read the kit's
+-- own tables, so nothing between SET LOCAL ROLE and the undo may call pg_temp or name a temporary table.
+CREATE FUNCTION pg_temp.k_scan(p jsonb) RETURNS numeric LANGUAGE plpgsql AS $h$
+DECLARE n numeric := 0; c jsonb;
+BEGIN
+  IF p ->> 'Relation Name' = 'transaction_submissions' THEN
+    n := (coalesce((p ->> 'Actual Rows')::numeric, 0) + coalesce((p ->> 'Rows Removed by Filter')::numeric, 0)) * coalesce((p ->> 'Actual Loops')::numeric, 1);
+  END IF;
+  FOR c IN SELECT e FROM jsonb_array_elements(coalesce(p -> 'Plans', '[]'::jsonb)) e LOOP
+    n := n + pg_temp.k_scan(c);
+  END LOOP;
+  RETURN n;
+END $h$;
+-- EXPLAIN (ANALYZE, BUFFERS) of q as user u (authenticated), reps times, each undone; the fastest run counts
+CREATE FUNCTION pg_temp.k_explain(u uuid, q text, reps integer) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE j text; p jsonb; best jsonb; err text;
+BEGIN
+  FOR i IN 1 .. reps LOOP
+    BEGIN
+      PERFORM pg_temp.api_claims(u, 'authenticated');
+      SET LOCAL ROLE authenticated;
+      EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' || q INTO j;
+      RAISE EXCEPTION USING ERRCODE = 'MC094', MESSAGE = 'p2 explain undo';
+    EXCEPTION
+      WHEN SQLSTATE 'MC094' THEN NULL;
+      WHEN OTHERS THEN err := 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+    END;
+    IF err IS NOT NULL THEN RETURN jsonb_build_object('ok', false, 'err', err); END IF;
+    p := j::jsonb -> 0;
+    IF best IS NULL OR (p ->> 'Execution Time')::numeric < (best ->> 'exec_ms')::numeric THEN
+      best := jsonb_build_object('ok', true, 'exec_ms', p -> 'Execution Time', 'plan_ms', p -> 'Planning Time', 'hits', p #> '{Plan,Shared Hit Blocks}',
+                                 'reads', p #> '{Plan,Shared Read Blocks}', 'rows', p #> '{Plan,Actual Rows}', 'read_rows', pg_temp.k_scan(p -> 'Plan'));
+    END IF;
+  END LOOP;
+  RETURN best;
+END $h$;
+-- the list read of the Submissions page (broker-portal/app/dashboard/submissions/page.tsx:180-191: every deal head, its
+-- columns, scope and order), without its 1,000-row blocks, so that every row is judged exactly once
+CREATE FUNCTION pg_temp.k_list() RETURNS text LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN format('SELECT id, parent_submission_id, status, created_at, submitted_by, property_address, property_city, property_state, sale_price, listing_price'
+                ' FROM public.transaction_submissions WHERE status <> ''uploading'' AND organization_id = ANY (ARRAY[%L]::uuid[]) ORDER BY id', pg_temp.s('OG'));
+END $h$;
+-- one form (old, new, set) at one size, for the three viewers: into t_base as K|form|size|viewer
+CREATE FUNCTION pg_temp.k_run(form text, size text, reps integer, last_start numeric) RETURNS void LANGUAGE plpgsql AS $h$
+DECLARE v text;
+BEGIN
+  FOREACH v IN ARRAY ARRAY[{{COSTV}}] LOOP
+    PERFORM pg_temp.setbase('K|' || form || '|' || size || '|' || v,
+      (CASE WHEN extract(epoch FROM clock_timestamp()) - (SELECT t.v FROM pg_temp.t_probe t WHERE t.k = 't_start') > last_start
+            THEN jsonb_build_object('ok', false, 'err', 'SKIPPED for time')
+            ELSE pg_temp.k_explain(pg_temp.f(v), pg_temp.k_list(), reps) END)::text);
+  END LOOP;
+END $h$;
+""".replace('{{COSTV}}', ', '.join(lit(v) for v in COSTV))
+
+FX_OG = [k for k, (o, _, _) in ROWS.items() if o == 'OG']
+BULK = ['SA', 'SB', 'SN', 'S2']
+size_rows = lambda size: len(FX_OG) * SIZES[size][0]          # OG's rows at a size, uploading ones included
+
+
+def want_rows(form, size, v):
+    """the rows the list must return: today every deal of the brokerage, with either new form the viewer's own and reviewable"""
+    groups = form != 'old'
+    fx = sum(1 for k in FX_OG if ROWS[k][2] != 'uploading' and (ROWS[k][1] == v or pred('OG', v, ROWS[k][1], groups)))
+    bulk = size_rows(size) - len(FX_OG)
+    return fx + sum(bulk // 4 + (1 if i in [1 + n % 4 for n in range(1, bulk % 4 + 1)] else 0) for i, b in enumerate(BULK, 1) if pred('OG', v, b, groups))
+
+
+def k_grow(prev, size):
+    """rows from size prev to size (statements of the main block; triggers off while they are written)"""
+    a, b = size_rows(prev) - len(FX_OG) + 1, size_rows(size) - len(FX_OG)
+    return ["  SET LOCAL session_replication_role = replica;",
+            "  INSERT INTO public.transaction_submissions (id, organization_id, submitted_by, local_transaction_id, property_address, property_city,",
+            "         property_state, transaction_type, listing_price, status, version, created_at)",
+            f"  SELECT gen_random_uuid(), pg_temp.f('OG'), pg_temp.f((ARRAY[{', '.join(lit(x) for x in BULK)}])[1 + n % 4]), 'fx4293p2-bulk-' || n, 'Fx 4293 bulk ' || n, 'Fixture City', 'CA',",
+            f"         'purchase', 100000 + n, 'submitted', 1, now() - make_interval(mins => n)\n    FROM generate_series({a}, {b}) n;",
+            "  SET LOCAL session_replication_role = origin;"]
+
+
+def k_pre():
+    """what the main block does before each unit: the size, then today's policy at that size (no lock held)"""
+    out, prev = {}, None
+    for size, (_, reps) in SIZES.items():
+        out[f'cost_{size}'] = (k_grow(prev, size) if prev else []) + [f"  PERFORM pg_temp.k_run('old', '{size}', {reps}, {SKIP_AFTER_S});"]
+        prev = size
+    return out
+
+
+PAIRV = sorted({v for o in ORGS3 for v in SELV[o]})
+PAIRS = [(o, s) for o in ORGS3 for s in SUBMITTED[o]]
+
+
+def pair_checks():
+    """for every viewer: over every (brokerage, submitter) pair, the set form and can_review_submission_of agree (no pair differs)"""
+    vals = ', '.join(f"(pg_temp.s('{o}'), pg_temp.s('{sb}'))" for o, sb in PAIRS)
+    out = ("  -- the set form against the predicate, pair by pair\n"
+           f"  SELECT string_agg(format('(%L::uuid, %L::uuid)', p.o, p.u), ', ') INTO x FROM (VALUES {vals}) p(o, u);\n"
+           f"  y := 'SELECT to_jsonb(count(*)) FROM (VALUES ' || x || ') AS p(organization_id, submitted_by) WHERE {PRED}(organization_id, submitted_by) IS DISTINCT FROM {in_sets('submitted_by')}';\n")
+    for v in PAIRV:
+        out += f"  x := pg_temp.p2_as('{v}', 'authenticated', y, 'val', NULL);\n" + P(f'SP_{v}', "x = '0'", 'x')
+    return out
+
+
+def k_phases():
+    out = [('SETUP', "  -- groups through P1's functions (as P1's harness sets them up)\n" + SETUP)] + [(f, truth_og(f)) for f in OG_FAMS] + [('SP', pair_checks())]
+    for size, (_, reps) in SIZES.items():
+        out.append((f'K{size}', f"  PERFORM pg_temp.k_run('new', '{size}', {reps}, {COST_SKIP_S if size == '100x' else SKIP_AFTER_S});\n"
+                                "  x := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'set'));\n" + P(f'K{size}_set_applied', "x = 'ok'", 'x')
+                    + f"  PERFORM pg_temp.k_run('set', '{size}', {reps}, {SKIP_AFTER_S});\n"))
     return out
 
 
@@ -833,30 +980,12 @@ def names_in(text):
 _NAMES = {}
 
 
-def check_names(fams=None):
-    """every check a unit records: all families (None), or SETUP and the given ones"""
-    key = None if fams is None else tuple(fams)
+def check_names(fams=None, call=None):
+    """every check a unit records: all families (None), or SETUP and the given ones; call k has its own phases"""
+    key = (call == 'k', None if fams is None else tuple(fams))
     if key not in _NAMES:
-        _NAMES[key] = [n for f, t in phases() if f == 'SETUP' or fams is None or f in fams for n in names_in(t)]
+        _NAMES[key] = [n for f, t in (k_phases() if call == 'k' else phases()) if f == 'SETUP' or fams is None or f in fams for n in names_in(t)]
     return _NAMES[key]
-
-
-cost_names = lambda: names_in(cost_body())
-
-
-def grow(tag, batch):
-    subs = ', '.join(lit(s) for s in ('SA', 'SB', 'SN', 'S2'))
-    return (f"DO ${tag}$\nBEGIN\n  SET LOCAL session_replication_role = replica;\n"
-            "  INSERT INTO public.transaction_submissions (id, organization_id, submitted_by, local_transaction_id, property_address, property_city,\n"
-            "         property_state, transaction_type, listing_price, status, version, created_at)\n"
-            f"  SELECT gen_random_uuid(), pg_temp.f('OG'), pg_temp.f((ARRAY[{subs}])[1 + n % 4]), 'fx4293p2-{batch}-' || n, 'Fx 4293 bulk ' || n, 'Fixture City', 'CA',\n"
-            f"         'purchase', 100000 + n, 'submitted', 1, now() - make_interval(mins => n)\n    FROM generate_series(1, {N_COST}) n;\n"
-            "  SET LOCAL session_replication_role = origin;\nEND\n" f"${tag}$;\n")
-
-
-def measure(tag, which):
-    return (f"DO ${tag}$\nBEGIN\n" + ''.join(f"  PERFORM pg_temp.setbase('K|{which}|{v}', pg_temp.p2_explain('{v}', 'OG')::text);\n" for v in COSTV)
-            + "END\n" f"${tag}$;\n")
 
 
 # ------------------------------------------------------------------ mutations
@@ -930,7 +1059,7 @@ CALLS = {  # call -> (mutation units after clean, expected seconds, file)
     'c2': (['M_select_to_public', 'M_att_orgwide', 'M_att_report_arm_dropped', 'M_trg_orgwide'], 'at most 13 (projected)', 'harness-4293p2-controls-2.sql'),
     'c3': (['M_tick_orgwide', 'M_tick_wrong_submitter', 'M_add_orgwide', 'M_rm_orgwide'], 'at most 13 (projected)', 'harness-4293p2-controls-3.sql'),
     'c4': (['M_rs_orgwide', 'M_rb_keeps_select', 'M_own_dropped', 'M_own_ungated', 'M_upd_own_any_role'], 'at most 17 (projected)', 'harness-4293p2-controls-4.sql'),
-    'k': ([], 'at most 14 (projected)', 'harness-4293p2-cost.sql'),
+    'k': ([], 'about 11 (projected)', 'harness-4293p2-cost.sql'),
 }
 
 
@@ -982,7 +1111,7 @@ def unit_fn(u, extra_key, live, rbkey, named, fams):
             "END $h$;\n")
 
 
-def main_block(call, units):
+def main_block(call, units, pre=None):
     out = [f"DO $g4293p2{call}$",
            "DECLARE res jsonb := '{}'; um jsonb := '{}'; meta jsonb; main_err text; fin text; started numeric; t0 timestamptz;",
            "BEGIN",
@@ -998,9 +1127,10 @@ def main_block(call, units):
                 f"  IF extract(epoch FROM clock_timestamp()) - started > {SKIP_AFTER_S} THEN",
                 f"    res := res || jsonb_build_object('{u}', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');",
                 "  ELSE",
+                *(pre or {}).get(u, []),
                 "    t0 := clock_timestamp();",
                 "    BEGIN",
-                *([] if u.startswith('clean') or u == 'cost' else [f"      RAISE NOTICE 'MUTATION APPLIED {u}';"]),
+                *([] if u.startswith(('clean', 'cost')) or u == 'set_same' else [f"      RAISE NOTICE 'MUTATION APPLIED {u}';"]),
                 f"      res := res || jsonb_build_object('{u}', pg_temp.u_{u.lower()}());",
                 "      RAISE EXCEPTION 'undo-unit';",
                 "    EXCEPTION WHEN OTHERS THEN",
@@ -1024,12 +1154,13 @@ def call_text(call):
     cost = call == 'k'
     units = [u for u, _ in units_of(call)]
     store = {'m1': (G1.MIGRATION, '$m$'), 'l1': (P1_LEDGER, '$m$'), 'm2': (MIGRATION, '$m$'), 'rb': (ROLLBACK, '$r$')}
-    if not cost:
-        store.update({k: (v, '$m$') for k, v in ISO.items()})
+    store.update({k: (v, '$m$') for k, v in ISO.items()})
+    if cost:
+        store['set'] = (SET_SQL, '$m$')
     fns = ''
     for u, fams in units_of(call):
         if u not in muts:
-            fns += unit_fn(u, None, 'true', 'rb', [], fams)
+            fns += unit_fn(u, 'set', SET_LIVE, 'rb', [], fams) if u == 'set_same' else unit_fn(u, None, 'true', 'rb', [], fams)
             continue
         extra, rbt, red, _, live = muts[u]
         rbkey = 'rb'
@@ -1047,12 +1178,17 @@ def call_text(call):
     fx = ("INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx0', extract(epoch FROM clock_timestamp()));\n" + G1.fixtures() + fixtures2()
           + "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx1', extract(epoch FROM clock_timestamp()));\n")
     if cost:
-        pre = grow('grow4293p2a', 'g1') + measure('old4293p2a', 'old1') + grow('grow4293p2b', 'g2') + measure('old4293p2b', 'old2')
-        body = cost_body()
+        pre = ''
+        body = check_body(k_phases())
     else:
         pre = baseline_block()
         body = check_body()
     pre += "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_b1', extract(epoch FROM clock_timestamp()));\n"
+    if cost:   # p2_explain (it reads the kit's table as the API role) is replaced; the other files keep it, uncalled
+        a = HELPERS2.index('-- p2_explain:')
+        helpers = HELPERS2[:a] + K_HELPERS + HELPERS2[HELPERS2.index('-- the catalog facts the rollback must restore', a):]
+        fn = checks_fn(body).replace('DECLARE r jsonb; x text; ', 'DECLARE r jsonb; x text; y text; ')
+        return head(call) + G1.HELPERS + helpers + sql + fx + pre + fn + fns + main_block(call, units, k_pre())
     return head(call) + G1.HELPERS + HELPERS2 + sql + fx + pre + checks_fn(body) + fns + main_block(call, units)
 
 
@@ -1151,9 +1287,46 @@ ALLOWED_WRITES = G1.ALLOWED_WRITES | {'public.transaction_submissions', 'public.
                                       'public.submission_attempts', 'public.organization_plans'}
 
 
+def role_problems(o, call):
+    """while a helper runs as an API role it may not touch the kit: the role has no privilege on the temporary tables, and a
+    pg_temp function it calls would run with its rights too (the 42501 of 2026-12-24). A helper nobody calls is not a finding."""
+    bad = []
+    for m in re.finditer(r'CREATE FUNCTION pg_temp\.(\w+)\(.*?\$h\$(.*?)\$h\$;', o, re.S):
+        name, body = m.group(1), re.sub(r'--[^\n]*', '', m.group(2))
+        if o.count(f'pg_temp.{name}(') < 2:
+            continue
+        for r in re.finditer(r"SET LOCAL ROLE\b.*?(?=RESET ROLE|RAISE EXCEPTION|EXCEPTION\s+WHEN|\Z)", body, re.S):
+            hit = re.search(r"pg_temp\.\w+|\bt_(?:fx|sql|base|res|probe)\b", r.group(0))
+            if hit:
+                bad.append(f'{call}: pg_temp.{name} touches {hit.group(0)} while it runs as an API role')
+    # a query handed to a probe is text for the API role: pg_temp may appear only in the text p2_as runs after RESET ROLE
+    for t in re.findall(r"'((?:[^']|'')*)'", re.sub(r'--[^\n]*', '', o[o.rfind('CREATE FUNCTION pg_temp.checks('):])):
+        if 'pg_temp.' in t and t.replace("''", "'") != UPD_POST:
+            bad.append(f'{call}: a query text names pg_temp: {t[:60]}')
+    return bad
+
+
+def set_problems(sql):
+    """the repo's rules for new functions, on the set form"""
+    bad = []
+    for n in SETF:
+        i = sql.find(f'CREATE OR REPLACE FUNCTION public.{n}()')
+        t = sql[i:sql.find('CREATE OR REPLACE FUNCTION', i + 10) if sql.find('CREATE OR REPLACE FUNCTION', i + 10) > 0 else sql.find('ALTER POLICY')]
+        for need in ('STABLE SECURITY DEFINER', "SET search_path = ''", '(SELECT auth.uid())', 'public.can_review_submission(',
+                     f'REVOKE ALL ON FUNCTION public.{n}() FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public.{n}() TO authenticated;\n'):
+            if i < 0 or need not in t:
+                bad.append(f'set form: {n} lacks {need[:60]}')
+    if [l for l in sql.split('\n') if l.startswith('GRANT ') and not l.endswith(' TO authenticated;')] or sql.count('ALTER POLICY') != 3 or ' TO public' in sql:
+        bad.append('set form: a grant or a policy role beyond the three expressions')
+    return bad
+
+
 def harness_one(text, call):
     bad = []
     o = G1.own(text)
+    bad += role_problems(o, call)
+    if call == 'k' and text.count(f"('set', {arr(statements(SET_SQL), '$m$')})") != 1:
+        bad.append('k: the stored set form is not the generated one')
     for p in G1.FORBIDDEN:
         if re.search(p, o, re.I):
             bad.append(f'{call}: forbidden: {p}')
@@ -1208,7 +1381,8 @@ def static_problems(files):
         bad.append('apply: not the migration text plus its ledger row')
     for c in CALLS:
         bad += harness_one(files[HFILES[c]], c)
-    names, cnames = check_names(), cost_names()
+    bad += set_problems(SET_SQL)
+    names, cnames = check_names(), check_names(call='k')
     muts = mutations()
     placed = [u for c in CALLS.values() for u in c[0]]
     if sorted(placed) != sorted(muts) or len(set(placed)) != len(placed):
@@ -1240,8 +1414,47 @@ def kinds(r):
     return ', '.join(f'{k} {v}' for k, v in sorted(by.items())) or 'none'
 
 
+def cost_verdict(vals):
+    """problems and lines of the measured cells K|form|size|viewer. A problem: a cell not measured, a wrong number of rows,
+    rows not all judged, growth beyond linear, or the set form dearer than today. The migration as written gets a B1 line
+    (OVER / within): it is the number the decision needs, not a defect of the kit."""
+    probs, lines = [], []
+    off = {k: v for k, v in vals.items() if v.get('ok') is not True}
+    if off:
+        errs = sorted({str(v.get('err')) for v in off.values()})
+        probs.append(f'cost: {len(off)} of {len(vals)} measured cells failed: ' + ' / '.join(errs))
+    keys = [f'K|{f}|{z}|{v}' for f in ('old', 'new', 'set') for z in SIZES for v in COSTV]
+    lost = [k for k in keys if k not in vals]
+    if lost:
+        probs.append(f'cost: {len(lost)} of {len(keys)} cells missing: {lost[:3]}')
+    if off or lost:
+        return probs, lines
+    ok_rows = sum(1 for k in FX_OG if ROWS[k][2] != 'uploading')
+    for k in keys:
+        _, f, z, v = k.split('|')
+        c, n = vals[k], want_rows(f, z, v)
+        judged = ok_rows + size_rows(z) - len(FX_OG)
+        if c['rows'] != n:
+            probs.append(f'cost: {k} returned {c["rows"]} rows, want {n}')
+        if c['read_rows'] < judged:
+            probs.append(f'cost: {k} read {c["read_rows"]} rows, fewer than the {judged} deals of the list')
+    for v in COSTV:
+        g = lambda f, z, x: float(vals[f'K|{f}|{z}|{v}'][x])
+        for f in ('new', 'set'):
+            if not g(f, '100x', 'hits') < LINEAR_MAX * g(f, '10x', 'hits'):
+                probs.append(f'cost: {f} as {v} grows faster than linear: hits {g(f, "10x", "hits"):.0f} -> {g(f, "100x", "hits"):.0f} (limit x{LINEAR_MAX})')
+        if g('set', '100x', 'exec_ms') > g('old', '100x', 'exec_ms') + SET_MS:
+            probs.append(f'cost: the set form as {v} takes {g("set", "100x", "exec_ms"):.1f} ms at 100x, today {g("old", "100x", "exec_ms"):.1f} (limit +{SET_MS} ms)')
+        for z in SIZES:
+            n = ok_rows + size_rows(z) - len(FX_OG)
+            lines.append(f'cost {v} {z} ({n} deals): ' + '; '.join(f'{f} {g(f, z, "exec_ms"):.2f} ms = {g(f, z, "exec_ms") / n:.4f} a deal, hits {g(f, z, "hits"):.0f}' for f in ('old', 'new', 'set')))
+        n = ok_rows + size_rows('100x') - len(FX_OG)
+        o, w = g('old', '100x', 'exec_ms'), g('new', '100x', 'exec_ms')
+        lines.append(f'B1 {v}: the migration as written costs {w / n:.4f} ms a deal, today {o / n:.4f}: x{w / max(o, 0.001):.1f}, {"OVER" if w > B1_MAX * o else "within"} the x{B1_MAX} line')
+    return probs, lines
+
+
 def judge(text, want=None, green_ok=False):
-    cnames = cost_names()
     muts = mutations()
     got, probs = extract(text)
     lines = []
@@ -1260,7 +1473,7 @@ def judge(text, want=None, green_ok=False):
         units = a.get('units') or {}
         todo = units_of(c)
         # a clean unit under another name (an answer of an earlier kit) is judged too, never passed over
-        todo += [(u, 'other') for u in units if u.startswith('clean') and u not in dict(todo)]
+        todo += [(u, 'other') for u in units if u.startswith(('clean', 'cost')) and u not in dict(todo)]
         for u, fams in todo:
             r = units.get(u)
             if not isinstance(r, dict):
@@ -1269,12 +1482,12 @@ def judge(text, want=None, green_ok=False):
             for k in ('T_applied', 'T_live'):
                 if r.get(k) != 'PASS':
                     probs.append(f'{c}/{u}: {k} {r.get(k)}')
-            if u.startswith('clean') or u == 'cost':
-                want_n = len(cnames) if u == 'cost' else r.get('n') if fams == 'other' else len(check_names(fams))
+            if u not in muts:
+                want_n = r.get('n') if fams == 'other' else len(check_names(fams, c))
                 if fams == 'other' or r.get('n') != want_n or r.get('nfail') != 0:
                     probs.append(f'{c}/{u}: {r.get("n")} checks (want {want_n}), {r.get("nfail")} not PASS'
                                  + f' ({kinds(r)}): ' + ', '.join(f'{k}={v}' for k, v in list((r.get('fail') or {}).items())[:12]))
-                lines.append(f'{c}/{u}: {(r.get("n") or 0) - (r.get("nfail") or 0)}/{want_n} PASS' + (f'; ms {json.dumps(r["ms"])}' if r.get('ms') else '') + (f'; cost {json.dumps(r.get("cost"))}' if u == 'cost' else ''))
+                lines.append(f'{c}/{u}: {(r.get("n") or 0) - (r.get("nfail") or 0)}/{want_n} PASS' + (f'; ms {json.dumps(r["ms"])}' if r.get('ms') else ''))
             else:
                 need = muts[u][2]
                 named = r.get('named') or {}
@@ -1289,19 +1502,35 @@ def judge(text, want=None, green_ok=False):
                     probs.append(f'{c}/{u}: the mutation stays green on {green}')
                 other = {k: v for k, v in (r.get('fail_by') or {}).items() if k not in {x.split('_')[0] for x in need}}
                 lines.append(f'{c}/{u}: red on {[k for k in need if k in named and named[k] != "PASS"]}' + (f'; also red, by kind: {json.dumps(other)}' if other else ''))
+        if c == 'k':
+            vals = {k: v for r in units.values() if isinstance(r, dict) for k, v in (r.get('cost') or {}).items()}
+            p_, l_ = cost_verdict(vals)
+            probs += p_
+            lines += l_ + ([] if p_ else ['cost: measured'])
         if c == 'c2' and meta.get('anon_select_priv') == 'false':
             probs.append('c2: anon holds no SELECT on transaction_submissions: M_select_to_public cannot be told from clean (read A_anon_select)')
     return probs, lines
 
 
 # ================================================================================================ selftest
+def planted_cost(new_ms=0.6, set_ms=0.004, quad=False):
+    """planted cells: linear, today 0.2 ms a deal"""
+    out = {}
+    for f, ms in (('old', 0.2), ('new', new_ms), ('set', set_ms)):
+        for z in SIZES:
+            for v in COSTV:
+                n = size_rows(z)
+                out[f'K|{f}|{z}|{v}'] = {'ok': True, 'exec_ms': round(1 + ms * n * (n / 220 if quad else 1), 3), 'hits': round(40 + 6 * n * (n / 220 if quad else 1)),
+                                         'rows': want_rows(f, z, v), 'read_rows': n}
+    return out
+
+
 def planted():
-    cnames = cost_names()
     muts = mutations()
     out = {}
     for c, (us, _, _) in CALLS.items():
-        units = {first: {'T_applied': 'PASS', 'T_live': 'PASS', 'n': len(cnames if c == 'k' else check_names(fams)), 'nfail': 0, 'fail': {}, 'named': {},
-                         'cost': {'K|old2|BA': {'ok': True}} if c == 'k' else None} for first, fams in units_of(c) if first not in muts}
+        units = {first: {'T_applied': 'PASS', 'T_live': 'PASS', 'n': len(check_names(fams, c)), 'nfail': 0, 'fail': {}, 'named': {},
+                         'cost': planted_cost() if first == 'cost_100x' else None} for first, fams in units_of(c) if first not in muts}
         for u in us:
             units[u] = {'T_applied': 'PASS', 'T_live': 'PASS', 'n': len(check_names(unit_families(muts[u][2]))), 'nfail': len(muts[u][2]),
                         'fail': {k: 'FAIL: x' for k in muts[u][2]}, 'named': {k: 'FAIL: x' for k in muts[u][2]}}
@@ -1319,6 +1548,8 @@ def static_plants():
     sub = lambda k, old, new: {**base, k: edit(base[k], old, new, 'plant')}
     h = HFILES['c1']
     tail = f"  RAISE EXCEPTION '{MARK} %', fin;"
+    cut_ = base[h].rindex('CREATE FUNCTION pg_temp.checks(')
+    at, ck = base[h][:cut_], base[h][cut_:]
     pred_check = f"        AND (NOT public.org_billing_service_off(organization_id))\n        AND {PRED}(organization_id, submitted_by))\n  );"
     return [
         ('the predicate missing from WITH CHECK', 'both reviewer arms', sub(MIG, pred_check, "        AND (NOT public.org_billing_service_off(organization_id)))\n  );")),
@@ -1346,6 +1577,9 @@ def static_plants():
         ('harness: the P2 fixture precondition dropped', 'fixture does not refuse', sub(h, f'    NOT {G1.ledger(V)}\n', '    true\n')),
         ('harness: the q30 precondition dropped', 'unless 20261229100000 (q30)', sub(h, f"    {G1.ledger(G1.Q30)}, NULL);\n", "    true, NULL);\n")),
         ('harness: an attempt inserted under a random id', 'under the id of their key', sub(h, "(pg_temp.f('T_OG_SA'), pg_temp.f('S_OG_SA'), ", "(gen_random_uuid(), pg_temp.f('S_OG_SA'), ")),
+        ('harness: the cost probe reads the kit table as the API role', 'while it runs as an API role', sub(HFILES['k'], "|| q INTO j;", "|| pg_temp.k_list() INTO j;")),
+        ('harness: a probe query that names pg_temp', 'a query text names pg_temp', {**base, h: at + ck.replace('SELECT coalesce(jsonb_agg(s.id)', 'SELECT pg_temp.keys(jsonb_agg(s.id)', 1)}),
+        ('harness: the stored set form edited', 'stored set form', {**base, HFILES['k']: base[HFILES['k']].replace('AND g.archived_at IS NULL\n     AND public.can_review_submission(r.organization_id)', 'AND public.can_review_submission(r.organization_id)')}),
         ('harness: statement_timeout 120s', 'statement_timeout', sub(h, f"SET LOCAL statement_timeout = '{TIMEOUT}';", "SET LOCAL statement_timeout = '120s';")),
         ('harness: the stored P2 migration edited', 'stored m2', sub(h, "OR public.can_review_submission_of(organization_id, submitted_by));$m$", "OR true);$m$")),
     ]
@@ -1367,7 +1601,14 @@ def selftest(green_ok=False):
         ('a clean check red', mutate(mutate(good, ['c1', 'units', 'clean', 'nfail'], 1), ['c1', 'units', 'clean', 'fail'], {'SEL_OG_BA_S_OG_SA': 'FAIL: x'}), None, True),
         ('a clean check missing', mutate(good, ['s0', 'units', 'clean_groups', 'n'], 1), 's0', True),
         ('half of the clean matrix missing', mutate(good, ['s0', 'units', 'clean_zero'], KeyError), 's0', True),
-        ('the cost check red', mutate(good, ['k', 'units', 'cost', 'nfail'], 1), 'k', True),
+        ('the set form differs in one cell', mutate(mutate(good, ['k', 'units', 'set_same', 'nfail'], 1), ['k', 'units', 'set_same', 'fail'], {'SP_BA': 'FAIL: 1'}), 'k', True),
+        ('a cost cell not measured', mutate(good, ['k', 'units', 'cost_100x', 'cost', 'K|new|100x|BA'], {'ok': False, 'err': 'SKIPPED for time'}), 'k', True),
+        ('a cost cell missing', mutate(good, ['k', 'units', 'cost_100x', 'cost', 'K|set|10x|AD'], KeyError), 'k', True),
+        ('the set form returns another number of rows', mutate(good, ['k', 'units', 'cost_100x', 'cost', 'K|set|1x|BN', 'rows'], 99), 'k', True),
+        ('the list did not read every deal', mutate(good, ['k', 'units', 'cost_100x', 'cost', 'K|new|100x|AD', 'read_rows'], 1000), 'k', True),
+        ('quadratic growth', mutate(good, ['k', 'units', 'cost_100x', 'cost'], planted_cost(quad=True)), 'k', True),
+        ('the set form dearer than today', mutate(good, ['k', 'units', 'cost_100x', 'cost'], planted_cost(set_ms=0.3)), 'k', True),
+        ('the migration as written over the B1 line (reported, not a failure)', mutate(good, ['k', 'units', 'cost_100x', 'cost'], planted_cost(new_ms=2.0)), 'k', False),
         ('a mutation that stays green', mutate(good, ['c1', 'units', first, 'named', muts[first][2][0]], 'PASS'), None, True),
         ('a mutation not live', mutate(good, ['c1', 'units', first, 'T_live'], 'FAIL: x'), None, True),
         ('a mutation that did not apply', mutate(good, ['c2', 'units', 'M_trg_orgwide', 'T_applied'], 'FAIL: ERR'), None, True),
@@ -1398,6 +1639,19 @@ def selftest(green_ok=False):
     ok = len(red71) == 71 and len(shown) == 40 and shown <= red71
     wrong += 0 if ok else 1
     print(('ok  ' if ok else 'BAD ') + f'the 71 red checks of the real answer are the attempts probes that expect a row ({len(red71)}; {len(shown)} shown)')
+    # the first green s0 and the cost call that measured nothing (both 2026-12-24, pm_comments e4bb8150), as saved
+    today = [('96d77ec8cf87ca389565b261e45b94ca', MIG_MD5), ('8346b93290d0f8e0a7e05dd117980f0b', G1.MIG_MD5)]
+    probs = J(G1.real_answer('p2b-s0-2026-12-24.raw', today), 's0')
+    wrong += 1 if probs else 0
+    print(('BAD ' if probs else 'ok  ') + f'the real green s0 file: {probs[0][:120] if probs else "structure OK"}')
+    probs = J(G1.real_answer('p2b-cost-2026-12-24.raw', today), 'k')
+    say = next((x for x in probs if x.startswith('cost: 12 of 12 measured cells failed: ERR 42501 permission denied for table t_fx')), None)
+    wrong += 0 if say else 1
+    print(('ok  ' if say else 'BAD ') + f'the real cost file: {say}')
+    b1 = [[x for x in judge(wrap({'k': mutate(good, ['k', 'units', 'cost_100x', 'cost'], planted_cost(new_ms=m))['k']}), 'k')[1] if x.startswith('B1 BA')][0] for m in (0.25, 2.0)]
+    ok = 'within' in b1[0] and 'OVER' in b1[1]
+    wrong += 0 if ok else 1
+    print(('ok  ' if ok else 'BAD ') + 'the B1 line: ' + ' | '.join(b1))
     call_of = {u: c for c, (us, _, _) in CALLS.items() for u in us}
     one = [(u, k) for u, m in muts.items() for k in m[2]]
     missed = [f'{u}: only {k} stays green' for u, k in one if not J(wrap(mutate(good, [call_of[u], 'units', u, 'named', k], 'PASS')))]
@@ -1439,8 +1693,8 @@ def selftest(green_ok=False):
         and set(muts['M_sel_orgwide'][2]) <= set(full)
     wrong += 0 if ok else 1
     print(('ok  ' if ok else 'BAD ') + 'the clean units of s0 together run every check; each call runs clean every check its mutation units name')
-    print('checks per unit: ' + '; '.join(f'{c} ' + ', '.join(f'{u} {len(cost_names()) if f is None else len(check_names(f))}' for u, f in units_of(c)) for c in CALLS))
-    print(f'checks in all: {len(names)} (cost unit {len(cost_names())}); mutation units: {len(muts)}; calls: {", ".join(CALLS)}')
+    print('checks per unit: ' + '; '.join(f'{c} ' + ', '.join(f'{u} {len(check_names(f, c))}' for u, f in units_of(c)) for c in CALLS))
+    print(f'checks in all: {len(names)}; mutation units: {len(muts)}; calls: {", ".join(CALLS)}')
     print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
     return 1 if wrong else 0
 
@@ -1499,6 +1753,8 @@ def main(argv):
         print('\n'.join(lines))
         if probs and want == 's0':
             print('s0: structure RED')
+        if probs and want == 'k':
+            print('cost: RED')
         print('\n'.join(probs) if probs else ('s0: structure OK' if want == 's0' else f'P2 {want or "controls"}: OK'))
         return 1 if probs else 0
     if cmd == 'selftest':
