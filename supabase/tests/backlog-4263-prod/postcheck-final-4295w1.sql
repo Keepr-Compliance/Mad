@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-4295w1 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 3585 MUST HOLD, 298 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 3586 MUST HOLD, 298 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -163,7 +163,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.mcp_team_get_submission(text,bytea,text,uuid,uuid)', 'd7a395e79b38727d0acb051dc6ffb122', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_team_list_missing_items(text,bytea,text,uuid,text[],text)', '5511785cef8cdbb9b71bc261ee5960ba', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_team_report(text,bytea,text,uuid,timestamp with time zone,timestamp with time zone)', '80292c8d8a254e2a20b1f621f949a89e', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public.get_org_ai_team_tools(uuid)', '71a83e5ededd57137f7c415ea98e9813', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.get_org_ai_team_tools(uuid)', '3e9ebfef0b4da0db748b1c8c32d370a0', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_files_min_notice()', '3558431375c3304061cd238dcca98f5c', 'postgres', 'false', 's', 'sql', 'search_path=""', 'integer', 'false', 'false', 'u'),
     ('public._mcp_conn_files(uuid)', 'fa54e892330afd2ff0f14d5c58432793', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_files_open(uuid)', '208aea9212e6e274828465885c56b2b7', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
@@ -1887,6 +1887,7 @@ led(version) AS (VALUES
     ('20261221100000'),
     ('20261221110000'),
     ('20261221115000'),
+    ('20261229110000'),
     ('20261231100000')),
 anon_want(sig) AS (VALUES
     ('public.mcp_add_todo(text,bytea,text,text,text,text,text,text)'),
