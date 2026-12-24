@@ -12,7 +12,9 @@ Checks: `python3 -I gen_p2.py check`, `python3 -I gen_p2.py selftest` and the ne
 `python3 -I gen_p2.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part `rest`).
 Text checks in jest: `broker-portal/__tests__/migrations/brokerage-groups-4293-p2.test.ts`.
 
-**State (2026-12-24): the migration was rewritten on a measurement; this text of it, and every call below, has NOT run.**
+**State (2026-12-24): rehearsed on the test database, rolled back, green (pm_comments 74a17e03): s0, the cost call, c1 to c5,
+migration md5 4e79edda.** Changed since and NOT run: c5 with three more mutants, and `postcheck-20261230110000.sql`.
+The migration was rewritten on a measurement.
 The first draft (md5 96d77ec8) asked the row predicate `can_review_submission_of` once per row. Its kit ran twice for s0
 (399f8314 red by a fixture defect, e4bb8150 green) and once for the cost call (69099af9, "The decision" below). The real
 answers are in `answers/`, kept as history: the judge refuses them for the present migration. The truth tables come from a model of the predicate (`pred` in
@@ -78,7 +80,7 @@ is updatable only while it is uploading, as today); an IT admin still cannot app
   the same SQLSTATE). s0 records whether anon holds SELECT; if it does not, `M_select_to_public` cannot be told from
   clean and the judge says so.
 
-## Hosted-test calls (for the rewritten migration: WRITTEN, NOT SENT)
+## Hosted-test calls (ran green once, 74a17e03; c5 has three new units since)
 
 Each call: statement_timeout 30 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; P1's fixture (refuses
 unless 20261220190000 is applied and 20261230100000 is not) plus P2's rows (refuses if 20261230110000 is applied or a
@@ -127,7 +129,7 @@ kind), the controls' named checks and `ms`, the time of each phase (apply, setup
 | 4 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 3.3 s, 0.4 s |
 | 5 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 4.6 s, 1.0 s |
 | 6 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | 8.1 s, 2.1 s |
-| 7 | `harness-4293p2-controls-5.sql` | clean, the nine M_set_* | 13.1 s, 1.6 s |
+| 7 | `harness-4293p2-controls-5.sql` | clean, the twelve M_set_* | about 12 s (9.1 measured with nine), 1.2 s |
 
 Projection, from the s0 of e4bb8150 (4.58 s) and the cost call of 69099af9: 1.75 s outside the units; a unit = 0.24 s (apply,
 setup, catalog, rollback) + 4.8 ms a probe + 0.77 s where the `SP_` checks run (29 people x 33 pairs x 0.8 ms for the row
@@ -172,6 +174,9 @@ stop and report.
 | M_set_archived_counts | an archived group counts as a group | Z1_SEL_OZ_BZ, SP_BZ |
 | M_set_ended_reviewer | a suspended reviewer, or an org agent listed as broker, keeps the pairs | SEL_OG_BS_S_OG_SA, SEL_OG_AGB_S_OG_SA, SP_BS |
 | M_set_service_off | the first set without the reviewer check | Z1_SEL_OV_BV, SP_BV, SP_AE |
+| M_set_own_any_caller | the own pair not bound to the caller (the likeliest wrong build): every reviewer gets the whole brokerage | SEL_OG_BN_S_OG_SA, SP_BN |
+| M_set_group_agent | the group role list lost: a broker listed as agent of a group reviews it | SEL_OG_BAG_S_OG_SA, SP_BAG |
+| M_set_broker_full | broker added to the wide roles | SEL_OG_BN_S_OG_SA, SP_BN |
 | M_set_grant_anon | the second set executable by anon | G_set_exec_... |
 | cost_slow_set (call k) | the sets tied to the row, so computed again for every row: right answers, slow | the cost rules (the truth tables cannot see it) |
 
@@ -195,7 +200,10 @@ The predicate per row cost 0.77 to 0.81 ms a deal, 5.1 to 5.3 times today; the s
 1,121 answers. Branch (b) of the rule: the set form is required. It is 80 to 100 times faster than today's policy at 2,194
 deals, because today's policy itself runs once per row.
 
-### Cost (call k): NOT SENT for this migration
+### Cost (call k): green on this migration (74a17e03)
+
+At 2,194 deals: today 256 to 259 ms, the migration 3.0 to 4.1 ms, the row predicate 1,700 ms (BA). `slow` at 214 deals:
+67 to 71 ms, red on three rules.
 
 The query is read 1 of the Submissions page (`broker-portal/app/dashboard/submissions/page.tsx:180-191`, columns
 `lib/submissions/dealList.ts:30`): every deal head of the brokerage, `status <> 'uploading'`, `organization_id` in the
@@ -219,7 +227,7 @@ three viewers held the lock for 5.3 s.
 | `set` against `today` | no slower at 214 deals (measured 1 to 2 against 26 ms); at most + 25 ms at 2,194 (3 to 4 against 330) |
 | growth of `set` | hits at 2,194 < 15 x hits at 214 (linear 10, quadratic 100; measured 2.6) |
 | `row` against `set`, BA at 2,194 | over 3 x (measured about 420 x): a migration that went back to judging row by row is red |
-| `slow` | must break at least one rule above, or the rules cannot see a per-row build. Its cost has never been measured; only the 214-deal limit applies to it |
+| `slow` | must break at least one rule above, or the rules cannot see a per-row build. Only the 214-deal limit applies to it |
 
 Before production: a read-only EXPLAIN (ANALYZE, BUFFERS) of the list read and of the unscoped read at
 `broker-portal/lib/submissions/allowedOrgs.ts:52-55`, at the largest real brokerage, as a group reviewer, a broker in no
@@ -253,6 +261,10 @@ group and an admin. The 4276 T5 cost check also reads this policy: re-run it at 
 ## Apply and rollback
 
 - Apply: `apply-20261230110000.sql` (the migration text unchanged, then its ledger row), one call. Needs 20261230100000.
+- After the commit: `postcheck-20261230110000.sql` (generated; read-only; one row; has NOT run yet). Pass: `all_ok` true,
+  `failed` empty. It asserts every row of the migration's own post-check, both ledger rows, the exact grants of the two new
+  functions and RLS on the two tables. It returns the four policy texts as `policy_md5`: record them from the first committed
+  apply in `POLICY_MD5` (`gen_p2.py`); from then on they are asserted. Run P1's post-check too; both hold after both applies.
 - Rollback: `rollback-20261230110000.sql` puts the five function bodies and three policy expressions back as the
   migrations above wrote them and drops the two new functions; no row changes. Refuses unless every function is at P2's body and every policy has the
   sets, or if a later version is in the ledger. P1's rollback in turn refuses while this version is in the ledger.

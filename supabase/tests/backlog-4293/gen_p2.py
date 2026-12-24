@@ -7,6 +7,7 @@ Writes (python3 -I gen_p2.py):
   supabase/migrations/20261230110000_backlog_4293_wire_readers.sql   the migration
   supabase/tests/backlog-4293/apply-20261230110000.sql               the migration text unchanged, then its ledger row
   supabase/tests/backlog-4293/rollback-20261230110000.sql            the five functions and three policies as before P2
+  supabase/tests/backlog-4293/postcheck-20261230110000.sql           read-only, one row, after the apply commits
   supabase/tests/backlog-4293/harness-4293p2-s0-structure.sql        staged rolled-back calls: s0 first, then c1 to c5
   supabase/tests/backlog-4293/harness-4293p2-controls-{1..5}.sql     (the mutation controls) and k (the cost check)
   supabase/tests/backlog-4293/harness-4293p2-cost.sql
@@ -54,6 +55,7 @@ RANGE = G1.RANGE
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
 APPLY_P = f'{REL}/apply-{V}.sql'
 RB_P = f'{REL}/rollback-{V}.sql'
+PC_P = f'{REL}/postcheck-{V}.sql'
 MD = 'supabase/migrations/'
 PRED = 'public.can_review_submission_of'
 
@@ -1115,6 +1117,13 @@ def mutations():
          'a suspended reviewer, or an org agent listed as broker, still gets the group\'s pairs')
     mset('M_set_service_off', F1, '     AND public.can_review_submission(f.organization_id)\n', '', ['Z1_SEL_OV_BV', 'SP_BV', 'SP_AE'],
          'the first set without the reviewer check: a brokerage whose service is off, and every agent of a brokerage without groups')
+    # the three of SR 95beaffb; the first is the likeliest wrong build
+    mset('M_set_own_any_caller', F2, 'WHERE o.user_id = (SELECT auth.uid())\n     AND ', 'WHERE ', ['SEL_OG_BN_S_OG_SA', 'SP_BN'],
+         'the own pair loses its caller: every reviewer gets every member of the brokerage')
+    mset('M_set_group_agent', F2, "     AND r.group_role IN ('broker', 'admin')\n", '', ['SEL_OG_BAG_S_OG_SA', 'SP_BAG'],
+         'the group role list lost: a broker listed as agent of a group reviews it')
+    mset('M_set_broker_full', F1, "f.role IN ('admin', 'it_admin')", "f.role IN ('admin', 'it_admin', 'broker')", ['SEL_OG_BN_S_OG_SA', 'SP_BN'],
+         'broker added to the wide roles: every broker reads the whole brokerage')
     out['M_set_grant_anon'] = ([f'GRANT EXECUTE ON FUNCTION {SET_SIGS[F2]} TO anon;\n'], ROLLBACK, [f'G_set_exec_{F2}'], 'the second set executable by anon',
                                f"has_function_privilege('anon', {proc(SET_SIGS[F2])}, 'EXECUTE')")
     for f, n in FNS.items():
@@ -1131,7 +1140,8 @@ CALLS = {  # call -> (mutation units after clean, expected seconds, file)
     'c3': (['M_tick_orgwide', 'M_tick_wrong_submitter', 'M_add_orgwide', 'M_rm_orgwide'], 'about 5 (projected)', 'harness-4293p2-controls-3.sql'),
     'c4': (['M_rs_orgwide', 'M_rb_keeps_select', 'M_own_dropped', 'M_own_ungated', 'M_upd_own_any_role'], 'about 10 (projected)', 'harness-4293p2-controls-4.sql'),
     'c5': (['M_set_orgs_any_caller', 'M_set_pairs_any_caller', 'M_set_invoker', 'M_set_own_lost', 'M_set_archived_pairs', 'M_set_archived_counts',
-            'M_set_ended_reviewer', 'M_set_service_off', 'M_set_grant_anon'], 'about 16 (projected)', 'harness-4293p2-controls-5.sql'),
+            'M_set_ended_reviewer', 'M_set_service_off', 'M_set_grant_anon',
+            'M_set_own_any_caller', 'M_set_group_agent', 'M_set_broker_full'], 'about 12 (9.1 measured with nine units, 2026-12-24)', 'harness-4293p2-controls-5.sql'),
     'k': ([], 'about 7 (projected)', 'harness-4293p2-cost.sql'),
 }
 
@@ -1263,8 +1273,22 @@ def call_text(call):
 HFILES = {c: f'{REL}/{CALLS[c][2]}' for c in CALLS}
 
 
+# ================================================================================================ the read-only post-check
+# Same shape and rules as P1's (gen.postcheck_text): every row of the migration's own post-check, the ledger rows, the exact
+# grants of the two new functions, RLS on the two tables whose policies change; the four policy texts come back as md5s and
+# are asserted once read from a committed apply (None = not read yet).
+POLICY_MD5 = {'transaction_submissions_select_public.qual': None, 'transaction_submissions_update_public.qual': None,
+              'transaction_submissions_update_public.with_check': None, 'submission_attempts_select.qual': None}
+POLICY_COLS = [(*POLNAME['select'], 'qual'), (*POLNAME['update'], 'qual'), (*POLNAME['update'], 'with_check'), (*POLNAME['attempts'], 'qual')]
+PC_ROWS = (post_rows() + [f"    ('ledger {P1V} present', {G1.ledger(P1V)})"]
+           + [f"    ('{n} exact grants', {G1.exact_acl('f', g, ['authenticated:EXECUTE'])})" for n, g in SET_SIGS.items()]
+           + [f"    ('{t} RLS on', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.{t}')) IS TRUE)" for t in POLSET])
+POSTCHECK = G1.postcheck_text(V, 'gen_p2.py', PC_ROWS, POLICY_COLS, POLICY_MD5)
+
+
+
 def all_files():
-    out = {MIG: MIGRATION, APPLY_P: APPLY, RB_P: ROLLBACK}
+    out = {MIG: MIGRATION, APPLY_P: APPLY, RB_P: ROLLBACK, PC_P: POSTCHECK}
     for c in CALLS:
         out[HFILES[c]] = call_text(c)
     return out
@@ -1449,6 +1473,7 @@ def harness_one(text, call):
 
 def static_problems(files):
     bad = migration_problems(files[MIG]) + rollback_problems(files[RB_P])
+    bad += G1.postcheck_problems(files[PC_P], files[MIG], V, 'post4293p2')
     if files[APPLY_P] != APPLY:
         bad.append('apply: not the migration text plus its ledger row')
     for c in CALLS:
@@ -1666,6 +1691,10 @@ def static_plants():
         ('a set function without its caller', 'not the declared (measured) text', sub(MIG, '   WHERE r.user_id = (SELECT auth.uid())\n     AND r.group_role', '   WHERE r.group_role')),
         ('a set function made invoker', 'lacks STABLE SECURITY DEFINER', sub(MIG, 'RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER', 'RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY INVOKER')),
         ('a policy back on the row predicate', 'once per row', sub(MIG, SEL_NEW, SEL_ROW)),
+        ('postcheck: anon expected on a set function', 'grants of public.my_reviewable_submitters() are not', {**base, PC_P: POSTCHECK.replace(
+            G1.exact_acl('f', SET_SIGS['my_reviewable_submitters'], ['authenticated:EXECUTE']), G1.exact_acl('f', SET_SIGS['my_reviewable_submitters'], ['anon:EXECUTE', 'authenticated:EXECUTE']))}),
+        ("postcheck: one of the migration's checks altered", "lacks the migration's own check 'my_reviewable_submitters body'", sub(PC_P, lit(SET_PINS['my_reviewable_submitters']), lit('0' * 32))),
+        ('postcheck: the ledger row not asserted', 'ledger row', sub(PC_P, f",\n    ('ledger {V} present', {G1.ledger(V)})", '')),
         ('the sets tied to the row', 'the select policy is not the declared text', sub(MIG, SEL_NEW, SEL_SLOW)),
         ('rollback keeps a set function', 'DROP or CASCADE other', sub(RB_P, 'DROP FUNCTION public.my_reviewable_submitters();\n', '')),
         ('harness: statement_timeout 120s', 'statement_timeout', sub(h, f"SET LOCAL statement_timeout = '{TIMEOUT}';", "SET LOCAL statement_timeout = '120s';")),
