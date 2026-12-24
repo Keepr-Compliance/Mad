@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220190000
-files 922
+files 928
 statements 1243
 wrong_role 0
 migration_wrong_role 0
@@ -1399,6 +1399,7 @@ input bcd4a063c4edf76c822e0743dcba7049 supabase/tests/backlog-4263-prod/postchec
 input c37ee7c930d139f526fb1957ba1d5fb2 supabase/tests/backlog-4263-prod/postcheck-20261220170000.sql
 input 8f4fccaf3b55b87f1594397bcd8a86c2 supabase/tests/backlog-4263-prod/postcheck-20261220180000.sql
 input 184c4f664438eb791a2b6fff34f4d3ea supabase/tests/backlog-4263-prod/postcheck-20261220190000.sql
+input 826666907302da5537c0c5203f713c35 supabase/tests/backlog-4263-prod/postcheck-20261229110000.sql
 input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postcheck-final-249.sql
 input 5d92fe7a58188dc60198d71af9fb3e16 supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
 input a9f1301c4323db4afd2be9a7b96c4c0a supabase/tests/backlog-4263-prod/postcheck-final-4271sw.sql
@@ -1408,6 +1409,7 @@ input 7152fe365578ec1761e32402c23ba796 supabase/tests/backlog-4263-prod/postchec
 input cdb8dc1c4a59f4247ada808611b9d97b supabase/tests/backlog-4263-prod/postcheck-final-4276t3.sql
 input 02944728f7c6769cdbeca7a64269b60f supabase/tests/backlog-4263-prod/postcheck-final-4276t4.sql
 input c9f541d685db2081ae81e29be1526e92 supabase/tests/backlog-4263-prod/postcheck-final-4276t5.sql
+input a23105456025769d385434e5f6df8759 supabase/tests/backlog-4263-prod/postcheck-final-4276t6.sql
 input 8fcb3adee2d2a785b05a5fc7beee9e21 supabase/tests/backlog-4263-prod/postcheck-final-4284c.sql
 input 50ff3f8bb80d3f58691f5a6e9931310f supabase/tests/backlog-4263-prod/postcheck-final-4284r.sql
 input c3a31ac91dcfbf3058a15c5816c3f1c0 supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql
@@ -2089,6 +2091,7 @@ input 46ab1ed5507aba707adb9fd581919ff5 supabase/tests/backlog-4276/apply-2026122
 input 926613447dec46d13a5a63bc32395bd6 supabase/tests/backlog-4276/apply-20261220170000.sql
 input e4b279dd2ac34fc71fb3e93d465210d0 supabase/tests/backlog-4276/apply-20261220180000.sql
 input a14d268a6cc986d58b8834300cab1e2c supabase/tests/backlog-4276/apply-20261220190000.sql
+input ecfd61c361211ae70bd1cb1423c7c86b supabase/tests/backlog-4276/apply-20261229110000.sql
 input 5ad43e92d9cd932b0ce82cd9962ec7fe supabase/tests/backlog-4276/harness-4276t1-controls-1.sql
 input a2c697bcaf8feefb13878db9eef041d6 supabase/tests/backlog-4276/harness-4276t1-controls-2.sql
 input e7527e38195183b5088a95dfd1a7738f supabase/tests/backlog-4276/harness-4276t1-controls-3.sql
@@ -2105,6 +2108,8 @@ input 2347a404179341dd638ac9bb8250414b supabase/tests/backlog-4276/harness-4276t
 input eda2d2f2f15978dc5a9479dd0240d559 supabase/tests/backlog-4276/harness-4276t5-controls-2.sql
 input 74286890bc63784e36f9a517f5e562bb supabase/tests/backlog-4276/harness-4276t5-controls-3.sql
 input 666c9850b79aadc25cc678dd624b81d9 supabase/tests/backlog-4276/harness-4276t5-s0-structure.sql
+input 6696efe98cb2b50d65ea2dabc9d3b592 supabase/tests/backlog-4276/harness-4276t6-controls-1.sql
+input e9d3518d9c20cef0212511ac2999c658 supabase/tests/backlog-4276/harness-4276t6-s0-structure.sql
 input 9faad4420612d59938d98597d661d8cc supabase/tests/backlog-4276/probe-4276t2-a-iso.sql
 input 52d8d655366a852eb9cda96b36f553b5 supabase/tests/backlog-4276/probe-4276t2-b-unit.sql
 input 45fb8aa65211021f3fc0a4ef11d9703a supabase/tests/backlog-4276/probe-4276t2-s0-structure.sql
@@ -2117,6 +2122,7 @@ input 6004f3fa2c4d8602b6cbef4a4a9c4e21 supabase/tests/backlog-4276/rollback-2026
 input 8cde1e344598e9bf7f1a8539bcb06886 supabase/tests/backlog-4276/rollback-20261220170000.sql
 input 49664eb6034b5d7cf4bfd40aade5feba supabase/tests/backlog-4276/rollback-20261220180000.sql
 input 0259712b65f1e68d42931bdb76a26986 supabase/tests/backlog-4276/rollback-20261220190000.sql
+input 988a3f5d4fec70c2e45336bc51df098f supabase/tests/backlog-4276/rollback-20261229110000.sql
 input b2ed61b5be13696ac58ab01fc35a8ebb supabase/tests/backlog-4284/apply-20261217100000.sql
 input 10b4cc6f5462d2f9546fff73ec7bdf84 supabase/tests/backlog-4284/apply-20261217110000.sql
 input 71707f038bbc3f8011187e0a91f58e2b supabase/tests/backlog-4284/apply-20261217120000.sql
