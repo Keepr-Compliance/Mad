@@ -1,21 +1,22 @@
 /**
- * BACKLOG-4295 PR-1: migration 20261225100000, the four web_ read wrappers for the portal's My deals pages. Text checks
+ * BACKLOG-4295 PR-1: migration 20261231100000, the four web_ read wrappers for the portal's My deals pages. Text checks
  * on the generated files (supabase/tests/backlog-4295/gen.py writes them; `gen.py check` and `selftest` run in CI). The
  * runtime controls are the rolled-back harness calls harness-4295-*.sql (written, not sent).
  *
  * Rules: EXECUTE revoked from PUBLIC, anon, authenticated, service_role, then granted to authenticated only; VOLATILE
  * SECURITY DEFINER with an empty search_path; the owner is auth.uid() (no claim set, no owner parameter); refusals in the
  * order signed in, support session, entitlement, input, budget; the reader frame returned unchanged; needs-review
- * messages listed by default; no existing function redefined.
+ * messages listed by default; the message readers always called with p_files false; no existing function redefined.
  */
 
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const REPO = join(__dirname, '..', '..', '..');
 const normalise = (text: string): string => text.replace(/\r\n?/g, '\n');
 const read = (p: string) => normalise(readFileSync(join(REPO, p), 'utf8'));
-const V = '20261225100000';
+const V = '20261231100000';
 const MIG_PATH = `supabase/migrations/${V}_backlog_4295_web_read_wrappers.sql`;
 const MIG = read(MIG_PATH);
 const RB = read(`supabase/tests/backlog-4295/rollback-${V}.sql`);
@@ -80,6 +81,10 @@ function wrapperProblems(fn: string, s: string): string[] {
     if (i < 0) out.push(`${fn}: does not call ${r}`);
     else if (i < at) out.push(`${fn}: ${r} called before the guards`);
   }
+  if (fn === 'web_list_deal_messages' || fn === 'web_get_message') {
+    const calls = [...s.matchAll(/:= public\._mcp_r_(?:list_deal_messages|get_message)\(([\s\S]*?)\);/g)].map((m) => m[1]);
+    if (calls.length !== 1 || !/,\s*false$/.test(calls[0])) out.push(`${fn}: the reader is not called with p_files false`);
+  }
   if ((s.match(/RETURN jsonb_build_object\('ok', true, 'result', v_res\);/g) ?? []).length !== 1) {
     out.push(`${fn}: the reader frame is not returned unchanged`);
   }
@@ -87,7 +92,7 @@ function wrapperProblems(fn: string, s: string): string[] {
   return out;
 }
 
-describe('BACKLOG-4295 PR-1 migration 20261225100000 (web read wrappers)', () => {
+describe('BACKLOG-4295 PR-1 migration 20261231100000 (web read wrappers)', () => {
   it('is the only file with its version and starts with lock_timeout', () => {
     expect(readdirSync(join(REPO, 'supabase/migrations')).filter((f) => f.startsWith(V))).toEqual([MIG_PATH.split('/').pop()]);
     expect(MIG.split('\nDO $pre4295w1$')[0]).toContain("\nSET LOCAL lock_timeout = '3s';\n");
@@ -105,6 +110,23 @@ describe('BACKLOG-4295 PR-1 migration 20261225100000 (web read wrappers)', () =>
 
   it('lists needs-review messages by default (q18 labels)', () => {
     expect(stmt(MIG, 'web_list_deal_messages')).toContain("p_review IS NOT DISTINCT FROM 'linked_only'");
+  });
+
+  it('calls and pins the message readers with the signatures the earlier migrations leave', () => {
+    const files = readdirSync(join(REPO, 'supabase/migrations')).filter((f) => f.endsWith('.sql') && f < `${V}_`).sort();
+    for (const [reader, sig] of [
+      ['_mcp_r_list_deal_messages', 'uuid,text,boolean,integer,timestamptz,uuid,boolean'],
+      ['_mcp_r_get_message', 'uuid,integer,boolean'],
+    ]) {
+      const defs = files.flatMap((f) => [
+        ...read(`supabase/migrations/${f}`).matchAll(new RegExp(`^CREATE OR REPLACE FUNCTION public\\.${reader}\\(([^)]*)\\)[\\s\\S]*?\\bAS (\\$\\w*\\$)([\\s\\S]*?)\\2`, 'gm')),
+      ]);
+      const last = defs[defs.length - 1];
+      expect(last[1].split(',').map((p) => p.trim().split(/\s+/)[1]).join(',')).toBe(sig);
+      const md5 = createHash('md5').update(last[3], 'utf8').digest('hex');
+      expect(MIG).toContain(`('public.${reader}(${sig})', '${md5}')`);
+      expect(MIG).toContain(`public._mcp_reader_ok('public.${reader}(${sig})'::regprocedure)`);
+    }
   });
 
   it('redefines no function an earlier migration defines', () => {
@@ -136,6 +158,8 @@ describe('BACKLOG-4295 PR-1 migration 20261225100000 (web read wrappers)', () =>
     ['grant to anon', 'web_get_deal', 'TO authenticated;\n', 'TO authenticated, anon;\n'],
     ['security invoker', 'web_list_deals', 'VOLATILE SECURITY DEFINER', 'VOLATILE SECURITY INVOKER'],
     ['the AI connection bucket', 'web_get_deal', "'web_read_min:'", "'call_user:'"],
+    ['files opened in the list', 'web_list_deal_messages', 'v_key, v_id, false);', 'v_key, v_id, true);'],
+    ['files opened in one message', 'web_get_message', 'coalesce(p_part, 1), false);', 'coalesce(p_part, 1), true);'],
   ];
   it.each(MUTANTS)('mutation control: %s goes red', (_what, fn, from, to) => {
     const s = stmt(MIG, fn);

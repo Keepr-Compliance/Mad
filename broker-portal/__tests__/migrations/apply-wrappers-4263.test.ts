@@ -158,10 +158,10 @@ const CASES: Array<{
     name: 'backlog_4276_team_visible_linear',
   },
   {
-    // BACKLOG-4295 PR-1: version 20261225100000 (reserved 20261225100000-20261225190000 on the tracker)
-    migration: 'supabase/migrations/20261225100000_backlog_4295_web_read_wrappers.sql',
-    apply: 'supabase/tests/backlog-4295/apply-20261225100000.sql',
-    version: '20261225100000',
+    // BACKLOG-4295 PR-1: version 20261231100000 (reserved 20261231100000-20261231190000 on the tracker)
+    migration: 'supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql',
+    apply: 'supabase/tests/backlog-4295/apply-20261231100000.sql',
+    version: '20261231100000',
     name: 'backlog_4295_web_read_wrappers',
   },
 ];
