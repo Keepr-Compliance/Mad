@@ -215,6 +215,10 @@ Against the stop line: production's database was 415,419,539 bytes at 095, 44.6 
 is about 208 chunks at 214 kB: the size read at 302 (after 200 chunks) reads about 458 MB, the one at 353 (after 250) over
 the line, so without a vacuum in between the stop rule is expected to fire there (earlier if the database has grown
 since 095). Whether autovacuum runs during the fill on production, and how much it reclaims, is UNTRACED.
+The coordinator's estimate (ruling b301a27c), next to the measurement above: about +65 MB with no reuse (to about 480 MB
+plus the 130000 index); with heap reuse after each autovacuum, roughly at most 10 MB of heap (about one trigger's worth
+of chunks, 62 x 20 pages) and at most 15 MB of index (305 x 6 pages). An estimate: the reuse mechanism is UNTRACED. The
+size read's raise keeps the database under the plan limit either way; a stop leaves bloat, not damage.
 
 ### The chunk requests
 
@@ -226,8 +230,9 @@ one row: `chunk` = `updated`, `null_before`, `null_after`, `update_ms`, `in_db_m
 is gone answers `updated` 0 and `null_after` 0: expected, not a stop.
 
 **Arm only if** `chunk-read-4271-500.sql` (sent outside the sender immediately before the arm) shows: quiet (as below);
-`null_without_message` = 0; `null_message_key` = 0; `chunks_needed_500` <= 308 (310 entries less 2); `db_bytes` at most
-460,000,000. Otherwise do not arm; the coordinator decides.
+`null_without_message` = 0; `null_message_key` = 0; `chunks_needed_500` <= 308 (310 entries less 2); and
+`chunk-read-4271-size.sql` shows `over_stop_line` and `over_dead_line` both false. Otherwise do not arm; the coordinator
+decides.
 
 Send no chunk request at minutes :20-:30 of any hour, nor between 03:30 and 04:40 UTC. A run of about 328
 requests crosses those windows: the operator pauses (runs no `next`) and resumes after the window. Nothing in the list
@@ -235,14 +240,21 @@ changes for a pause: the arm stays (it expires at its own time, 12 h at most: re
 and `next` continues with the first entry without an ok result.
 
 After every chunk `next`, before the next one, the operator reads both the answer (`update_ms`, `in_db_ms`, `updated`,
-`null_before`, `null_after`) and the result (`elapsed_ms`). After every size read: `db_bytes`, `n_dead_tup`,
+`null_before`, `null_after`) and the result (`elapsed_ms`). After every size read that answers: `db_bytes`, `n_dead_tup`,
 `last_autovacuum`.
 
 ### Stop rules for the chunk requests
 
-- **A size read with `db_bytes` over 460,000,000 (`over_stop_line` true): stop sending, delete the arm by hand,
-  wait for autovacuum (the size read again, outside the sender, shows it ran), report. Resume only on the coordinator's
-  word.**
+- **A size read that raises: stop and report.** It raises (`P0001 SIZE READ 4271 STOP: ...`, every value in the error
+  text) when the database holds more than 460,000,000 bytes or `cloud_message_links` has more than 61,500 dead
+  tuples (twice the default autovacuum trigger of about 30,755: autovacuum is not keeping up). The sender records it as
+  refused and deletes the arm itself. A missing statistics row or a NULL `n_dead_tup` counts as 0 for the dead-tuple
+  term and is reported (`stats_row`, `n_dead_tup_null`); nothing else raises. Resume only on the coordinator's word, after
+  a fresh `chunk-read-4271-size.sql` (outside the sender; the same values, never raises) shows `last_autovacuum` later
+  than in the raise and `over_stop_line` and `over_dead_line` both false. Then: a new arm on the same list, and `next`.
+  The sender sends the raised entry N again as attempt N.2: its refusal is older than the new arm, so it does not block
+  (keepr-prod-apply.js: a non-ok last result blocks only when its time is at or after the arm's creation; test T10). That
+  second size read raises again if either condition still holds. There is no separate pause rule.
 - A chunk that raises (over 3,000 ms since just before its UPDATE, or short with NULLs left) is refused and rolled
   back; the sender deletes the arm. Stop. Send `chunk-read-4271-500.sql` and report. Resume only on the coordinator's word.
 - A chunk whose `elapsed_ms` is over 6,000 with an ok result: stop, delete the arm by hand, send
@@ -321,8 +333,8 @@ row. The ANALYZE writes no ledger row and is repeatable: `resolve <seq> applied`
 
 ### Never listed (sitting B)
 
-- `quiet-read-4271.sql`, `chunk-read-4271.sql`, `chunk-read-4271-500.sql` and `marker-read-4271.sql`: sent outside the
-  sender. The test fails if any is listed.
+- `quiet-read-4271.sql`, `chunk-read-4271.sql`, `chunk-read-4271-500.sql`, `chunk-read-4271-size.sql` and
+  `marker-read-4271.sql`: sent outside the sender. The test fails if any is listed.
 - `SW/apply-20261220120000.sql`, `SW/chunk-2500.sql` (no longer listed), `SW/rehearsal/*`, the harness, timing, probe and
   two-session files, the rollbacks and `readback-after-rollback-*`.
 

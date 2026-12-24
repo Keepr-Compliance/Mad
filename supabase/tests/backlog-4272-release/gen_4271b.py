@@ -97,14 +97,10 @@ def seq_of(role):
     raise KeyError(role)
 
 
-SIZE_TEXT = f"""-- size-read-4271.sql  (BACKLOG-4272 release list, sitting B at 500; kind read; read-only)
--- Before the first chunk request sent and after every {SIZE_EVERY} chunk entries: the database size against the stop line
--- ({STOP_BYTES:,} bytes, ruling a5cd8ac1), and cloud_message_links live and dead tuples, heap and per-index bytes and its
--- last vacuum times. Numbers only: pins nothing, raises nothing. The operator applies the stop rule (README).
--- One SELECT, one row. Writes nothing.
-SELECT now() AS now, pg_catalog.pg_database_size(current_database()) AS db_bytes,
-       pg_catalog.pg_database_size(current_database()) > {STOP_BYTES} AS over_stop_line,
-       s.n_live_tup, s.n_dead_tup, s.n_tup_upd, s.n_tup_hot_upd, s.last_vacuum, s.last_autovacuum, s.autovacuum_count, s.last_autoanalyze,
+DEAD_STOP = 61500            # ruling b301a27c: n_dead_tup over this (twice the default autovacuum trigger) = stop
+SIZE_KEYS = ('db_bytes', 'n_live_tup', 'n_dead_tup', 'n_tup_upd', 'n_tup_hot_upd', 'heap_bytes', 'total_bytes', 'index_bytes',
+             'last_vacuum', 'last_autovacuum', 'autovacuum_count', 'last_autoanalyze')
+SIZE_COLS = """s.n_live_tup, s.n_dead_tup, s.n_tup_upd, s.n_tup_hot_upd, s.last_vacuum, s.last_autovacuum, s.autovacuum_count, s.last_autoanalyze,
        pg_catalog.pg_relation_size(s.relid) AS heap_bytes, pg_catalog.pg_total_relation_size(s.relid) AS total_bytes,
        (SELECT jsonb_object_agg(c.relname::text, pg_catalog.pg_relation_size(i.indexrelid))
           FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
@@ -112,6 +108,48 @@ SELECT now() AS now, pg_catalog.pg_database_size(current_database()) AS db_bytes
   FROM pg_catalog.pg_stat_user_tables s
  WHERE s.relid = pg_catalog.to_regclass('public.cloud_message_links');
 """
+SIZE_ROW = f"""SELECT now() AS now, pg_catalog.pg_database_size(current_database()) AS db_bytes,
+       pg_catalog.pg_database_size(current_database()) > {STOP_BYTES} AS over_stop_line,
+       coalesce((SELECT d.n_dead_tup FROM pg_catalog.pg_stat_user_tables d WHERE d.relid = pg_catalog.to_regclass('public.cloud_message_links')), 0) > {DEAD_STOP} AS over_dead_line,
+       {SIZE_COLS}"""
+SIZE_STOP_BLOCK = f"""DO $size4271stop$
+DECLARE x_db bigint := pg_catalog.pg_database_size(current_database()); x_dead bigint; x_v jsonb;
+BEGIN
+  SELECT jsonb_build_object('db_bytes', x_db, 'n_live_tup', s.n_live_tup, 'n_dead_tup', s.n_dead_tup, 'n_tup_upd', s.n_tup_upd,
+           'n_tup_hot_upd', s.n_tup_hot_upd, 'heap_bytes', pg_catalog.pg_relation_size(s.relid),
+           'total_bytes', pg_catalog.pg_total_relation_size(s.relid),
+           'index_bytes', (SELECT jsonb_object_agg(c.relname::text, pg_catalog.pg_relation_size(i.indexrelid))
+                             FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = s.relid),
+           'last_vacuum', s.last_vacuum, 'last_autovacuum', s.last_autovacuum, 'autovacuum_count', s.autovacuum_count,
+           'last_autoanalyze', s.last_autoanalyze),
+         s.n_dead_tup
+    INTO x_v, x_dead
+    FROM pg_catalog.pg_stat_user_tables s
+   WHERE s.relid = pg_catalog.to_regclass('public.cloud_message_links');
+  -- no statistics row (x_v NULL) or a NULL n_dead_tup: the dead-tuple term counts it as 0 and the answer says so; only the
+  -- two terms below can raise
+  x_v := coalesce(x_v, jsonb_build_object('db_bytes', x_db)) || jsonb_build_object('stats_row', x_v IS NOT NULL, 'n_dead_tup_null', x_dead IS NULL);
+  IF x_db > {STOP_BYTES} OR coalesce(x_dead, 0) > {DEAD_STOP} THEN
+    RAISE EXCEPTION 'SIZE READ 4271 STOP: database bytes over {STOP_BYTES} or n_dead_tup over {DEAD_STOP}: %', x_v::text;
+  END IF;
+END
+$size4271stop$;
+"""
+SIZE_TEXT = f"""-- size-read-4271.sql  (BACKLOG-4272 release list, sitting B at 500; kind read; read-only)
+-- Before the first chunk request sent and after every {SIZE_EVERY} chunk entries. RAISES (so the sender deletes the arm) when
+-- the database holds more than {STOP_BYTES:,} bytes or cloud_message_links has more than {DEAD_STOP:,} dead tuples (twice the
+-- default autovacuum trigger: autovacuum is not keeping up), rulings a5cd8ac1 and b301a27c. The error text carries every
+-- value. A missing statistics row or a NULL n_dead_tup counts as 0 for the dead-tuple term and is reported. Nothing else
+-- raises. Otherwise one row: the same values. Writes nothing. The same row without the raise: chunk-read-4271-size.sql.
+{SIZE_STOP_BLOCK}
+{SIZE_ROW}"""
+
+TWIN_PATH = f'{REL}/chunk-read-4271-size.sql'
+TWIN_TEXT = f"""-- chunk-read-4271-size.sql  (BACKLOG-4272 release list, sitting B at 500; NOT a list entry; read-only)
+-- The size read's row without its raise, sent outside the sender: before the arm, and after a size read raised (resume only
+-- on the coordinator's word, when last_autovacuum has advanced and over_stop_line and over_dead_line are both false).
+-- One SELECT, one row. Writes nothing; never raises.
+{SIZE_ROW}"""
 
 CHUNK_READ_TEXT = f"""-- chunk-read-4271-500.sql  (BACKLOG-4272 release list, sitting B at 500; NOT a list entry; read-only)
 -- Sent outside the sender, as a read-only query, each time fresh: immediately before the arm, after any stop during the
@@ -141,7 +179,7 @@ SELECT now() AS now,
        (SELECT count(*) FROM pg_locks k WHERE NOT k.granted) AS waiting;
 """
 
-OWN_FILES = {SIZE_READ: SIZE_TEXT, CHUNK_READ: CHUNK_READ_TEXT}
+OWN_FILES = {SIZE_READ: SIZE_TEXT, CHUNK_READ: CHUNK_READ_TEXT, TWIN_PATH: TWIN_TEXT}
 
 
 def file_bytes(p, override=None):
@@ -209,7 +247,11 @@ GROWTH = ("Measured on the test database's 90,000-link copies (BACKLOG-4271 chun
           "Against the stop line: production's database was 415,419,539 bytes at 095, 44.6 MB under 460,000,000. With no reuse that\n"
           "is about 208 chunks at 214 kB: the size read at 302 (after 200 chunks) reads about 458 MB, the one at 353 (after 250) over\n"
           "the line, so without a vacuum in between the stop rule is expected to fire there (earlier if the database has grown\n"
-          "since 095). Whether autovacuum runs during the fill on production, and how much it reclaims, is UNTRACED.\n")
+          "since 095). Whether autovacuum runs during the fill on production, and how much it reclaims, is UNTRACED.\n"
+          "The coordinator's estimate (ruling b301a27c), next to the measurement above: about +65 MB with no reuse (to about 480 MB\n"
+          "plus the 130000 index); with heap reuse after each autovacuum, roughly at most 10 MB of heap (about one trigger's worth\n"
+          "of chunks, 62 x 20 pages) and at most 15 MB of index (305 x 6 pages). An estimate: the reuse mechanism is UNTRACED. The\n"
+          "size read's raise keeps the database under the plan limit either way; a stop leaves bloat, not damage.\n")
 
 
 def readme_section():
@@ -291,8 +333,9 @@ one row: `chunk` = `updated`, `null_before`, `null_after`, `update_ms`, `in_db_m
 is gone answers `updated` 0 and `null_after` 0: expected, not a stop.
 
 **Arm only if** `chunk-read-4271-500.sql` (sent outside the sender immediately before the arm) shows: quiet (as below);
-`null_without_message` = 0; `null_message_key` = 0; `chunks_needed_500` <= {CHUNK_ENTRIES - 2} ({CHUNK_ENTRIES} entries less 2); `db_bytes` at most
-{STOP_BYTES:,}. Otherwise do not arm; the coordinator decides.
+`null_without_message` = 0; `null_message_key` = 0; `chunks_needed_500` <= {CHUNK_ENTRIES - 2} ({CHUNK_ENTRIES} entries less 2); and
+`chunk-read-4271-size.sql` shows `over_stop_line` and `over_dead_line` both false. Otherwise do not arm; the coordinator
+decides.
 
 Send no chunk request at minutes :20-:30 of any hour, nor between 03:30 and 04:40 UTC. A run of about {len(es) - 2}
 requests crosses those windows: the operator pauses (runs no `next`) and resumes after the window. Nothing in the list
@@ -300,14 +343,21 @@ changes for a pause: the arm stays (it expires at its own time, 12 h at most: re
 and `next` continues with the first entry without an ok result.
 
 After every chunk `next`, before the next one, the operator reads both the answer (`update_ms`, `in_db_ms`, `updated`,
-`null_before`, `null_after`) and the result (`elapsed_ms`). After every size read: `db_bytes`, `n_dead_tup`,
+`null_before`, `null_after`) and the result (`elapsed_ms`). After every size read that answers: `db_bytes`, `n_dead_tup`,
 `last_autovacuum`.
 
 ### Stop rules for the chunk requests
 
-- **A size read with `db_bytes` over {STOP_BYTES:,} (`over_stop_line` true): stop sending, delete the arm by hand,
-  wait for autovacuum (the size read again, outside the sender, shows it ran), report. Resume only on the coordinator's
-  word.**
+- **A size read that raises: stop and report.** It raises (`P0001 SIZE READ 4271 STOP: ...`, every value in the error
+  text) when the database holds more than {STOP_BYTES:,} bytes or `cloud_message_links` has more than {DEAD_STOP:,} dead
+  tuples (twice the default autovacuum trigger of about 30,755: autovacuum is not keeping up). The sender records it as
+  refused and deletes the arm itself. A missing statistics row or a NULL `n_dead_tup` counts as 0 for the dead-tuple
+  term and is reported (`stats_row`, `n_dead_tup_null`); nothing else raises. Resume only on the coordinator's word, after
+  a fresh `chunk-read-4271-size.sql` (outside the sender; the same values, never raises) shows `last_autovacuum` later
+  than in the raise and `over_stop_line` and `over_dead_line` both false. Then: a new arm on the same list, and `next`.
+  The sender sends the raised entry N again as attempt N.2: its refusal is older than the new arm, so it does not block
+  (keepr-prod-apply.js: a non-ok last result blocks only when its time is at or after the arm's creation; test T10). That
+  second size read raises again if either condition still holds. There is no separate pause rule.
 - A chunk that raises (over 3,000 ms since just before its UPDATE, or short with NULLs left) is refused and rolled
   back; the sender deletes the arm. Stop. Send `chunk-read-4271-500.sql` and report. Resume only on the coordinator's word.
 - A chunk whose `elapsed_ms` is over 6,000 with an ok result: stop, delete the arm by hand, send
@@ -386,8 +436,8 @@ row. The ANALYZE writes no ledger row and is repeatable: `resolve <seq> applied`
 
 ### Never listed (sitting B)
 
-- `quiet-read-4271.sql`, `chunk-read-4271.sql`, `chunk-read-4271-500.sql` and `marker-read-4271.sql`: sent outside the
-  sender. The test fails if any is listed.
+- `quiet-read-4271.sql`, `chunk-read-4271.sql`, `chunk-read-4271-500.sql`, `chunk-read-4271-size.sql` and
+  `marker-read-4271.sql`: sent outside the sender. The test fails if any is listed.
 - `SW/apply-20261220120000.sql`, `SW/chunk-2500.sql` (no longer listed), `SW/rehearsal/*`, the harness, timing, probe and
   two-session files, the rollbacks and `readback-after-rollback-*`.
 
@@ -462,11 +512,30 @@ def chunk_problems(text):
     return bad
 
 
+def size_problems(text):
+    """the size read raises on exactly the two ruled terms, reports every value in the error, and raises nothing else"""
+    bad = []
+    body = '\n'.join(ln for ln in text.split('\n') if not ln.lstrip().startswith('--'))
+    if f"  IF x_db > {STOP_BYTES} OR coalesce(x_dead, 0) > {DEAD_STOP} THEN\n" not in body:
+        bad.append(f'the raise is not on database bytes > {STOP_BYTES} OR coalesce(n_dead_tup, 0) > {DEAD_STOP}')
+    raises = re.findall(r'(?i)\bRAISE\b[^;]*;', body)
+    if len(raises) != 1 or not raises[0].endswith(": %', x_v::text;") or 'EXCEPTION' not in raises[0]:
+        bad.append('not exactly one RAISE EXCEPTION, carrying x_v')
+    for k in SIZE_KEYS:
+        if f"'{k}', " not in body.split('INTO x_v, x_dead')[0]:
+            bad.append(f'the raise does not report {k}')
+    if 'x_v := coalesce(x_v, ' not in body or "'n_dead_tup_null', x_dead IS NULL" not in body:
+        bad.append('a missing statistics row or NULL n_dead_tup is not handled as 0 and reported')
+    if not body.rstrip().endswith("WHERE s.relid = pg_catalog.to_regclass('public.cloud_message_links');") or 'AS over_dead_line' not in body:
+        bad.append('the answer row is not the last statement')
+    return bad
+
+
 def files(list_text=None):
     lt = list_text if list_text is not None else rd(LIST_PATH)
     base, _, c = split(lt)
     new_list = base + block_text(OWN_FILES) + c
-    return {SIZE_READ: SIZE_TEXT, CHUNK_READ: CHUNK_READ_TEXT, LIST_PATH: new_list,
+    return {SIZE_READ: SIZE_TEXT, CHUNK_READ: CHUNK_READ_TEXT, TWIN_PATH: TWIN_TEXT, LIST_PATH: new_list,
             README_PATH: readme_with(rd(README_PATH)), DRAFT_RB: draft_rollback(new_list)}
 
 
@@ -478,6 +547,9 @@ def check():
             bad.append(f'{p}: differs from what gen_4271b.py writes')
     bad += list_problems(rd(LIST_PATH))
     bad += chunk_problems(rd(CHUNK))
+    bad += size_problems(rd(SIZE_READ))
+    if re.search(r'(?i)\bRAISE\s+(EXCEPTION|NOTICE|WARNING|LOG|INFO)\b', '\n'.join(l for l in rd(TWIN_PATH).split('\n') if not l.startswith('--'))):
+        bad.append('the twin read can raise')
     rb = rdb(RB_130000)
     if (md5(rb), len(rb)) != RB_130000_PIN:
         bad.append(f'{RB_130000} is not at md5 {RB_130000_PIN[0]}')
@@ -519,6 +591,12 @@ def selftest(green_ok=False):
         ('the limit changed', lambda: chunk_problems(chunk.replace('LIMIT 500)', 'LIMIT 501)')), True),
         ('the bound changed', lambda: chunk_problems(chunk.replace('ms_upd > 3000', 'ms_upd > 6000')), True),
         ('the marker off line 1', lambda: chunk_problems('-- x\n' + chunk), True),
+        ('the generated size read', lambda: size_problems(SIZE_TEXT), False),
+        ('the size term removed', lambda: size_problems(SIZE_TEXT.replace(f'x_db > {STOP_BYTES} OR ', '')), True),
+        ('the dead-tuple term removed', lambda: size_problems(SIZE_TEXT.replace(f' OR coalesce(x_dead, 0) > {DEAD_STOP}', '')), True),
+        ('the raise without its values', lambda: size_problems(SIZE_TEXT.replace(": %', x_v::text;", "', x_v::text;")), True),
+        ('a value dropped from the raise', lambda: size_problems(SIZE_TEXT.replace("'last_autovacuum', s.last_autovacuum, ", '')), True),
+        ('NULL n_dead_tup raising', lambda: size_problems(SIZE_TEXT.replace('coalesce(x_dead, 0) >', 'x_dead >')), True),
     ]
     wrong = 0
     for k, (name, f, want_red) in enumerate(cases):

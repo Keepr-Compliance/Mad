@@ -287,11 +287,20 @@ describe("RELEASE-LIST.txt", () => {
     const cr = blob("supabase/tests/backlog-4272-release/chunk-read-4271-500.sql").toString("utf8");
     expect(cr).toContain(`AS chunks_needed_500`);
     expect(cr).toContain(`chunks_needed_500 <= ${CHUNK_ENTRIES - 2}`);
-    const sr = blob(SIZE_READ_FILE).toString("utf8");
-    expect([sr.includes("pg_database_size(current_database()) > 460000000 AS over_stop_line"), /\bRAISE\b/i.test(sr.split("\n").filter((l) => !l.startsWith("--")).join("\n")), sr.includes("n_dead_tup")]).toEqual([true, false, true]);
+    // ruling b301a27c: the size read raises on exactly two terms and reports every value in the error; nothing else raises
+    const sr = blob(SIZE_READ_FILE).toString("utf8").split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n");
+    expect(sr).toContain("  IF x_db > 460000000 OR coalesce(x_dead, 0) > 61500 THEN\n");
+    const raises = sr.match(/\bRAISE\b[^;]*;/gi) || [];
+    expect([raises.length, raises[0] && raises[0].endsWith(": %', x_v::text;")]).toEqual([1, true]);
+    const reported = sr.slice(0, sr.indexOf("INTO x_v, x_dead"));
+    for (const k of ["db_bytes", "n_live_tup", "n_dead_tup", "heap_bytes", "index_bytes", "last_autovacuum", "last_autoanalyze"]) expect([k, reported.includes(`'${k}', `)]).toEqual([k, true]);
+    expect(sr).toContain("'n_dead_tup_null', x_dead IS NULL");
+    expect(sr.trimEnd().endsWith("WHERE s.relid = pg_catalog.to_regclass('public.cloud_message_links');")).toBe(true);
+    const twin = blob("supabase/tests/backlog-4272-release/chunk-read-4271-size.sql").toString("utf8").split("\n").filter((l) => !l.startsWith("--")).join("\n");
+    expect([/\bRAISE\b/i.test(twin), twin.includes("AS over_dead_line"), twin.includes("AS over_stop_line")]).toEqual([false, true, true]);
     const readme = blob("supabase/tests/backlog-4272-release/README.md").toString("utf8");
     expect(readme).toContain("`chunks_needed_500` <= 308");
-    expect(readme).toContain("**A size read with `db_bytes` over 460,000,000");
+    expect(readme).toContain("**A size read that raises: stop and report.**");
   });
   test("no entry sends a held migration, a rollback or a never-listed file, by path or by bytes", () => {
     const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase"], { cwd: ROOT, encoding: "utf8" }).split("\n");
@@ -983,6 +992,29 @@ describe("keepr-prod-apply.js", () => {
       .toEqual([[true, false], [false, true], [false, true]]);
     expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent")).sort())
       .toEqual(["001.1.intent", "002.1.intent", "003.1.intent", "003.2.intent", "004.1.intent", "005.1.intent"]);
+    expect(existsSync(s.armFile)).toBe(false);
+  });
+  // T10 (ruling b301a27c): a size read that raises is refused and deletes the arm; nothing later is sent under that arm;
+  // a new arm on the same list sends the same entry again as its attempt 2, and the list goes on from there.
+  test("a raising size read deletes the arm; a new arm on the same list re-sends that entry as attempt 2, then continues", async () => {
+    const size = LIST.find((e) => e.path === SIZE_READ_FILE) as Entry;
+    const c5 = LIST.find((e) => e.path === CHUNK_FILE) as Entry;
+    const s = sitting([LIST[0], c5, size, c5]);
+    await s.arm();
+    s.replies.push(OK, OK, pgError("P0001", "SIZE READ 4271 STOP: database bytes over 460000000 or n_dead_tup over 61500: {}"));
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(2);
+    expect(existsSync(s.armFile)).toBe(false);
+    expect(await s.go("next")).toBe(1);
+    expect(s.calls).toHaveLength(3);
+    expect(await s.arm()).toBe(0);
+    s.replies.push(OK, OK);
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(0);
+    expect([s.calls[3].query.startsWith(tool.READ_PREFIX), s.calls[3].query.endsWith(blob(size.path).toString("utf8"))]).toEqual([true, true]);
+    expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent")).sort())
+      .toEqual(["001.1.intent", "002.1.intent", "003.1.intent", "003.2.intent", "004.1.intent"]);
     expect(existsSync(s.armFile)).toBe(false);
   });
   test("spawned under jest or CI the tool refuses and prints nothing else (S8.1, K8)", () => {
