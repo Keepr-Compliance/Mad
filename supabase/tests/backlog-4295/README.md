@@ -5,13 +5,21 @@ hand-written, and the two `answer-s0-*.txt` are saved kt-sql answers that the ju
 and `rollback-refused` (migration and four frames ok, the rollback refused; ids replaced by numbered zeros). Both name the
 version this migration had when they were saved. No fully green real answer exists yet.
 
-| Migration | Generator | Apply file | Rollback |
-|---|---|---|---|
-| 20261231100000 (four web_ read wrappers) | `gen.py` | `apply-20261231100000.sql` | `rollback-20261231100000.sql` |
+| Migration | Generator | Apply file | Post-check (read-only, after the commit) | Rollback |
+|---|---|---|---|---|
+| 20261231100000 (four web_ read wrappers) | `gen.py` | `apply-20261231100000.sql` | `postcheck-20261231100000.sql` | `rollback-20261231100000.sql` |
 
 Checks: `python3 -I gen.py check`, `python3 -I gen.py selftest`, and the negative control
 `python3 -I gen.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part rest).
 `python3 -I gen.py bodies` prints every pinned body md5; `python3 -I gen.py footprint` what the calls write.
+
+## Post-check after a committed apply
+
+`postcheck-20261231100000.sql` is one read-only SELECT and answers one row: `all_ok` must be true and `failed` empty. It asserts
+the migration's own post-check rows, the exact grants of the four functions (any grantee), the ten dependency bodies at
+their pins and the ledger row. It names no other object, so it holds on a database with any other migration applied.
+`../backlog-4263-prod/postcheck-20261231100000.sql` and `postcheck-final-4295w1.sql` are the generated checks of the whole
+AI connection lane; they cover the four functions too, and the first one also reads the list of functions open to API roles.
 
 ## What the migration does
 
@@ -39,19 +47,26 @@ the last argument `p_files`. On a database without them the pre-check refuses an
 
 ## Order
 
-The pre-check requires no ledger version, only that 20261231100000 is absent. 20261228100000 (BACKLOG-4297), 20261229100000
-and 20261229110000 (BACKLOG-4276), 20261230100000 and 20261230110000 (BACKLOG-4293) may be present or absent: none of them
-writes one of the ten dependencies.
+The pre-check requires no ledger version, only that 20261231100000 is absent. The versions between 20261221115000
+and this one in this tree (20261222100000 to 20261222130000 of BACKLOG-4292, 20261229100000 and 20261229110000 of
+BACKLOG-4276, 20261230100000 and 20261230110000 of BACKLOG-4293) write none of the ten dependencies. Apply in version order.
 
-Rollback: this migration first. `rollback-20261231100000.sql` refuses only while a version later than 20261231100000 is in
-the ledger. While 20261231100000 is applied:
+Rollback, in this order:
+
+1. 20270101100000 (BACKLOG-4297), once it is applied. `rollback-20261231100000.sql` refuses while any later version is in the
+   ledger.
+2. 20261231100000 (this migration).
+3. 20261230110000, 20261230100000, 20261229110000, 20261229100000.
+4. The rest, newest first: 20261222130000 to 20261222100000, 20261221115000 to 20261221100000, 20261220190000 and older.
+
+While 20261231100000 is applied:
 
 - These rollbacks refuse ("later version in the ledger"): 20261217100000, 20261217110000, 20261217120000, 20261220110000,
   20261220120000, 20261220130000, 20261220160000, 20261220170000, 20261220180000, 20261220190000, 20261229100000,
   20261229110000, 20261230100000, 20261230110000.
-- These do not look at it: 20261221100000, 20261221110000, 20261221115000 (they stop at versions of their own item) and
-  20261228100000. Rolling back 20261221100000 first puts the readers' earlier signatures back: the two message functions
-  then raise a database error, and this rollback refuses until 20261221100000 is applied again.
+- These do not look at it: 20261221100000, 20261221110000, 20261221115000 (they stop at versions of their own item).
+  Rolling back 20261221100000 first puts the readers' earlier signatures back: the two message functions then raise a
+  database error, and this rollback refuses until 20261221100000 is applied again.
 - Rollbacks not named here have no later-version rule.
 - A migration with a lower version that is applied after this one can be rolled back only after this one is.
 

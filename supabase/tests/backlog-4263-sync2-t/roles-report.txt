@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261231100000
-files 973
+files 974
 statements 1259
 wrong_role 0
 migration_wrong_role 0
@@ -2235,4 +2235,5 @@ input 58ce831cab6347563d4426611fdb00b2 supabase/tests/backlog-4295/harness-4295-
 input 013f701ebeb9f7a050c9580358b3ddb4 supabase/tests/backlog-4295/harness-4295-controls-2.sql
 input 2cf45c9a975c4fd2ebee61e326b6adf0 supabase/tests/backlog-4295/harness-4295-controls-3.sql
 input 45db1d4a8dc3369e9322b37fe663de6f supabase/tests/backlog-4295/harness-4295-s0-structure.sql
+input 867c6fba9d2370eb181637129d297601 supabase/tests/backlog-4295/postcheck-20261231100000.sql
 input 7ac6072ed5b56a5cd7d50d4beb4ed0f4 supabase/tests/backlog-4295/rollback-20261231100000.sql

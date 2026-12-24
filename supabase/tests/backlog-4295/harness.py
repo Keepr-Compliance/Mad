@@ -730,6 +730,11 @@ def static_plants(g):
         ('the later-version rule at another version', {**base, rk: base[rk].replace(f"m.version > '{g.V}'", "m.version > '20261221115000'")}),
         ('a released version left in a comment', sub(mk, f'-- Migration {g.V}:', '-- Migration ' + '20261225' + '100000:')),
         ('rollback drop removed', sub(rk, g.RB_DROP, '')),
+        ('post-check: anon expected on one wrapper', sub(g.PC_P, "ARRAY['authenticated:EXECUTE']", "ARRAY['anon:EXECUTE', 'authenticated:EXECUTE']")),
+        ("post-check: one of the migration's checks altered", sub(g.PC_P, "'EXECUTE') = false)", "'EXECUTE') = true)")),
+        ('post-check: a dependency pin altered', sub(g.PC_P, g.DEP_PINS['public._mcp_bump(text,interval,integer)'], '0' * 32)),
+        ('post-check: the ledger row not asserted', {**base, g.PC_P: g.edit(base[g.PC_P], ',\n' + g.LEDGER_ROW, '', 'plant')}),
+        ('post-check: a write', sub(g.PC_P, 'SELECT bool_and(', 'SELECT 1 INTO x; SELECT bool_and(')),
         ('README omits a table the calls write', {**base, f'{g.REL}/README.md': open(os.path.join(g.REPO, g.REL, 'README.md'), encoding='utf-8').read()
             .replace('public.cloud_release_switches', 'the switch row')}),
         ('harness update not keyed to this call', {**base, f'{g.REL}/harness-4295-controls-1.sql': base[f'{g.REL}/harness-4295-controls-1.sql'].replace(
