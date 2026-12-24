@@ -104,6 +104,9 @@ function problems(mig: string, rb: string): string[] {
   }
   if (body.lastIndexOf('\n$fn$;\n') > body.indexOf('ALTER POLICY')) out.push('policies are not last');
   if (!mig.includes("'ledger 20261230100000 present'")) out.push('pre-check: P1 not required');
+  // BACKLOG-4276 q30 (20261229100000) replaced broker_report_submissions_rows_multi: its body is pinned, never the old one
+  if (mig.includes("'08ea53083ce7d6f57a3a735617fcb4ef'") || (mig.match(/'c1dc3b9ccb70ddb66a75aa7bd92697ae'/g) ?? []).length !== 2)
+    out.push('rows_multi not pinned at the q30 body c1dc3b9c (pre- and post-check)');
   if (!rb.includes(`USING (submitted_by = (SELECT auth.uid())\n         OR ${OLD_SELECT};`)) out.push('rollback: select policy not restored');
   if (rb.includes(`AND ${PRED}(`) || !rb.includes(`    OR can_review_submission(organization_id)\n`)) out.push('rollback: policies not restored');
   if (/CASCADE|DROP /.test(noComments(rb))) out.push('rollback: DROP / CASCADE');
