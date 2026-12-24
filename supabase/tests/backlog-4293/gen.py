@@ -986,22 +986,38 @@ def unwrap(text):
     return text
 
 
-def extract(text):
+def extract(text, mark=None):
+    """{call: answer}, errors. A line kt-sql saved ({"message": "... <mark> {...}"}) is read through its JSON only: in the raw
+    line the answer's quotes are escaped, so reading it as text as well would report an unreadable answer that is not one."""
+    mark = mark or MARK
     out, errs, seen = {}, [], set()
-    parts = [text] + [unwrap(l) for l in text.split('\n') if l.strip().startswith('{')]
-    for t in parts:
-        i = t.find(MARK + ' {')
+    plain, parts = [], []
+    for l in text.split('\n'):
+        u = unwrap(l) if l.strip().startswith('{') else l
+        (parts if u is not l else plain).append(u)
+    for t in ['\n'.join(plain)] + parts:
+        i = t.find(mark + ' {')
         while i >= 0:
             try:
-                a, _ = json.JSONDecoder().raw_decode(t[i + len(MARK) + 1:])
+                a, _ = json.JSONDecoder().raw_decode(t[i + len(mark) + 1:])
                 key = json.dumps(a, sort_keys=True)
                 if isinstance(a, dict) and key not in seen:
                     seen.add(key)
                     out[(a.get('meta') or {}).get('call', '?')] = a
             except ValueError as e:
                 errs.append(f'unreadable answer: {e}')
-            i = t.find(MARK + ' {', i + 1)
+            i = t.find(mark + ' {', i + 1)
     return out, errs
+
+
+def real_answer(name, md5s):
+    """a file kt-sql saved on the test database (answers/, committed as saved), its recorded md5s replaced by today's so the
+    case keeps testing the reading and not the version"""
+    t = open(os.path.join(HERE, 'answers', name), encoding='utf-8').read()
+    for was, now in md5s:
+        assert was in t, (name, was)
+        t = t.replace(was, now)
+    return t
 
 
 def judge(text, want=None, green_ok=False):
@@ -1151,6 +1167,14 @@ def selftest(green_ok=False):
         ok = got == expect_bad
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
+    # the real s0 answer of 2026-12-24 (pm_comments 399f8314), exactly as kt-sql saved it
+    real = real_answer('p1-s0-2026-12-24.raw', [('8346b93290d0f8e0a7e05dd117980f0b', MIG_MD5)])
+    for what, text, expect_bad in (('the real saved s0 file, read raw', real, False),
+                                   ('the real saved s0 file with one clean cell red', edit(real, '\\"TT_OG_BA_SB\\": \\"PASS\\"', '\\"TT_OG_BA_SB\\": \\"FAIL: x\\"', 'real'), True)):
+        probs = J(text, 's0')
+        ok = bool(probs) == expect_bad and not any('unreadable' in x for x in probs)
+        wrong += 0 if ok else 1
+        print(('ok  ' if ok else 'BAD ') + what + (f': {probs[0][:110]}' if probs else ' (clean)'))
     call_of = {u: c for c, (us, _, _) in CALLS.items() for u in us}
     one = [(u, k) for u, m in muts.items() for k in m[2]]
     missed = [f'{u}: only {k} stays green' for u, k in one if not J(wrap(mutate(good, [call_of[u], 'units', u, k], 'PASS')))]
@@ -1198,7 +1222,8 @@ def footprint():
         'harness writes directly (INSERT): ' + ', '.join(ins) + '; no UPDATE, no DELETE',
         'fixture: auth.users, public.users, public.organizations, public.organization_members written with triggers off (SET LOCAL session_replication_role in the fixture DO block)',
         'per unit, undone with the unit: the migration (CREATE TABLE x2 with foreign keys to public.organizations and public.organization_members:'
-        ' SHARE ROW EXCLUSIVE on both until the unit ends; policies; functions), group rows through the product functions, the rollback under test',
+        ' SHARE ROW EXCLUSIVE on both until the unit ends; policies; functions), group rows through the product functions, the rollback under test'
+        ' (DROP TABLE removes the foreign keys: ACCESS EXCLUSIVE on both from that step to the end of the unit)',
         'product functions called: create/rename/archive_organization_group, set_organization_group_members, can_review_submission_of,'
         ' can_review_submission (as authenticated with fixture claims)',
         'the rollback under test: DELETE supabase_migrations.schema_migrations (0 rows: the harness applies the migration without its ledger row)',
