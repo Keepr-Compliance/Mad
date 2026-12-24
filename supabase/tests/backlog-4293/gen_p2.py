@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""BACKLOG-4293 P2: migration 20261224110000 "wire the readers" (the group predicate in the submission readers), its
-apply and rollback files, and its rolled-back hosted-test calls (WRITTEN, NOT SENT). Stacks on P1 (gen.py, 20261224100000),
+"""BACKLOG-4293 P2: migration 20261230110000 "wire the readers" (the group predicate in the submission readers), its
+apply and rollback files, and its rolled-back hosted-test calls (WRITTEN, NOT SENT). Stacks on P1 (gen.py, 20261230100000),
 whose files this generator imports and never writes.
 
 Writes (python3 -I gen_p2.py):
-  supabase/migrations/20261224110000_backlog_4293_wire_readers.sql   the migration
-  supabase/tests/backlog-4293/apply-20261224110000.sql               the migration text unchanged, then its ledger row
-  supabase/tests/backlog-4293/rollback-20261224110000.sql            the five functions and three policies as before P2
+  supabase/migrations/20261230110000_backlog_4293_wire_readers.sql   the migration
+  supabase/tests/backlog-4293/apply-20261230110000.sql               the migration text unchanged, then its ledger row
+  supabase/tests/backlog-4293/rollback-20261230110000.sql            the five functions and three policies as before P2
   supabase/tests/backlog-4293/harness-4293p2-s0-structure.sql        staged rolled-back calls: s0 first, then c1, c2, c3
   supabase/tests/backlog-4293/harness-4293p2-controls-{1,2,3}.sql    (the mutation controls) and k (the cost check)
   supabase/tests/backlog-4293/harness-4293p2-cost.sql
@@ -44,9 +44,9 @@ from harness_t1 import statements, arr  # noqa: E402
 
 md5, lit, rd, edit = G1.md5, G1.lit, G1.rd, G1.edit
 REPO, REL = G1.REPO, G1.REL
-V = '20261224110000'
+V = '20261230110000'
 NAME = 'backlog_4293_wire_readers'
-P1V = G1.V                       # 20261224100000, must be applied first
+P1V = G1.V                       # 20261230100000, must be applied first
 RANGE = G1.RANGE
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
 APPLY_P = f'{REL}/apply-{V}.sql'

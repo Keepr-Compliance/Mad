@@ -158,17 +158,17 @@ const CASES: Array<{
     name: 'backlog_4276_team_visible_linear',
   },
   {
-    // BACKLOG-4293 P1: version 20261224100000, from the range reserved on the tracker (20261224100000-20261224190000)
-    migration: 'supabase/migrations/20261224100000_backlog_4293_groups.sql',
-    apply: 'supabase/tests/backlog-4293/apply-20261224100000.sql',
-    version: '20261224100000',
+    // BACKLOG-4293 P1: version 20261230100000, from the range claimed on the tracker (20261230100000-20261230190000)
+    migration: 'supabase/migrations/20261230100000_backlog_4293_groups.sql',
+    apply: 'supabase/tests/backlog-4293/apply-20261230100000.sql',
+    version: '20261230100000',
     name: 'backlog_4293_groups',
   },
   {
-    // BACKLOG-4293 P2: version 20261224110000, from the range reserved on the tracker (20261224100000-20261224190000)
-    migration: 'supabase/migrations/20261224110000_backlog_4293_wire_readers.sql',
-    apply: 'supabase/tests/backlog-4293/apply-20261224110000.sql',
-    version: '20261224110000',
+    // BACKLOG-4293 P2: version 20261230110000, from the range claimed on the tracker (20261230100000-20261230190000)
+    migration: 'supabase/migrations/20261230110000_backlog_4293_wire_readers.sql',
+    apply: 'supabase/tests/backlog-4293/apply-20261230110000.sql',
+    version: '20261230110000',
     name: 'backlog_4293_wire_readers',
   },
 ];

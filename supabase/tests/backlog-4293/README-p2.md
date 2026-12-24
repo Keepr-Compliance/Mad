@@ -6,7 +6,7 @@ policy is `TO public` is out of date (see "Anon" below).
 
 | Migration | Generator | Apply file | Rollback |
 |---|---|---|---|
-| 20261224110000 (the readers) | `gen_p2.py` | `apply-20261224110000.sql` | `rollback-20261224110000.sql` |
+| 20261230110000 (the readers) | `gen_p2.py` | `apply-20261230110000.sql` | `rollback-20261230110000.sql` |
 
 Checks: `python3 -I gen_p2.py check`, `python3 -I gen_p2.py selftest` and the negative control
 `python3 -I gen_p2.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part `rest`).
@@ -33,7 +33,7 @@ brokerage-wide `can_review_submission(organization_id)`. Each text is taken from
 
 The function headers (arguments, mode, search_path), owner and grants are unchanged (CREATE OR REPLACE keeps the ACL;
 the pre- and post-check assert it). No grant, revoke, drop, new policy or row write. The pre-check refuses unless
-20261224100000 is in the ledger, every P1 body and every reader is at the body above, the SELECT / UPDATE / ALL
+20261230100000 is in the ledger, every P1 body and every reader is at the body above, the SELECT / UPDATE / ALL
 policies on both tables are exactly the three named here plus `service_role_full_access_submissions`, and the 4276 pins
 hold. Policy expressions cannot be pinned offline (Postgres deparses them), so those pre-checks are structural; s0's
 baseline records the live fingerprints.
@@ -56,10 +56,11 @@ it in narrows nothing there.
 ## Hosted-test calls (WRITTEN, NOT SENT)
 
 Each call: statement_timeout 45 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; P1's fixture (refuses
-unless 20261220190000 is applied and 20261224100000 is not) plus P2's rows (refuses if 20261224110000 is applied or a
+unless 20261220190000 is applied and 20261230100000 is not) plus P2's rows (refuses if 20261230110000 is applied or a
 reader is not at its current body); then one main block ending in `RAISE EXCEPTION 'GROUPS2-ANSWER <json>'`.
 
-**The kit runs only while P1 is NOT applied on the test database** (each unit applies P1 itself, then P1's ledger row,
+**Precondition: BACKLOG-4276 q30 (20261229100000) is applied on the test database first** (P1's fixture refuses
+otherwise; this kit does not apply it). **The kit runs only while P1 is NOT applied on the test database** (each unit applies P1 itself, then P1's ledger row,
 then P2).
 
 Before any unit (`$base4293p2$`): every reader as today, for every persona, in OG, OZ and OE; anon's SELECT / UPDATE;
@@ -161,8 +162,8 @@ also reads this policy and will see the new per-row cost: re-run it at P4. Not m
 
 ## Apply and rollback
 
-- Apply: `apply-20261224110000.sql` (the migration text unchanged, then its ledger row), one call. Needs 20261224100000.
-- Rollback: `rollback-20261224110000.sql` puts the five function bodies and three policy expressions back as the
+- Apply: `apply-20261230110000.sql` (the migration text unchanged, then its ledger row), one call. Needs 20261230100000.
+- Rollback: `rollback-20261230110000.sql` puts the five function bodies and three policy expressions back as the
   migrations above wrote them; no row changes. Refuses unless every function is at P2's body and every policy has the
   predicate, or if a later version is in the ledger. P1's rollback in turn refuses while this version is in the ledger.
 

@@ -1,5 +1,5 @@
 /**
- * BACKLOG-4293 P2: migration 20261224110000 (the group predicate wired into the submission readers). Text checks on
+ * BACKLOG-4293 P2: migration 20261230110000 (the group predicate wired into the submission readers). Text checks on
  * the generated files (supabase/tests/backlog-4293/gen_p2.py writes them; `gen_p2.py check` and `selftest` run in CI).
  * The runtime controls are the rolled-back harness calls in that folder (written, not sent).
  *
@@ -15,7 +15,7 @@ import { join } from 'node:path';
 
 const REPO = join(__dirname, '..', '..', '..');
 const read = (p: string) => readFileSync(join(REPO, p), 'utf8').replace(/\r\n?/g, '\n');
-const V = '20261224110000';
+const V = '20261230110000';
 const MIG = read(`supabase/migrations/${V}_backlog_4293_wire_readers.sql`);
 const RB = read(`supabase/tests/backlog-4293/rollback-${V}.sql`);
 const PRED = 'public.can_review_submission_of';
@@ -103,20 +103,20 @@ function problems(mig: string, rb: string): string[] {
     if (body.replace(/\$fn\$[\s\S]*?\$fn\$/g, '').includes(w)) out.push(`names ${w.trim()}`);
   }
   if (body.lastIndexOf('\n$fn$;\n') > body.indexOf('ALTER POLICY')) out.push('policies are not last');
-  if (!mig.includes("'ledger 20261224100000 present'")) out.push('pre-check: P1 not required');
+  if (!mig.includes("'ledger 20261230100000 present'")) out.push('pre-check: P1 not required');
   if (!rb.includes(`USING (submitted_by = (SELECT auth.uid())\n         OR ${OLD_SELECT};`)) out.push('rollback: select policy not restored');
   if (rb.includes(`AND ${PRED}(`) || !rb.includes(`    OR can_review_submission(organization_id)\n`)) out.push('rollback: policies not restored');
   if (/CASCADE|DROP /.test(noComments(rb))) out.push('rollback: DROP / CASCADE');
   return out;
 }
 
-describe('BACKLOG-4293 P2 migration 20261224110000', () => {
+describe('BACKLOG-4293 P2 migration 20261230110000', () => {
   it('holds every rule', () => {
     expect(problems(MIG, RB)).toEqual([]);
   });
 
   it('lies inside the reserved range and needs P1', () => {
-    expect(V >= '20261224100000' && V <= '20261224190000').toBe(true);
+    expect(V >= '20261230100000' && V <= '20261230190000').toBe(true);
     expect(MIG).toContain("SET LOCAL lock_timeout = '3s';");
   });
 

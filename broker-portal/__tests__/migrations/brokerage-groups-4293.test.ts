@@ -1,5 +1,5 @@
 /**
- * BACKLOG-4293 P1: migration 20261224100000 (brokerage groups: tables, write functions, the group predicate). Text checks
+ * BACKLOG-4293 P1: migration 20261230100000 (brokerage groups: tables, write functions, the group predicate). Text checks
  * on the generated files (supabase/tests/backlog-4293/gen.py writes them; `gen.py check` and `selftest` run in CI). The
  * runtime controls are the rolled-back harness calls in that folder (written, not sent).
  *
@@ -14,7 +14,7 @@ import { join } from 'node:path';
 
 const REPO = join(__dirname, '..', '..', '..');
 const read = (p: string) => readFileSync(join(REPO, p), 'utf8').replace(/\r\n?/g, '\n');
-const V = '20261224100000';
+const V = '20261230100000';
 const MIG = read(`supabase/migrations/${V}_backlog_4293_groups.sql`);
 const RB = read(`supabase/tests/backlog-4293/rollback-${V}.sql`);
 
@@ -81,6 +81,12 @@ function problems(mig: string, rb: string): string[] {
   for (const p of PINNED) {
     if ((mig.match(new RegExp(`'public\\.${p}\\(`, 'g')) ?? []).length < 2) out.push(`${p} not pinned before and after`);
   }
+  // BACKLOG-4276 q30 (20261229100000) applies first: required in the pre-check; rows_multi pinned at its body
+  const pre = mig.slice(0, mig.indexOf('$pre4293p1$;'));
+  if (!pre.includes("('ledger 20261229100000 present (BACKLOG-4276 q30 must be applied first)', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261229100000'))"))
+    out.push('pre-check does not require 20261229100000 (q30)');
+  if (mig.includes("'08ea53083ce7d6f57a3a735617fcb4ef'") || (mig.match(/'c1dc3b9ccb70ddb66a75aa7bd92697ae'/g) ?? []).length < 2)
+    out.push('rows_multi not pinned at the q30 body c1dc3b9c');
   const clause = stmt(mig, '_org_group_clause');
   for (const term of [
     "w.role IN ('admin', 'it_admin')",
@@ -115,8 +121,8 @@ function problems(mig: string, rb: string): string[] {
 
 describe('BACKLOG-4293 P1 migration text', () => {
   it('uses a reserved version', () => {
-    expect(Number(V)).toBeGreaterThanOrEqual(20261224100000);
-    expect(Number(V)).toBeLessThanOrEqual(20261224190000);
+    expect(Number(V)).toBeGreaterThanOrEqual(20261230100000);
+    expect(Number(V)).toBeLessThanOrEqual(20261230190000);
   });
 
   it('holds every rule', () => {
@@ -158,6 +164,8 @@ describe('BACKLOG-4293 P1 mutation controls (each edit must turn a rule red)', (
     ['writer any org', 'mig', 'WHERE m.organization_id = p_org ', 'WHERE true '],
     ['pinned body redefined', 'mig', "SET LOCAL lock_timeout = '3s';", "SET LOCAL lock_timeout = '3s';\nCREATE OR REPLACE FUNCTION public.can_review_submission(p uuid) RETURNS boolean LANGUAGE sql AS $x$ SELECT true $x$;"],
     ['member key not cascading', 'mig', 'ON DELETE CASCADE ON UPDATE CASCADE', 'ON UPDATE CASCADE'],
+    ['q30 ledger term dropped', 'mig', "    ('ledger 20261229100000 present (BACKLOG-4276 q30 must be applied first)', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261229100000')),\n", ''],
+    ['pre-q30 rows_multi pin back', 'mig', "'c1dc3b9ccb70ddb66a75aa7bd92697ae')\n  ) c(k, ok)\n   WHERE c.ok IS NOT TRUE;\n  IF bad IS NOT NULL THEN\n    RAISE EXCEPTION 'MIGRATION", "'08ea53083ce7d6f57a3a735617fcb4ef')\n  ) c(k, ok)\n   WHERE c.ok IS NOT TRUE;\n  IF bad IS NOT NULL THEN\n    RAISE EXCEPTION 'MIGRATION"],
     ['rollback keeps the predicate', 'rb', 'DROP FUNCTION public.can_review_submission_of(uuid, uuid);\n', ''],
     ['rollback keeps a table', 'rb', 'DROP TABLE public.organization_groups;\n', ''],
     ['rollback with CASCADE', 'rb', 'DROP TABLE public.organization_groups;', 'DROP TABLE public.organization_groups CASCADE;'],

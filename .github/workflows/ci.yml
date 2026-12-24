@@ -1531,11 +1531,11 @@ jobs:
               gate "$T/backlog-4276/gen_t5.py" check
               gate "$T/backlog-4276/gen_t5.py" selftest
               negative "$T/backlog-4276/gen_t5.py" selftest --control-green-ok
-              # BACKLOG-4293 P1 (migration 20261224100000): files match gen.py; judge on planted answers; negative control
+              # BACKLOG-4293 P1 (migration 20261230100000): files match gen.py; judge on planted answers; negative control
               gate "$T/backlog-4293/gen.py" check
               gate "$T/backlog-4293/gen.py" selftest
               negative "$T/backlog-4293/gen.py" selftest --control-green-ok
-              # BACKLOG-4293 P2 (migration 20261224110000): files match gen_p2.py; judge on planted answers; negative control
+              # BACKLOG-4293 P2 (migration 20261230110000): files match gen_p2.py; judge on planted answers; negative control
               gate "$T/backlog-4293/gen_p2.py" check
               gate "$T/backlog-4293/gen_p2.py" selftest
               negative "$T/backlog-4293/gen_p2.py" selftest --control-green-ok

@@ -1,11 +1,11 @@
-"""BACKLOG-4293 P1: the SQL text of migration 20261224100000 (brokerage groups: tables, write functions, the group
+"""BACKLOG-4293 P1: the SQL text of migration 20261230100000 (brokerage groups: tables, write functions, the group
 predicate) and its rollback. Imported by gen.py, which assembles, pins and checks it; nothing here writes a file.
 
 Every function statement ends in a line '$fn$;' followed by its REVOKE / GRANT lines (gen.py's static rules hold that).
 Anchors in /*TAG:name*/ comments are where the mutation controls edit; they are part of the pinned bodies.
 """
 
-V = '20261224100000'
+V = '20261230100000'
 NAME = 'backlog_4293_groups'
 PREV = '20261220190000'   # the last migration on int-portal/brokerage-groups (BACKLOG-4276 T5)
 
