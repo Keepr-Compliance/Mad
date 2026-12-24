@@ -586,6 +586,15 @@ const CLOUD_GATED_PAGES: Record<string, PageEntry> = {
     invoke: async () =>
       (await import('@/app/dashboard/deals/[id]/page')).default({
         params: Promise.resolve({ id: OWN_SUBMISSION_ID }),
+        searchParams: Promise.resolve({}),
+      }),
+    refused: { element: 'div' },
+  },
+  'app/dashboard/deals/[id]/messages/[messageId]/page.tsx': {
+    invoke: async () =>
+      (await import('@/app/dashboard/deals/[id]/messages/[messageId]/page')).default({
+        params: Promise.resolve({ id: OWN_SUBMISSION_ID, messageId: OWN_SUBMISSION_ID }),
+        searchParams: Promise.resolve({}),
       }),
     refused: { element: 'div' },
   },
@@ -1202,7 +1211,7 @@ describe('discovery can see what it claims to see', () => {
     const pages = discoverDashboardPages();
     expect(pages).toContain('app/dashboard/page.tsx');
     expect(pages).toContain('app/dashboard/users/[id]/page.tsx');
-    expect(pages.length).toBe(26); // base 19; BACKLOG-4295 PR-2: + deals, deals/[id]; BACKLOG-4238: + account/ai-apps, account/ai-apps/connect/[requestId]; BACKLOG-3513 PR-3b: + reports/d/[id]; BACKLOG-3962: + settings/domain; BACKLOG-3513 PR-3a: + reports/submissions; BACKLOG-3505: + reports; BACKLOG-4007: - people (now a card on settings, /dashboard/people redirects in next.config.mjs); BACKLOG-4007 PR-3: + setup
+    expect(pages.length).toBe(27); // base 19; BACKLOG-4295 PR-2: + deals, deals/[id], deals/[id]/messages/[messageId]; BACKLOG-4238: + account/ai-apps, account/ai-apps/connect/[requestId]; BACKLOG-3513 PR-3b: + reports/d/[id]; BACKLOG-3962: + settings/domain; BACKLOG-3513 PR-3a: + reports/submissions; BACKLOG-3505: + reports; BACKLOG-4007: - people (now a card on settings, /dashboard/people redirects in next.config.mjs); BACKLOG-4007 PR-3: + setup
   });
 
   it('finds route handlers, keyed POSIX on any OS (R8)', () => {

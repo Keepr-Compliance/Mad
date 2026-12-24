@@ -36,7 +36,9 @@ const SHORT_LABELS = new Set([
   'deals_type_other', 'deals_contact_primary', 'deals_contact_deleted', 'deals_contact_no_name',
   'deals_item_due', 'deals_role_client_purchase', 'deals_role_client_sale', 'deals_role_agent',
   'deals_role_buyers_agent', 'deals_role_listing_agent', 'deals_role_co_agent', 'deals_role_hoa_management',
-  'deals_role_unknown',
+  'deals_role_unknown', 'deals_message_back', 'deals_label_needs_review', 'deals_label_hidden',
+  'deals_no_subject', 'deals_message_from', 'deals_message_to', 'deals_message_cc',
+  'deals_message_part', 'deals_unknown_sender', 'deals_unknown_date',
 ]);
 
 const files: string[] = [];
@@ -168,6 +170,22 @@ describe('the pending-wording registry', () => {
       ['deals_role_transaction_coordinator', 'DEALS-93'], // BACKLOG-4295
       ['deals_role_hoa_management', 'DEALS-94'], // BACKLOG-4295
       ['deals_role_unknown', 'DEALS-95'], // BACKLOG-4295
+      ['deals_message_back', 'DEALS-49'], // BACKLOG-4295
+      ['deals_messages_more', 'DEALS-103'], // BACKLOG-4295
+      ['deals_messages_short', 'DEALS-104'], // BACKLOG-4295
+      ['deals_messages_earlier', 'DEALS-105'], // BACKLOG-4295
+      ['deals_messages_later', 'DEALS-106'], // BACKLOG-4295
+      ['deals_label_needs_review', 'DEALS-45'], // BACKLOG-4295
+      ['deals_label_hidden', 'DEALS-46'], // BACKLOG-4295
+      ['deals_label_unknown', 'DEALS-47'], // BACKLOG-4295
+      ['deals_no_subject', 'DEALS-48'], // BACKLOG-4295
+      ['deals_message_from', 'DEALS-50'], // BACKLOG-4295
+      ['deals_message_to', 'DEALS-51'], // BACKLOG-4295
+      ['deals_message_cc', 'DEALS-52'], // BACKLOG-4295
+      ['deals_message_part', 'DEALS-55'], // BACKLOG-4295
+      ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
+      ['deals_unknown_sender', 'DEALS-97'], // BACKLOG-4295
+      ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.

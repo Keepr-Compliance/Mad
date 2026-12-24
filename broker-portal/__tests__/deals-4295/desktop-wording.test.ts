@@ -38,6 +38,8 @@ describe('texts reused from the desktop app', () => {
     'deals_open_todos', 'deals_contact_withheld', 'deals_contacts_more', 'deals_checklist_more',
     'deals_refused_not_signed_in', 'deals_refused_impersonating', 'deals_refused_not_entitled',
     'deals_refused_rate_limited', 'deals_refused_not_found', 'deals_refused_busy', 'deals_refused_error', 'deals_saved_from',
+    'deals_label_unknown', 'deals_message_part', 'deals_messages_hidden', 'deals_messages_more', 'deals_messages_short',
+    'deals_messages_earlier', 'deals_messages_later',
   ];
   it('every deals_* entry is either from the desktop or named as new', () => {
     const keys = Object.keys(W).filter((k) => k.startsWith('deals_'));

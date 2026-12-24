@@ -132,6 +132,22 @@ export const PENDING_WORDING: {
   readonly deals_role_transaction_coordinator: PendingText;
   readonly deals_role_hoa_management: PendingText;
   readonly deals_role_unknown: PendingText;
+  readonly deals_message_back: PendingText;
+  readonly deals_messages_more: PendingText;
+  readonly deals_messages_short: PendingText;
+  readonly deals_messages_earlier: PendingText;
+  readonly deals_messages_later: PendingText;
+  readonly deals_label_needs_review: PendingText;
+  readonly deals_label_hidden: PendingText;
+  readonly deals_label_unknown: PendingText;
+  readonly deals_no_subject: PendingText;
+  readonly deals_message_from: PendingText;
+  readonly deals_message_to: PendingText;
+  readonly deals_message_cc: PendingText;
+  readonly deals_message_part: PendingText;
+  readonly deals_messages_hidden: PendingText;
+  readonly deals_unknown_sender: PendingText;
+  readonly deals_unknown_date: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -783,6 +799,113 @@ export const PENDING_WORDING: {
     id: 'DEALS-95',
     servedAt: 'a contact with no role',
     text: 'Unknown Role',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionHeader.tsx:229
+  deals_message_back: {
+    id: 'DEALS-49',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (link back to the deal)',
+    text: 'Back',
+    approved: false,
+  },
+  // No text says so on the page: attachments are not counted on the web. The web functions pass p_files false
+  // (migration 20261231100000), so a count needs a change to those readers when files are switched on.
+  deals_messages_more: {
+    id: 'DEALS-103',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (under Messages, when they do not fit on one page)',
+    text: 'More messages are on other pages.',
+    approved: false,
+  },
+  deals_messages_short: {
+    id: 'DEALS-104',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (in an open conversation)',
+    text: 'Long messages are shortened here. View Full shows the whole message.',
+    approved: false,
+  },
+  deals_messages_earlier: {
+    id: 'DEALS-105',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (before the first message of an open conversation, when there is a next page)',
+    text: 'Earlier messages of this conversation may be on the next page.',
+    approved: false,
+  },
+  deals_messages_later: {
+    id: 'DEALS-106',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (after the last message of an open conversation, when there is a previous page)',
+    text: 'Later messages of this conversation may be on the previous page.',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/ReviewQueueSection.tsx:453
+  deals_label_needs_review: {
+    id: 'DEALS-45',
+    servedAt: 'messages (label pill)',
+    text: 'Needs review',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/ConversationViewModal.tsx:944
+  deals_label_hidden: {
+    id: 'DEALS-46',
+    servedAt: 'messages (label pill)',
+    text: 'Hidden from export',
+    approved: false,
+  },
+  deals_label_unknown: {
+    id: 'DEALS-47',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (this deal\'s labels were cut from the answer)',
+    text: 'Review labels are not shown for this message.',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/EmailThreadCard.tsx:202
+  deals_no_subject: {
+    id: 'DEALS-48',
+    servedAt: 'an email with no subject',
+    text: '(No Subject)',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:325
+  deals_message_from: {
+    id: 'DEALS-50',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
+    text: 'From:',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:334
+  deals_message_to: {
+    id: 'DEALS-51',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
+    text: 'To:',
+    approved: false,
+  },
+  // desktop: electron/services/folderExport/emailExportHelpers.ts:92
+  deals_message_cc: {
+    id: 'DEALS-52',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
+    text: 'CC:',
+    approved: false,
+  },
+  deals_message_part: {
+    id: 'DEALS-55',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (long body; {n} and {total} numbers)',
+    text: 'Part {n} of {total}',
+    approved: false,
+  },
+  deals_messages_hidden: {
+    id: 'DEALS-59',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Texts and Emails tabs (messages_hidden true)',
+    text: 'Emails and texts are not shown: this deal was not saved from your Keepr Cloud computer, or none is chosen yet.',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:328
+  deals_unknown_sender: {
+    id: 'DEALS-97',
+    servedAt: 'a message with no sender',
+    text: 'Unknown',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:304
+  deals_unknown_date: {
+    id: 'DEALS-98',
+    servedAt: 'a message with no date',
+    text: 'Unknown date',
     approved: false,
   },
 };

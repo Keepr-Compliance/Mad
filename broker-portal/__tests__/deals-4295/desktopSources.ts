@@ -35,4 +35,13 @@ export const DESKTOP_SOURCES: Record<string, readonly [file: string, snippet: st
   deals_role_transaction_coordinator: ['src/constants/contactRoles.ts', '[SPECIFIC_ROLES.TRANSACTION_COORDINATOR]: "Transaction Coordinator (TC)"'],
   deals_role_hoa_management: ['src/constants/contactRoles.ts', '[SPECIFIC_ROLES.HOA_MANAGEMENT]: "HOA Management"'],
   deals_role_unknown: ['src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx', '"Unknown Role"'],
+  deals_message_back: ['src/components/transactionDetailsModule/components/TransactionHeader.tsx', '>Back<'],
+  deals_label_needs_review: ['src/components/transactionDetailsModule/components/ReviewQueueSection.tsx', '>Needs review<'],
+  deals_label_hidden: ['src/components/transactionDetailsModule/components/modals/ConversationViewModal.tsx', '>Hidden from export<'],
+  deals_no_subject: ['src/components/transactionDetailsModule/components/EmailThreadCard.tsx', '"(No Subject)"'],
+  deals_message_from: ['src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx', '>From:<'],
+  deals_message_to: ['src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx', '>To:<'],
+  deals_message_cc: ['electron/services/folderExport/emailExportHelpers.ts', '>CC:</span>'],
+  deals_unknown_sender: ['src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx', ': "Unknown"}'],
+  deals_unknown_date: ['src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx', '"Unknown date"'],
 };

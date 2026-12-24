@@ -36,14 +36,17 @@ describe('static: My deals reads only through the web_* functions with the sessi
   it('finds the files it checks', () => {
     const rel = FILES.map((f) => path.relative(ROOT, f).split(path.sep).join('/')).sort();
     expect(rel).toEqual([
+      'app/dashboard/deals/[id]/messages/[messageId]/page.tsx',
       'app/dashboard/deals/[id]/page.tsx',
       'app/dashboard/deals/page.tsx',
       'components/deals/DealChecklists.tsx',
       'components/deals/DealContacts.tsx',
       'components/deals/DealFilters.tsx',
+      'components/deals/DealMessages.tsx',
       'components/deals/DealsAutoRefresh.tsx',
       'components/deals/DealsParts.tsx',
       'lib/deals/listUrl.ts',
+      'lib/deals/messages.ts',
       'lib/deals/nav.ts',
       'lib/deals/text.ts',
       'lib/deals/types.ts',
@@ -56,12 +59,14 @@ describe('static: My deals reads only through the web_* functions with the sessi
     expect(src).not.toMatch(/supabase\/service|createServiceClient|SUPABASE_SERVICE_ROLE|impersonation-guards|getDataClient|scoped-client/);
     expect(src).not.toMatch(/\.from\(\s*['"`]/);
     expect(src).not.toMatch(/get:\s*true/);
+    // Message bodies and every reader value are text: never parsed as HTML (SR S3).
+    expect(src).not.toMatch(/dangerouslySetInnerHTML|innerHTML/);
   });
 
-  it('the only rpc names are web_list_deals and web_get_deal (and cloud_autosave_entitled for the nav entry)', () => {
+  it('the only rpc names are the four web_* functions (and cloud_autosave_entitled for the nav entry)', () => {
     const names = new Set<string>();
     for (const f of FILES) for (const m of readFileSync(f, 'utf8').matchAll(/['"`](web_[a-z_]+|cloud_[a-z_]+)['"`]/g)) names.add(m[1]);
-    expect([...names].sort()).toEqual(['cloud_autosave_entitled', 'web_get_deal', 'web_list_deals']);
+    expect([...names].sort()).toEqual(['cloud_autosave_entitled', 'web_get_deal', 'web_get_message', 'web_list_deal_messages', 'web_list_deals']);
     const reads = readFileSync(path.join(ROOT, 'lib/deals/webReads.ts'), 'utf8');
     expect(reads).toMatch(/from '@\/lib\/supabase\/server'/);
   });
@@ -113,6 +118,7 @@ describe('the nav entry', () => {
   it('phone title', () => {
     expect(getPhoneTitle('/dashboard/deals')).toBe(PENDING_WORDING.deals_title.text);
     expect(getPhoneTitle('/dashboard/deals/abc')).toBe(PENDING_WORDING.deals_title.text);
+    expect(getPhoneTitle('/dashboard/deals/abc/messages/def')).toBe(PENDING_WORDING.deals_title.text);
   });
 });
 
