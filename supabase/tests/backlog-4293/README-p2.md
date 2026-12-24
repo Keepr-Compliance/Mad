@@ -12,7 +12,11 @@ Checks: `python3 -I gen_p2.py check`, `python3 -I gen_p2.py selftest` and the ne
 `python3 -I gen_p2.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part `rest`).
 Text checks in jest: `broker-portal/__tests__/migrations/brokerage-groups-4293-p2.test.ts`.
 
-**Nothing here has been sent to a database.** The truth tables come from a model of the predicate (`pred` in
+**s0 was sent once to the test database, rolled back (2026-12-24, pm_comments 399f8314): red, 71 of 2,081 checks, and too
+slow (two units, 22.1 s).** Both were defects of this kit, not of the migration (md5 96d77ec8, unchanged): the fixture
+wrote the `submission_attempts` rows under random ids, so the `ATT_` probes could not map any row back to its key and
+answered `[]`; and every check extended one jsonb value, which costs quadratic time. The files below are the corrected
+kit and have NOT been sent. The truth tables come from a model of the predicate (`pred` in
 `gen_p2.py`) that the generator checks cell by cell against P1's specification (`gen.TRUTH`) before writing anything.
 
 ## What the migration changes
@@ -59,9 +63,9 @@ SQL text does not change for this: the case is in one place, P1's `_org_group_cl
   the same SQLSTATE). s0 records whether anon holds SELECT; if it does not, `M_select_to_public` cannot be told from
   clean and the judge says so.
 
-## Hosted-test calls (WRITTEN, NOT SENT)
+## Hosted-test calls (corrected kit: WRITTEN, NOT SENT)
 
-Each call: statement_timeout 45 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; P1's fixture (refuses
+Each call: statement_timeout 30 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; P1's fixture (refuses
 unless 20261220190000 is applied and 20261230100000 is not) plus P2's rows (refuses if 20261230110000 is applied or a
 reader is not at its current body); then one main block ending in `RAISE EXCEPTION 'GROUPS2-ANSWER <json>'`.
 
@@ -88,27 +92,34 @@ mutation; then
 7. a second run refuses; the rollback runs and restores every function fingerprint and policy fingerprint to the
    baseline; P1 stays.
 
-Every probe runs in its own block that is always undone, so cells do not depend on order. The answer is compact: per
-unit the check count, the failing checks (first 40) and the controls' named checks.
+The clean unit runs all of it, once per call. A mutation unit runs the group setup, the probe families its named checks
+belong to, the catalog checks and the rollback (`unit_families` in `gen_p2.py`); the judge knows how many checks each
+unit must record. Every probe runs in its own block that is always undone, so cells do not depend on order. Checks are
+rows of a temporary table. The answer is compact: per unit the check count, the failing checks (first 40, and counted by
+kind), the controls' named checks and `ms`, the time of each phase (apply, setup, each probe family, catalog, rollback).
 
-| Order | File | Units | Expected (unmeasured) |
+| Order | File | Units | Projected (not measured) |
 |---|---|---|---|
-| 1 | `harness-4293p2-s0-structure.sql` | clean, M_sel_orgwide | 6 to 14 s |
-| 2 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | 12 to 30 s |
-| 3 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 12 to 30 s |
-| 4 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 12 to 30 s |
-| 5 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | 14 to 34 s |
+| 1 | `harness-4293p2-s0-structure.sql` | clean, M_sel_orgwide | 4.7 s |
+| 2 | `harness-4293p2-controls-1.sql` | clean, M_upd_orgwide, M_upd_using_orgwide, M_upd_check_orgwide, M_upd_roles_replaced | 6.4 s |
+| 3 | `harness-4293p2-controls-2.sql` | clean, M_select_to_public, M_att_orgwide, M_att_report_arm_dropped, M_trg_orgwide | 6.4 s |
+| 4 | `harness-4293p2-controls-3.sql` | clean, M_tick_orgwide, M_tick_wrong_submitter, M_add_orgwide, M_rm_orgwide | 6.9 s |
+| 5 | `harness-4293p2-controls-4.sql` | clean, M_rs_orgwide, M_rb_keeps_select, M_own_dropped, M_own_ungated, M_upd_own_any_role | 8.4 s |
 | 6 | `harness-4293p2-cost.sql` | cost | 4 to 15 s |
 
-Per unit about 615 probe calls (P1's units: about 250); the `UPD_` probes scan the whole table (cost grows with
-`n_submissions`, recorded in every answer's meta). Read `unit_ms` from s0 and split c1 to c4 before sending if a unit is
-over about 4 s. A unit is skipped (and judged a failure) after 38 s of call time.
+How the projection is made: in the first s0, everything outside the units took 1.58 s, of which 0.50 s was the fixture; the
+other 1.08 s held the 341 baseline probes, so a probe costs at most 3.2 ms. A unit = 0.54 s (P1's clean unit: apply, 300
+checks, rollback) + 3.2 ms x its probes: 615 in the clean unit (2.5 s), 0 to 222 in a mutation unit (0.55 to 1.25 s).
+A call = 1.58 s + its units. The recording of the checks is not in that sum. Re-project from the next s0 before sending c1
+to c4: (total_s - sum of unit_ms) + clean + the slowest mutation unit x their number. The `UPD_` probes scan the whole
+table (`n_submissions` in the meta; 36 on 2026-12-24). A unit is skipped (and judged a failure) after 22 s of call time.
 
 Send (hosted test database only; never production), from the repo root, one call at a time:
 
 1. `python3 -I supabase/tests/backlog-4293/gen_p2.py check`.
 2. Send s0, append the answer to `answers-p2.txt`, then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt s0`.
-   **Stop unless it prints `s0: structure OK`.**
+   **Stop unless it prints `s0: structure OK`.** The judge reads the file as `kt-sql` saved it (no unwrapping by hand);
+   `answers/p2-s0-2026-12-24.raw` is the real first (red) answer and a selftest case.
 3. Send c1, c2, c3, c4, k, appending; then `python3 -I supabase/tests/backlog-4293/gen_p2.py judge answers-p2.txt`.
 
 Each call is expected to answer with an error (HTTP 400) carrying `GROUPS2-ANSWER`. HTTP 200 means something committed:
@@ -154,9 +165,11 @@ also reads this policy and will see the new per-row cost: re-run it at P4. Not m
 
 ### Locks
 
-- Each unit: P1's SHARE ROW EXCLUSIVE on `public.organizations` and `public.organization_members`; P2's ALTER POLICY
+- Each unit: P1's SHARE ROW EXCLUSIVE on `public.organizations` and `public.organization_members` (these units do not
+  run P1's rollback, so not its ACCESS EXCLUSIVE); P2's ALTER POLICY
   takes **ACCESS EXCLUSIVE on `public.transaction_submissions` and `public.submission_attempts` until the unit ends**:
-  other sessions' reads AND writes of those two tables wait meanwhile (unlike P1, reads block too).
+  other sessions' reads AND writes of those two tables wait meanwhile. Measured on the first kit: 9.8 and 10.8 s per
+  unit. Projected now: at most 2.5 s in the clean unit, 0.55 to 1.25 s in a mutation unit.
 - The baseline block (before the units) and the `TRX_` / `WCX_` probes also run ALTER POLICY / DISABLE TRIGGER on
   `public.transaction_submissions` inside undone blocks: ACCESS EXCLUSIVE for each probe (milliseconds).
 - The fixture: row locks on its own new rows for the whole call.

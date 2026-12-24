@@ -4,7 +4,7 @@
 -- Needs: 20261220190000 APPLIED, 20261230100000 and 20261230110000 NOT applied. Test database only, never production.
 -- Units: cost. Migration 20261230110000 md5 96d77ec8cf87ca389565b261e45b94ca on 20261230100000 md5 8346b93290d0f8e0a7e05dd117980f0b.
 -- Answer: ERROR P0001 GROUPS2-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4293/gen_p2.py judge <saved answers> [call]
-SET LOCAL statement_timeout = '45s';
+SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 CREATE TEMP TABLE t_probe (k text PRIMARY KEY, v numeric) ON COMMIT DROP;
@@ -115,6 +115,20 @@ BEGIN
 END $h$;
 -- P2 helpers (plpgsql where a table the migration changes is read; none names an object P1 or P2 adds)
 CREATE TEMP TABLE t_base (k text PRIMARY KEY, v text) ON COMMIT DROP;
+-- every check is one row (a jsonb value extended once per check costs quadratic time in the number of checks)
+CREATE TEMP TABLE t_res (k text PRIMARY KEY, v text NOT NULL) ON COMMIT DROP;
+CREATE FUNCTION pg_temp.rec(name text, c boolean, detail text) RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  INSERT INTO pg_temp.t_res VALUES (name, pg_temp.pass(c, detail));
+END $h$;
+-- one reader's answer x (a key list) against the wanted list: one row prefix_<key> per key of the universe. An answer
+-- that is no list (an error) fails every cell.
+CREATE FUNCTION pg_temp.cells(prefix text, x text, universe text[], want text[]) RETURNS void LANGUAGE plpgsql AS $h$
+DECLARE a jsonb := pg_temp.j(x);
+BEGIN
+  INSERT INTO pg_temp.t_res
+  SELECT prefix || '_' || u, pg_temp.pass(jsonb_typeof(a) = 'array' AND (a ? u) = (u = ANY (want)), x) FROM unnest(universe) u;
+END $h$;
 CREATE FUNCTION pg_temp.keys(ids jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $h$
   SELECT coalesce(jsonb_agg(t.k ORDER BY t.k COLLATE "C"), '[]'::jsonb) FROM pg_temp.t_fx t
    WHERE jsonb_typeof(ids) = 'array' AND t.v::text IN (SELECT jsonb_array_elements_text(ids))
@@ -1935,25 +1949,30 @@ BEGIN
   INSERT INTO public.submission_checklist_items (id, submission_id, submission_checklist_id, title, is_required, is_checked, sort_order, reviewer_checked)
   VALUES (pg_temp.f('I_OG_SA'), pg_temp.f('A_OG_SA'), pg_temp.f('H_OG_SA'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OG_SB'), pg_temp.f('A_OG_SB'), pg_temp.f('H_OG_SB'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OG_SN'), pg_temp.f('A_OG_SN'), pg_temp.f('H_OG_SN'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OG_S2'), pg_temp.f('A_OG_S2'), pg_temp.f('H_OG_S2'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OG_BN'), pg_temp.f('A_OG_BN'), pg_temp.f('H_OG_BN'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OZ_AZ'), pg_temp.f('A_OZ_AZ'), pg_temp.f('H_OZ_AZ'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OZ_BZ'), pg_temp.f('A_OZ_BZ'), pg_temp.f('H_OZ_BZ'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OE_AE'), pg_temp.f('A_OE_AE'), pg_temp.f('H_OE_AE'), 'Fx 4293 item', true, false, 0, false), (pg_temp.f('I_OE_BE'), pg_temp.f('A_OE_BE'), pg_temp.f('H_OE_BE'), 'Fx 4293 item', true, false, 0, false);
   INSERT INTO public.submission_attempts (id, submission_id, user_id, organization_id)
-  VALUES (gen_random_uuid(), pg_temp.f('S_OG_SA'), pg_temp.f('SA'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_SB'), pg_temp.f('SB'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_SN'), pg_temp.f('SN'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_S2'), pg_temp.f('S2'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_SC'), pg_temp.f('SC'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_SL'), pg_temp.f('SL'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_BA'), pg_temp.f('BA'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_BN'), pg_temp.f('BN'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_BC'), pg_temp.f('BC'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_BS'), pg_temp.f('BS'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OG_IT'), pg_temp.f('IT'), pg_temp.f('OG')),
-         (gen_random_uuid(), pg_temp.f('S_OZ_AZ'), pg_temp.f('AZ'), pg_temp.f('OZ')),
-         (gen_random_uuid(), pg_temp.f('S_OZ_BZ'), pg_temp.f('BZ'), pg_temp.f('OZ')),
-         (gen_random_uuid(), pg_temp.f('S_OZ_SL'), pg_temp.f('SL'), pg_temp.f('OZ')),
-         (gen_random_uuid(), pg_temp.f('S_OE_AE'), pg_temp.f('AE'), pg_temp.f('OE')),
-         (gen_random_uuid(), pg_temp.f('S_OE_BE'), pg_temp.f('BE'), pg_temp.f('OE'));
+  VALUES (pg_temp.f('T_OG_SA'), pg_temp.f('S_OG_SA'), pg_temp.f('SA'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_SB'), pg_temp.f('S_OG_SB'), pg_temp.f('SB'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_SN'), pg_temp.f('S_OG_SN'), pg_temp.f('SN'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_S2'), pg_temp.f('S_OG_S2'), pg_temp.f('S2'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_SC'), pg_temp.f('S_OG_SC'), pg_temp.f('SC'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_SL'), pg_temp.f('S_OG_SL'), pg_temp.f('SL'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_BA'), pg_temp.f('S_OG_BA'), pg_temp.f('BA'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_BN'), pg_temp.f('S_OG_BN'), pg_temp.f('BN'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_BC'), pg_temp.f('S_OG_BC'), pg_temp.f('BC'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_BS'), pg_temp.f('S_OG_BS'), pg_temp.f('BS'), pg_temp.f('OG')),
+         (pg_temp.f('T_OG_IT'), pg_temp.f('S_OG_IT'), pg_temp.f('IT'), pg_temp.f('OG')),
+         (pg_temp.f('T_OZ_AZ'), pg_temp.f('S_OZ_AZ'), pg_temp.f('AZ'), pg_temp.f('OZ')),
+         (pg_temp.f('T_OZ_BZ'), pg_temp.f('S_OZ_BZ'), pg_temp.f('BZ'), pg_temp.f('OZ')),
+         (pg_temp.f('T_OZ_SL'), pg_temp.f('S_OZ_SL'), pg_temp.f('SL'), pg_temp.f('OZ')),
+         (pg_temp.f('T_OE_AE'), pg_temp.f('S_OE_AE'), pg_temp.f('AE'), pg_temp.f('OE')),
+         (pg_temp.f('T_OE_BE'), pg_temp.f('S_OE_BE'), pg_temp.f('BE'), pg_temp.f('OE'));
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('P2 rows', (SELECT count(*) FROM public.transaction_submissions s WHERE s.id IN (SELECT v FROM pg_temp.t_fx)) = 33
-    AND (SELECT count(*) FROM public.submission_attempts a WHERE a.submission_id IN (SELECT v FROM pg_temp.t_fx)) = 16, NULL);
+    AND (SELECT count(*) FROM public.submission_attempts a WHERE a.id IN (SELECT v FROM pg_temp.t_fx)) = 16, NULL);
+  -- every P2 key names a row that exists (a probe maps row ids back to keys: a row under another id would be invisible to it)
+  PERFORM pg_temp.fx_check('every P2 key has its row', NOT EXISTS (
+    SELECT 1 FROM pg_temp.t_fx x WHERE x.v::text LIKE '00000000-0000-4293-8002-%' AND x.k <> 'TPL'
+       AND x.v NOT IN (SELECT s.id FROM public.transaction_submissions s UNION ALL SELECT a.id FROM public.submission_attempts a
+                       UNION ALL SELECT h.id FROM public.submission_checklists h UNION ALL SELECT i.id FROM public.submission_checklist_items i)), NULL);
   -- the reviewer functions can pass their feature gate, and today's gate answers for a brokerage broker
   r := pg_temp.j(pg_temp.call_as(pg_temp.f('AD'), format('SELECT public.check_feature_access(%L::uuid, %L)', pg_temp.s('OG'), 'transaction_checklists'), 'authenticated'));
   PERFORM pg_temp.fx_check('transaction_checklists allowed in OG', r ->> 'allowed' = 'true', r::text);
@@ -1997,38 +2016,39 @@ BEGIN
   PERFORM pg_temp.setbase('K|old2|AD', pg_temp.p2_explain('AD', 'OG')::text);
 END
 $old4293p2b$;
-CREATE FUNCTION pg_temp.checks(rbkey text) RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; r jsonb; x text;
+INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_b1', extract(epoch FROM clock_timestamp()));
+CREATE FUNCTION pg_temp.checks(rbkey text, fams text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb; x text; ms jsonb := '{}'; t0 timestamptz := clock_timestamp(); t1 timestamptz;
 BEGIN
-  -- the cost check: the submissions list of OG at 2N, then at N (the second batch deleted), as BA, BN, AD
   -- setup: groups through the product functions, recorded as checks (W_ ...)
   r := pg_temp.w('AD', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OG'), 'Group A'));
-  res := res || jsonb_build_object('W_create_GA', pg_temp.pass(r ->> 'ok' = 'true', r::text));
+  PERFORM pg_temp.rec('W_create_GA', r ->> 'ok' = 'true', r::text);
   PERFORM pg_temp.put('GA', CASE WHEN r ->> 'group_id' ~ '^[0-9a-f-]{36}$' THEN (r ->> 'group_id')::uuid END);
   r := pg_temp.w('AD', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OG'), 'Group B'));
-  res := res || jsonb_build_object('W_create_GB', pg_temp.pass(r ->> 'ok' = 'true', r::text));
+  PERFORM pg_temp.rec('W_create_GB', r ->> 'ok' = 'true', r::text);
   PERFORM pg_temp.put('GB', CASE WHEN r ->> 'group_id' ~ '^[0-9a-f-]{36}$' THEN (r ->> 'group_id')::uuid END);
   r := pg_temp.w('AD', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OG'), 'Group C'));
-  res := res || jsonb_build_object('W_create_GC', pg_temp.pass(r ->> 'ok' = 'true', r::text));
+  PERFORM pg_temp.rec('W_create_GC', r ->> 'ok' = 'true', r::text);
   PERFORM pg_temp.put('GC', CASE WHEN r ->> 'group_id' ~ '^[0-9a-f-]{36}$' THEN (r ->> 'group_id')::uuid END);
   r := pg_temp.w('ADZ', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OZ'), 'Group Z'));
-  res := res || jsonb_build_object('W_create_GZ', pg_temp.pass(r ->> 'ok' = 'true', r::text));
+  PERFORM pg_temp.rec('W_create_GZ', r ->> 'ok' = 'true', r::text);
   PERFORM pg_temp.put('GZ', CASE WHEN r ->> 'group_id' ~ '^[0-9a-f-]{36}$' THEN (r ->> 'group_id')::uuid END);
   r := pg_temp.w('AD', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GA'), pg_temp.mem('BA:broker,BAG:agent,SA:agent,S2:agent,AG:agent,BXA:broker,BXI:broker,BXP:broker,BS:broker')));
-  res := res || jsonb_build_object('W_set_GA', pg_temp.pass(r ->> 'ok' = 'true' AND (r ->> 'members')::int = 9, r::text));
+  PERFORM pg_temp.rec('W_set_GA', r ->> 'ok' = 'true' AND (r ->> 'members')::int = 9, r::text);
   r := pg_temp.w('AD', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GB'), pg_temp.mem('BB:broker,SB:agent,S2:agent')));
-  res := res || jsonb_build_object('W_set_GB', pg_temp.pass(r ->> 'ok' = 'true' AND (r ->> 'members')::int = 3, r::text));
+  PERFORM pg_temp.rec('W_set_GB', r ->> 'ok' = 'true' AND (r ->> 'members')::int = 3, r::text);
   r := pg_temp.w('AD', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GC'), pg_temp.mem('BC:broker,SC:agent')));
-  res := res || jsonb_build_object('W_set_GC', pg_temp.pass(r ->> 'ok' = 'true' AND (r ->> 'members')::int = 2, r::text));
+  PERFORM pg_temp.rec('W_set_GC', r ->> 'ok' = 'true' AND (r ->> 'members')::int = 2, r::text);
   r := pg_temp.w('ADZ', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GZ'), pg_temp.mem('BZ:broker,AZ:agent')));
-  res := res || jsonb_build_object('W_set_GZ', pg_temp.pass(r ->> 'ok' = 'true' AND (r ->> 'members')::int = 2, r::text));
+  PERFORM pg_temp.rec('W_set_GZ', r ->> 'ok' = 'true' AND (r ->> 'members')::int = 2, r::text);
   -- AGB: an org agent as broker of A, written directly (the function refuses it: W_set_agent_as_broker_refused)
   r := pg_temp.q1(format('INSERT INTO public.organization_group_members (organization_id, group_id, user_id, group_role) VALUES (%L, %L, %L, %L) RETURNING to_jsonb(true)', pg_temp.s('OG'), pg_temp.s('GA'), pg_temp.s('AGB'), 'broker'));
-  res := res || jsonb_build_object('W_direct_agb', pg_temp.pass(r = 'true'::jsonb, r::text));
+  PERFORM pg_temp.rec('W_direct_agb', r = 'true'::jsonb, r::text);
   r := pg_temp.w('AD', format('public.archive_organization_group(%L::uuid)', pg_temp.s('GC')));
-  res := res || jsonb_build_object('W_archive_GC', pg_temp.pass(r ->> 'ok' = 'true' AND r ->> 'already_archived' = 'false', r::text));
+  PERFORM pg_temp.rec('W_archive_GC', r ->> 'ok' = 'true' AND r ->> 'already_archived' = 'false', r::text);
   r := pg_temp.w('ADZ', format('public.archive_organization_group(%L::uuid)', pg_temp.s('GZ')));
-  res := res || jsonb_build_object('W_archive_GZ', pg_temp.pass(r ->> 'ok' = 'true' AND r ->> 'already_archived' = 'false', r::text));
+  PERFORM pg_temp.rec('W_archive_GZ', r ->> 'ok' = 'true' AND r ->> 'already_archived' = 'false', r::text);
+  -- the cost check: the submissions list of OG at 2N, then at N (the second batch deleted), as BA, BN, AD
   PERFORM pg_temp.setbase('K|new2|BA', pg_temp.p2_explain('BA', 'OG')::text);
   PERFORM pg_temp.setbase('K|new2|BN', pg_temp.p2_explain('BN', 'OG')::text);
   PERFORM pg_temp.setbase('K|new2|AD', pg_temp.p2_explain('AD', 'OG')::text);
@@ -2036,34 +2056,37 @@ BEGIN
   PERFORM pg_temp.setbase('K|new1|BA', pg_temp.p2_explain('BA', 'OG')::text);
   PERFORM pg_temp.setbase('K|new1|BN', pg_temp.p2_explain('BN', 'OG')::text);
   PERFORM pg_temp.setbase('K|new1|AD', pg_temp.p2_explain('AD', 'OG')::text);
-  res := res || jsonb_build_object('K_ok_BA', pg_temp.pass(pg_temp.base('K|old2|BA')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new2|BA')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new1|BA')::jsonb ->> 'ok' = 'true', 'old2 ' || pg_temp.base('K|old2|BA') || ' new2 ' || pg_temp.base('K|new2|BA') || ' new1 ' || pg_temp.base('K|new1|BA')));
-  res := res || jsonb_build_object('K_linear_BA', pg_temp.pass((pg_temp.base('K|new2|BA')::jsonb ->> 'hits')::numeric < 3 * (pg_temp.base('K|new1|BA')::jsonb ->> 'hits')::numeric, 'old2 ' || pg_temp.base('K|old2|BA') || ' new2 ' || pg_temp.base('K|new2|BA') || ' new1 ' || pg_temp.base('K|new1|BA')));
-  res := res || jsonb_build_object('K_delta_BA', pg_temp.pass((pg_temp.base('K|new2|BA')::jsonb ->> 'exec_ms')::numeric <= 4 * (pg_temp.base('K|old2|BA')::jsonb ->> 'exec_ms')::numeric + 25, 'old2 ' || pg_temp.base('K|old2|BA') || ' new2 ' || pg_temp.base('K|new2|BA') || ' new1 ' || pg_temp.base('K|new1|BA')));
-  res := res || jsonb_build_object('K_ok_BN', pg_temp.pass(pg_temp.base('K|old2|BN')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new2|BN')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new1|BN')::jsonb ->> 'ok' = 'true', 'old2 ' || pg_temp.base('K|old2|BN') || ' new2 ' || pg_temp.base('K|new2|BN') || ' new1 ' || pg_temp.base('K|new1|BN')));
-  res := res || jsonb_build_object('K_linear_BN', pg_temp.pass((pg_temp.base('K|new2|BN')::jsonb ->> 'hits')::numeric < 3 * (pg_temp.base('K|new1|BN')::jsonb ->> 'hits')::numeric, 'old2 ' || pg_temp.base('K|old2|BN') || ' new2 ' || pg_temp.base('K|new2|BN') || ' new1 ' || pg_temp.base('K|new1|BN')));
-  res := res || jsonb_build_object('K_delta_BN', pg_temp.pass((pg_temp.base('K|new2|BN')::jsonb ->> 'exec_ms')::numeric <= 4 * (pg_temp.base('K|old2|BN')::jsonb ->> 'exec_ms')::numeric + 25, 'old2 ' || pg_temp.base('K|old2|BN') || ' new2 ' || pg_temp.base('K|new2|BN') || ' new1 ' || pg_temp.base('K|new1|BN')));
-  res := res || jsonb_build_object('K_ok_AD', pg_temp.pass(pg_temp.base('K|old2|AD')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new2|AD')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new1|AD')::jsonb ->> 'ok' = 'true', 'old2 ' || pg_temp.base('K|old2|AD') || ' new2 ' || pg_temp.base('K|new2|AD') || ' new1 ' || pg_temp.base('K|new1|AD')));
-  res := res || jsonb_build_object('K_linear_AD', pg_temp.pass((pg_temp.base('K|new2|AD')::jsonb ->> 'hits')::numeric < 3 * (pg_temp.base('K|new1|AD')::jsonb ->> 'hits')::numeric, 'old2 ' || pg_temp.base('K|old2|AD') || ' new2 ' || pg_temp.base('K|new2|AD') || ' new1 ' || pg_temp.base('K|new1|AD')));
-  res := res || jsonb_build_object('K_delta_AD', pg_temp.pass((pg_temp.base('K|new2|AD')::jsonb ->> 'exec_ms')::numeric <= 4 * (pg_temp.base('K|old2|AD')::jsonb ->> 'exec_ms')::numeric + 25, 'old2 ' || pg_temp.base('K|old2|AD') || ' new2 ' || pg_temp.base('K|new2|AD') || ' new1 ' || pg_temp.base('K|new1|AD')));
-  res := res || jsonb_build_object('K_values', (SELECT jsonb_object_agg(k, v::jsonb) FROM pg_temp.t_base WHERE k LIKE 'K|%'));
-  RETURN res;
+  PERFORM pg_temp.rec('K_ok_BA', pg_temp.base('K|old2|BA')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new2|BA')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new1|BA')::jsonb ->> 'ok' = 'true', 'old2 ' || pg_temp.base('K|old2|BA') || ' new2 ' || pg_temp.base('K|new2|BA') || ' new1 ' || pg_temp.base('K|new1|BA'));
+  PERFORM pg_temp.rec('K_linear_BA', (pg_temp.base('K|new2|BA')::jsonb ->> 'hits')::numeric < 3 * (pg_temp.base('K|new1|BA')::jsonb ->> 'hits')::numeric, 'old2 ' || pg_temp.base('K|old2|BA') || ' new2 ' || pg_temp.base('K|new2|BA') || ' new1 ' || pg_temp.base('K|new1|BA'));
+  PERFORM pg_temp.rec('K_delta_BA', (pg_temp.base('K|new2|BA')::jsonb ->> 'exec_ms')::numeric <= 4 * (pg_temp.base('K|old2|BA')::jsonb ->> 'exec_ms')::numeric + 25, 'old2 ' || pg_temp.base('K|old2|BA') || ' new2 ' || pg_temp.base('K|new2|BA') || ' new1 ' || pg_temp.base('K|new1|BA'));
+  PERFORM pg_temp.rec('K_ok_BN', pg_temp.base('K|old2|BN')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new2|BN')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new1|BN')::jsonb ->> 'ok' = 'true', 'old2 ' || pg_temp.base('K|old2|BN') || ' new2 ' || pg_temp.base('K|new2|BN') || ' new1 ' || pg_temp.base('K|new1|BN'));
+  PERFORM pg_temp.rec('K_linear_BN', (pg_temp.base('K|new2|BN')::jsonb ->> 'hits')::numeric < 3 * (pg_temp.base('K|new1|BN')::jsonb ->> 'hits')::numeric, 'old2 ' || pg_temp.base('K|old2|BN') || ' new2 ' || pg_temp.base('K|new2|BN') || ' new1 ' || pg_temp.base('K|new1|BN'));
+  PERFORM pg_temp.rec('K_delta_BN', (pg_temp.base('K|new2|BN')::jsonb ->> 'exec_ms')::numeric <= 4 * (pg_temp.base('K|old2|BN')::jsonb ->> 'exec_ms')::numeric + 25, 'old2 ' || pg_temp.base('K|old2|BN') || ' new2 ' || pg_temp.base('K|new2|BN') || ' new1 ' || pg_temp.base('K|new1|BN'));
+  PERFORM pg_temp.rec('K_ok_AD', pg_temp.base('K|old2|AD')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new2|AD')::jsonb ->> 'ok' = 'true' AND pg_temp.base('K|new1|AD')::jsonb ->> 'ok' = 'true', 'old2 ' || pg_temp.base('K|old2|AD') || ' new2 ' || pg_temp.base('K|new2|AD') || ' new1 ' || pg_temp.base('K|new1|AD'));
+  PERFORM pg_temp.rec('K_linear_AD', (pg_temp.base('K|new2|AD')::jsonb ->> 'hits')::numeric < 3 * (pg_temp.base('K|new1|AD')::jsonb ->> 'hits')::numeric, 'old2 ' || pg_temp.base('K|old2|AD') || ' new2 ' || pg_temp.base('K|new2|AD') || ' new1 ' || pg_temp.base('K|new1|AD'));
+  PERFORM pg_temp.rec('K_delta_AD', (pg_temp.base('K|new2|AD')::jsonb ->> 'exec_ms')::numeric <= 4 * (pg_temp.base('K|old2|AD')::jsonb ->> 'exec_ms')::numeric + 25, 'old2 ' || pg_temp.base('K|old2|AD') || ' new2 ' || pg_temp.base('K|new2|AD') || ' new1 ' || pg_temp.base('K|new1|AD'));
+  RETURN ms;
 END $h$;
 CREATE FUNCTION pg_temp.u_cost() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; applied text; ok boolean; c jsonb;
+DECLARE res jsonb := '{}'; applied text; ok boolean; ms jsonb; t0 timestamptz := clock_timestamp(); ap numeric;
 BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'm1') || (SELECT v FROM pg_temp.t_sql WHERE k = 'l1') || (SELECT v FROM pg_temp.t_sql WHERE k = 'm2'));
+  ap := round(extract(epoch FROM clock_timestamp() - t0) * 1000, 1);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', applied));
   IF applied <> 'ok' THEN RETURN res; END IF;
   EXECUTE 'SELECT true' INTO ok;
   res := res || jsonb_build_object('T_live', pg_temp.pass(ok, 'the mutation is not in place'));
-  c := pg_temp.checks('rb');
-  -- compact answer: the count, the failing checks (first 40), the named ones, the cost values
-  RETURN res || jsonb_build_object('n', (SELECT count(*) FROM jsonb_each(c) e WHERE e.key <> 'K_values'),
-    'nfail', (SELECT count(*) FROM jsonb_each_text(c) e WHERE e.key <> 'K_values' AND e.value <> 'PASS'),
-    'fail', coalesce((SELECT jsonb_object_agg(f.key, f.value) FROM (SELECT e.key, e.value FROM jsonb_each_text(c) e
-                       WHERE e.key <> 'K_values' AND e.value <> 'PASS' ORDER BY e.key LIMIT 40) f), '{}'::jsonb),
-    'named', coalesce((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each_text(c) e WHERE e.key = ANY (ARRAY[]::text[])), '{}'::jsonb),
-    'cost', c -> 'K_values');
+  ms := pg_temp.checks('rb', NULL::text[]);
+  -- compact answer: the count, the failing checks (first 40, and counted by kind), the named ones, the phase times
+  RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res),
+    'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
+    'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e
+                          WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e
+                       WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 40) f), '{}'::jsonb),
+    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY[]::text[])), '{}'::jsonb),
+    'ms', jsonb_build_object('apply', ap) || ms,
+    'cost', (SELECT jsonb_object_agg(b.k, b.v::jsonb) FROM pg_temp.t_base b WHERE b.k LIKE 'K|%'));
 END $h$;
 DO $g4293p2k$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; meta jsonb; main_err text; fin text; started numeric; t0 timestamptz;
@@ -2073,9 +2096,10 @@ BEGIN
     'can_review_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission(uuid)')),
     'anon_select_priv', pg_temp.base('anon_select_priv'), 'anon_update_priv', pg_temp.base('anon_update_priv'),
     'n_submissions', pg_temp.base('n_submissions'),
+    'baseline_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_b1') - (SELECT v FROM pg_temp.t_probe WHERE k = 't_fx1')) * 1000, 2),
     'fixture_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx1') - (SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0')) * 1000, 2));
   -- unit cost
-  IF extract(epoch FROM clock_timestamp()) - started > 38 THEN
+  IF extract(epoch FROM clock_timestamp()) - started > 22 THEN
     res := res || jsonb_build_object('cost', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
   ELSE
     t0 := clock_timestamp();
