@@ -76,6 +76,15 @@ function callerTerms(check: string): string[] | null {
   return terms.sort();
 }
 
+/** comments removed, whitespace collapsed */
+const normaliseSql = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ').replace(/\s+/g, ' ').trim();
+/** the caller-check block of the setter and the reader, normalised: the plain table reference with its alias in FROM,
+ *  one JOIN, the five AND terms, the not_allowed refusal */
+const CALLER_CHECK =
+  'IF NOT EXISTS (SELECT 1 FROM public.organization_members m JOIN public.organizations o ON o.id = m.organization_id ' +
+  "WHERE m.organization_id = p_org AND m.user_id = v_uid AND m.role IN ('admin', 'it_admin') AND m.license_status = 'active' " +
+  "AND o.personal_owner_user_id IS NULL) THEN RETURN jsonb_build_object('ok', false, 'error', 'not_allowed'); END IF;";
+
 /** function and table names that earlier migrations already write */
 function earlierNames(): { fns: Set<string>; tabs: Set<string> } {
   const fns = new Set<string>();
@@ -149,6 +158,14 @@ function problems(mig: string, rb: string): string[] {
   // SR review b1693a88 S1: the caller check, parsed. Its WHERE condition must be exactly these five terms joined by AND,
   // with no OR anywhere (an OR widens it: "AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin'" lets an IT
   // admin of any brokerage through, and every term still appears in the text)
+  // SR delta dfb42fa8: the WHOLE caller-check block, FROM and JOIN included, pinned as normalised text (a subquery in
+  // the FROM that relabels every membership as p_org keeps every WHERE term and still lets any admin through)
+  for (const fn of ['set_org_ai_connections', 'get_org_ai_connections']) {
+    const s = stmt(mig, fn);
+    if (s.split('  IF NOT EXISTS (SELECT 1\n').length - 1 !== 1) out.push(`${fn}: not exactly one caller-check block`);
+    const got = normaliseSql(memberCheck(s));
+    if (got !== CALLER_CHECK) out.push(`${fn}: the caller-check block is not the pinned text: ${got}`);
+  }
   for (const fn of ['set_org_ai_connections', 'get_org_ai_connections']) {
     const terms = callerTerms(memberCheck(stmt(mig, fn)));
     if (terms === null) out.push(`${fn}: the caller check has no WHERE ... ) THEN condition`);
@@ -208,6 +225,10 @@ describe('BACKLOG-4297 P1 migration 20261228100000 (AI app connections switch)',
     ['the setter caller check dropped', 'mig', "                    AND m.role IN ('admin', 'it_admin')                                          /*SET:role*/\n                    AND m.license_status = 'active'                                              /*SET:active*/\n                    AND o.personal_owner_user_id IS NULL) THEN                                   /*SET:brokerage*/\n    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n  END IF;\n  -- create", "                    AND true) THEN\n    RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');\n  END IF;\n  -- create"],
     // SR review b1693a88 S1, the reviewer's exact text (setter and reader: both lines, so the shared-block rule alone holds)
     ['an IT admin of any brokerage passes the caller check (reviewer mutation, both statements)', 'mig2', 'AND m.user_id = v_uid ', "AND m.user_id = v_uid OR m.user_id = v_uid AND m.role = 'it_admin' "],
+    // SR delta dfb42fa8, the reviewer's defeat of the WHERE parser (both statements): every membership relabelled as p_org
+    ['the caller-check FROM replaced by a subquery that relabels every membership as p_org (both statements)', 'mig2',
+     '                   FROM public.organization_members m\n                   JOIN public.organizations o ON o.id = m.organization_id\n                  WHERE m.organization_id = p_org',
+     '                   FROM (SELECT p_org AS organization_id, x.user_id, x.role, x.license_status FROM public.organization_members x) m\n                   JOIN public.organizations o ON o.id = m.organization_id\n                  WHERE m.organization_id = p_org'],
     ['the setter support guard dropped', 'mig', "  END IF;\n  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*SET:support*/\n    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n  IF p_org IS NULL OR p_enabled IS NULL", "  END IF;\n  IF p_org IS NULL OR p_enabled IS NULL"],
     ['the predicate granted to authenticated', 'mig', 'FROM PUBLIC, anon, authenticated, service_role;\n\n-- ============================================================================ new: the switch\n', 'FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public.ai_connections_allowed(uuid) TO authenticated;\n\n-- ============================================================================ new: the switch\n'],
     ['TRUNCATE granted on the switch table', 'mig', 'REVOKE ALL ON TABLE public.org_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;\n', 'REVOKE ALL ON TABLE public.org_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;\nGRANT TRUNCATE ON TABLE public.org_ai_connection_settings TO authenticated;\n'],
