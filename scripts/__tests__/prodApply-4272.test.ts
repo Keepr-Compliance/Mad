@@ -139,6 +139,19 @@ function deriveList(): Array<[string, string]> {
       ["read", `${d}/postcheck-final-x3.sql`]);
   }
   out.push(["read", state71]);
+  // Sitting C on a new arm (BACKLOG-4276, made by gen_4276.py): state read, starting-state final (final-x3, as the last
+  // final of sitting B), the pre-read; apply-order lines 54-58 each with its post-check and its final 4276t1..t5, a guard
+  // read before every apply but the first; the state read again.
+  out.push(["read", STATE76], ["read", `${d}/postcheck-final-x3.sql`], ["read", PREREAD76]);
+  for (let ln = 54; ln <= 58; ln++) {
+    const f = order[ln - 1].split("|").map((s) => s.trim());
+    expect(f[0]).toBe(VERSIONS_4276[ln - 54]);
+    const wrappers = tree.filter((p) => p.endsWith(`/apply-${f[0]}.sql`));
+    expect(wrappers).toEqual([`supabase/tests/backlog-4276/apply-${f[0]}.sql`]);
+    if (ln > 54) out.push(["read", GUARD76]);
+    out.push(["apply", wrappers[0]], ["read", `${d}/${f[4].replace(/^postcheck: /, "")}`], ["read", `${d}/postcheck-final-4276t${ln - 53}.sql`]);
+  }
+  out.push(["read", STATE76]);
   return out;
 }
 
@@ -169,16 +182,22 @@ const RULED_UPDATE = "UPDATE public.cloud_message_links l SET sort_at = coalesce
   + "   AND l.sort_at IS NULL;\n";
 const RULED_UPDATE_MD5 = "39d825b988943fd2ff59ffcbdb42001a";
 const MIGRATION_120000 = "supabase/migrations/20261220120000_backlog_4271_link_sort_key_backfill.sql";
+// Sitting C (BACKLOG-4276): files written by supabase/tests/backlog-4272-release/gen_4276.py.
+const VERSIONS_4276 = ["20261220150000", "20261220160000", "20261220170000", "20261220180000", "20261220190000"];
+const STATE76 = "supabase/tests/backlog-4272-release/state-read-4276.sql";
+const PREREAD76 = "supabase/tests/backlog-4272-release/preread-4276.sql";
+const GUARD76 = "supabase/tests/backlog-4272-release/guard-read-4276.sql";
+const SITTING_C_FIRST = 97 + CHUNK_ENTRIES + 11;
 // Migrations held out of the list: none on this branch now (20261217120000 is listed from 085). The mechanism stays:
 // a version named here must have files in the tree, and no entry may name it by path or carry one of its files' bytes.
 const HELD_VERSIONS: string[] = [];
 // Versions not yet listable (247 order: after 20261220130000 come BACKLOG-4276, then BACKLOG-4275). Their files are on
 // other int branches, so the rule is by path everywhere, and by bytes wherever the files exist in the tree.
-const NOT_YET_VERSIONS = ["20261220150000", "20261220160000", "20261220170000", "20261220180000", "20261220190000",
-  "20261221100000", "20261221110000"];
-const LAST_LISTED_VERSION = "20261220130000";
+const NOT_YET_VERSIONS = ["20261221100000", "20261221110000", "20261221115000",
+  "20261222100000", "20261222110000", "20261222120000", "20261222130000"];
+const LAST_LISTED_VERSION = "20261220190000";
 const NEVER_LISTED = [/harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /\/readback-after-rollback-[^/]*\.sql$/,
-  /\/harness[-_][^/]*$/, /\/two-session\//, /\/quiet-read-[^/]*\.sql$/, /\/backlog-427[56]([-/])/,
+  /\/harness[-_][^/]*$/, /\/two-session\//, /\/quiet-read-[^/]*\.sql$/, /\/backlog-4275([-/])/, /\/backlog-4276\/(?!apply-202612201[5-9]0000\.sql$)/,
   /\/chunk-read-[^/]*\.sql$/, /\/rehearsal\//, /\/backlog-4271-sw\/apply-20261220120000\.sql$/, /\/marker-read-[^/]*\.sql$/];
 const wrapperVersion = (p: string) => /\/apply-(\d{14})\.sql$/.exec(p)?.[1];
 const versionOf = (e: Entry) => (e.kind === "apply" ? wrapperVersion(e.path) ?? LEDGER_APPLIES[e.path] : undefined);
@@ -188,7 +207,8 @@ const MARKER_MAX_OFFSET = 900;
 const lineOneMarker = (p: string) => /(?:^|\s)marker: ([a-z0-9]+)$/.exec(blob(p).toString("utf8").split("\n")[0])?.[1];
 // The never-listed reads that look for a running entry by its marker. Each pattern is written as concatenated literals
 // ('pre' || '4284c', or '%' || 'chunk' || '4271b' || '%'), so the read never contains it whole.
-const MARKER_READS = ["supabase/tests/backlog-4272-release/marker-read-4271.sql", "supabase/tests/backlog-4272-release/chunk-read-4271.sql"];
+const MARKER_READS = ["supabase/tests/backlog-4272-release/marker-read-4271.sql", "supabase/tests/backlog-4272-release/chunk-read-4271.sql",
+  "supabase/tests/backlog-4272-release/marker-read-4276.sql"];
 function markerPatterns(p: string): string[] {
   const t = blob(p).toString("utf8").split("\n").filter((l) => !l.startsWith("--")).join("\n");
   return [...t.matchAll(/'([a-z0-9]+)' \|\| '([a-z0-9]+)'/g)].map((m) => m[1] + m[2]);
@@ -225,7 +245,8 @@ describe("RELEASE-LIST.txt", () => {
   test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, sitting A (4284 120000, 4271 100000 and 110000), then sitting B (4271 120000 as chunks and a final request, 130000, the ANALYZE, the reader-plan read)", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
-    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + CHUNK_ENTRIES + 1);
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + CHUNK_ENTRIES + 1 + VERSIONS_4276.length);
+    expect(LIST.filter((e) => e.seq >= SITTING_C_FIRST && e.kind === "apply").map((e) => wrapperVersion(e.path))).toEqual(VERSIONS_4276);
     expect(LIST.filter((e) => e.path === CHUNK_FILE).map((e) => e.seq)).toEqual([...Array(CHUNK_ENTRIES).keys()].map((i) => 97 + i));
   });
   test("no entry sends a held migration, a rollback or a never-listed file, by path or by bytes", () => {
@@ -238,7 +259,7 @@ describe("RELEASE-LIST.txt", () => {
     }
     for (const e of LIST) expect([e.path, NEVER_LISTED.some((r) => r.test(e.path))]).toEqual([e.path, false]);
   });
-  test("no entry names a version that is not yet listable (BACKLOG-4276, BACKLOG-4275), by path or by bytes", () => {
+  test("no entry names a version that is not yet listable (BACKLOG-4275, BACKLOG-4292), by path or by bytes", () => {
     const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase"], { cwd: ROOT, encoding: "utf8" }).split("\n");
     for (const v of NOT_YET_VERSIONS) {
       expect(v > LAST_LISTED_VERSION).toBe(true);
@@ -274,7 +295,8 @@ describe("RELEASE-LIST.txt", () => {
   });
   test("each final from entry 085 sits after every apply whose ledger row it requires and before any later version", () => {
     const finals = LIST.filter((e) => e.seq >= 85 && /\/postcheck-final[^/]*\.sql$/.test(e.path));
-    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 97 + CHUNK_ENTRIES + 3, 97 + CHUNK_ENTRIES + 9]);
+    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 97 + CHUNK_ENTRIES + 3, 97 + CHUNK_ENTRIES + 9,
+      ...[1, 5, 9, 13, 17, 21].map((i) => SITTING_C_FIRST + i)]);
     for (const f of finals) {
       const text = blob(f.path).toString("utf8");
       const through = /^-- State after every lane migration through (\d{14}) /m.exec(text)?.[1];
@@ -284,6 +306,48 @@ describe("RELEASE-LIST.txt", () => {
       expect([f.seq, required.filter((v) => !before.includes(v))]).toEqual([f.seq, []]);
       expect([f.seq, before[before.length - 1]]).toEqual([f.seq, through]);
     }
+  });
+  // Sitting C (BACKLOG-4276): one block, five applies, each apply file = its line-1 marker, then the bytes sent on the test
+  // database (T1-T5); every pin of the five pre-checks is read by the pre-read or named in its header as written earlier in
+  // the sitting; the rollbacks are not listed and the README gives them newest first at their blob md5s.
+  test("sitting C: the five 4276 applies in one block, apply bytes after line 1 as sent on the test database, every pre-check pin covered, rollbacks newest first", () => {
+    const c = LIST.filter((e) => e.seq >= SITTING_C_FIRST);
+    expect(c.map((e) => e.seq)).toEqual([...Array(23).keys()].map((i) => SITTING_C_FIRST + i));
+    expect(LIST[LIST.length - 1].seq).toBe(SITTING_C_FIRST + 22);
+    expect([c[0].path, c[c.length - 1].path, c[2].path]).toEqual([STATE76, STATE76, PREREAD76]);
+    const SENT_4276: Record<string, [string, string]> = {
+      "20261220150000": ["d699aa1fc71926ce147b46b713e5853f", "eda816d7f1a43cf6b9b3e1659348d154"],
+      "20261220160000": ["6451d041be73d7d07c473ba510dbbff8", "ae1370112b2b87a4adebadd0f87bcdcb"],
+      "20261220170000": ["419be4d84f557be2f7492e35f809c7f0", "738b4ec0ce734df37f80196af2ec6c96"],
+      "20261220180000": ["ee3ee35bd635827bc0c97d47369953cd", "e0b52c216bd3b5af412805fb78d9ce61"],
+      "20261220190000": ["61245378c52f17ca5112d6ebebd1950e", "c5373aee87bf0672ba2b4bc1eab8c3d1"],
+    };
+    const pre = blob(PREREAD76).toString("utf8");
+    const readme = blob("supabase/tests/backlog-4272-release/README.md").toString("utf8");
+    const rb = [...readme.matchAll(/^\d+\. `(supabase\/tests\/backlog-4276\/rollback-(\d{14})\.sql)` \(md5 `([0-9a-f]{32})`\)$/gm)];
+    expect(rb.map((m) => m[2])).toEqual([...VERSIONS_4276].reverse());
+    for (const m of rb) expect([m[1], md5(blob(m[1]))]).toEqual([m[1], m[3]]);
+    VERSIONS_4276.forEach((v, i) => {
+      const e = c.filter((x) => x.kind === "apply")[i];
+      expect(e.path).toBe(`supabase/tests/backlog-4276/apply-${v}.sql`);
+      const b = blob(e.path);
+      const nl = b.indexOf(10);
+      expect([v, b.subarray(0, nl).toString("utf8"), md5(b), md5(b.subarray(nl + 1))]).toEqual([v, `-- marker: pre4276t${i + 1}`, ...SENT_4276[v]]);
+      if (i > 0) expect([v, LIST[e.seq - 2].path]).toEqual([v, GUARD76]);
+      expect([v, LIST[e.seq].path, LIST[e.seq + 1].path]).toEqual([v, `supabase/tests/backlog-4263-prod/postcheck-${v}.sql`, `supabase/tests/backlog-4263-prod/postcheck-final-4276t${i + 1}.sql`]);
+      const mig = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase/migrations"], { cwd: ROOT, encoding: "utf8" }).split("\n").find((p) => p.includes(`/${v}_`)) as string;
+      const t = blob(mig).toString("utf8");
+      const a = t.indexOf(`DO $pre4276t${i + 1}$\n`);
+      const block = t.slice(a, t.indexOf(`\n$pre4276t${i + 1}$;\n`, a));
+      const pins = [...block.matchAll(/\('(public\.[a-z0-9_]+\([^']*\))', '([0-9a-f]{32})'\)/g), ...block.matchAll(/to_regprocedure\('(public\.[a-z0-9_]+\([^']*\))'\)\) IS NOT DISTINCT FROM '([0-9a-f]{32})'/g)];
+      expect([v, pins.length > 0]).toEqual([v, true]);
+      for (const m of pins) {
+        const covered = pre.includes(`('${m[1]}', '${m[2]}', `) || pre.includes(`-- ${"  "}${v} pins ${m[1]} = ${m[2]}: the body `);
+        expect([v, m[1], m[2], covered]).toEqual([v, m[1], m[2], true]);
+      }
+    });
+    expect(pre).toContain("IS NOT DISTINCT FROM '20261220130000'");
+    expect(pre).toContain("::integer::text END AS preread");
   });
   test("every apply from entry 085 names a marker on line 1, within the first 900 bytes sent, found in no other listed apply", () => {
     const applies = LIST.filter((e) => e.kind === "apply");
@@ -419,8 +483,14 @@ describe("RELEASE-LIST.txt", () => {
       for (const pat of pats) expect([r, pat, text.includes(pat)]).toEqual([r, pat, false]);
       expect(text).toContain("pid <> pg_backend_pid()");
     }
-    const general = markerPatterns(MARKER_READS[0]);
+    // the general reads: marker-read-4271.sql for sittings A and B, marker-read-4276.sql for sitting C
+    const general = [...markerPatterns(MARKER_READS[0]), ...markerPatterns(MARKER_READS[2])];
+    expect(reads).toContain(MARKER_READS[2]);
     for (const m of markers) expect([m, general.some((pat) => m.includes(pat))]).toEqual([m, true]);
+    for (const v of VERSIONS_4276) {
+      const m = lineOneMarker(`supabase/tests/backlog-4276/apply-${v}.sql`) as string;
+      expect([v, m, markerPatterns(MARKER_READS[2]).includes(m)]).toEqual([v, `pre4276t${VERSIONS_4276.indexOf(v) + 1}`, true]);
+    }
   });
   test("every md5 and size is the git blob's", () => {
     for (const e of LIST) { const b = blob(e.path); expect([e.path, md5(b), b.length]).toEqual([e.path, e.md5, e.bytes]); }
