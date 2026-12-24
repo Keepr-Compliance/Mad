@@ -1,4 +1,4 @@
-"""BACKLOG-4295 PR-1: the rolled-back hosted-test calls for migration 20261225100000 (the four web_ read wrappers).
+"""BACKLOG-4295 PR-1: the rolled-back hosted-test calls for migration 20261231100000 (the four web_ read wrappers).
 Imported by gen.py, which writes and checks them. WRITTEN, NOT SENT.
 
 Every call is ONE transaction that ends in RAISE EXCEPTION, so nothing it does persists. Fixtures (invented
@@ -25,7 +25,7 @@ allowed; the labels dropped; needs-review messages left out; grant to anon; no b
 files opened (p_files true in each message wrapper, p_files from the release switch).
 Each mutation is an exact-text edit that stops the generator unless it matches exactly once.
 
-The calls are valid only on a database where the ten dependencies have the pinned bodies and 20261225100000 is absent:
+The calls are valid only on a database where the ten dependencies have the pinned bodies and 20261231100000 is absent:
 the migration's own pre-check and the fixture stop the call otherwise (fail closed).
 """
 import json
@@ -125,7 +125,7 @@ BODY_MA1 = 'Fixture 4295 body one. Inspection is booked for Tuesday.'
 FIXTURES = r"""DO $fx4295$
 DECLARE r jsonb; ua text;
 BEGIN
-  PERFORM pg_temp.fx_check('20261225100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'), NULL);
+  PERFORM pg_temp.fx_check('20261231100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000'), NULL);
   PERFORM pg_temp.fx_check('no web_ function yet', pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
   PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY[%(keys)s]) x;
@@ -271,7 +271,7 @@ CHECK_BODY = (
     + per_fn_checks()
     + "  -- a second run refuses\n"
     + "  t := pg_temp.run(%(COMMITTED)s);\n"
-    + P('C_rerun_refused', "t LIKE 'ERR P0001 MIGRATION 20261225100000 REFUSED%%'", "t")
+    + P('C_rerun_refused', "t LIKE 'ERR P0001 MIGRATION 20261231100000 REFUSED%%'", "t")
     + "  -- the rollback (the committed statements put back first for a mutation unit)\n"
     + "  t := pg_temp.run(%(COMMITTED_FNS)s || %(RB)s);\n"
     + P('C_rb_runs', "t = 'ok' AND pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL"
@@ -563,12 +563,14 @@ def judge(text, g, want=None, green_ok=False):
         md5_bad = [] if a.get('migration_md5') == g.MIG_MD5 else [f"migration md5 {a.get('migration_md5')} is not {g.MIG_MD5}"]
         mig = str(a.get('migration'))
         if mig != 'ok':  # nothing after it can work: one verdict, not eight
-            what = 'migration refused, nothing changed' if f'MIGRATION {g.V} REFUSED' in mig else 'migration failed'
+            what = 'migration refused, nothing changed' if re.search(r'MIGRATION \d{14} REFUSED', mig) else 'migration failed'
             return [f's0: structure RED, {what}: {mig}', 's0: the later steps need the migration and are not judged'] + md5_bad
         bad = md5_bad
         for k, _ in S0_STEPS:
             if not S0_WANT[k](a.get(k)):
-                bad.append(f's0 {k}: {str(a.get(k))[:300]}')
+                got = str(a.get(k))
+                later = re.search(r'ROLLBACK \d{14} REFUSED.*(later version in the ledger: \d{14})', got) if k == 'rollback' else None
+                bad.append(f's0: structure RED, rollback refused ({later.group(1)}): {got[:300]}' if later else f's0 {k}: {got[:300]}')
         return bad
     bad = []
     names = check_names()
@@ -603,7 +605,10 @@ def judge(text, g, want=None, green_ok=False):
     return bad
 
 
-REAL_REFUSED = 'answer-s0-refused.txt'  # what kt-sql saved for the first s0 call (the readers' older signatures pinned)
+# what kt-sql saved for the first two s0 calls, under the version this migration had then. No fully green real answer exists
+# yet: the green cases below are planted.
+REAL_REFUSED = 'answer-s0-refused.txt'  # the migration refused (the readers' older signatures pinned)
+REAL_ROLLBACK_REFUSED = 'answer-s0-rollback-refused.txt'  # migration and four frames ok, the rollback refused (ids replaced)
 
 
 def as_saved(msg):
@@ -628,6 +633,7 @@ def selftest(g, green_ok=False):
                'rollback': 'ok'}
     s0 = lambda d: 'ERROR: P0001: STRUCTURE-ANSWER ' + json.dumps(d)
     refused_real = open(os.path.join(g.HERE, REAL_REFUSED), encoding='utf-8').read()
+    partly_real = open(os.path.join(g.HERE, REAL_ROLLBACK_REFUSED), encoding='utf-8').read()
     cases = [('a good answer', wrap(good), None, False),
              ('another migration md5', wrap(good, '0' * 32), None, True),
              ('a clean check red', wrap({**good, 'clean': {**good['clean'], 'C_deal_own': 'FAIL: ok'}}), None, True),
@@ -655,10 +661,16 @@ def selftest(g, green_ok=False):
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
     # the real saved answer (the migration refused): the verdict is named, not only 'a problem'
     got = J(refused_real, 's0')
-    ok = (bool(got) and got[0].startswith(f's0: structure RED, migration refused, nothing changed: ERR P0001 MIGRATION {g.V} REFUSED')
+    ok = (bool(got) and got[0].startswith(f's0: structure RED, migration refused, nothing changed: ERR P0001 MIGRATION ')
           and not any('unreadable' in x for x in got))
     wrong += 0 if ok else 1
     print(('ok  ' if ok else 'BAD ') + 'the real saved s0 answer: ' + (got[0][:110] if got else '(clean)'))
+    # the real saved answer with a green migration and four ok frames: the rollback is the only step judged red
+    got = J(partly_real, 's0')
+    ok = (len([x for x in got if x.startswith('s0')]) == 1 and len(got) == 2 and got[0].startswith('migration md5 ')
+          and got[1].startswith('s0: structure RED, rollback refused (later version in the ledger: 20261229100000)'))
+    wrong += 0 if ok else 1
+    print(('ok  ' if ok else 'BAD ') + 'the real saved s0 answer with only the rollback refused: ' + (got[-1][:110] if got else '(clean)'))
     # as_saved writes the shape of the real file
     ok = [sorted(json.loads(l)) if l.startswith('{') else l for l in as_saved('x').split('\n')] == \
         [sorted(json.loads(l)) if l.startswith('{') else l for l in refused_real.split('\n')]
@@ -690,7 +702,7 @@ def selftest(g, green_ok=False):
 def static_plants(g):
     """(what, files) pairs: the generated files with one planted wrong edit each (a wrong build the harness cannot run here)"""
     base = g.all_files()
-    mk, rk = g.MIG, f'{g.REL}/rollback-{g.V}.sql'
+    mk, rk, ak = g.MIG, f'{g.REL}/rollback-{g.V}.sql', f'{g.REL}/apply-{g.V}.sql'
     sub = lambda k, old, new: {**base, k: base[k].replace(old, new, 1) if base[k].count(old) >= 1 else g.edit(base[k], old, new, 'plant')}
     msgs = g.STMTS['web_list_deal_messages']
     return [
@@ -713,6 +725,10 @@ def static_plants(g):
         ('files from the release switch', sub(mk, 'coalesce(p_part, 1), false);',
                                               'coalesce(p_part, 1), (SELECT w.files_upload FROM public.cloud_release_switches w WHERE w.id));')),
         ('lock_timeout missing', sub(mk, "SET LOCAL lock_timeout = '3s';\n", '')),
+        ('the ledger insert at another version', {**base, ak: g.edit(base[ak], f"VALUES ('{g.V}', ", "VALUES ('20261221115000', ", 'plant')}),
+        ('the rollback delete at another version', {**base, rk: g.edit(base[rk], f"schema_migrations WHERE version = '{g.V}';", "schema_migrations WHERE version = '20261221115000';", 'plant')}),
+        ('the later-version rule at another version', {**base, rk: base[rk].replace(f"m.version > '{g.V}'", "m.version > '20261221115000'")}),
+        ('a released version left in a comment', sub(mk, f'-- Migration {g.V}:', '-- Migration ' + '20261225' + '100000:')),
         ('rollback drop removed', sub(rk, g.RB_DROP, '')),
         ('README omits a table the calls write', {**base, f'{g.REL}/README.md': open(os.path.join(g.REPO, g.REL, 'README.md'), encoding='utf-8').read()
             .replace('public.cloud_release_switches', 'the switch row')}),

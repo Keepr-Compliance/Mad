@@ -1,5 +1,5 @@
 /**
- * BACKLOG-4295 PR-1: migration 20261225100000, the four web_ read wrappers for the portal's My deals pages. Text checks
+ * BACKLOG-4295 PR-1: migration 20261231100000, the four web_ read wrappers for the portal's My deals pages. Text checks
  * on the generated files (supabase/tests/backlog-4295/gen.py writes them; `gen.py check` and `selftest` run in CI). The
  * runtime controls are the rolled-back harness calls harness-4295-*.sql (written, not sent).
  *
@@ -16,7 +16,7 @@ import { join } from 'node:path';
 const REPO = join(__dirname, '..', '..', '..');
 const normalise = (text: string): string => text.replace(/\r\n?/g, '\n');
 const read = (p: string) => normalise(readFileSync(join(REPO, p), 'utf8'));
-const V = '20261225100000';
+const V = '20261231100000';
 const MIG_PATH = `supabase/migrations/${V}_backlog_4295_web_read_wrappers.sql`;
 const MIG = read(MIG_PATH);
 const RB = read(`supabase/tests/backlog-4295/rollback-${V}.sql`);
@@ -92,7 +92,7 @@ function wrapperProblems(fn: string, s: string): string[] {
   return out;
 }
 
-describe('BACKLOG-4295 PR-1 migration 20261225100000 (web read wrappers)', () => {
+describe('BACKLOG-4295 PR-1 migration 20261231100000 (web read wrappers)', () => {
   it('is the only file with its version and starts with lock_timeout', () => {
     expect(readdirSync(join(REPO, 'supabase/migrations')).filter((f) => f.startsWith(V))).toEqual([MIG_PATH.split('/').pop()]);
     expect(MIG.split('\nDO $pre4295w1$')[0]).toContain("\nSET LOCAL lock_timeout = '3s';\n");

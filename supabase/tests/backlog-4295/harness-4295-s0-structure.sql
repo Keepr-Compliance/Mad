@@ -3,7 +3,7 @@
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
--- s0 structure (one call): fixtures, migration 20261225100000 (md5 ccae33b62d3a8af6e938521512cb2ef1), one call of each wrapper as AG, one
+-- s0 structure (one call): fixtures, migration 20261231100000 (md5 5eb1b40c0d3b9d4a8ad7bde0153bfb14), one call of each wrapper as AG, one
 -- refusal, the budget rows, the rollback. Send first; continue only if `gen.py judge <answers> s0` prints s0: structure OK.
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
@@ -85,8 +85,8 @@ INSERT INTO pg_temp.t_sql (k, v) VALUES
 ('mig', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$DO $pre4295w1$
 DECLARE bad text[] := '{}'; v text; r record;
 BEGIN
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000') THEN
-    bad := bad || 'ledger 20261225100000 already present'::text;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000') THEN
+    bad := bad || 'ledger 20261231100000 already present'::text;
   END IF;
   FOR r IN SELECT * FROM (VALUES
       ('public.web_list_deals(text,text,integer,text)'),
@@ -114,7 +114,7 @@ BEGIN
     END IF;
   END LOOP;
   IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'MIGRATION 20261225100000 REFUSED, nothing changed: %', bad;
+    RAISE EXCEPTION 'MIGRATION 20261231100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
 $pre4295w1$;$m$, $m$CREATE OR REPLACE FUNCTION public.web_list_deals(p_status text, p_address_contains text, p_limit integer, p_cursor text)
@@ -397,7 +397,7 @@ BEGIN
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK 20261225100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK 20261231100000 FAILED: %', bad;
   END IF;
 END
 $post4295w1$;$m$]::text[]),
@@ -664,14 +664,14 @@ BEGIN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
     END IF;
   END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261225100000') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261225100000'));
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261231100000') THEN
+    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261231100000'));
   END IF;
   IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20261225100000 REFUSED, nothing changed: %', bad;
+    RAISE EXCEPTION 'ROLLBACK 20261231100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
-$pre4295w1rb$;$r$, $r$DROP FUNCTION public.web_list_deals(text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_deal(text, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_list_deal_messages(text, text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_message(text, integer);   /*RB:drop*/$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261225100000';$r$, $r$DO $post4295w1rb$
+$pre4295w1rb$;$r$, $r$DROP FUNCTION public.web_list_deals(text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_deal(text, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_list_deal_messages(text, text, text, integer, text);   /*RB:drop*/$r$, $r$DROP FUNCTION public.web_get_message(text, integer);   /*RB:drop*/$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261231100000';$r$, $r$DO $post4295w1rb$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
@@ -684,18 +684,18 @@ BEGIN
     ('_mcp_r_deal_checklists unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_deal_checklists(uuid,boolean,uuid)')) IS NOT DISTINCT FROM 'c8b91cac998caf8b9774f8970188574d'),
     ('_mcp_r_list_deal_messages unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)')) IS NOT DISTINCT FROM '36065e57b3f93b6ec34372cc09ebf766'),
     ('_mcp_r_get_message unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)')) IS NOT DISTINCT FROM '1e8c464d936c49fd88cdeba720f87aa2'),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'))
+    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000'))
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20261225100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20261231100000 FAILED: %', bad;
   END IF;
 END
 $post4295w1rb$;$r$]::text[]);
 DO $fx4295$
 DECLARE r jsonb; ua text;
 BEGIN
-  PERFORM pg_temp.fx_check('20261225100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'), NULL);
+  PERFORM pg_temp.fx_check('20261231100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261231100000'), NULL);
   PERFORM pg_temp.fx_check('no web_ function yet', pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
   PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['AG', 'BC', 'NL', 'OT', 'DA1', 'DB1', 'CA1', 'IA1', 'MA1', 'MA2', 'MB1', 'FA1']) x;
@@ -764,7 +764,7 @@ $fx4295$;
 DO $s0$
 DECLARE res jsonb := '{}'; t text;
 BEGIN
-  res := jsonb_build_object('migration_md5', 'ccae33b62d3a8af6e938521512cb2ef1', 'started', clock_timestamp());
+  res := jsonb_build_object('migration_md5', '5eb1b40c0d3b9d4a8ad7bde0153bfb14', 'started', clock_timestamp());
   BEGIN
     t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   EXCEPTION WHEN OTHERS THEN

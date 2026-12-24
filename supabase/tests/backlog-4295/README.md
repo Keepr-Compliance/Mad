@@ -1,11 +1,13 @@
-# BACKLOG-4295 PR-1 kit: web read wrappers (migration 20261225100000)
+# BACKLOG-4295 PR-1 kit: web read wrappers (migration 20261231100000)
 
 Generated files in this folder are written by `gen.py` (with `harness.py`); do not hand-edit them. This README is
-hand-written, and `answer-s0-refused.txt` is a saved kt-sql answer (a refused first send) that the judge's selftest reads.
+hand-written, and the two `answer-s0-*.txt` are saved kt-sql answers that the judge's selftest reads: `refused` (the migration refused)
+and `rollback-refused` (migration and four frames ok, the rollback refused; ids replaced by numbered zeros). Both name the
+version this migration had when they were saved. No fully green real answer exists yet.
 
 | Migration | Generator | Apply file | Rollback |
 |---|---|---|---|
-| 20261225100000 (four web_ read wrappers) | `gen.py` | `apply-20261225100000.sql` | `rollback-20261225100000.sql` |
+| 20261231100000 (four web_ read wrappers) | `gen.py` | `apply-20261231100000.sql` | `rollback-20261231100000.sql` |
 
 Checks: `python3 -I gen.py check`, `python3 -I gen.py selftest`, and the negative control
 `python3 -I gen.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part rest).
@@ -33,8 +35,25 @@ The pre-check pins the ten dependency bodies (five readers, `_mcp_bump`, `_mcp_i
 
 Apply after 20261221115000 (BACKLOG-4275): the two message readers are pinned at the bodies 20261221100000 leaves, with
 the last argument `p_files`. On a database without them the pre-check refuses and nothing changes. The wrappers pass
-`p_files` false, always. To roll back 20261221100000, roll this migration back first: that rollback puts the readers'
-earlier signatures back and does not look for this one, and the two message functions would then answer an error.
+`p_files` false, always.
+
+## Order
+
+The pre-check requires no ledger version, only that 20261231100000 is absent. 20261228100000 (BACKLOG-4297), 20261229100000
+and 20261229110000 (BACKLOG-4276), 20261230100000 and 20261230110000 (BACKLOG-4293) may be present or absent: none of them
+writes one of the ten dependencies.
+
+Rollback: this migration first. `rollback-20261231100000.sql` refuses only while a version later than 20261231100000 is in
+the ledger. While 20261231100000 is applied:
+
+- These rollbacks refuse ("later version in the ledger"): 20261217100000, 20261217110000, 20261217120000, 20261220110000,
+  20261220120000, 20261220130000, 20261220160000, 20261220170000, 20261220180000, 20261220190000, 20261229100000,
+  20261229110000, 20261230100000, 20261230110000.
+- These do not look at it: 20261221100000, 20261221110000, 20261221115000 (they stop at versions of their own item) and
+  20261228100000. Rolling back 20261221100000 first puts the readers' earlier signatures back: the two message functions
+  then raise a database error, and this rollback refuses until 20261221100000 is applied again.
+- Rollbacks not named here have no later-version rule.
+- A migration with a lower version that is applied after this one can be rolled back only after this one is.
 
 ## Notes for PR-2 (the portal pages)
 
@@ -54,7 +73,7 @@ earlier signatures back and does not look for this one, and the two message func
 ## Hosted-test calls (WRITTEN, NOT SENT)
 
 For the hosted test database only, never production, with 20261221100000 to 20261221115000 applied (the ten dependencies
-at the pinned bodies) and 20261225100000 NOT applied. Each call file is many top-level statements sent as one call (one implicit transaction):
+at the pinned bodies) and 20261231100000 NOT applied. Each call file is many top-level statements sent as one call (one implicit transaction):
 statement_timeout 45 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; exactly one main block, ending in an
 unconditional `RAISE EXCEPTION '<KIND>-ANSWER <json>'`: nothing persists. The fixture refuses (no answer) if the ledger
 row or a web_ function is already present, or if AG's state is not entitled with messages upload on and AG's install

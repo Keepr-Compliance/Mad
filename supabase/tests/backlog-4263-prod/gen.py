@@ -534,9 +534,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # of the item, the five functions at their pinned bodies, the storage INSERT policy as in 20261112190000, no object
            # of the migration present), post-check
            '20261221115000': ('$pre4275f3$', '$post4275f3$'),
-           # 20261225100000 (BACKLOG-4295 PR-1): pre-check (ledger, the four web_ wrappers absent, ten dependencies at their
+           # 20261231100000 (BACKLOG-4295 PR-1): pre-check (ledger, the four web_ wrappers absent, ten dependencies at their
            # pinned bodies), post-check
-           '20261225100000': ('$pre4295w1$', '$post4295w1$')}
+           '20261231100000': ('$pre4295w1$', '$post4295w1$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -1571,7 +1571,7 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4284c', '20261217120000'), ('final-s3b1', '20261220100000'), ('final-4271sw', '20261220120000'), ('final-x3', '20261220130000'),
                 ('final-4276t1', '20261220150000'), ('final-4276t2', '20261220160000'), ('final-4276t3', '20261220170000'), ('final-4276t4', '20261220180000'),
                 ('final-4276t5', '20261220190000'), ('final-4275f1', '20261221100000'), ('final-4275f2', '20261221110000'),
-                ('final-4275f3', '20261221115000'), ('final-4295w1', '20261225100000')]
+                ('final-4275f3', '20261221115000'), ('final-4295w1', '20261231100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',

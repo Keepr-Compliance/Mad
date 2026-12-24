@@ -1548,7 +1548,7 @@ jobs:
               gate "$T/backlog-4275/gen_f3.py" check
               gate "$T/backlog-4275/gen_f3.py" selftest
               negative "$T/backlog-4275/gen_f3.py" selftest --control-green-ok
-              # BACKLOG-4295 PR-1 (migration 20261225100000, web read wrappers): files match gen.py; judge on planted answers; negative control
+              # BACKLOG-4295 PR-1 (migration 20261231100000, web read wrappers): files match gen.py; judge on planted answers; negative control
               gate "$T/backlog-4295/gen.py" check
               gate "$T/backlog-4295/gen.py" selftest
               negative "$T/backlog-4295/gen.py" selftest --control-green-ok

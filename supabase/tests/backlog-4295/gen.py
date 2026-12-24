@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""BACKLOG-4295 PR-1: migration 20261225100000 "web read wrappers" and its rolled-back controls.
+"""BACKLOG-4295 PR-1: migration 20261231100000 "web read wrappers" and its rolled-back controls.
 
 Writes (python3 -I gen.py):
-  supabase/migrations/20261225100000_backlog_4295_web_read_wrappers.sql   the migration
-  supabase/tests/backlog-4295/apply-20261225100000.sql                    the migration text unchanged, then its ledger row
-  supabase/tests/backlog-4295/rollback-20261225100000.sql                 drops the four wrappers, deletes the ledger row
+  supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql   the migration
+  supabase/tests/backlog-4295/apply-20261231100000.sql                    the migration text unchanged, then its ledger row
+  supabase/tests/backlog-4295/rollback-20261231100000.sql                 drops the four wrappers, deletes the ledger row
   supabase/tests/backlog-4295/harness-4295-s0-structure.sql               ONE rolled-back call: every mechanism once
   supabase/tests/backlog-4295/harness-4295-controls-<n>.sql               rolled-back calls: clean + named mutations
                                                                           (WRITTEN, NOT SENT)
@@ -45,7 +45,7 @@ md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
 lit = lambda s: "'" + s.replace("'", "''") + "'"
 
-V = '20261225100000'
+V = '20261231100000'
 NAME = 'backlog_4295_web_read_wrappers'
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
 
@@ -441,9 +441,35 @@ def stmt_in(mig, k):
     return mig[i:j] + tail
 
 
+# versions of other lanes the README names (their files are on other branches)
+OTHER_LANES = {'20261228100000', '20261229100000', '20261229110000', '20261230100000', '20261230110000'}
+
+
+def version_problems(files):
+    """one version everywhere: the migration's file name, the ledger insert, the rollback's delete and later-version rule, and
+    no kit file naming a version that is neither V, a migration in this tree, nor a named lane (a renumber left half done)"""
+    bad = []
+    names = [f for f in os.listdir(MIGDIR) if f.endswith(f'_{NAME}.sql')]
+    if names != [f'{V}_{NAME}.sql']:
+        bad.append(f'version: migration files {names}, the kit is at {V}')
+    ap, rb = files.get(f'{REL}/apply-{V}.sql', ''), files.get(f'{REL}/rollback-{V}.sql', '')
+    for what, got in (('ledger insert', re.findall(r"^VALUES \('(\d{14})', '", ap, re.M)),
+                      ('rollback delete', re.findall(r"^DELETE FROM supabase_migrations\.schema_migrations WHERE version = '(\d{14})';", rb, re.M)),
+                      ('rollback later-version rule', re.findall(r"^  IF EXISTS \(SELECT 1 FROM supabase_migrations\.schema_migrations m WHERE m\.version > '(\d{14})'\) THEN", rb, re.M))):
+        if got != [V]:
+            bad.append(f'version: the {what} names {got}, not {V}')
+    known = {f[:14] for f in os.listdir(MIGDIR)} | {V} | OTHER_LANES
+    texts = {**{f'{REL}/{f}': rd(f'{REL}/{f}') for f in ('gen.py', 'harness.py', 'README.md')}, **files}
+    for p, t in sorted(texts.items()):
+        odd = sorted(set(re.findall(r'(?<!\d)20261[0-9]{9}(?!\d)', t)) - known)
+        if odd:
+            bad.append(f'version: {p} names {odd}, no migration in this tree')
+    return bad
+
+
 def static_problems(files):
     """text rules on the generated files (the migration, the rollback, the harness)"""
-    bad = []
+    bad = version_problems(files)
     mig, rb = files[MIG], files[f'{REL}/rollback-{V}.sql']
     if len(re.findall(r'^CREATE OR REPLACE FUNCTION ', mig, re.M)) != len(W):
         bad.append('migration: a function other than the four web_ wrappers')
