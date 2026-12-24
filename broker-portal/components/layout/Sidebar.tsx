@@ -65,6 +65,7 @@ import {
   BarChart3,
   ChevronRight,
   ClipboardCheck,
+  Home,
   CreditCard,
   FileText,
   Files,
@@ -79,6 +80,7 @@ import { AppMark, Drawer, Wordmark } from '@keepr/ui';
 import { resolveViewerName } from '@/lib/utils/userDisplay';
 import { mayUsePeople } from '@/lib/people-roles';
 import { AI_APPS } from '@/lib/mcp/account/messages';
+import { DEALS_TEXT } from '@/lib/deals/text';
 
 interface NavItem {
   label: string;
@@ -120,6 +122,9 @@ const myTransactionsNavItem: NavItem = {
   href: '/dashboard/my-transactions',
   icon: FileText,
 };
+
+/** BACKLOG-4295: the person's own Keepr Cloud deals. */
+const myDealsNavItem: NavItem = { label: DEALS_TEXT.title, href: '/dashboard/deals', icon: Home };
 
 /** BACKLOG-3505. */
 const reportsNavItem: NavItem = { label: 'Reports', href: '/dashboard/reports', icon: BarChart3 };
@@ -181,6 +186,12 @@ export interface SidebarProps {
   showMyTransactions?: boolean;
   /** BACKLOG-3505: the layout passes lib/reports/report-gate.ts listMyReports. Every bucket. */
   showReports?: boolean;
+  /**
+   * BACKLOG-4295: My deals, ONE slot after every role bucket and before Reports, shown only when the layout says
+   * so (cloud_autosave_entitled() true, never while impersonating, never in the suspended branches). The pages
+   * refuse on their own (web_* functions); a hidden entry is not the gate.
+   */
+  showMyDeals?: boolean;
   /** BACKLOG-3080: not a full-portal user; show the floor bucket only. */
   floorOnly?: boolean;
   /**
@@ -224,6 +235,7 @@ export function Sidebar({
   checklistsUnavailableLabel = null,
   showMyTransactions = false,
   showReports = false,
+  showMyDeals = false,
   floorOnly = false,
   showBilling = false,
   suspended = false,
@@ -347,6 +359,7 @@ export function Sidebar({
         {!showAdminNav && checklistsSlot && r(checklistsNavItem)}
         {showAdminNav && adminItems.map(r)}
         {showBrokerSettings && r(settingsNavItem)}
+        {showMyDeals && !isImpersonating && r(myDealsNavItem)}
         {showReports && !isImpersonating && r(reportsNavItem)}
         {showBilling && !isImpersonating && r(billingNavItem)}
         {personalItems.map(r)}

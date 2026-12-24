@@ -82,6 +82,56 @@ export const PENDING_WORDING: {
   readonly ai_team_switch_unconfirmed: PendingText;
   readonly ai_team_switch_failed: PendingText;
   readonly ai_team_agent_notice: PendingText;
+  // BACKLOG-4295: the My deals pages. NOT approved. "desktop": the Keepr desktop app's own string, copied verbatim (file:line at origin/main)
+  readonly deals_title: PendingText;
+  readonly deals_subtitle: PendingText;
+  readonly deals_empty: PendingText;
+  readonly deals_empty_line: PendingText;
+  readonly deals_empty_filtered: PendingText;
+  readonly deals_search: PendingText;
+  readonly deals_back: PendingText;
+  readonly deals_field_closing: PendingText;
+  readonly deals_saved_online: PendingText;
+  readonly deals_status_active: PendingText;
+  readonly deals_status_pending: PendingText;
+  readonly deals_status_closed: PendingText;
+  readonly deals_open_todos: PendingText;
+  readonly deals_saved_at: PendingText;
+  readonly deals_key_contacts: PendingText;
+  readonly deals_contacts_empty: PendingText;
+  readonly deals_contact_withheld: PendingText;
+  readonly deals_contacts_more: PendingText;
+  readonly deals_checklist_empty: PendingText;
+  readonly deals_checklist_private: PendingText;
+  readonly deals_checklist_more: PendingText;
+  readonly deals_refused_not_signed_in: PendingText;
+  readonly deals_sign_in: PendingText;
+  readonly deals_refused_impersonating: PendingText;
+  readonly deals_refused_not_entitled: PendingText;
+  readonly deals_refused_rate_limited: PendingText;
+  readonly deals_refused_not_found: PendingText;
+  readonly deals_refused_busy: PendingText;
+  readonly deals_refused_error: PendingText;
+  readonly deals_saved_from: PendingText;
+  readonly deals_type_listing: PendingText;
+  readonly deals_type_sale: PendingText;
+  readonly deals_type_other: PendingText;
+  readonly deals_contact_primary: PendingText;
+  readonly deals_contact_deleted: PendingText;
+  readonly deals_contact_no_name: PendingText;
+  readonly deals_item_due: PendingText;
+  readonly deals_my_items_line: PendingText;
+  readonly deals_role_client_purchase: PendingText;
+  readonly deals_role_client_sale: PendingText;
+  readonly deals_role_client: PendingText;
+  readonly deals_role_agent: PendingText;
+  readonly deals_role_buyers_agent: PendingText;
+  readonly deals_role_listing_agent: PendingText;
+  readonly deals_role_co_agent: PendingText;
+  readonly deals_role_mortgage_broker: PendingText;
+  readonly deals_role_transaction_coordinator: PendingText;
+  readonly deals_role_hoa_management: PendingText;
+  readonly deals_role_unknown: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -407,6 +457,332 @@ export const PENDING_WORDING: {
     id: 'TEAM-N1',
     servedAt: 'NOT SERVED YET: the one-time notice to a brokerage\'s agents when the switch is turned on. No notice queue or sender exists for it; a later PR adds them',
     text: 'Your brokerage turned on AI team tools. Its admins and brokers can now use an AI app to read the deals you submit for review.',
+    approved: false,
+  },
+  // BACKLOG-4295: the My deals pages. NOT approved. "desktop": the Keepr desktop app's own string, copied verbatim (file:line at origin/main)
+  deals_title: {
+    id: 'DEALS-1',
+    servedAt: 'nav entry, list heading, phone top bar',
+    text: 'My deals',
+    approved: false,
+  },
+  deals_subtitle: {
+    id: 'DEALS-2',
+    servedAt: 'app/dashboard/deals/page.tsx',
+    text: 'Your Keepr Cloud deals. To make changes, use the Keepr app.',
+    approved: false,
+  },
+  deals_empty: {
+    id: 'DEALS-3',
+    servedAt: 'app/dashboard/deals/page.tsx (title)',
+    text: 'No deals yet',
+    approved: false,
+  },
+  deals_empty_line: {
+    id: 'DEALS-99',
+    servedAt: 'app/dashboard/deals/page.tsx (under the title)',
+    text: 'Deals you save to Keepr Cloud show up here.',
+    approved: false,
+  },
+  deals_empty_filtered: {
+    id: 'DEALS-100',
+    servedAt: 'app/dashboard/deals/page.tsx (nothing under the search or filter; the review list says "No matching submissions")',
+    text: 'No matching deals',
+    approved: false,
+  },
+  // desktop: src/components/transaction/components/TransactionsToolbar.tsx:128
+  deals_search: {
+    id: 'DEALS-101',
+    servedAt: 'app/dashboard/deals/page.tsx (search box)',
+    text: 'Search by address...',
+    approved: false,
+  },
+  deals_back: {
+    id: 'DEALS-12',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (link; the review page says "Back to submissions")',
+    text: 'Back to My deals',
+    approved: false,
+  },
+  // desktop: src/components/transactionDates/TransactionDatesFields.tsx:166
+  deals_field_closing: {
+    id: 'DEALS-23',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (label)',
+    text: 'Closing Date',
+    approved: false,
+  },
+  // desktop: src/components/settings/cloudSync/keeprCloudCopy.ts:34
+  deals_saved_online: {
+    id: 'DEALS-102',
+    servedAt: 'app/dashboard/deals/page.tsx (column heading)',
+    text: 'Saved online',
+    approved: false,
+  },
+  // desktop: src/components/transaction/components/TransactionMobileCard.tsx:52
+  deals_status_active: {
+    id: 'DEALS-5',
+    servedAt: 'filter and pill',
+    text: 'Active',
+    approved: false,
+  },
+  // desktop: src/components/transaction/components/TransactionMobileCard.tsx:44
+  deals_status_pending: {
+    id: 'DEALS-6',
+    servedAt: 'pill',
+    text: 'Pending',
+    approved: false,
+  },
+  // desktop: src/components/transaction/components/TransactionMobileCard.tsx:50
+  deals_status_closed: {
+    id: 'DEALS-7',
+    servedAt: 'filter and pill',
+    text: 'Closed',
+    approved: false,
+  },
+  deals_open_todos: {
+    id: 'DEALS-10',
+    servedAt: 'app/dashboard/deals/page.tsx (each deal; {n} a number)',
+    text: 'Required todos open: {n}',
+    approved: false,
+  },
+  // desktop: src/components/settings/cloudSync/keeprCloudCopy.ts:32
+  deals_saved_at: {
+    id: 'DEALS-11',
+    servedAt: 'each deal and the deal heading ({when} a relative time)',
+    text: 'Saved online · last saved {when}',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:579
+  deals_key_contacts: {
+    id: 'DEALS-14',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (heading)',
+    text: 'Key Contacts',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:662
+  deals_contacts_empty: {
+    id: 'DEALS-24',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview',
+    text: 'No contacts assigned',
+    approved: false,
+  },
+  deals_contact_withheld: {
+    id: 'DEALS-25',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (this contact\'s details are withheld)',
+    text: 'Contact details not shown.',
+    approved: false,
+  },
+  deals_contacts_more: {
+    id: 'DEALS-26',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (the list was cut)',
+    text: 'Some contacts are not shown. See them all in the Keepr app.',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/ChecklistTemplateChooser.tsx:293
+  deals_checklist_empty: {
+    id: 'DEALS-27',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab',
+    text: 'No checklist added yet.',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/MyItemsSection.tsx:299
+  deals_checklist_private: {
+    id: 'DEALS-30',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab (pill)',
+    text: 'Private',
+    approved: false,
+  },
+  deals_checklist_more: {
+    id: 'DEALS-31',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab (items were cut)',
+    text: 'Some todos are not shown. See them all in the Keepr app.',
+    approved: false,
+  },
+  deals_refused_not_signed_in: {
+    id: 'DEALS-32',
+    servedAt: 'answer not_signed_in',
+    text: 'You are signed out. Sign in again to see your deals.',
+    approved: false,
+  },
+  // desktop: src/components/Login.tsx:611
+  deals_sign_in: {
+    id: 'DEALS-33',
+    servedAt: 'link under the signed-out notice',
+    text: 'Sign in',
+    approved: false,
+  },
+  deals_refused_impersonating: {
+    id: 'DEALS-34',
+    servedAt: 'a support session; nothing is read',
+    text: 'My deals is not available during a support session.',
+    approved: false,
+  },
+  deals_refused_not_entitled: {
+    id: 'DEALS-35',
+    servedAt: 'answer not_entitled',
+    text: 'Not available. Keepr Cloud, or saving emails and texts, is off for this account.',
+    approved: false,
+  },
+  deals_refused_rate_limited: {
+    id: 'DEALS-36',
+    servedAt: 'answer rate_limited',
+    text: 'Too many requests. Wait a minute, then reload the page.',
+    approved: false,
+  },
+  deals_refused_not_found: {
+    id: 'DEALS-37',
+    servedAt: 'answer not_found or invalid_input',
+    text: 'Not found. It may have been removed, or the link is wrong.',
+    approved: false,
+  },
+  deals_refused_busy: {
+    id: 'DEALS-38',
+    servedAt: 'answer busy, after one retry',
+    text: 'Keepr is busy right now. Reload the page in a moment.',
+    approved: false,
+  },
+  deals_refused_error: {
+    id: 'DEALS-39',
+    servedAt: 'too_large, timeout, error, or no answer',
+    text: 'This page could not be loaded. Reload to try again.',
+    approved: false,
+  },
+  deals_saved_from: {
+    id: 'DEALS-58',
+    servedAt: 'app/dashboard/deals/page.tsx (only when copy.computers > 1; {n} a number)',
+    text: 'Saved from computer {n}',
+    approved: false,
+  },
+  // desktop: src/constants/transactionTypes.ts:31
+  deals_type_listing: {
+    id: 'DEALS-64',
+    servedAt: 'deal type, stored value purchase',
+    text: 'Listing',
+    approved: false,
+  },
+  // desktop: src/constants/transactionTypes.ts:32
+  deals_type_sale: {
+    id: 'DEALS-65',
+    servedAt: 'deal type, stored value sale',
+    text: 'Sale',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:130
+  deals_type_other: {
+    id: 'DEALS-66',
+    servedAt: 'deal type, anything else',
+    text: 'Other',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:864
+  deals_contact_primary: {
+    id: 'DEALS-67',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (pill)',
+    text: 'Primary',
+    approved: false,
+  },
+  // desktop: src/components/shared/ContactTombstonePill.tsx:53
+  deals_contact_deleted: {
+    id: 'DEALS-68',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (pill)',
+    text: 'Deleted contact',
+    approved: false,
+  },
+  // desktop: src/utils/contactDisplayLabel.ts:25
+  deals_contact_no_name: {
+    id: 'DEALS-69',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (no name, company, phone or email)',
+    text: 'No name',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/cloud/cloudTodoCopy.ts:12
+  deals_item_due: {
+    id: 'DEALS-78',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab ({day} like Nov 20)',
+    text: 'Due {day}',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/MyItemsSection.tsx:47
+  deals_my_items_line: {
+    id: 'DEALS-79',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab (under My items)',
+    text: 'Only you see this. Not sent to the broker, not exported.',
+    approved: false,
+  },
+  // desktop: src/utils/transactionRoleUtils.ts:257
+  deals_role_client_purchase: {
+    id: 'DEALS-85',
+    servedAt: 'contact role',
+    text: 'Seller (Client)',
+    approved: false,
+  },
+  // desktop: src/utils/transactionRoleUtils.ts:258
+  deals_role_client_sale: {
+    id: 'DEALS-86',
+    servedAt: 'contact role',
+    text: 'Buyer (Client)',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:107
+  deals_role_client: {
+    id: 'DEALS-87',
+    servedAt: 'contact role',
+    text: 'Client (Buyer/Seller)',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:108
+  deals_role_agent: {
+    id: 'DEALS-88',
+    servedAt: 'contact role',
+    text: 'Agent',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:121
+  deals_role_buyers_agent: {
+    id: 'DEALS-89',
+    servedAt: 'contact role',
+    text: 'Buyer\'s Agent',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:122
+  deals_role_listing_agent: {
+    id: 'DEALS-90',
+    servedAt: 'contact role',
+    text: 'Listing Agent',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:113
+  deals_role_co_agent: {
+    id: 'DEALS-91',
+    servedAt: 'contact role',
+    text: 'Co-Agent',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:130
+  deals_role_mortgage_broker: {
+    id: 'DEALS-92',
+    servedAt: 'contact role',
+    text: 'Lender (Mortgage Broker)',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:133
+  deals_role_transaction_coordinator: {
+    id: 'DEALS-93',
+    servedAt: 'contact role',
+    text: 'Transaction Coordinator (TC)',
+    approved: false,
+  },
+  // desktop: src/constants/contactRoles.ts:135
+  deals_role_hoa_management: {
+    id: 'DEALS-94',
+    servedAt: 'contact role',
+    text: 'HOA Management',
+    approved: false,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:819
+  deals_role_unknown: {
+    id: 'DEALS-95',
+    servedAt: 'a contact with no role',
+    text: 'Unknown Role',
     approved: false,
   },
 };
