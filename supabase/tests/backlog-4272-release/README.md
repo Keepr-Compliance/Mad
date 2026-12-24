@@ -360,16 +360,17 @@ second send once committed, on its own ledger row, with nothing changed.
 
 ### Apply files
 
-Line 1 of each is `-- marker: pre4276tN`; the bytes after line 1 are the bytes sent on the test database in sittings
-T1-T5 (`tail -n +2 <file> | md5`).
+Line 1 of each ends with ` marker: pre4276tN` (the shape of `../backlog-4271-s3a/apply-20261220100000.sql`). Without
+that suffix each file is byte for byte the file sent on the test database in sittings T1-T5
+(`sed '1s/ marker: pre4276t[1-5]$//' <file> | md5`).
 
-| version | file md5 | md5 after line 1 (sent on the test database) | migration and its md5 |
+| version | file md5 | md5 without the marker (sent on the test database) | migration and its md5 |
 |---|---|---|---|
-| 20261220150000 | `d699aa1fc71926ce147b46b713e5853f` | `eda816d7f1a43cf6b9b3e1659348d154` | `supabase/migrations/20261220150000_backlog_4276_team_settings.sql` `25e24af07660a6593460c6eb957e54b4` |
-| 20261220160000 | `6451d041be73d7d07c473ba510dbbff8` | `ae1370112b2b87a4adebadd0f87bcdcb` | `supabase/migrations/20261220160000_backlog_4276_team_readers.sql` `841345752acf5e6449aee09c5314fc1b` |
-| 20261220170000 | `419be4d84f557be2f7492e35f809c7f0` | `738b4ec0ce734df37f80196af2ec6c96` | `supabase/migrations/20261220170000_backlog_4276_team_wording.sql` `308c3ca4385feba0044553a15e3e880b` |
-| 20261220180000 | `ee3ee35bd635827bc0c97d47369953cd` | `e0b52c216bd3b5af412805fb78d9ce61` | `supabase/migrations/20261220180000_backlog_4276_team_switch_read.sql` `098517f27fbb705e31f6084a347c9975` |
-| 20261220190000 | `61245378c52f17ca5112d6ebebd1950e` | `c5373aee87bf0672ba2b4bc1eab8c3d1` | `supabase/migrations/20261220190000_backlog_4276_team_visible_linear.sql` `8538dab92bd249eb07848fe4a3ccff20` |
+| 20261220150000 | `7cbaab3b5ffdce189691f3f8675e6ee8` | `eda816d7f1a43cf6b9b3e1659348d154` | `supabase/migrations/20261220150000_backlog_4276_team_settings.sql` `25e24af07660a6593460c6eb957e54b4` |
+| 20261220160000 | `46ab1ed5507aba707adb9fd581919ff5` | `ae1370112b2b87a4adebadd0f87bcdcb` | `supabase/migrations/20261220160000_backlog_4276_team_readers.sql` `841345752acf5e6449aee09c5314fc1b` |
+| 20261220170000 | `926613447dec46d13a5a63bc32395bd6` | `738b4ec0ce734df37f80196af2ec6c96` | `supabase/migrations/20261220170000_backlog_4276_team_wording.sql` `308c3ca4385feba0044553a15e3e880b` |
+| 20261220180000 | `e4b279dd2ac34fc71fb3e93d465210d0` | `e0b52c216bd3b5af412805fb78d9ce61` | `supabase/migrations/20261220180000_backlog_4276_team_switch_read.sql` `098517f27fbb705e31f6084a347c9975` |
+| 20261220190000 | `a14d268a6cc986d58b8834300cab1e2c` | `c5373aee87bf0672ba2b4bc1eab8c3d1` | `supabase/migrations/20261220190000_backlog_4276_team_visible_linear.sql` `8538dab92bd249eb07848fe4a3ccff20` |
 
 ### Rollback files (not list entries)
 
