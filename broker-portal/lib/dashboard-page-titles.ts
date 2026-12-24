@@ -72,8 +72,8 @@ export function getPhoneTitle(pathname: string | null | undefined): string | und
   if (seg.length === 4 && seg[0] === 'account' && seg[1] === 'ai-apps' && seg[2] === 'connect') {
     return PAGE_TITLES.connectAiApp;
   }
-  // BACKLOG-4295: one deal keeps the section title.
-  if (seg.length === 2 && seg[0] === 'deals') return PAGE_TITLES.myDeals;
+  // BACKLOG-4295: one deal and one of its messages keep the section title.
+  if (seg[0] === 'deals' && (seg.length === 2 || (seg.length === 4 && seg[2] === 'messages'))) return PAGE_TITLES.myDeals;
   // BACKLOG-3513 PR-3b: one shared report, /dashboard/reports/d/<id>.
   if (seg.length === 3 && seg[0] === 'reports' && seg[1] === 'd') return DETAIL.reports;
   return undefined;

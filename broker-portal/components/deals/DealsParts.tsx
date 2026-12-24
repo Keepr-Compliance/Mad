@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { Alert } from '@keepr/design-system';
 import { StatusPill } from '@keepr/ui';
 import { DEALS_TEXT, REFUSAL_TEXT } from '@/lib/deals/text';
-import type { WebRefusal } from '@/lib/deals/webReads';
+import type { MessageLink, WebRefusal } from '@/lib/deals/webReads';
 
 export const DEALS_BASE = '/dashboard/deals';
 
@@ -42,6 +42,26 @@ export function statusLabel(status: string | null): string {
 export function StatusTag({ status }: { status: string | null }) {
   const hue = status === 'active' ? 'green' : status === 'pending' ? 'yellow' : 'gray';
   return <StatusPill hue={hue}>{statusLabel(status)}</StatusPill>;
+}
+
+/** The review labels of one message on one deal (q18): needs review and hidden from export, each in words. */
+export function MessageLabels({ link }: { link: Pick<MessageLink, 'review_state' | 'hidden_from_export'> | 'unknown' | null }) {
+  if (link === 'unknown') return <span className="text-xs text-gray-500">{DEALS_TEXT.labelUnknown}</span>;
+  if (!link) return null;
+  return (
+    <>
+      {link.review_state === 'needs_review' ? (
+        <StatusPill hue="yellow">
+          <span data-testid="label-needs-review">{DEALS_TEXT.labelNeedsReview}</span>
+        </StatusPill>
+      ) : null}
+      {link.hidden_from_export ? (
+        <StatusPill hue="gray">
+          <span data-testid="label-hidden">{DEALS_TEXT.labelHidden}</span>
+        </StatusPill>
+      ) : null}
+    </>
+  );
 }
 
 const pagingLink =

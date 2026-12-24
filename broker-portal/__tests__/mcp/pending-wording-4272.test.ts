@@ -144,6 +144,23 @@ describe('the pending-wording registry', () => {
       ['deals_refused_busy', 'DEALS-38'], // BACKLOG-4295 PR-2
       ['deals_refused_error', 'DEALS-39'], // BACKLOG-4295 PR-2
       ['deals_field_address', 'DEALS-40'], // BACKLOG-4295 PR-2
+      ['deals_tab_messages', 'DEALS-41'], // BACKLOG-4295 PR-2
+      ['deals_messages_empty', 'DEALS-42'], // BACKLOG-4295 PR-2
+      ['deals_channel_email', 'DEALS-43'], // BACKLOG-4295 PR-2
+      ['deals_channel_text', 'DEALS-44'], // BACKLOG-4295 PR-2
+      ['deals_label_needs_review', 'DEALS-45'], // BACKLOG-4295 PR-2
+      ['deals_label_hidden', 'DEALS-46'], // BACKLOG-4295 PR-2
+      ['deals_label_unknown', 'DEALS-47'], // BACKLOG-4295 PR-2
+      ['deals_no_subject', 'DEALS-48'], // BACKLOG-4295 PR-2
+      ['deals_message_back', 'DEALS-49'], // BACKLOG-4295 PR-2
+      ['deals_message_from', 'DEALS-50'], // BACKLOG-4295 PR-2
+      ['deals_message_to', 'DEALS-51'], // BACKLOG-4295 PR-2
+      ['deals_message_cc', 'DEALS-52'], // BACKLOG-4295 PR-2
+      ['deals_message_sent', 'DEALS-53'], // BACKLOG-4295 PR-2
+      ['deals_message_no_body', 'DEALS-54'], // BACKLOG-4295 PR-2
+      ['deals_message_part', 'DEALS-55'], // BACKLOG-4295 PR-2
+      ['deals_message_prev_part', 'DEALS-56'], // BACKLOG-4295 PR-2
+      ['deals_message_next_part', 'DEALS-57'], // BACKLOG-4295 PR-2
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.

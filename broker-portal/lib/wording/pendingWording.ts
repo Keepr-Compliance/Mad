@@ -123,6 +123,23 @@ export const PENDING_WORDING: {
   readonly deals_refused_busy: PendingText;
   readonly deals_refused_error: PendingText;
   readonly deals_field_address: PendingText;
+  readonly deals_tab_messages: PendingText;
+  readonly deals_messages_empty: PendingText;
+  readonly deals_channel_email: PendingText;
+  readonly deals_channel_text: PendingText;
+  readonly deals_label_needs_review: PendingText;
+  readonly deals_label_hidden: PendingText;
+  readonly deals_label_unknown: PendingText;
+  readonly deals_no_subject: PendingText;
+  readonly deals_message_back: PendingText;
+  readonly deals_message_from: PendingText;
+  readonly deals_message_to: PendingText;
+  readonly deals_message_cc: PendingText;
+  readonly deals_message_sent: PendingText;
+  readonly deals_message_no_body: PendingText;
+  readonly deals_message_part: PendingText;
+  readonly deals_message_prev_part: PendingText;
+  readonly deals_message_next_part: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -689,6 +706,108 @@ export const PENDING_WORDING: {
     id: 'DEALS-40',
     servedAt: "app/dashboard/deals/page.tsx wide table (column heading)",
     text: "Address",
+    approved: false,
+  },
+  deals_tab_messages: {
+    id: 'DEALS-41',
+    servedAt: "app/dashboard/deals/[id]/page.tsx (tab)",
+    text: "Messages",
+    approved: false,
+  },
+  deals_messages_empty: {
+    id: 'DEALS-42',
+    servedAt: "app/dashboard/deals/[id]/page.tsx messages tab (none)",
+    text: "No emails or texts on this deal yet.",
+    approved: false,
+  },
+  deals_channel_email: {
+    id: 'DEALS-43',
+    servedAt: "app/dashboard/deals messages (pill)",
+    text: "Email",
+    approved: false,
+  },
+  deals_channel_text: {
+    id: 'DEALS-44',
+    servedAt: "app/dashboard/deals messages (pill)",
+    text: "Text",
+    approved: false,
+  },
+  deals_label_needs_review: {
+    id: 'DEALS-45',
+    servedAt: "app/dashboard/deals messages (label pill)",
+    text: "Needs review",
+    approved: false,
+  },
+  deals_label_hidden: {
+    id: 'DEALS-46',
+    servedAt: "app/dashboard/deals messages (label pill)",
+    text: "Hidden from export",
+    approved: false,
+  },
+  deals_label_unknown: {
+    id: 'DEALS-47',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (this deal's labels were cut from the answer)",
+    text: "Labels for this deal are not shown here.",
+    approved: false,
+  },
+  deals_no_subject: {
+    id: 'DEALS-48',
+    servedAt: "app/dashboard/deals messages (an email with no subject)",
+    text: "(No subject)",
+    approved: false,
+  },
+  deals_message_back: {
+    id: 'DEALS-49',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (link back)",
+    text: "Back to messages",
+    approved: false,
+  },
+  deals_message_from: {
+    id: 'DEALS-50',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)",
+    text: "From",
+    approved: false,
+  },
+  deals_message_to: {
+    id: 'DEALS-51',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)",
+    text: "To",
+    approved: false,
+  },
+  deals_message_cc: {
+    id: 'DEALS-52',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)",
+    text: "Cc",
+    approved: false,
+  },
+  deals_message_sent: {
+    id: 'DEALS-53',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)",
+    text: "Sent",
+    approved: false,
+  },
+  deals_message_no_body: {
+    id: 'DEALS-54',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (no text)",
+    text: "This message has no text.",
+    approved: false,
+  },
+  deals_message_part: {
+    id: 'DEALS-55',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (long body; {n} and {total} numbers)",
+    text: "Part {n} of {total}",
+    approved: false,
+  },
+  deals_message_prev_part: {
+    id: 'DEALS-56',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (link)",
+    text: "Previous part",
+    approved: false,
+  },
+  deals_message_next_part: {
+    id: 'DEALS-57',
+    servedAt: "app/dashboard/deals/[id]/messages/[messageId]/page.tsx (link)",
+    text: "Next part",
     approved: false,
   },
 };

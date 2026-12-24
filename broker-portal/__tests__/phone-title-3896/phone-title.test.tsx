@@ -77,6 +77,7 @@ const EXPECTED: Record<string, string> = {
   '/dashboard/account/ai-apps/connect/x-1': 'Connect an AI app', // BACKLOG-4238
   '/dashboard/deals': 'My deals', // BACKLOG-4295 PR-2
   '/dashboard/deals/x-1': 'My deals', // BACKLOG-4295 PR-2
+  '/dashboard/deals/x-1/messages/x-1': 'My deals', // BACKLOG-4295 PR-2
 };
 
 function pageRoutes(dir = DASH, rel = ''): string[] {

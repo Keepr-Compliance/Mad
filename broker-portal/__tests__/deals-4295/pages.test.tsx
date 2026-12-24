@@ -2,12 +2,28 @@
  * BACKLOG-4295 PR-2: the My deals pages, rendered from the real page functions with the session client's rpc mocked.
  * Answers are transcribed reader frames (./fixtures.ts). Covered: each refusal shown in its own words, a support
  * session refused before any read, one call at a time (max in flight 1) with one retry on busy, POST calls (no
- * options argument), paging by page.next_cursor, the checklists.more re-call per checklist, narrow and wide blocks.
+ * options argument), paging by page.next_cursor, the checklists.more re-call per checklist, the review labels of a
+ * needs-review and a hidden message, this deal's own labels on a message, message parts, narrow and wide blocks.
  */
 
 import { cleanup, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { DEAL_ANSWER, DEAL_ID, LIST_A, LIST_PAGE1, clone, fid, refusal } from './fixtures';
+import {
+  DEAL_ANSWER,
+  DEAL_ID,
+  LIST_A,
+  LIST_PAGE1,
+  MESSAGES,
+  MESSAGES_PAGE1,
+  MESSAGE_22_DEALS,
+  MESSAGE_NO_BODY,
+  MESSAGE_OK,
+  MESSAGE_TWO_DEALS,
+  MSG_DEAL_ID,
+  clone,
+  fid,
+  refusal,
+} from './fixtures';
 
 type Answer = { data: unknown; error: unknown };
 type Handler = (fn: string, args: Record<string, unknown>) => Answer;
@@ -48,6 +64,7 @@ jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: jest.fn() }) 
 
 import MyDealsPage from '@/app/dashboard/deals/page';
 import MyDealPage from '@/app/dashboard/deals/[id]/page';
+import MyDealMessagePage from '@/app/dashboard/deals/[id]/messages/[messageId]/page';
 import { REFUSAL_TEXT } from '@/lib/deals/text';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
@@ -79,6 +96,8 @@ const listPage = async (q: Record<string, string> = {}) =>
   render(await MyDealsPage({ searchParams: Promise.resolve(q) }));
 const dealPage = async (id: string, q: Record<string, string> = {}) =>
   render(await MyDealPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve(q) }));
+const messagePage = async (id: string, messageId: string, q: Record<string, string> = {}) =>
+  render(await MyDealMessagePage({ params: Promise.resolve({ id, messageId }), searchParams: Promise.resolve(q) }));
 
 describe('My deals list', () => {
   it('renders the same deals in the phone block (md:hidden) and the wide block (hidden md:block)', async () => {
@@ -242,8 +261,109 @@ describe('one deal', () => {
 
   it('a refused deal shows the refusal and reads nothing else', async () => {
     mockHandler = answers({ web_get_deal: refusal('not_found') });
-    await dealPage(fid(999), { tab: 'todos' });
+    await dealPage(fid(999), { tab: 'messages' });
     expect(screen.getByTestId('deals-refusal-not_found')).toBeInTheDocument();
     expect(mockCalls.map((c) => c.fn)).toEqual(['web_get_deal']);
+  });
+
+  it('messages tab: web_get_deal then web_list_deal_messages, in order; labels on the needs-review and the hidden message', async () => {
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: MESSAGES });
+    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+    expect(mockCalls.map((c) => c.fn)).toEqual(['web_get_deal', 'web_list_deal_messages']);
+    expect(mockCalls[1].args).toEqual({ p_deal_id: MSG_DEAL_ID, p_channel: null, p_review: 'all', p_limit: 20, p_cursor: null });
+    const rows = screen.getAllByTestId('deal-message');
+    expect(rows).toHaveLength(7);
+    const row = (subject: string) => rows.find((r) => within(r).queryByText(subject))!;
+    expect(within(row('Contact only')).getByTestId('label-needs-review')).toHaveTextContent('Needs review');
+    expect(within(row('Contact only')).queryByTestId('label-hidden')).toBeNull();
+    expect(within(row('Hidden')).getByTestId('label-hidden')).toHaveTextContent('Hidden from export');
+    expect(within(row('Hidden')).queryByTestId('label-needs-review')).toBeNull();
+    expect(screen.getAllByTestId('label-needs-review')).toHaveLength(1);
+    expect(screen.getAllByTestId('label-hidden')).toHaveLength(1);
+  });
+
+  it('messages tab pages by page.next_cursor', async () => {
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: MESSAGES_PAGE1 });
+    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+    const cursor = MESSAGES_PAGE1.result.page.next_cursor as string;
+    expect(screen.getByTestId('deals-next-page').getAttribute('href')).toBe(
+      `/dashboard/deals/${MSG_DEAL_ID}?tab=messages&cursor=${encodeURIComponent(cursor)}`
+    );
+  });
+
+  it.each(['not_entitled', 'rate_limited', 'busy'])('messages tab: %s on the messages call is shown under the deal', async (code) => {
+    mockHandler = answers({ web_get_deal: DEAL_ANSWER, web_list_deal_messages: refusal(code) });
+    await dealPage(MSG_DEAL_ID, { tab: 'messages' });
+    expect(screen.getByTestId(`deals-refusal-${code}`)).toHaveTextContent(REFUSAL_TEXT[code as 'busy']);
+  });
+});
+
+describe('one message', () => {
+  it('shows the full body as plain text, with one web_get_message call', async () => {
+    mockHandler = answers({ web_get_message: MESSAGE_OK });
+    await messagePage(MSG_DEAL_ID, MESSAGE_OK.result.message.message_id);
+    expect(mockCalls).toEqual([
+      { fn: 'web_get_message', args: { p_message_id: MESSAGE_OK.result.message.message_id, p_part: 1 }, argc: 2 },
+    ]);
+    expect(screen.getByTestId('message-body')).toHaveTextContent('Body ok');
+    expect(screen.queryByTestId('message-parts')).toBeNull();
+  });
+
+  it("labels come from THIS deal's own entry in message.deals, not the first", async () => {
+    const two = clone(MESSAGE_TWO_DEALS);
+    two.result.message.deals[1].review_state = 'needs_review'; // flip on this deal's own entry (the second)
+    mockHandler = answers({ web_get_message: two });
+    await messagePage(MSG_DEAL_ID, two.result.message.message_id);
+    expect(two.result.message.deals[1].deal_id).toBe(MSG_DEAL_ID);
+    expect(screen.getByTestId('label-needs-review')).toBeInTheDocument();
+    cleanup();
+    // the other deal's page: its own entry (the first) is linked, so no label
+    await messagePage(two.result.message.deals[0].deal_id, two.result.message.message_id);
+    expect(screen.queryByTestId('label-needs-review')).toBeNull();
+  });
+
+  it('hidden from export on this deal is shown', async () => {
+    const one = clone(MESSAGE_OK);
+    one.result.message.deals[0].hidden_from_export = true; // flip
+    mockHandler = answers({ web_get_message: one });
+    await messagePage(MSG_DEAL_ID, one.result.message.message_id);
+    expect(within(screen.getByTestId('message-labels')).getByTestId('label-hidden')).toHaveTextContent('Hidden from export');
+  });
+
+  it("this deal cut from message.deals (deals_more > 0): says the labels are not shown", async () => {
+    mockHandler = answers({ web_get_message: MESSAGE_22_DEALS });
+    expect(MESSAGE_22_DEALS.result.message.deals_more).toBe(1);
+    await messagePage(fid(9999), MESSAGE_22_DEALS.result.message.message_id);
+    expect(screen.getByText(PENDING_WORDING.deals_label_unknown.text)).toBeInTheDocument();
+  });
+
+  it('no body: says so', async () => {
+    mockHandler = answers({ web_get_message: MESSAGE_NO_BODY });
+    await messagePage(MSG_DEAL_ID, MESSAGE_NO_BODY.result.message.message_id);
+    expect(screen.getByText(PENDING_WORDING.deals_message_no_body.text)).toBeInTheDocument();
+  });
+
+  it('a long body (parts 3, value flip): one part per page, with previous and next links', async () => {
+    const long = clone(MESSAGE_OK);
+    long.result.message.part = 2;
+    long.result.message.parts = 3;
+    mockHandler = answers({ web_get_message: long });
+    const mid = long.result.message.message_id;
+    await messagePage(MSG_DEAL_ID, mid, { part: '2' });
+    expect(mockCalls[0].args).toEqual({ p_message_id: mid, p_part: 2 });
+    const nav = screen.getByTestId('message-parts');
+    expect(nav).toHaveTextContent('Part 2 of 3');
+    expect(within(nav).getByText('Previous part').getAttribute('href')).toBe(`/dashboard/deals/${MSG_DEAL_ID}/messages/${mid}?part=1`);
+    expect(within(nav).getByText('Next part').getAttribute('href')).toBe(`/dashboard/deals/${MSG_DEAL_ID}/messages/${mid}?part=3`);
+  });
+
+  it('a support session is refused before the read', async () => {
+    mockImpersonating = true;
+    mockHandler = () => {
+      throw new Error('no read expected');
+    };
+    await messagePage(MSG_DEAL_ID, MESSAGE_OK.result.message.message_id);
+    expect(screen.getByTestId('deals-refusal-impersonating')).toBeInTheDocument();
+    expect(mockCalls).toHaveLength(0);
   });
 });

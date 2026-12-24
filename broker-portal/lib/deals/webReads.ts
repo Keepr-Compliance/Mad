@@ -83,6 +83,41 @@ export interface DealView {
   todosCut: boolean;
 }
 
+export interface MessageRow {
+  message_id: string;
+  channel: string;
+  subject: string | null;
+  snippet: string | null;
+  from: string | null;
+  sent_at: string | null;
+  review_state: string;
+  hidden_from_export: boolean;
+}
+export interface MessagesFrame {
+  messages: MessageRow[];
+  page: { next_cursor: string | null };
+}
+export interface MessageLink {
+  deal_id: string;
+  review_state: string;
+  hidden_from_export: boolean;
+}
+export interface MessageFrame {
+  message: {
+    message_id: string;
+    channel: string;
+    subject: string | null;
+    from: string | null;
+    to: string[];
+    cc: string[];
+    sent_at: string | null;
+    body_text: string | null;
+    part: number;
+    parts: number;
+    deals: MessageLink[];
+    deals_more: number;
+  };
+}
 
 const KNOWN: ReadonlySet<string> = new Set(['not_signed_in', 'impersonating', 'not_entitled', 'rate_limited', 'not_found', 'busy']);
 
@@ -164,4 +199,25 @@ export async function getDeal(client: RpcClient, dealId: string, opts: { recall:
     lists.push(one ?? list);
   }
   return { ok: true, result: { deal, checklists: { ...checklists, checklists: lists }, todosCut } };
+}
+
+export function listDealMessages(client: RpcClient, dealId: string, cursor: string | null) {
+  return callWebRead<MessagesFrame>(client, 'web_list_deal_messages', {
+    p_deal_id: dealId,
+    p_channel: null,
+    p_review: 'all',
+    p_limit: 20,
+    p_cursor: cursor,
+  });
+}
+
+export function getMessage(client: RpcClient, messageId: string, part: number) {
+  return callWebRead<MessageFrame>(client, 'web_get_message', { p_message_id: messageId, p_part: part });
+}
+
+/** The labels of THIS deal's link on a message: its own entry in message.deals, never another deal's. */
+export function linkForDeal(message: MessageFrame['message'], dealId: string): MessageLink | 'unknown' | null {
+  const own = message.deals.find((d) => d.deal_id.toLowerCase() === dealId.toLowerCase());
+  if (own) return own;
+  return message.deals_more > 0 ? 'unknown' : null;
 }
