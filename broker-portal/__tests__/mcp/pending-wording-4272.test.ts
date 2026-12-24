@@ -186,6 +186,11 @@ describe('the pending-wording registry', () => {
       ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
       ['deals_unknown_sender', 'DEALS-97'], // BACKLOG-4295
       ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
+      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297 (draft, not served yet)
+      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297 (draft, not served yet)
+      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297 (draft, not served yet)
+      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297 (draft, not served yet)
+      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297 (draft, not served yet)
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.
@@ -367,6 +372,15 @@ describe('the pending-wording registry', () => {
   it('TEAM-S4 (plan off) is registered but not served: the card renders nothing while the plan does not allow the feature', () => {
     expect(filesWith('PENDING_WORDING.ai_team_switch_plan_off')).toEqual([]);
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
+  });
+
+  it('the BACKLOG-4297 drafts (CONN-*) are unapproved and not served anywhere yet', () => {
+    const keys = Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'));
+    expect(keys).toEqual(['ai_conn_switch_title', 'ai_conn_switch_line', 'ai_conn_refused_tool', 'ai_conn_refused_connect', 'ai_conn_desktop_off']);
+    for (const k of keys) {
+      const e = (PENDING_WORDING as Record<string, PendingText>)[k];
+      expect([k, e.approved, e.servedAt.startsWith('NOT SERVED YET'), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, false, true, []]);
+    }
   });
 
   it('TEAM-N1 (the agents\' notice) is not served anywhere yet: no notice queue or sender exists for it (a later PR)', () => {
