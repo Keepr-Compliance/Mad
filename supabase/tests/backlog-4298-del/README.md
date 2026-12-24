@@ -8,10 +8,11 @@ roles, submitted deals. The function also disconnects the account's AI apps.
 
 | file | kind | what it does |
 |---|---|---|
+| `pins-read.sql` | never listed | read-only: returns the value of every pin, for `gen.py fill-pins` |
 | `preread.sql` | read | checks the pins, the one account and quiet; reports counts; raises on a mismatch |
 | `apply.sql` | apply | checks again under the account's row lock, calls the function, checks the result, or rolls back |
 | `postread.sql` | read | the verdict: `running`, `applied`, `not_applied` or `unclear`; counts |
-| `vacuum-read.sql` | read | database size; size, dead rows and vacuum times per table; sent before and after |
+| `vacuum-read.sql` | read | database size; size, dead rows and vacuum times per table |
 | `vacuum-analyze-*.sql` | optional | one plain `VACUUM (ANALYZE)` each; cannot go through the sender |
 | `rehearse.py` | test only | writes the keepr-test calls: full size, and the controls |
 
@@ -23,33 +24,53 @@ Cloud on and hold an `internal_roles` row. Anything else raises. No identifier i
 The rule proves the counts, not the name. So before arming, the operator also runs one read outside the repo that matches
 the account by the address the owner gave, and answers only true or false: the account selected by this rule is that one.
 
+Verified on production on 2026-12-24 (coordinating session, counts only): exactly 1 account matches the pinned counts, it
+holds an internal role, Keepr Cloud is on, and the address check answered true.
+
 ## TODO-PINs
 
-A `null` in `pins.json` is a TODO-PIN. `preread.sql` lists the value found under `todo`; `apply.sql` refuses while one is
-left. For functions, `equals_main` says whether the body is the one in the migrations on main; investigate a `false`, do
-not pin it. Then `python3 -I gen.py write` and `python3 -I gen.py check` (exit 0), commit, and a review of the new md5s.
+A `null` in `pins.json` is a TODO-PIN. `apply.sql` refuses while one is left.
+
+1. Run `pins-read.sql` as one read-only query outside the sender and save its row as JSON.
+2. `python3 -I gen.py fill-pins <file>`. It writes nothing if a key is missing or unknown, a pinned value differs, a function
+   body is not the one on main, or not exactly one account matched. Investigate a refusal; do not edit the pin by hand.
+3. `python3 -I gen.py write`, then `python3 -I gen.py check` (exit 0). The new md5s need a review.
+
+main has no text for `auth.uid()` and `auth.role()` (the platform owns them), so those two are taken as read.
 
 ## How it is sent
 
-`keepr-prod-apply.js` reads only `RELEASE-LIST.txt`; its list path and log folder are constants. `REMOVAL-LIST.txt` is for
-review. To send, the coordinator decides one of: append the output of `gen.py list-lines <next number>` to
-`RELEASE-LIST.txt`, or change the sender.
+Through `RELEASE-LIST.txt`, after entry 448, armed from a commit that holds these entries. The sender is not changed.
+
+| entry | kind | file |
+|---|---|---|
+| 449 | read | `preread.sql` |
+| 450 | apply | `apply.sql` |
+| 451 | read | `postread.sql` |
+| 452 | read | `vacuum-read.sql` |
+
+The lines are appended in the same commit that carries the filled pins, because each line holds its file's md5.
+`python3 -I gen.py list-lines 449` prints the exact lines and the md5 the list then has; it writes nothing and refuses when 449
+is not the next number. Entries 001-448 stay byte for byte. `REMOVAL-LIST.txt` is for review only.
+
+VACUUM cannot go through the sender, which sends every file inside a transaction. It is left to autovacuum unless the
+coordinator arranges otherwise.
+
+**Order: this entry must be sent BEFORE BACKLOG-4275 migration 20261221115000 reaches production.** That migration replaces
+`set_my_cloud_autosave`, so the pin on that body would no longer match and both `preread.sql` and `apply.sql` would refuse.
 
 ## Procedure
 
 1. Owner: open Keepr on the computer that saves to Keepr Cloud, let it finish saving, then quit Keepr on every computer.
-2. Send `preread.sql` as a read-only query outside the sender, fill the TODO-PINs, commit, review.
-3. Do the true/false account check above. Run `preread.sql` again: ok, and `todo` empty.
-4. Arm. Send the list: `preread.sql`, `vacuum-read.sql`, `apply.sql`, `postread.sql`, `vacuum-read.sql`, one `next` each.
+2. Fill the TODO-PINs (above), commit, review.
+3. Do the true/false account check again. Run `preread.sql` outside the sender: ok, and `todo` empty.
+4. Arm. Send the four entries, one `next` each.
 5. `verdict` must be `applied`. Each emptied table's `totals` value equals `others` from step 4's pre-read.
 
 `preread.sql` and `postread.sql` are one SELECT each, so they also pass the operator's SQL guard outside the sender.
 `vacuum-read.sql` does not (size functions): it goes through the sender.
 
 If a count moved after step 2, the entry refuses and nothing changes: pin again.
-
-BACKLOG-4275 migration 20261221115000 replaces the function. If it is applied first, the pre-read refuses; read the new
-body, move the pin and rehearse again.
 
 ## The owner's computers
 
@@ -73,7 +94,8 @@ The desktop follows the server. At its next pass it reads "not on", turns itself
 
 The rehearsal rows were written in the same transaction, so they were in memory: 1,276 ms is a low figure.
 
-Limits: `apply.sql` sets 150 s for the statement. The sender stops waiting at 170 s. Supabase documents 60 s as the
+Limits: `apply.sql` sets `statement_timeout` to 150 s, under the sender's 170 s cap. The coordinator granted this one entry an
+exception to the 30 s figure for a send. Supabase documents 60 s as the
 longest dashboard and client timeout; whether that cuts this route is not known. So the delete fits its own limit, but the
 answer may be lost. At the statement limit PostgreSQL cancels the call and nothing has changed.
 
@@ -83,14 +105,14 @@ deal alone holds about a quarter of the links, so its entry is only a few times 
 
 ## Lost answer
 
-A lost answer is not "not run". Never send `apply.sql` again on one. The sender has deleted the arm, and `next` refuses, so
-the judge read goes outside the sender.
+**A lost answer is judged by `postread.sql` only: Keepr Cloud off and 0 rows = applied; anything else = report. Never
+re-send.** The sender has deleted the arm and `next` refuses, so this read goes outside the sender.
 
 1. Send the bytes of `postread.sql` as one read-only query by the route the operator uses for quiet reads.
 2. `running`: wait 30 s and read again.
 3. `applied`: Keepr Cloud is off and 0 rows are left. This is final.
 4. `not_applied`: final only when 3 minutes have passed since the send (the statement limit is 150 s). Read again then.
-   Still `not_applied`: it was rolled back. Report; no new send without a new go.
+   Still `not_applied`: report.
 5. `unclear`: stop and report.
 6. To record it, the sender needs a new arm, then `state` (the session probe, logged after the attempt), then
    `resolve <seq> applied --read <that state answer>` or `not-applied`. After `applied`, `next` sends `postread.sql`.
