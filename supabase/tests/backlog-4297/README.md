@@ -19,12 +19,18 @@ function, policy or table is changed (a static rule in `gen.py` fails otherwise)
 **no connection path behaves differently after this migration**. Wiring it into the connection paths is a later
 migration; its design is on the tracker (BACKLOG-4297 comments).
 
-## Controls (`gen.py` writes four staged calls; WRITTEN, NOT SENT)
+## Controls (`gen.py` writes four staged calls)
+
+An earlier s0 was sent once, on 2026-12-24 (rolled back): both units stopped at a helper the file never defined
+(`pg_temp.keys`, 42883). The answer as the sender saved it is `answers/s0-20261224.raw`, a selftest case of `judge`. The
+files as they stand now have NOT been sent. `gen.py check` refuses a file that calls a `pg_temp` function it does not
+define with that many arguments; argument types are not checked.
 
 For the hosted test database only, never production. Valid while 20261228100000 is NOT applied (the fixture refuses
 otherwise). Each call file is many top-level statements sent as one call (one implicit transaction): statement_timeout
-120 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; exactly one main block, ending in an unconditional
-`RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: nothing persists.
+120 s in s0 and 25 s in c1, c2 and c3, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; exactly one main
+block, ending in an unconditional `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: nothing persists. statement_timeout counts
+per statement, and the main block (every unit) is one statement: the few others (helpers, fixtures) come on top of it.
 
 The helpers and the first fixture block are BACKLOG-4276 T1's (`../backlog-4276/harness_t1.py`, pinned by md5 in
 `gen.py`): invented `@example.test` users, brokerages OT, OX, ON, OQ, the personal organization OP, members, plans,
@@ -41,12 +47,17 @@ off and then running.
 
 | Order | File | Units | Expected |
 |---|---|---|---|
-| 1 | `harness-4297-s0-structure.sql` | structure: clean, M_pred_always_true | not measured (T1-sized units took under 0.5 s each) |
+| 1 | `harness-4297-s0-structure.sql` | structure: clean, M_pred_always_true | not measured (T1-sized units took under 0.5 s each; read it from s0) |
 | 2 | `harness-4297-controls-1.sql` | clean + 7 mutations | not measured |
 | 3 | `harness-4297-controls-2.sql` | clean + 7 mutations | not measured |
 | 4 | `harness-4297-controls-3.sql` | clean + 7 mutations (incl. M_set_any_org_it_admin, SR review S1) | not measured |
 
-Send one call at a time from the repo root, appending each answer to `answers.txt`:
+The answer's `meta` carries the timings, and `judge` prints them: `total_s` (from the start of the transaction),
+`fixture_ms`, `unit_ms` per unit (undo included) and `exclusive_ms` per unit (see the lock section). Before c1, c2 and c3:
+expected time = (s0 total_s - the sum of its unit_ms) + 8 x its slowest unit; over 30 s, do not send.
+
+Send one call at a time from the repo root, appending each answer, exactly as the sender saved it, to a new `answers.txt`
+(`judge` reads the raw file; the same call twice in one file is refused):
 1. `python3 -I supabase/tests/backlog-4297/gen.py check`.
 2. Send s0; `python3 -I supabase/tests/backlog-4297/gen.py judge answers.txt s0`. **Stop unless it prints `s0: structure OK`.**
 3. Send c1, c2, c3; then `python3 -I supabase/tests/backlog-4297/gen.py judge answers.txt` (exit 0 only when every clean
@@ -68,8 +79,16 @@ file writes (its own statements and the embedded migration and rollback).
 - by the rollback run inside every unit: DROP of the two new tables and the three functions, and DELETE FROM
   supabase_migrations.schema_migrations (0 rows: the units apply the migration without its ledger row; a RowExclusive
   lock on the ledger per unit);
-- per unit: the migration takes SHARE ROW EXCLUSIVE on public.organizations and auth.users (the foreign keys) and holds
-  it until the unit is undone; the rollback takes ACCESS EXCLUSIVE on the two new tables.
+- for the whole call: the row lock on the mcp_settings row;
+- per unit, on public.organizations and auth.users: SHARE ROW EXCLUSIVE from the migration's CREATE TABLEs (their foreign
+  keys) until the unit's subtransaction ends. It blocks writes to both tables, sign-ins included. `unit_ms` is its upper
+  bound: the migration is the unit's first step;
+- in a unit whose rollback run succeeds, on the same two tables: ACCESS EXCLUSIVE from the DROP TABLEs (they drop those
+  foreign keys) until the unit's subtransaction ends. It blocks reads too. `exclusive_ms` is its upper bound, from the start
+  of that rollback run; null when no rollback ran. By the rollback's own pre-check (it refuses a function body it did not
+  write) that is clean in every call, and M_pred_grant_authenticated, M_table_truncate and M_rb_off_ignored in c3; the
+  other mutation units keep SHARE ROW EXCLUSIVE only. If a reader holds either table for 3 s, the DROP gives up (55P03) and
+  C_rb_runs is red with that code: stop and report.
 
 On a real apply the same foreign-key locks are held until the migration's transaction COMMITs, not only while the
 CREATE TABLE statements run (the migration's header says the latter; the header is left as is so that the reviewed

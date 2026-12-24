@@ -417,7 +417,15 @@ FILES = {MIG: MIGRATION, f'{REL}/apply-{V}.sql': APPLY, f'{REL}/rollback-{V}.sql
 
 # ------------------------------------------------------------------------------------------------ the harness
 HEAD = H1.HEAD.replace('supabase/tests/backlog-4276/gen_t1.py', f'{REL}/gen.py')
-HELPERS = H1.HELPERS.replace('p4276t1', 'p4297') + r"""-- BACKLOG-4297 helpers: plpgsql, so that no body names an object the migration adds later in the call at CREATE time
+HELPERS = H1.HELPERS.replace('p4276t1', 'p4297') + r"""-- an object's keys, sorted, comma-joined (as backlog-4276/harness_t4.py; anything but an object has none: NULL)
+CREATE FUNCTION pg_temp.keys(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
+  SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(CASE WHEN jsonb_typeof(a) = 'object' THEN a ELSE '{}'::jsonb END) k
+$h$;
+-- milliseconds from a to b (NULL when either is)
+CREATE FUNCTION pg_temp.ms(a timestamptz, b timestamptz) RETURNS numeric LANGUAGE sql IMMUTABLE AS $h$
+  SELECT round((extract(epoch FROM (b - a)) * 1000)::numeric, 1)
+$h$;
+-- BACKLOG-4297 helpers: plpgsql, so that no body names an object the migration adds later in the call at CREATE time
 CREATE FUNCTION pg_temp.al(u text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE v boolean;
 BEGIN
@@ -465,11 +473,13 @@ BEGIN
   SELECT count(*) INTO n FROM public.org_ai_connection_settings_audit a WHERE a.organization_id = pg_temp.f(o);
   RETURN n;
 END $h$;
-CREATE FUNCTION pg_temp.caudit_last(o text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+-- every audit row of brokerage o. All rows of one call carry the same changed_at (now() is the transaction's start), so
+-- "the last row" cannot be read from the table: the checks compare the whole set
+CREATE FUNCTION pg_temp.caudit_rows(o text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE r jsonb;
 BEGIN
-  SELECT jsonb_build_object('by', a.changed_by, 'before', a.enabled_before, 'after', a.enabled_after) INTO r
-    FROM public.org_ai_connection_settings_audit a WHERE a.organization_id = pg_temp.f(o) ORDER BY a.changed_at DESC, a.id LIMIT 1;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('by', a.changed_by, 'before', a.enabled_before, 'after', a.enabled_after)), '[]') INTO r
+    FROM public.org_ai_connection_settings_audit a WHERE a.organization_id = pg_temp.f(o);
   RETURN r;
 END $h$;
 CREATE FUNCTION pg_temp.cs(o text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $h$
@@ -499,7 +509,7 @@ FIXTURES = (H1.FIXTURES.replace(_FX_LAST,
                                 f"  PERFORM pg_temp.fx_check('{V} not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V}'), NULL);\n")
             .replace('fx4276t1', 'fx4297').replace('Fixture 4276', 'Fixture 4297')
             + "-- BACKLOG-4297: a member of two brokerages (TW), a person with no membership (NB), an unassigned (UA) and an\n"
-              "-- expired (EX) member of OT\n"
+              "-- expired (EX) member of OT, an IT admin of OX (IX)\n"
               "DO $fx4297b$\n"
               "BEGIN\n"
               f"  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY[{', '.join(lit(u) for u in EXTRA_USERS)}]) x;\n"
@@ -536,9 +546,19 @@ def arrk(ks):
     return 'ARRAY[' + ', '.join(lit(k) for k in ks) + ']'
 
 
+def no_execute(var, fn):
+    """42501 for the function itself: a role that may execute it but not read a table inside also answers 42501"""
+    return f"{var} #>> '{{}}' LIKE 'ERR 42501 permission denied for function {fn}%%'"
+
+
 def refused(name, call, err):
     return f"  a := {call};\n" + P(name, f"a = '{{\"ok\": false, \"error\": \"{err}\"}}'::jsonb", "a")
 
+
+# run the rollback; rb_at is when the run that succeeded began (its DROP TABLEs take ACCESS EXCLUSIVE)
+RB_RUN = ("  rt := clock_timestamp();\n"
+          "  t := pg_temp.run(%(RB)s);\n"
+          "  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;\n")
 
 CHECK_BODY = (
     "  -- the migration (as committed, or with this unit's statements on top)\n"
@@ -581,15 +601,15 @@ CHECK_BODY = (
     + P('C_refusals_change_nothing', "pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE", "pg_temp.al('AG')")
     + "  -- API roles\n"
     + "  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%%L::uuid, false)', pg_temp.s('OT')), 'anon'));\n"
-    + P('C_set_anon_no_execute', "b #>> '{}' LIKE 'ERR 42501%%'", "b")
+    + P('C_set_anon_no_execute', no_execute('b', 'set_org_ai_connections'), "b")
     + "  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.get_org_ai_connections(%%L::uuid)', pg_temp.s('OT')), 'anon'));\n"
-    + P('C_get_anon_no_execute', "b #>> '{}' LIKE 'ERR 42501%%'", "b")
+    + P('C_get_anon_no_execute', no_execute('b', 'get_org_ai_connections'), "b")
     + "  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%%L::uuid, false)', pg_temp.s('OT')), 'service_role'));\n"
-    + P('C_set_service_role_no_execute', "b #>> '{}' LIKE 'ERR 42501%%'", "b")
+    + P('C_set_service_role_no_execute', no_execute('b', 'set_org_ai_connections'), "b")
     + "  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT to_jsonb(public.ai_connections_allowed(%%L::uuid))', pg_temp.s('AG')), 'anon'));\n"
     + "  c := pg_temp.j(pg_temp.call_as(pg_temp.f('AG'), format('SELECT to_jsonb(public.ai_connections_allowed(%%L::uuid))', pg_temp.s('AG')), 'authenticated'));\n"
     + "  d := pg_temp.j(pg_temp.call_as(NULL, format('SELECT to_jsonb(public.ai_connections_allowed(%%L::uuid))', pg_temp.s('AG')), 'service_role'));\n"
-    + P('C_pred_no_api_execute', "b #>> '{}' LIKE 'ERR 42501%%' AND c #>> '{}' LIKE 'ERR 42501%%' AND d #>> '{}' LIKE 'ERR 42501%%'",
+    + P('C_pred_no_api_execute', ' AND '.join(no_execute(v, 'ai_connections_allowed') for v in 'bcd'),
         "jsonb_build_array(b, c, d)")
     + P('C_tables_no_api',
         "NOT has_table_privilege('anon', 'public.org_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')"
@@ -600,8 +620,8 @@ CHECK_BODY = (
     + "  -- AD (admin) turns OT off\n"
     + "  a := pg_temp.setc('AD', 'OT', false);\n"
     + P('C_set_admin_off', "a = '{\"ok\": true, \"connections_enabled\": false}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 1"
-        " AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('AD'), 'before', NULL, 'after', false) AND pg_temp.cs('OT') IS FALSE",
-        "jsonb_build_array(a, pg_temp.caudit_last('OT'))")
+        " AND pg_temp.caudit_rows('OT') @> jsonb_build_array(jsonb_build_object('by', pg_temp.f('AD'), 'before', NULL, 'after', false)) AND pg_temp.cs('OT') IS FALSE",
+        "jsonb_build_array(a, pg_temp.caudit_rows('OT'))")
     + f"  m := pg_temp.al_map({arrk(OT_ACTIVE)});\n"
     + P('C_off_active_members', f"pg_temp.all_are(m, false, {len(OT_ACTIVE)})", "m")
     + f"  m := pg_temp.al_map({arrk(OT_NONACTIVE)});\n"
@@ -614,7 +634,9 @@ CHECK_BODY = (
         "jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG'))")
     + P('C_conn_kept_off', "pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE", "pg_temp.active_conns('AG')")
     + "  -- a forged off row for a personal organization does not count (the setter cannot write one)\n"
-    + "  INSERT INTO public.org_ai_connection_settings (organization_id, connections_enabled) VALUES (pg_temp.f('OP'), false);\n"
+    + "  -- (a mutant whose setter accepts a personal organization has already written the row: a plain INSERT would stop the unit)\n"
+    + "  INSERT INTO public.org_ai_connection_settings (organization_id, connections_enabled) VALUES (pg_temp.f('OP'), false)\n"
+      "  ON CONFLICT (organization_id) DO UPDATE SET connections_enabled = false;\n"
     + P('C_personal_row_ignored', "pg_temp.al('PA') IS TRUE", "pg_temp.al('PA')")
     + "  DELETE FROM public.org_ai_connection_settings WHERE organization_id = pg_temp.f('OP');\n"
     + "  b := pg_temp.getc('IT', 'OT');\n"
@@ -623,8 +645,8 @@ CHECK_BODY = (
     + "  -- IT (IT admin) turns OT on again: everything is back, the connection was never removed\n"
     + "  a := pg_temp.setc('IT', 'OT', true);\n"
     + P('C_set_it_admin_on', "a = '{\"ok\": true, \"connections_enabled\": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2"
-        " AND pg_temp.caudit_last('OT') = jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true)",
-        "jsonb_build_array(a, pg_temp.caudit_last('OT'))")
+        " AND pg_temp.caudit_rows('OT') @> jsonb_build_array(jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true))",
+        "jsonb_build_array(a, pg_temp.caudit_rows('OT'))")
     + f"  m := pg_temp.al_map({arrk(ALL_KEYS)});\n"
     + P('C_on_all', f"pg_temp.all_are(m, true, {len(ALL_KEYS)})", "m")
     + P('C_conn_restored', "pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE", "pg_temp.active_conns('AG')")
@@ -643,10 +665,10 @@ CHECK_BODY = (
     + P('C_rerun_refused', f"t LIKE 'ERR P0001 MIGRATION {V} REFUSED%%'", "t")
     + "  -- the rollback refuses while a brokerage is off, then runs\n"
     + "  a := pg_temp.setc('AD', 'OT', false);\n"
-    + "  t := pg_temp.run(%(RB)s);\n"
+    + RB_RUN
     + P('C_rb_refuses_while_off', f"t LIKE 'ERR P0001 ROLLBACK {V} REFUSED%%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL", "t")
     + "  a := pg_temp.setc('AD', 'OT', true);\n"
-    + "  t := pg_temp.run(%(RB)s);\n"
+    + RB_RUN
     + P('C_rb_runs',
         "t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL"
         " AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace"
@@ -738,6 +760,16 @@ CALLS = {
            'harness-4297-controls-3.sql'),
 }
 MARK = 'CONTROLS-ANSWER'
+# per statement (the units block is one statement): s0 as the coordinator allowed; a later call must stay under 30 s
+TIMEOUT_S = {'s0': 120, 'c1': 25, 'c2': 25, 'c3': 25}
+FX0 = "SELECT pg_temp.put_tx('fx0', clock_timestamp()::text);\n"
+FX1 = "SELECT pg_temp.put_tx('fx1', clock_timestamp()::text);\n"
+
+
+def head_for(call):
+    return edit(HEAD, "SET LOCAL statement_timeout = '120s';", f"SET LOCAL statement_timeout = '{TIMEOUT_S[call]}s';", 'statement_timeout')
+
+
 MIG_REF = "(SELECT v FROM pg_temp.t_sql WHERE k = 'mig')"
 
 
@@ -746,21 +778,32 @@ def unit_fn(fname, rbkey, extra=''):
     sub = {'MIG': m, 'COMMITTED': MIG_REF, 'RB': f"(SELECT v FROM pg_temp.t_sql WHERE k = '{rbkey}')"}
     return (f"CREATE FUNCTION pg_temp.{fname}() RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
             "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; m jsonb; ch jsonb; applied text; t text; n0 bigint;\n"
-            "BEGIN\n" + CHECK_BODY % sub + "  RETURN res;\nEND $h$;\n")
+            "  rt timestamptz; rb_at timestamptz;\n"
+            "BEGIN\n" + CHECK_BODY % sub + "  RETURN res || jsonb_build_object('_rb_at', rb_at);\nEND $h$;\n")
 
 
 def units_block(call, names):
-    out = [f"DO $units{call}$\nDECLARE res jsonb := '{{}}'; meta jsonb;\nBEGIN",
-           f"  meta := jsonb_build_object('call', '{call}', 'started', clock_timestamp(), 'migration_md5', '{MIG_MD5}', 'rollback_md5', '{md5(ROLLBACK)}');"]
+    """unit_ms: the whole unit, undo included; the migration is its first step, so this bounds the time SHARE ROW EXCLUSIVE
+    is held. exclusive_ms: from the start of the rollback run that succeeded to the end of the undo (null: none ran)"""
+    out = [f"DO $units{call}$\nDECLARE res jsonb := '{{}}'; um jsonb := '{{}}'; xm jsonb := '{{}}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz;\nBEGIN",
+           f"  meta := jsonb_build_object('call', '{call}', 'started', clock_timestamp(), 'migration_md5', '{MIG_MD5}', 'rollback_md5', '{md5(ROLLBACK)}',",
+           "    'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));"]
     for u in names:
-        out += ["  BEGIN",
+        out += ["  r := NULL;",
+                "  t0 := clock_timestamp();",
+                "  BEGIN",
                 *([] if u == 'clean' else [f"    RAISE NOTICE 'MUTATION APPLIED {u}';"]),
-                f"    res := res || jsonb_build_object('{u}', pg_temp.u_{u.lower()}());",
+                f"    r := pg_temp.u_{u.lower()}();",
                 "    RAISE EXCEPTION 'undo-unit';",
                 "  EXCEPTION WHEN OTHERS THEN",
-                f"    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('{u}', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;",
-                "  END;"]
-    out += ["  meta := meta || jsonb_build_object('ended', clock_timestamp());",
+                "    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;",
+                "  END;",
+                "  t1 := clock_timestamp();",
+                f"  um := um || jsonb_build_object('{u}', pg_temp.ms(t0, t1));",
+                f"  xm := xm || jsonb_build_object('{u}', pg_temp.ms((r ->> '_rb_at')::timestamptz, t1));",
+                f"  res := res || jsonb_build_object('{u}', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_rb_at' ELSE r END);"]
+    out += ["  meta := meta || jsonb_build_object('ended', clock_timestamp(), 'unit_ms', um, 'exclusive_ms', xm,",
+            "    'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));",
             f"  RAISE EXCEPTION '{MARK} %', jsonb_build_object('meta', meta, 'units', res)::text;",
             f"END\n$units{call}$;\n"]
     return '\n'.join(out)
@@ -782,11 +825,11 @@ def harness_files():
         store = ("CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\n"
                  "INSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n")
         out[f'{REL}/{fname}'] = (
-            HEAD + f"-- BACKLOG-4297 P1 controls, call {call} (send order s0, c1, c2, c3; stop unless s0 is OK): fixtures, then per unit\n"
+            head_for(call) + f"-- BACKLOG-4297 P1 controls, call {call} (send order s0, c1, c2, c3; stop unless s0 is OK): fixtures, then per unit\n"
             f"-- migration {V} (md5 {MIG_MD5}) as committed or with one named mutation on top, and its rollback.\n"
             f"-- Units: {', '.join(units)}.\n"
             f"-- Answer: ERROR P0001 {MARK} <json>; read it with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n"
-            + HELPERS + store + FIXTURES + fns + units_block(call, units))
+            + HELPERS + store + FX0 + FIXTURES + FX1 + fns + units_block(call, units))
     return out
 
 
@@ -825,6 +868,7 @@ def _earlier_objects():
 
 
 README = f'{REL}/README.md'
+RAW_S0 = f'{REL}/answers/s0-20261224.raw'
 README_SECTION = '## Locks and tables written'
 
 
@@ -850,6 +894,58 @@ def readme_problems(files, readme):
         pre = r'(?:public\.)?' if t.startswith('public.') else ''
         if not re.search(r'(?<![a-z_.])' + pre + re.escape(name) + r'(?![a-z_])', sec):
             bad.append(f'README: the tables-written section does not name {t}')
+    return bad
+
+
+_TOKEN = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'", re.S)
+
+
+def _arity(t, i):
+    """how many arguments the list opening at t[i] == '(' holds (t has no comment and no string text left)"""
+    depth, commas, seen = 0, 0, False
+    for ch in t[i:]:
+        if ch in '([':
+            seen = seen or depth > 0
+            depth += 1
+        elif ch in ')]':
+            depth -= 1
+            if depth == 0:
+                return commas + 1 if seen else 0
+        elif ch == ',' and depth == 1:
+            commas += 1
+        elif not ch.isspace():
+            seen = True
+    raise SystemExit('an argument list never closes: STOP')
+
+
+def pg_temp_problems(p, text):
+    """every pg_temp function a file calls is defined in that file with that many arguments (temporary objects exist in
+    no migration, and a plpgsql body is resolved only when it runs, so nothing else notices a missing one)"""
+    bad = []
+    for m in re.finditer(r'(?s)(\$[mr]\$).*?\1', text):
+        if 'pg_temp' in m.group(0):
+            bad.append(f'{p}: an embedded migration or rollback statement names pg_temp')
+    t = _TOKEN.sub(lambda m: "''" if m.group(0)[0] == "'" else ' ', H1.harness_own(text))
+    if any(re.search(r'pg_temp\.\w+\s*\(', m.group(0)) for m in _TOKEN.finditer(H1.harness_own(text)) if m.group(0)[0] == "'"):
+        bad.append(f'{p}: a pg_temp call inside a string, which this rule cannot count')
+    tables = set(re.findall(r'CREATE TEMP TABLE (\w+)', t))
+    defs, at = {}, set()
+    for m in re.finditer(r'CREATE (?:OR REPLACE )?FUNCTION pg_temp\.(\w+)\s*\(', t):
+        n = _arity(t, m.end() - 1)
+        defs.setdefault(m.group(1), set()).add(n)
+        at.add(m.end())
+        if re.match(r'[^)]*(\bDEFAULT\b|=|\bVARIADIC\b|\bOUT\b)', t[m.end():]):
+            bad.append(f'{p}: pg_temp.{m.group(1)} has a default, VARIADIC or OUT argument, which this rule does not count')
+    missing = {}
+    for m in re.finditer(r'pg_temp\.(\w+)\s*\(', t):
+        if m.end() in at or m.group(1) in tables:
+            continue
+        n = _arity(t, m.end() - 1)
+        if n not in defs.get(m.group(1), ()):
+            missing[(m.group(1), n)] = missing.get((m.group(1), n), 0) + 1
+    for (name, n), k in sorted(missing.items()):
+        have = ', '.join(str(x) for x in sorted(defs[name])) + ' argument(s)' if name in defs else 'not at all'
+        bad.append(f'{p}: calls pg_temp.{name} with {n} argument(s) in {k} place(s), defined {have}')
     return bad
 
 
@@ -924,6 +1020,9 @@ def static_problems(files, readme=None):
     if len(hs) != len(CALLS):
         bad.append(f'harness: {len(hs)} files, expected {len(CALLS)}')
     committed = f"('mig', {H1.arr(H1.statements(MIGRATION), '$m$')})"
+    for p, t in files.items():
+        if p != MIG:
+            bad += pg_temp_problems(p, t)
     for p, t in hs.items():
         own = H1.harness_own(t)
         for m in re.finditer(r'\b(UPDATE|DELETE FROM)\s+' + H1.TABLE + r'([^;]*);', own):
@@ -942,6 +1041,10 @@ def static_problems(files, readme=None):
         for m in re.finditer(r'(?s)CREATE FUNCTION (pg_temp\.\w+)\([^)]*\)[^$]*?LANGUAGE sql[^$]*?\$h\$(.*?)\$h\$', own):
             if re.search(r'ai_connections_allowed|org_ai_connection_settings|set_org_ai_connections|get_org_ai_connections', m.group(2)):
                 bad.append(f'{p}: LANGUAGE sql helper {m.group(1)} names an object the migration adds')
+    for call, (_, fname) in CALLS.items():
+        t = hs.get(f'{REL}/{fname}', '')
+        if re.findall(r"statement_timeout = '(\w+)'", t) != [f'{TIMEOUT_S[call]}s']:
+            bad.append(f'{fname}: statement_timeout is not {TIMEOUT_S[call]}s, once')
     names = check_names()
     if len(set(names)) != len(names):
         bad.append('duplicate check names')
@@ -970,7 +1073,8 @@ def footprint():
         'product functions under test: set_org_ai_connections (writes org_ai_connection_settings, org_ai_connection_settings_audit),'
         ' get_org_ai_connections, ai_connections_allowed (read)',
         'locks: the fixture UPDATE of the mcp_settings row (row lock until the call ends); the migration per unit: SHARE ROW EXCLUSIVE on'
-        ' public.organizations and auth.users (foreign keys) until the unit is undone; the rollback per unit: ACCESS EXCLUSIVE on the two new tables',
+        ' public.organizations and auth.users (foreign keys) until the unit is undone; the rollback, in a unit where it runs: ACCESS EXCLUSIVE on'
+        ' the two new tables and on public.organizations and auth.users (DROP of their foreign keys) until the unit is undone',
         'the rollback under test (per unit, rolled back): DROP of the three new functions and the two new tables; DELETE FROM'
         ' supabase_migrations.schema_migrations (0 rows: the units apply the migration without its ledger row), RowExclusive on that table',
         f'the migration under test (per unit, rolled back): {", ".join(NEW_TABLES)} and {", ".join(NEW_FUNCS)}; no existing object',
@@ -978,20 +1082,66 @@ def footprint():
     ])
 
 
-def _answers(text):
-    found = re.findall(MARK + r' (\{.*?\})\s*(?:$|\n)', text, re.S) or re.findall(MARK + r' (\{.*\})', text, re.S)
-    out, bad = {}, []
-    for blob in found:
+def unwrap(text):
+    """the sender's saved file as text: a line that is the Management API's JSON body {"message": "..."} becomes its message
+    (line by line, so that answers of several calls may stand in one file); every other line stays"""
+    out = []
+    for line in text.replace('\r\n', '\n').split('\n'):
         try:
-            a = json.loads(blob)
+            body = json.loads(line)
+        except ValueError:
+            body = None
+        out.append(body['message'] if isinstance(body, dict) and isinstance(body.get('message'), str) else line)
+    return '\n'.join(out)
+
+
+def _metas(text):
+    """(every readable answer of the file, the problems)"""
+    text, out, bad = unwrap(text), [], []
+    for m in re.finditer(MARK + r'\s+(?=\{)', text):
+        try:
+            out.append(json.JSONDecoder().raw_decode(text, m.end())[0])
         except ValueError as e:
             bad.append(f'unreadable answer: {e}')
-            continue
+    return out, bad
+
+
+def _answers(text):
+    found, bad = _metas(text)
+    out = {}
+    for a in found:
         meta = a.get('meta', {})
         if meta.get('migration_md5') != MIG_MD5:
             bad.append(f"migration md5 {meta.get('migration_md5')} is not {MIG_MD5}")
+        if meta.get('call') in out:
+            bad.append(f"{meta.get('call')}: answered more than once in this file")
         out[meta.get('call')] = a.get('units', {})
     return out, bad
+
+
+def timing_lines(text):
+    out = []
+    for a in _metas(text)[0]:
+        m = a.get('meta', {})
+        out.append(f"{m.get('call')}: total_s {m.get('total_s')}; fixture_ms {m.get('fixture_ms')}; unit_ms {json.dumps(m.get('unit_ms'))};"
+                   f" exclusive_ms {json.dumps(m.get('exclusive_ms'))}")
+    return out
+
+
+def report(text, only=None):
+    """(exit code, the lines `judge` prints): the timings, the verdict, then every problem"""
+    probs, lines = judge(text, only), timing_lines(text)
+    if not probs:
+        return 0, lines + ['s0: structure OK' if only == 's0' else 'BACKLOG-4297 P1 controls: OK (clean all PASS; every mutation unit red on its checks)']
+    what = f'{only}: ' + ('structure ' if only == 's0' else '') if only else 'BACKLOG-4297 P1 controls: '
+    units = _answers(text)[0].get(only) if only else None
+    errs = [v for v in units.values() if isinstance(v, str) and v.startswith('ERROR ')] if isinstance(units, dict) else []
+    if errs and len(errs) == len(units):
+        states = ', '.join(sorted({e.split(' ')[1] for e in errs}))
+        verdict = f'{what}RED: every unit errored ({", ".join(sorted(units))}), {states}'
+    else:
+        verdict = f'{what}RED: {len(probs)} problem(s)'
+    return 1, lines + [verdict] + probs
 
 
 def judge(text, only=None):
@@ -1064,6 +1214,21 @@ def static_plants():
     ]
 
 
+def pg_temp_plants():
+    """each must be the one and only problem, in these words"""
+    base = all_files()
+    h0 = f'{REL}/{CALLS["s0"][1]}'
+    t = base[h0]
+    i = once(t, 'CREATE FUNCTION pg_temp.keys(', 'keys helper')
+    j = t.index('\n$h$;\n', i) + 6
+    nth = lambda old, new: {**base, h0: t.replace(old, new, 1) if old in t else once(t, old, 'plant')}
+    return [('the keys helper removed from s0', {**base, h0: t[:i] + t[j:]}, 'calls pg_temp.keys with 1 argument(s) in 2 place(s), defined not at all'),
+            ('a call with one argument too many', nth("pg_temp.cs('OT') IS FALSE", "pg_temp.cs('OT', 1) IS FALSE"),
+             'calls pg_temp.cs with 2 argument(s) in 1 place(s), defined 1 argument(s)'),
+            ('a call to an unknown name in a DO block', nth("  PERFORM pg_temp.put('RUN'", "  PERFORM pg_temp.putt('RUN'"),
+             'calls pg_temp.putt with 2 argument(s) in 1 place(s), defined not at all')]
+
+
 def selftest(green_ok=False):
     names = check_names()
     muts = mutations()
@@ -1094,6 +1259,20 @@ def selftest(green_ok=False):
         ok = got == expect_bad
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
+    # the real saved answer of 2026-12-24 (the sender's file, untouched): its own text decides, not "some problem found"
+    raw = rd(RAW_S0)
+    want = ['s0: structure RED: every unit errored (M_pred_always_true, clean), 42883',
+            's0 clean: ERROR 42883 function pg_temp.keys(jsonb) does not exist',
+            's0 M_pred_always_true: ERROR 42883 function pg_temp.keys(jsonb) does not exist']
+    # the same sender shape around a good answer must be read as good
+    body = lambda text: json.dumps({'message': 'Failed to run sql query: ' + text + '\nCONTEXT:  PL/pgSQL function inline_code_block line 19 at RAISE\n'}) + '\nkt-sql: HTTP 400\n'
+    raws = [('the real s0 answer, as saved', report(raw, 's0')[0] == 1 and report(raw, 's0')[1][1:] == want),
+            ('a good s0 answer in the same shape', report(body(wrap({'s0': good['s0']})), 's0')[0] == 0),
+            ('all four calls appended to one file', report(''.join(body(wrap({c: u})) for c, u in good.items()))[0] == 0),
+            ('the same call twice in one file', report(body(wrap({'s0': good['s0']})) * 2, 's0')[0] == 1)]
+    for what, ok in raws:
+        wrong += 0 if ok else 1
+        print(('ok  ' if ok else 'BAD ') + 'raw file: ' + what)
     # every named check of every mutant alone staying green is caught
     one = [(call, u, c) for call, (grp, _) in CALLS.items() for u in grp for c in muts[u][2]]
     missed = [f'{u}: only {c} stays green' for call, u, c in one
@@ -1120,6 +1299,11 @@ def selftest(green_ok=False):
     got = static_problems(all_files(), plant_rm)
     wrong += 0 if got else 1
     print(('STATIC RED ' if got else 'BAD static stayed green: ') + 'README omits supabase_migrations.schema_migrations' + (f': {got[0][:100]}' if got else ''))
+    for what, plant, say in pg_temp_plants():
+        got = static_problems(plant)
+        ok = len(got) == 1 and say in got[0]
+        wrong += 0 if ok else 1
+        print(('STATIC RED ' if ok else 'BAD static: ') + what + f': {got}'[:200])
     for what, plant in static_plants():
         got = static_problems(plant)
         ok = bool(got)
@@ -1171,12 +1355,9 @@ def main(argv):
         if only is not None and only not in CALLS:
             print(f'unknown call {only}')
             return 2
-        probs = judge(open(argv[2], encoding='utf-8').read(), only)
-        if only == 's0' and not probs:
-            print('s0: structure OK')
-        else:
-            print('\n'.join(probs) if probs else 'BACKLOG-4297 P1 controls: OK (clean all PASS; every mutation unit red on its checks)')
-        return 1 if probs else 0
+        code, lines = report(open(argv[2], encoding='utf-8').read(), only)
+        print('\n'.join(lines))
+        return code
     if cmd == 'selftest':
         return selftest('--control-green-ok' in argv)
     print(__doc__)
