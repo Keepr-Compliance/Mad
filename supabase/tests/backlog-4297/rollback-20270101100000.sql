@@ -2,13 +2,14 @@
 -- Undoes supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql: copies every row of the two tables into public._rollback_4297_ai_connection_settings and
 -- public._rollback_4297_ai_connection_settings_audit (created if missing, appended to otherwise; owner only), drops the three functions and
 -- the two tables, deletes the ledger row. From then on AI app connections are allowed again for a brokerage that was off.
--- Takes ACCESS EXCLUSIVE on both tables first, so no switch can change between the check and the drop.
+-- Takes ACCESS EXCLUSIVE on organizations, auth.users and both tables first, so no switch can change between the check and
+-- the drop, and no call can hold organizations while it waits for them. Sign-ins and reads of both wait until COMMIT.
 -- Pre-check, else nothing changes: the functions are the ones this migration wrote; no later BACKLOG-4297 version
 -- in the ledger; no other public function names the predicate or the tables; no brokerage has the switch off, or their
 -- exact number is acknowledged. To acknowledge (the owner's decision, see the README), send this line before the file,
 -- in the same call, <n> being the number of brokerages off:  SET LOCAL keepr.rollback_4297_ack_off_count = '<n>';
 SET LOCAL lock_timeout = '3s';
-LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/
+LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;
 DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
@@ -60,11 +61,19 @@ REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBL
 DO $copy4297p1rb$
 DECLARE n bigint;
 BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
   SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;

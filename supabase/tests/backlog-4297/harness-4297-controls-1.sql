@@ -449,7 +449,7 @@ BEGIN
   END IF;
 END
 $post4297p1$;$m$]::text[]),
-('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -492,11 +492,19 @@ $pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connec
 );$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
 DECLARE n bigint;
 BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
   SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
@@ -730,6 +738,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -893,6 +905,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1081,6 +1097,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.get_org_ai_connections(uuid) FROM PUB
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1275,6 +1295,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.set_org_ai_connections(uuid, boolean)
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1469,6 +1493,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.set_org_ai_connections(uuid, boolean)
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1663,6 +1691,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.set_org_ai_connections(uuid, boolean)
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1857,6 +1889,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.set_org_ai_connections(uuid, boolean)
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2051,6 +2087,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.set_org_ai_connections(uuid, boolean)
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2084,7 +2124,7 @@ END $h$;
 DO $unitsc1$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; xm jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c1', 'started', clock_timestamp(), 'migration_md5', '6773ac7fc7e00cc8fa8b0daff880c300', 'rollback_md5', 'b9b81b74efe24cd35965005baa6254a8',
+  meta := jsonb_build_object('call', 'c1', 'started', clock_timestamp(), 'migration_md5', '6773ac7fc7e00cc8fa8b0daff880c300', 'rollback_md5', 'f109d1db0e41138a81f1f1ee95b7073c',
     'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));
   r := NULL;
   t0 := clock_timestamp();

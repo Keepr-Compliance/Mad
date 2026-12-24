@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- BACKLOG-4297 P1 controls, call c3 (send order s0, c1, c2, c3; stop unless s0 is OK): fixtures, then per unit
 -- migration 20270101100000 (md5 6773ac7fc7e00cc8fa8b0daff880c300) as committed or with one named mutation on top, and its rollback.
--- Units: clean, M_set_any_org_it_admin, M_pred_role_filter, M_pred_on_wins, M_pred_personal_counts, M_pred_grant_authenticated, M_table_truncate, M_rb_off_ignored, M_rb_any_count, M_rb_no_copy, M_rb_copy_off_only, M_rb_hold_replaced, M_rb_hold_readable.
+-- Units: clean, M_set_any_org_it_admin, M_pred_role_filter, M_pred_on_wins, M_pred_personal_counts, M_pred_grant_authenticated, M_table_truncate, M_rb_off_ignored, M_rb_any_count, M_rb_no_copy, M_rb_copy_off_only, M_rb_extra_column_lost, M_rb_hold_replaced, M_rb_hold_readable.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4297/gen.py judge <saved answers> [s0]
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
@@ -449,7 +449,7 @@ BEGIN
   END IF;
 END
 $post4297p1$;$m$]::text[]),
-('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -492,11 +492,19 @@ $pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connec
 );$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
 DECLARE n bigint;
 BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
   SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
@@ -531,7 +539,7 @@ BEGIN
   END IF;
 END
 $post4297p1rb$;$r$]::text[]),
-('rb:M_rb_off_ignored', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb:M_rb_off_ignored', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -574,11 +582,19 @@ $pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connec
 );$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
 DECLARE n bigint;
 BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
   SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
@@ -613,7 +629,7 @@ BEGIN
   END IF;
 END
 $post4297p1rb$;$r$]::text[]),
-('rb:M_rb_any_count', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb:M_rb_any_count', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -656,11 +672,19 @@ $pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connec
 );$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
 DECLARE n bigint;
 BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
   SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
@@ -695,7 +719,7 @@ BEGIN
   END IF;
 END
 $post4297p1rb$;$r$]::text[]),
-('rb:M_rb_no_copy', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb:M_rb_no_copy', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -766,7 +790,97 @@ BEGIN
   END IF;
 END
 $post4297p1rb$;$r$]::text[]),
-('rb:M_rb_copy_off_only', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb:M_rb_copy_off_only', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
+DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.ai_connections_allowed(uuid)', '0144861d7efeb21b6e866828e43f6189'),
+      ('public.set_org_ai_connections(uuid,boolean)', 'c7af1bb3d6ec72f0c1963c6be603ae71'),
+      ('public.get_org_ai_connections(uuid)', 'bd7362197345ea0c9bf75b8b033e4800')) x(fn, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
+    IF v IS DISTINCT FROM r.want THEN
+      bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20270101100000' AND m.version <= '20270101190000') THEN
+    bad := bad || 'a later BACKLOG-4297 version is in the ledger: roll it back first'::text;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
+              WHERE p.pronamespace = 'public'::regnamespace
+                AND p.proname NOT IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')
+                AND p.prosrc ~ '(ai_connections_allowed|org_ai_connection_settings)') THEN                /*RB:callers*/
+    bad := bad || ('another function names the predicate or the tables: ' || (SELECT string_agg(p.oid::regprocedure::text, ', ')
+                   FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                    AND p.proname NOT IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')
+                    AND p.prosrc ~ '(ai_connections_allowed|org_ai_connection_settings)'));
+  END IF;
+  v_off := (SELECT count(*) FROM public.org_ai_connection_settings s WHERE s.connections_enabled IS FALSE);
+  v_ack := nullif(pg_catalog.current_setting('keepr.rollback_4297_ack_off_count', true), '');
+  IF v_off > 0 AND v_ack IS NULL THEN                                                            /*RB:ack_missing*/
+    bad := bad || format('%s brokerage(s) off, none acknowledged: this would allow AI app connections for them again; keepr.rollback_4297_ack_off_count not set', v_off);
+  ELSIF v_ack IS NOT NULL AND v_ack IS DISTINCT FROM v_off::text THEN                            /*RB:ack_compare*/
+    bad := bad || format('acknowledged %s brokerage(s) off, found %s', v_ack, v_off);
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: %', bad;
+  END IF;
+END
+$pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connection_settings (
+  rolled_back_at timestamptz NOT NULL, organization_id uuid NOT NULL, connections_enabled boolean NOT NULL, updated_by uuid NULL, updated_at timestamptz NOT NULL
+);$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connection_settings_audit (
+  rolled_back_at timestamptz NOT NULL, id uuid NOT NULL, organization_id uuid NOT NULL, changed_by uuid NULL, enabled_before boolean NULL,
+  enabled_after boolean NOT NULL, changed_at timestamptz NOT NULL
+);$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
+DECLARE n bigint;
+BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
+  INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
+  SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings WHERE connections_enabled IS FALSE;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF false THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
+  END IF;
+  INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
+  SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings_audit) THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings_audit copied', n;
+  END IF;
+END
+$copy4297p1rb$;$r$, $r$DROP FUNCTION public.get_org_ai_connections(uuid);                                             /*RB:drop*/$r$, $r$DROP FUNCTION public.set_org_ai_connections(uuid, boolean);$r$, $r$DROP FUNCTION public.ai_connections_allowed(uuid);$r$, $r$DROP TABLE public.org_ai_connection_settings_audit;$r$, $r$DROP TABLE public.org_ai_connection_settings;$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270101100000';$r$, $r$DO $post4297p1rb$
+DECLARE bad text[];
+BEGIN
+  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
+    ('functions gone', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                                    AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections'))),
+    ('tables gone', pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL),
+    ('_mcp_impersonating unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_impersonating(uuid)')) IS NOT DISTINCT FROM '4acea2daf391be7e3d2e5d7cca11c069'),
+    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000')),
+    ('_rollback_4297_ai_connection_settings no privilege anon', NOT has_table_privilege('anon', 'public._rollback_4297_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings no privilege authenticated', NOT has_table_privilege('authenticated', 'public._rollback_4297_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings no privilege service_role', NOT has_table_privilege('service_role', 'public._rollback_4297_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings no privilege public', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a WHERE c.oid = 'public._rollback_4297_ai_connection_settings'::regclass AND a.grantee = 0)),
+    ('_rollback_4297_ai_connection_settings owner, row security, no policy', (SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.oid = 'public._rollback_4297_ai_connection_settings'::regclass) IS TRUE),
+    ('_rollback_4297_ai_connection_settings_audit no privilege anon', NOT has_table_privilege('anon', 'public._rollback_4297_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings_audit no privilege authenticated', NOT has_table_privilege('authenticated', 'public._rollback_4297_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings_audit no privilege service_role', NOT has_table_privilege('service_role', 'public._rollback_4297_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings_audit no privilege public', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a WHERE c.oid = 'public._rollback_4297_ai_connection_settings_audit'::regclass AND a.grantee = 0)),
+    ('_rollback_4297_ai_connection_settings_audit owner, row security, no policy', (SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.oid = 'public._rollback_4297_ai_connection_settings_audit'::regclass) IS TRUE)
+  ) c(k, ok)
+   WHERE c.ok IS NOT TRUE;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20270101100000 FAILED: %', bad;
+  END IF;
+END
+$post4297p1rb$;$r$]::text[]),
+('rb:M_rb_extra_column_lost', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -810,10 +924,14 @@ $pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connec
 DECLARE n bigint;
 BEGIN
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
-  SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings WHERE connections_enabled IS FALSE;
+  SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
-  IF false THEN
+  IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
@@ -848,7 +966,7 @@ BEGIN
   END IF;
 END
 $post4297p1rb$;$r$]::text[]),
-('rb:M_rb_hold_replaced', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb:M_rb_hold_replaced', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -891,11 +1009,19 @@ $pre4297p1rb$;$r$, $r$DROP TABLE IF EXISTS public._rollback_4297_ai_connection_s
 );$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
 DECLARE n bigint;
 BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
   SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
@@ -930,7 +1056,7 @@ BEGIN
   END IF;
 END
 $post4297p1rb$;$r$]::text[]),
-('rb:M_rb_hold_readable', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+('rb:M_rb_hold_readable', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4297p1rb$
 DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -973,11 +1099,19 @@ $pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connec
 );$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
 DECLARE n bigint;
 BEGIN
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'connections_enabled, organization_id, updated_at, updated_by' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings has other columns than the copy keeps';
+  END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
   SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  IF (SELECT string_agg(a.attname::text, ', ' ORDER BY a.attname::text COLLATE "C") FROM pg_catalog.pg_attribute a
+       WHERE a.attrelid = 'public.org_ai_connection_settings_audit'::regclass AND a.attnum > 0 AND NOT a.attisdropped) IS DISTINCT FROM 'changed_at, changed_by, enabled_after, enabled_before, id, organization_id' THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: public.org_ai_connection_settings_audit has other columns than the copy keeps';
   END IF;
   INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
   SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
@@ -1211,6 +1345,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1441,6 +1579,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.get_org_ai_connections(uuid) FROM PUB
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1604,6 +1746,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1768,6 +1914,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -1931,6 +2081,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2094,6 +2248,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2246,6 +2404,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2398,6 +2560,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_off_ignored'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2550,6 +2716,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_any_count'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2702,6 +2872,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_no_copy'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2854,6 +3028,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_copy_off_only'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -2875,6 +3053,162 @@ BEGIN
   a := pg_temp.setc('AD', 'OT', false);
   rt := clock_timestamp();
   ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_copy_off_only'), '1', false);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  d := pg_temp.rows_kept();
+  res := res || jsonb_build_object('C_rb_reapply_appends', pg_temp.pass(c = '"ok"'::jsonb AND t = 'ok' AND jsonb_array_length(d -> 'settings') = jsonb_array_length(qs -> 'settings') + 1 AND jsonb_array_length(d -> 'audit') = jsonb_array_length(qs -> 'audit') + 1 AND d -> 'audit' @> (qs -> 'audit'), left((jsonb_build_object('apply', c, 't', t, 'before', jsonb_array_length(qs -> 'settings'), 'after', jsonb_array_length(d -> 'settings')))::text, 900)));
+  ELSE
+  res := res || '{"C_rb_reapply_appends": "FAIL: the rollback before it did not run"}'::jsonb;
+  END IF;
+  RETURN res || jsonb_build_object('_rb_at', rb_at);
+END $h$;
+CREATE FUNCTION pg_temp.u_m_rb_extra_column_lost() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; m jsonb; ch jsonb; applied text; t text; n0 bigint;
+  rt timestamptz; rb_at timestamptz; ra jsonb; qs jsonb;
+BEGIN
+  -- the migration (as committed, or with this unit's statements on top)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  -- an existing connection: AG (Keepr Cloud, agent of OT) connects through the real chain
+  ch := pg_temp.chain('K_AG', 'AG', 'mcp:read');
+  res := res || jsonb_build_object('T_conn_made', pg_temp.pass(ch -> 'exchange_ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 1, left((ch)::text, 900)));
+  -- never set: everyone is allowed; the reader says on
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_never_set_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
+  a := pg_temp.getc('AD', 'OT');
+  res := res || jsonb_build_object('C_get_never_set', pg_temp.pass(pg_temp.keys(a) = 'connections_enabled,ok,updated_at,updated_by' AND a -> 'ok' = 'true'::jsonb AND a -> 'connections_enabled' = 'true'::jsonb AND a -> 'updated_by' = 'null'::jsonb AND a -> 'updated_at' = 'null'::jsonb, left((a)::text, 900)));
+  -- the setter's refusals (nothing written)
+  n0 := pg_temp.caudit_n('OT');
+  a := pg_temp.setc('BK', 'OT', false);
+  res := res || jsonb_build_object('C_set_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('AG', 'OT', false);
+  res := res || jsonb_build_object('C_set_agent_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('X', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_brokerage_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('IX', 'OT', false);
+  res := res || jsonb_build_object('C_set_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('SA', 'OT', false);
+  res := res || jsonb_build_object('C_set_suspended_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('NB', 'OT', false);
+  res := res || jsonb_build_object('C_set_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.setc('PA', 'OP', false);
+  res := res || jsonb_build_object('C_set_personal_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%L::uuid, false)', pg_temp.s('OT')), 'authenticated'));
+  res := res || jsonb_build_object('C_set_null_uid_refused', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AD', 'SELECT public.set_org_ai_connections(NULL::uuid, false)');
+  res := res || jsonb_build_object('C_set_invalid_input', pg_temp.pass(a = '{"ok": false, "error": "invalid_input"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('SP'), pg_temp.f('AG'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.setc('SP', 'OT', false);
+  res := res || jsonb_build_object('C_set_support_refused', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('SP', 'OT');
+  res := res || jsonb_build_object('C_get_support_refused', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('SP');
+  a := pg_temp.getc('BK', 'OT');
+  res := res || jsonb_build_object('C_get_broker_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('NB', 'OT');
+  res := res || jsonb_build_object('C_get_outsider_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('X', 'OT');
+  res := res || jsonb_build_object('C_get_other_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.getc('IX', 'OT');
+  res := res || jsonb_build_object('C_get_other_it_admin_refused', pg_temp.pass(a = '{"ok": false, "error": "not_allowed"}'::jsonb, left((a)::text, 900)));
+  res := res || jsonb_build_object('C_refusals_no_audit', pg_temp.pass(pg_temp.caudit_n('OT') = n0 AND pg_temp.caudit_n('OP') = 0 AND pg_temp.cs('OT') IS NULL AND pg_temp.cs('OP') IS NULL, left((jsonb_build_object('ot', pg_temp.caudit_n('OT'), 'op', pg_temp.caudit_n('OP'), 'row', pg_temp.cs('OT')))::text, 900)));
+  res := res || jsonb_build_object('C_refusals_change_nothing', pg_temp.pass(pg_temp.al('AG') IS TRUE AND pg_temp.al('BK') IS TRUE, left((pg_temp.al('AG'))::text, 900)));
+  -- API roles
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%L::uuid, false)', pg_temp.s('OT')), 'anon'));
+  res := res || jsonb_build_object('C_set_anon_no_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501 permission denied for function set_org_ai_connections%', left((b)::text, 900)));
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.get_org_ai_connections(%L::uuid)', pg_temp.s('OT')), 'anon'));
+  res := res || jsonb_build_object('C_get_anon_no_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501 permission denied for function get_org_ai_connections%', left((b)::text, 900)));
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.set_org_ai_connections(%L::uuid, false)', pg_temp.s('OT')), 'service_role'));
+  res := res || jsonb_build_object('C_set_service_role_no_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501 permission denied for function set_org_ai_connections%', left((b)::text, 900)));
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT to_jsonb(public.ai_connections_allowed(%L::uuid))', pg_temp.s('AG')), 'anon'));
+  c := pg_temp.j(pg_temp.call_as(pg_temp.f('AG'), format('SELECT to_jsonb(public.ai_connections_allowed(%L::uuid))', pg_temp.s('AG')), 'authenticated'));
+  d := pg_temp.j(pg_temp.call_as(NULL, format('SELECT to_jsonb(public.ai_connections_allowed(%L::uuid))', pg_temp.s('AG')), 'service_role'));
+  res := res || jsonb_build_object('C_pred_no_api_execute', pg_temp.pass(b #>> '{}' LIKE 'ERR 42501 permission denied for function ai_connections_allowed%' AND c #>> '{}' LIKE 'ERR 42501 permission denied for function ai_connections_allowed%' AND d #>> '{}' LIKE 'ERR 42501 permission denied for function ai_connections_allowed%', left((jsonb_build_array(b, c, d))::text, 900)));
+  res := res || jsonb_build_object('C_tables_no_api', pg_temp.pass(NOT has_table_privilege('anon', 'public.org_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('authenticated', 'public.org_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('service_role', 'public.org_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('anon', 'public.org_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_table_privilege('authenticated', 'public.org_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'), left(('privileges')::text, 900)));
+  -- AD (admin) turns OT off
+  a := pg_temp.setc('AD', 'OT', false);
+  res := res || jsonb_build_object('C_set_admin_off', pg_temp.pass(a = '{"ok": true, "connections_enabled": false}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 1 AND pg_temp.caudit_rows('OT') @> jsonb_build_array(jsonb_build_object('by', pg_temp.f('AD'), 'before', NULL, 'after', false)) AND pg_temp.cs('OT') IS FALSE, left((jsonb_build_array(a, pg_temp.caudit_rows('OT')))::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SP', 'TW']);
+  res := res || jsonb_build_object('C_off_active_members', pg_temp.pass(pg_temp.all_are(m, false, 8), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['SA', 'SU', 'UA', 'EX']);
+  res := res || jsonb_build_object('C_off_nonactive_members', pg_temp.pass(pg_temp.all_are(m, false, 4), left((m)::text, 900)));
+  m := pg_temp.al_map(ARRAY['X', 'IX', 'PA', 'NS', 'NP', 'NB']);
+  res := res || jsonb_build_object('C_off_outsiders_unaffected', pg_temp.pass(pg_temp.all_are(m, true, 6), left((m)::text, 900)));
+  res := res || jsonb_build_object('C_null_person_false', pg_temp.pass(pg_temp.al_null() IS FALSE, left((pg_temp.al_null())::text, 900)));
+  res := res || jsonb_build_object('C_caller_independent', pg_temp.pass(pg_temp.al_as('AG', 'NB') IS FALSE AND pg_temp.al_as('AG', NULL) IS FALSE AND pg_temp.al_as('NB', 'AG') IS TRUE AND pg_temp.al_as('AG', 'AG') IS FALSE, left((jsonb_build_array(pg_temp.al_as('AG', 'NB'), pg_temp.al_as('AG', NULL), pg_temp.al_as('NB', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_conn_kept_off', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS FALSE, left((pg_temp.active_conns('AG'))::text, 900)));
+  -- a forged off row for a personal organization does not count (the setter cannot write one)
+  -- (a mutant whose setter accepts a personal organization has already written the row: a plain INSERT would stop the unit)
+  INSERT INTO public.org_ai_connection_settings (organization_id, connections_enabled) VALUES (pg_temp.f('OP'), false)
+  ON CONFLICT (organization_id) DO UPDATE SET connections_enabled = false;
+  res := res || jsonb_build_object('C_personal_row_ignored', pg_temp.pass(pg_temp.al('PA') IS TRUE, left((pg_temp.al('PA'))::text, 900)));
+  DELETE FROM public.org_ai_connection_settings WHERE organization_id = pg_temp.f('OP');
+  b := pg_temp.getc('IT', 'OT');
+  res := res || jsonb_build_object('C_get_after_off', pg_temp.pass(b -> 'ok' = 'true'::jsonb AND b -> 'connections_enabled' = 'false'::jsonb AND b ->> 'updated_by' = pg_temp.s('AD') AND (b ->> 'updated_at')::timestamptz = pg_temp.cs_at('OT'), left((b)::text, 900)));
+  -- IT (IT admin) turns OT on again: everything is back, the connection was never removed
+  a := pg_temp.setc('IT', 'OT', true);
+  res := res || jsonb_build_object('C_set_it_admin_on', pg_temp.pass(a = '{"ok": true, "connections_enabled": true}'::jsonb AND pg_temp.caudit_n('OT') = n0 + 2 AND pg_temp.caudit_rows('OT') @> jsonb_build_array(jsonb_build_object('by', pg_temp.f('IT'), 'before', false, 'after', true)), left((jsonb_build_array(a, pg_temp.caudit_rows('OT')))::text, 900)));
+  m := pg_temp.al_map(ARRAY['AD', 'BK', 'BC', 'IT', 'AG', 'AG2', 'SA', 'SU', 'SP', 'X', 'PA', 'NS', 'NP', 'TW', 'NB', 'UA', 'EX', 'IX']);
+  res := res || jsonb_build_object('C_on_all', pg_temp.pass(pg_temp.all_are(m, true, 18), left((m)::text, 900)));
+  res := res || jsonb_build_object('C_conn_restored', pg_temp.pass(pg_temp.active_conns('AG') = 1 AND pg_temp.al('AG') IS TRUE, left((pg_temp.active_conns('AG'))::text, 900)));
+  -- two brokerages: TW is an agent of OT and of OX. Off in either one wins
+  a := pg_temp.setc('X', 'OX', false);
+  res := res || jsonb_build_object('C_two_one_off', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS FALSE AND pg_temp.al('X') IS FALSE AND pg_temp.al('AD') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW'), pg_temp.al('X'), pg_temp.al('AD')))::text, 900)));
+  a := pg_temp.setc('X', 'OX', true);
+  b := pg_temp.setc('AD', 'OT', false);
+  res := res || jsonb_build_object('C_two_other_off', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND b -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS FALSE AND pg_temp.al('X') IS TRUE, left((jsonb_build_array(a, b, pg_temp.al('TW'), pg_temp.al('X')))::text, 900)));
+  a := pg_temp.setc('AD', 'OT', true);
+  res := res || jsonb_build_object('C_two_both_on', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND pg_temp.al('TW') IS TRUE, left((jsonb_build_array(a, pg_temp.al('TW')))::text, 900)));
+  -- a second run refuses
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
+  -- the rollback, one brokerage (OT) off: refused without an acknowledgement and with a wrong number; runs with the exact one
+  a := pg_temp.setc('AD', 'OT', false);
+  qs := pg_temp.rows_now();
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_extra_column_lost'), NULL, true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%1 brokerage(s) off, none acknowledged%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_extra_column_lost'), '2', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_refuses_wrong_count', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%acknowledged 2 brokerage(s) off, found 1%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_extra_column_lost'), '1', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
+  res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_extra_column_lost'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
+  a := pg_temp.setc('AD', 'OT', true);
+  qs := pg_temp.rows_now();
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_extra_column_lost'), '1', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_refuses_stale_count', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%acknowledged 1 brokerage(s) off, found 0%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_extra_column_lost'), NULL, false);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')) AND (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_impersonating(uuid)'::regprocedure) = '4acea2daf391be7e3d2e5d7cca11c069' AND pg_temp.active_conns('AG') = 1, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_zero_off_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0, left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
+  -- applied again with the holding tables present (its pre-check does not mind them), then rolled back again: appended
+  IF res ->> 'C_rb_runs' = 'PASS' THEN
+  qs := pg_temp.rows_kept();
+  c := to_jsonb(pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig')));
+  a := pg_temp.setc('AD', 'OT', false);
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_extra_column_lost'), '1', false);
   t := ra ->> 't';
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
   d := pg_temp.rows_kept();
@@ -3006,6 +3340,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_hold_replaced'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -3158,6 +3496,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
   res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- a column added by hand to a switch table: refused, not dropped without a word
+  ra := pg_temp.rollback_with(ARRAY['ALTER TABLE public.org_ai_connection_settings ADD COLUMN zz_extra integer']::text[] || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_hold_readable'), '1', true);
+  t := ra ->> 't';
+  res := res || jsonb_build_object('C_rb_refuses_extra_column', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%public.org_ai_connection_settings has other columns than the copy keeps%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
   a := pg_temp.setc('AD', 'OT', true);
   qs := pg_temp.rows_now();
@@ -3191,7 +3533,7 @@ END $h$;
 DO $unitsc3$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; xm jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c3', 'started', clock_timestamp(), 'migration_md5', '6773ac7fc7e00cc8fa8b0daff880c300', 'rollback_md5', 'b9b81b74efe24cd35965005baa6254a8',
+  meta := jsonb_build_object('call', 'c3', 'started', clock_timestamp(), 'migration_md5', '6773ac7fc7e00cc8fa8b0daff880c300', 'rollback_md5', 'f109d1db0e41138a81f1f1ee95b7073c',
     'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));
   r := NULL;
   t0 := clock_timestamp();
@@ -3335,6 +3677,19 @@ BEGIN
   um := um || jsonb_build_object('M_rb_copy_off_only', pg_temp.ms(t0, t1));
   xm := xm || jsonb_build_object('M_rb_copy_off_only', pg_temp.ms((r ->> '_rb_at')::timestamptz, t1));
   res := res || jsonb_build_object('M_rb_copy_off_only', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_rb_at' ELSE r END);
+  r := NULL;
+  t0 := clock_timestamp();
+  BEGIN
+    RAISE NOTICE 'MUTATION APPLIED M_rb_extra_column_lost';
+    r := pg_temp.u_m_rb_extra_column_lost();
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  t1 := clock_timestamp();
+  um := um || jsonb_build_object('M_rb_extra_column_lost', pg_temp.ms(t0, t1));
+  xm := xm || jsonb_build_object('M_rb_extra_column_lost', pg_temp.ms((r ->> '_rb_at')::timestamptz, t1));
+  res := res || jsonb_build_object('M_rb_extra_column_lost', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_rb_at' ELSE r END);
   r := NULL;
   t0 := clock_timestamp();
   BEGIN

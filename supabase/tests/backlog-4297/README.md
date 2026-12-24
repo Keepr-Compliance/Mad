@@ -55,11 +55,11 @@ rollback appends to them.
 | 1 | `harness-4297-s0-structure.sql` | structure: clean, M_pred_always_true | measured 0.7 s with the earlier rollback |
 | 2 | `harness-4297-controls-1.sql` | clean + 7 mutations | measured 1.2 s with the earlier rollback |
 | 3 | `harness-4297-controls-2.sql` | clean + 7 mutations | measured 1.1 s with the earlier rollback |
-| 4 | `harness-4297-controls-3.sql` | clean + 12 mutations (6 of them on the rollback) | not measured |
+| 4 | `harness-4297-controls-3.sql` | clean + 13 mutations (7 of them on the rollback) | not measured |
 
 The answer's `meta` carries the timings, and `judge` prints them: `total_s` (from the start of the transaction),
 `fixture_ms`, `unit_ms` per unit (undo included) and `exclusive_ms` per unit (see the lock section). Before c1, c2 and
-c3: expected time = (s0 total_s - the sum of its unit_ms) + the number of units (8, 8 and 13) x its slowest unit; over
+c3: expected time = (s0 total_s - the sum of its unit_ms) + the number of units (8, 8 and 14) x its slowest unit; over
 30 s, do not send. Nothing else bounds a whole call: statement_timeout restarts for every statement in it.
 
 Send one call at a time from the repo root, appending each answer, exactly as the sender saved it, to a new `answers.txt`
@@ -91,12 +91,13 @@ file writes (its own statements and the embedded migration and rollback).
 - per unit, on public.organizations and auth.users: SHARE ROW EXCLUSIVE from the migration's CREATE TABLEs (their foreign
   keys) until the unit's subtransaction ends. It blocks writes to both tables, sign-ins included. `unit_ms` is its upper
   bound: the migration is the unit's first step;
-- in a unit whose rollback run succeeds, on the same two tables: ACCESS EXCLUSIVE from the DROP TABLEs (they drop those
-  foreign keys) until that run is undone, at the latest until the unit's subtransaction ends. It blocks reads too.
-  `exclusive_ms` is its upper bound, from the start of the first run that succeeds; null when none does. By the rollback's own
-  pre-check (it refuses a function body it did not write) that is clean in every call, and in c3 M_pred_grant_authenticated,
-  M_table_truncate and the six M_rb_ units; the other mutation units keep SHARE ROW EXCLUSIVE only. If a reader holds either
-  table for 3 s, the DROP gives up (55P03) and the C_rb_ checks are red with that code: stop and report;
+- every rollback run starts with ACCESS EXCLUSIVE on public.organizations, auth.users and the two switch tables. It blocks
+  reads too, sign-ins included. A refused run gives it back at once; a run that succeeds holds it until it is undone, at the
+  latest until the unit's subtransaction ends. Every unit makes these runs. `exclusive_ms` bounds only the time from the start
+  of the first run that succeeds; it is null when none does (the rollback refuses a function body it did not write), so
+  `unit_ms` is the bound for the refused ones. Runs succeed in clean in every call, and in c3 in M_pred_grant_authenticated,
+  M_table_truncate and the seven M_rb_ units. If someone holds one of the tables for 3 s, the run gives up (55P03) and the
+  C_rb_ checks are red with that code: stop and report;
 - the rollback also creates and fills public._rollback_4297_ai_connection_settings and
   public._rollback_4297_ai_connection_settings_audit (undone with the unit).
 
@@ -121,7 +122,7 @@ part of the file's md5, and the file is pinned as it ran). lock_timeout 3 s boun
   brokerage is allowed, no person is not. That a MEMBER of a brokerage without a row is allowed follows from the body md5
   and from the harness check C_never_set_all; the post-check does not read members. `gen.py check` compares the file with
   the migration's text. Also run `../backlog-4263-prod/postcheck-20270101100000.sql`.
-- `rollback-20270101100000.sql`: locks both tables, checks, copies every row of both into two holding tables, drops what the
+- `rollback-20270101100000.sql`: takes its locks, checks, copies every row of both into two holding tables, drops what the
   migration added, deletes the ledger row. It refuses (nothing changed) while: a brokerage has the switch off and their exact
   number is not acknowledged; a number is acknowledged that is not the number found; another public function names the
   predicate or the tables (a later wiring migration: roll that back first); a later version of the claimed range
@@ -156,13 +157,19 @@ It blocks others: 15 earlier rollbacks refuse while any later version is in the 
    allowed again.
 5. Then the earlier rollbacks, newest version first.
 
-Locks, all to COMMIT: ACCESS EXCLUSIVE on the two switch tables from the first statement, so no switch can change between
-the check and the drop; from the DROP on, ACCESS EXCLUSIVE on public.organizations and auth.users (their foreign keys). What
-waits: set_org_ai_connections, get_org_ai_connections and everything that calls ai_connections_allowed. Today that is the
-settings call alone; once a later migration wires the predicate in, every AI app authorisation and tool call waits for the
-length of the rollback. lock_timeout 3 s bounds each wait of the rollback itself. A call that already reads
-public.organizations and waits for the switch table while the rollback waits for public.organizations is a deadlock:
-PostgreSQL ends one of the two; if it is the rollback, nothing has changed, send it again.
+Locks, from the first statement to COMMIT: ACCESS EXCLUSIVE on public.organizations, auth.users and the two switch tables, in
+that order. So for the whole length of the rollback, not only from the DROP on, every sign-in and every read of
+public.organizations or auth.users waits, and with them nearly every request; set_org_ai_connections,
+get_org_ai_connections and everything that calls ai_connections_allowed wait too. In return no switch can change between the
+check and the drop, and there is no deadlock with those three: they reach public.organizations before the switch tables, so
+they wait there, holding nothing the rollback needs. lock_timeout 3 s bounds each wait of the rollback itself.
+
+Not proven: that the postgres role may LOCK auth.users. If the rehearsal answers 42501 on that statement, the fix is to lock
+public.organizations and the two switch tables there and leave auth.users to the DROP (which needs no such right). Not built.
+
+The rollback also refuses when a switch table has a column that the copy does not name (one added by hand, say): it would be
+lost without a word. Add it to the copy first.
+
 A race between two sessions cannot be shown inside one harness call (a session never waits for its own lock), so
 `gen.py check` proves the order of the statements instead: lock, check, copy, drop.
 

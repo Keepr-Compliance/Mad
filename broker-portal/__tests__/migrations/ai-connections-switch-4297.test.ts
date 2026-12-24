@@ -191,7 +191,7 @@ function problems(mig: string, rb: string): string[] {
   // rollback
 const at = (x: string) => rb.indexOf(x);
   const order = [
-    'LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;',
+    'LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;',
     'v_off := (SELECT count(*) FROM public.org_ai_connection_settings s WHERE s.connections_enabled IS FALSE);',
     'IF v_off > 0 AND v_ack IS NULL THEN',
     'ELSIF v_ack IS NOT NULL AND v_ack IS DISTINCT FROM v_off::text THEN',
@@ -249,7 +249,7 @@ describe('BACKLOG-4297 P1 migration 20270101100000 (AI app connections switch)',
     ['an existing table altered', 'mig', '-- ============================================================================ post-check\n', 'ALTER TABLE public.org_ai_settings ADD COLUMN x boolean;\n-- ============================================================================ post-check\n'],
     ['the rollback off-row refusal dropped', 'rb', 'IF v_off > 0 AND v_ack IS NULL THEN', 'IF false THEN'],
     ['the rollback accepting any acknowledged number', 'rb', 'ELSIF v_ack IS NOT NULL AND v_ack IS DISTINCT FROM v_off::text THEN', 'ELSIF false THEN'],
-    ['the rollback without its lock', 'rb', 'LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;', ''],
+    ['the rollback without its lock', 'rb', 'LOCK TABLE public.organizations, auth.users, public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;', ''],
     ['a rollback holding table readable', 'rb', 'REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;', 'GRANT SELECT ON TABLE public._rollback_4297_ai_connection_settings TO authenticated;'],
   ];
   it.each(controls)('control: %s turns the rules red', (_what, where, from, to) => {
