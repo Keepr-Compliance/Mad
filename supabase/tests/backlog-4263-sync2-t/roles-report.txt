@@ -1623,7 +1623,6 @@ input 0ab2d95a49a566680319f99611ef0fda supabase/tests/backlog-4271-chunk/cc-k3.s
 input de3deabf5c377f88c05dc13946517ba0 supabase/tests/backlog-4271-chunk/cc-k4.sql
 input 72c3a3a9102e0cdf3fb85d31e882489c supabase/tests/backlog-4271-chunk/cc-s0.sql
 input 08505965a654955c8bcb93b3f424daac supabase/tests/backlog-4271-chunk/cc-x1.sql
-input b2f050f57bbe20909bf733a6367cdc30 supabase/tests/backlog-4271-chunk/proposed/chunk-1250-pre.sql
 input 568ca2ba5c256ae7c71f0add3f85c03b supabase/tests/backlog-4271-idx/probe-idx-b1-backfill-30k.sql
 input 4793d5f1a5a47c45ebd720b32044fb35 supabase/tests/backlog-4271-idx/probe-idx-b2-backfill-60k.sql
 input 7b0bff77a0c65e1134715311a4664cdb supabase/tests/backlog-4271-idx/probe-idx-c1-chunk-90k.sql
@@ -1940,6 +1939,7 @@ input c53a7405ab3ceafc65ff9ce088752d85 supabase/tests/backlog-4271-sw/apply-2026
 input 6c220124b71f1553786062049802d501 supabase/tests/backlog-4271-sw/apply-20261220130000.sql
 input cd94e595b51088a8c6830fe75527423d supabase/tests/backlog-4271-sw/chunk-1250.sql
 input aeb97656573fe85741c3553630bd1156 supabase/tests/backlog-4271-sw/chunk-2500.sql
+input bba1453dc68a5607392c50074f74b040 supabase/tests/backlog-4271-sw/chunk-500-pre.sql
 input 64e5575d5fcbd824af76d4b181d06c1d supabase/tests/backlog-4271-sw/final-20261220120000.sql
 input f54ea87be3332b2783d8a2c76f085363 supabase/tests/backlog-4271-sw/harness-sw-backfill-timing.sql
 input cd6f5b07417320c2319b450b0a83fc57 supabase/tests/backlog-4271-sw/harness-sw-controls.sql

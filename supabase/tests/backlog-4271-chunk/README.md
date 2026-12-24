@@ -135,31 +135,43 @@ The answer shape was checked against a saved idx-kit answer (kt-sql stdout: the 
 It exits 1 on a PROBLEMS line: main_err, a copy not 90,000 / 90,000 NULL, a short chunk with NULLs left, a NULL count
 off the sequence, a savepoint that did not restore, or no answer. Several outputs may be concatenated into one file.
 
-## The proposed production chunk file (not for sending, not listed)
+## The production chunk file (moved to the sw kit)
 
-`proposed/chunk-1250-pre.sql` is built from `backlog-4271-sw/gen.py` `chunk_file(1250)` (md5 cd94e595 asserted), with
-ruling cd235973 (2) applied. The NULL count runs before t0 and before the UPDATE, when no row locks are held yet;
-null_after = null_before - updated, and the short-chunk term uses it. Unchanged:
+The chunk request with the count before t0 is now `../backlog-4271-sw/chunk-500-pre.sql`, written by
+`backlog-4271-sw/gen.py` `chunk_pre_file(500)` (ruling a5cd8ac1: 500 links). It replaces the earlier
+`proposed/chunk-1250-pre.sql` of this kit. Against that file it differs in the LIMIT (500), the marker (`chunk4271bpre500`),
+line 1 (it names the sw generator) and the wrap of one comment line; the statements are otherwise the same.
+`chunk_cost.py`'s static rules read it from disk:
 
-- the UPDATE (byte for byte, a static rule);
-- the refusal;
-- the 3,000 ms bound and its timing, from just before the UPDATE to the end of the request;
-- the final request's zero-NULL check.
+- the UPDATE is chunk-500's ruled statement, byte for byte;
+- the NULL count runs once, before t0 and before the UPDATE, and no count follows the UPDATE;
+- the 3,000 ms bound uses null_before - updated;
+- the marker is on line 1 and ends within the first 900 bytes with the sender's prefix.
 
-Marker `chunk4271bpre1250`:
-
-- on line 1;
-- holds `chunk4271b`, the pattern of `chunk-read-4271.sql`;
-- holds no old chunk or final marker;
-- ends within the first 900 bytes with the sender's prefix.
-
-md5 `b2f050f57bbe20909bf733a6367cdc30` (4,002 bytes). Line 1 names this generator and this path, so moving the file into
-the sw kit changes the md5. No call here executes these bytes: x1 measures the statement shape (count before t0) on the
-copy, not the file.
+The release list is `../backlog-4272-release/RELEASE-LIST.txt` (gen_4271b.py). This kit's draft rollback list for
+20261220130000, `DRAFT-ROLLBACK-LIST-130000.txt`, is written by that generator, never listed and never armed.
 
 Concurrency: an upload that fills NULL keys between the count and the UPDATE makes null_after too high. A short chunk
-then raises and rolls back, which fails closed. The release list is not touched here; any list and re-pin goes to 247
-first.
+then raises and rolls back, which fails closed.
+
+## Phase 2 results (sent 2026-12-24, 05:35-05:36 UTC; answers read with `read`)
+
+| call | update ms a chunk | count ms | HOT | WAL records a row |
+|---|---|---|---|---|
+| k1 2,500 | 178.2-223.9 | 23.2-24.8 | 0% | 6.1 |
+| k2 1,250 | 41.6-51.9 | 22.7-23.4 | 0% | 6.1 |
+| k3 500 | 16.1-21.6 | 22.3-23.1 | 0% | 6.0-6.1 |
+| k4 250 | 9.8-15.4 | 23.0-27.9 | 0% | 6.0-6.1 |
+| d1 2,500 rolled back, then 1,250 | 102.5; then 69.7-105.8 | 22.9-26.5 | 0% | 6.1-6.2 |
+| h1 1,250, fillfactor 80 | 76.7-130.7 | 24.0-29.4 | 23.7-24.0% | 4.8-4.9 |
+| x1 1,250 current / proposed / ctid | 50.4-71.8 / 61.6-66.4 / 53.9-70.8 | 22.5-26.1 | 0% | 6.1 |
+
+- No full-page image in any chunk, and no checkpoint completed in any call.
+- Non-HOT updates wrote about 6.1 WAL records a row on the copy too. The expected 5 (the heap and 4 index entries) was
+  wrong; what makes the sixth record is UNTRACED.
+- Per 500-link chunk (k3), the heap grew 20 pages and the indexes about 6 (pkey 2.2, uq 1.5, deal 1.9, owner 0.5,
+  removed 0): about 214 kB.
+- d1: the space the rolled-back chunk wrote was not reused by the chunks after it.
 
 ## Limits
 
@@ -169,5 +181,5 @@ first.
   chunk size.
 - Synthetic rows. Index leaf fill comes from random inserts, but production's sizes were not read.
 - PostgreSQL 17.11 here against 17.6 on production.
-- `chunk_cost.py` (check, selftest, its negative control) is not wired into `ci.yml`. Only the folder's role report
+- `chunk_cost.py` (check, selftest, its negative control) runs in `ci.yml`, part rest of "Harness Python Gates". The folder's role report
   (`backlog-4263-sync2-t/roles-report.txt`) and the repo-wide helper-name and cast checks cover it in CI.

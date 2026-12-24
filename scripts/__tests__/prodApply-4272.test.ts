@@ -128,7 +128,12 @@ function deriveList(): Array<[string, string]> {
     const f = order[ln - 1].split("|").map((s) => s.trim());
     const pc = `${d}/${f[4].replace(/^postcheck: /, "")}`;
     if (f[0] === "20261220120000") {
-      for (let i = 0; i < CHUNK_ENTRIES; i++) out.push(["apply", CHUNK_FILE]);
+      // 097: the 1,250 request already ok (097.2); then the 500 requests with a size read before every SIZE_EVERY of them
+      out.push(["apply", DONE_097[0]]);
+      for (let i = 0; i < CHUNK_ENTRIES; i++) {
+        if (i % SIZE_EVERY === 0) out.push(["read", SIZE_READ_FILE]);
+        out.push(["apply", CHUNK_FILE]);
+      }
       out.push(["apply", FINAL_FILE], ["read", pc], ["read", state71], ["read", `${d}/postcheck-final-4271sw.sql`]);
       continue;
     }
@@ -155,19 +160,26 @@ function deriveList(): Array<[string, string]> {
   return out;
 }
 
-// Sitting B (BACKLOG-4271): 20261220120000 is sent as CHUNK_ENTRIES identical chunk requests, then FINAL_FILE (the
-// migration's pre-check and post-check and its ledger row). Arm only if the chunk read's chunks_needed <= CHUNK_ENTRIES - 2
-// (README). The fallback list (sibling branch) uses chunk-1250.sql, 144 entries.
+// Sitting B (BACKLOG-4271, rulings cd235973 and a5cd8ac1, written by supabase/tests/backlog-4272-release/gen_4271b.py):
+// 096 and 097 are already ok (097 = the 1,250 request the sender logged ok as 097.2, at that path and md5, so `next` skips
+// it); then 20261220120000 is sent as CHUNK_ENTRIES identical 500-link requests with the count before t0, a size read
+// before the first and after every SIZE_EVERY of them, then FINAL_FILE (the migration's pre-check and post-check and its
+// ledger row). Arm only if chunk-read-4271-500.sql's chunks_needed_500 <= CHUNK_ENTRIES - 2 (README).
 const SW = "supabase/tests/backlog-4271-sw";
-const CHUNK_SIZE = 2500;
-const CHUNK_ENTRIES = 72;
-const CHUNK_FILE = `${SW}/chunk-${CHUNK_SIZE}.sql`;
+const CHUNK_SIZE = 500;
+const CHUNK_ENTRIES = 310;
+const SIZE_EVERY = 50;
+const SIZE_READS = Math.ceil(CHUNK_ENTRIES / SIZE_EVERY);
+const CHUNK_FILE = `${SW}/chunk-${CHUNK_SIZE}-pre.sql`;
+const DONE_097: [string, string, number] = [`${SW}/chunk-1250.sql`, "cd94e595b51088a8c6830fe75527423d", 3450];
+const SIZE_READ_FILE = "supabase/tests/backlog-4272-release/size-read-4271.sql";
+const FINAL_SEQ = 98 + CHUNK_ENTRIES + SIZE_READS;
 const FINAL_FILE = `${SW}/final-20261220120000.sql`;
 const READER_PLAN_FILE = `${SW}/reader-plan-read-4271.sql`;
 const ANALYZE_FILE = "supabase/tests/backlog-4272-release/analyze-after-20261220130000.sql";
 const VACUUM_READ_FILE = "supabase/tests/backlog-4272-release/vacuum-read-4271.sql";
 // Apply entries that are not migration wrappers: [path, the file's only statement, or null when it has several].
-const NON_WRAPPER_APPLIES: Array<[string, string | null]> = [[CHUNK_FILE, null], [FINAL_FILE, null],
+const NON_WRAPPER_APPLIES: Array<[string, string | null]> = [[DONE_097[0], null], [CHUNK_FILE, null], [FINAL_FILE, null],
   [ANALYZE_FILE, "ANALYZE public.cloud_message_links;"]];
 // Non-wrapper applies that write a migration's ledger row: they count as that version in the order and finals tests.
 const LEDGER_APPLIES: Record<string, string> = { [FINAL_FILE]: "20261220120000" };
@@ -187,7 +199,7 @@ const VERSIONS_4276 = ["20261220150000", "20261220160000", "20261220170000", "20
 const STATE76 = "supabase/tests/backlog-4272-release/state-read-4276.sql";
 const PREREAD76 = "supabase/tests/backlog-4272-release/preread-4276.sql";
 const GUARD76 = "supabase/tests/backlog-4272-release/guard-read-4276.sql";
-const SITTING_C_FIRST = 97 + CHUNK_ENTRIES + 11;
+const SITTING_C_FIRST = FINAL_SEQ + 11;
 // Migrations held out of the list: none on this branch now (20261217120000 is listed from 085). The mechanism stays:
 // a version named here must have files in the tree, and no entry may name it by path or carry one of its files' bytes.
 const HELD_VERSIONS: string[] = [];
@@ -208,7 +220,7 @@ const lineOneMarker = (p: string) => /(?:^|\s)marker: ([a-z0-9]+)$/.exec(blob(p)
 // The never-listed reads that look for a running entry by its marker. Each pattern is written as concatenated literals
 // ('pre' || '4284c', or '%' || 'chunk' || '4271b' || '%'), so the read never contains it whole.
 const MARKER_READS = ["supabase/tests/backlog-4272-release/marker-read-4271.sql", "supabase/tests/backlog-4272-release/chunk-read-4271.sql",
-  "supabase/tests/backlog-4272-release/marker-read-4276.sql"];
+  "supabase/tests/backlog-4272-release/marker-read-4276.sql", "supabase/tests/backlog-4272-release/chunk-read-4271-500.sql"];
 function markerPatterns(p: string): string[] {
   const t = blob(p).toString("utf8").split("\n").filter((l) => !l.startsWith("--")).join("\n");
   return [...t.matchAll(/'([a-z0-9]+)' \|\| '([a-z0-9]+)'/g)].map((m) => m[1] + m[2]);
@@ -245,9 +257,34 @@ describe("RELEASE-LIST.txt", () => {
   test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, sitting A (4284 120000, 4271 100000 and 110000), then sitting B (4271 120000 as chunks and a final request, 130000, the ANALYZE, the reader-plan read)", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
-    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + CHUNK_ENTRIES + 1 + VERSIONS_4276.length);
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + 1 + CHUNK_ENTRIES + 1 + VERSIONS_4276.length);
     expect(LIST.filter((e) => e.seq >= SITTING_C_FIRST && e.kind === "apply").map((e) => wrapperVersion(e.path))).toEqual(VERSIONS_4276);
-    expect(LIST.filter((e) => e.path === CHUNK_FILE).map((e) => e.seq)).toEqual([...Array(CHUNK_ENTRIES).keys()].map((i) => 97 + i));
+    expect(LIST.filter((e) => e.path === CHUNK_FILE).map((e) => e.seq)).toEqual([...Array(CHUNK_ENTRIES).keys()].map((i) => 99 + i + Math.floor(i / SIZE_EVERY)));
+    expect(LIST[FINAL_SEQ - 1].path).toBe(FINAL_FILE);
+  });
+  // ruling a5cd8ac1: a size read before the first chunk sent and after every 50 chunk entries, and nowhere else
+  test("sitting B: a size read before the first 500 chunk and after every 50 chunk entries, nowhere else; 097 is the logged-ok 1,250 request", () => {
+    const chunks = LIST.filter((e) => e.path === CHUNK_FILE).map((e) => e.seq);
+    const sizes = LIST.filter((e) => e.path === SIZE_READ_FILE);
+    expect(sizes.every((e) => e.kind === "read")).toBe(true);
+    expect(sizes.map((e) => e.seq)).toEqual(chunks.filter((_, i) => i % SIZE_EVERY === 0).map((s) => s - 1));
+    expect(sizes.map((e) => e.seq)).toEqual([98, 149, 200, 251, 302, 353, 404]);
+    for (let i = 1; i < chunks.length; i++) {
+      const between = LIST.slice(chunks[i - 1], chunks[i] - 1).map((e) => e.path);
+      expect([chunks[i], between]).toEqual([chunks[i], i % SIZE_EVERY === 0 ? [SIZE_READ_FILE] : []]);
+    }
+    expect([LIST[96].seq, LIST[96].kind, LIST[96].path, LIST[96].md5, LIST[96].bytes]).toEqual([97, "apply", ...DONE_097]);
+    expect(LIST.filter((e) => e.path === DONE_097[0]).map((e) => e.seq)).toEqual([97]);
+    // the arm rule: 152,277 NULL keys at 500 a request need 305 chunk entries; the list carries at least 2 more
+    expect(Math.ceil(152277 / CHUNK_SIZE) <= CHUNK_ENTRIES - 2).toBe(true);
+    const cr = blob("supabase/tests/backlog-4272-release/chunk-read-4271-500.sql").toString("utf8");
+    expect(cr).toContain(`AS chunks_needed_500`);
+    expect(cr).toContain(`chunks_needed_500 <= ${CHUNK_ENTRIES - 2}`);
+    const sr = blob(SIZE_READ_FILE).toString("utf8");
+    expect([sr.includes("pg_database_size(current_database()) > 460000000 AS over_stop_line"), /RAISE/i.test(sr), sr.includes("n_dead_tup")]).toEqual([true, false, true]);
+    const readme = blob("supabase/tests/backlog-4272-release/README.md").toString("utf8");
+    expect(readme).toContain("`chunks_needed_500` <= 308");
+    expect(readme).toContain("**A size read with `db_bytes` over 460,000,000");
   });
   test("no entry sends a held migration, a rollback or a never-listed file, by path or by bytes", () => {
     const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase"], { cwd: ROOT, encoding: "utf8" }).split("\n");
@@ -295,7 +332,7 @@ describe("RELEASE-LIST.txt", () => {
   });
   test("each final from entry 085 sits after every apply whose ledger row it requires and before any later version", () => {
     const finals = LIST.filter((e) => e.seq >= 85 && /\/postcheck-final[^/]*\.sql$/.test(e.path));
-    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 97 + CHUNK_ENTRIES + 3, 97 + CHUNK_ENTRIES + 9,
+    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, FINAL_SEQ + 3, FINAL_SEQ + 9,
       ...[1, 5, 9, 13, 17, 21].map((i) => SITTING_C_FIRST + i)]);
     for (const f of finals) {
       const text = blob(f.path).toString("utf8");
@@ -420,6 +457,32 @@ describe("RELEASE-LIST.txt", () => {
       const at = text.indexOf(refuse);
       expect([n, at > 0, at < text.indexOf("UPDATE public.cloud_message_links")]).toEqual([n, true, true]);
     }
+  });
+  // ruling cd235973 (2): the 500 request counts the NULL keys before t0 and before its UPDATE (no row locks yet); the UPDATE
+  // is the ruled statement with only the LIMIT changed; the bound and its timing, the refusal and the answer row stay.
+  test("chunk-500-pre: the ruled UPDATE at LIMIT 500 once as its own statement, the count before t0 and the UPDATE and none after, the 3000 ms bound on null_before - updated", () => {
+    const text = blob(CHUNK_FILE).toString("utf8");
+    const ruled = RULED_UPDATE.replace("LIMIT 2500)", `LIMIT ${CHUNK_SIZE})`);
+    expect(text.split(`\n\n${ruled}\n`).length).toBe(2);
+    expect([(text.match(/^\s*UPDATE\b/gim) || []).length, text.split("UPDATE public.").length, /ORDER BY/i.test(text)]).toEqual([1, 2, false]);
+    const cnt = "  SELECT count(*) INTO n_before FROM public.cloud_message_links l WHERE l.sort_at IS NULL;\n";
+    const t0 = "  PERFORM pg_catalog.set_config('keepr4271.chunk_t0', pg_catalog.clock_timestamp()::text, true);\n";
+    const upd = text.indexOf(ruled);
+    expect([text.split(cnt).length, text.indexOf(cnt) < text.indexOf(t0), text.indexOf(t0) < upd]).toEqual([2, true, true]);
+    expect(text.slice(text.indexOf(t0) + t0.length, upd)).toBe(`END\n$chunk4271bpre${CHUNK_SIZE}t0$;\n\n`);
+    expect(/count\(\*\)/.test(text.slice(upd))).toBe(false);
+    expect(text).toContain("  n_null := n_before - n_upd;\n");
+    const guard = text.indexOf(`  IF ms_upd > 3000 OR (n_upd < ${CHUNK_SIZE} AND n_null > 0) THEN\n    RAISE EXCEPTION 'CHUNK 20261220120000 STOPPED`);
+    expect(guard > upd).toBe(true);
+    expect(text).toContain("  ms_upd := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.current_setting('keepr4271.chunk_t0')::timestamptz)) * 1000)::numeric, 1);");
+    expect(text).toContain("'null_before', n_before, 'null_after', n_null, 'update_ms', ms_upd, 'in_db_ms', ms_req");
+    expect(text.trimEnd().split("\n").pop()).toBe("SELECT pg_catalog.current_setting('keepr4271.chunk')::jsonb AS chunk;");
+    const mig = blob(MIGRATION_120000).toString("utf8");
+    const i = mig.indexOf("  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a");
+    const check = mig.slice(i, mig.indexOf("  END IF;\n", i) + "  END IF;\n".length);
+    const at = text.indexOf(`${check}  IF cardinality(bad) > 0 THEN\n    RAISE EXCEPTION 'CHUNK 20261220120000 REFUSED, nothing changed: %', bad;\n  END IF;\n`);
+    expect([at > 0, at < upd]).toEqual([true, true]);
+    expect(lineOneMarker(CHUNK_FILE)).toBe(`chunk4271bpre${CHUNK_SIZE}`);
   });
   test("the rehearsal bodies are the sender's prefix plus their source, and the ones that write refuse off the test database", () => {
     const R = `${SW}/rehearsal`;
@@ -885,6 +948,34 @@ describe("keepr-prod-apply.js", () => {
     expect(s.calls.slice(3).map((c) => c.query.endsWith(b12.toString("utf8")))).toEqual([true, true, true]);
     expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent")).sort())
       .toEqual(["001.1.intent", "002.1.intent", "002.2.intent", "003.1.intent", "003.2.intent", "004.1.intent"]);
+    expect(existsSync(s.armFile)).toBe(false);
+  });
+  // T9, sender side, the 500 list after the 1,250 stop (log state of 2026-12-24: 097.2 ok with chunk-1250.sql, 098.1
+  // refused under the old arm): the entry already ok at the same path and md5 stays done; the refused seq now names the size
+  // read and is sent as its attempt 2 under the new arm, with no resolve; the 500 chunks follow.
+  test("the 500 list after a stopped 1,250 list: the ok 1,250 seq stays done, the refused seq is sent as attempt 2 with its new file", async () => {
+    const c12e = LIST.find((e) => e.path === DONE_097[0]) as Entry;
+    const s = sitting([LIST[0], c12e, c12e]);
+    await s.arm();
+    s.replies.push(OK, OK, pgError("P0001", "CHUNK 20261220120000 STOPPED, rolled back: 3025.1 ms since the UPDATE started"));
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(2);
+    expect(existsSync(s.armFile)).toBe(false);
+    const size = LIST.find((e) => e.path === SIZE_READ_FILE) as Entry;
+    const c5 = LIST.find((e) => e.path === CHUNK_FILE) as Entry;
+    for (const e of [size, c5]) { mkdirSync(path.dirname(path.join(s.repo, e.path)), { recursive: true }); writeFileSync(path.join(s.repo, e.path), blob(e.path)); }
+    const list = `# test list\n${[LIST[0], c12e, size, c5, c5].map((e, i) => `${String(i + 1).padStart(3, "0")}|${e.kind}|${e.path}|${e.md5}|${e.bytes}`).join("\n")}\n`;
+    writeFileSync(path.join(s.repo, tool.LIST_REL), list);
+    s.listMd5 = md5(list);
+    s.t += 1000;
+    expect(await s.arm()).toBe(0);
+    s.replies.push(OK, OK, OK);
+    for (let i = 0; i < 3; i++) expect(await s.go("next")).toBe(0);
+    expect(s.calls.slice(3).map((c) => [c.query.startsWith(tool.READ_PREFIX), c.query.endsWith(blob(c5.path).toString("utf8"))]))
+      .toEqual([[true, false], [false, true], [false, true]]);
+    expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent")).sort())
+      .toEqual(["001.1.intent", "002.1.intent", "003.1.intent", "003.2.intent", "004.1.intent", "005.1.intent"]);
     expect(existsSync(s.armFile)).toBe(false);
   });
   test("spawned under jest or CI the tool refuses and prints nothing else (S8.1, K8)", () => {
