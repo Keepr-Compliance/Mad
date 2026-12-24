@@ -29,6 +29,7 @@ import * as token from '@/app/oauth/token/route';
 import { resetMcpRateLimitsForTests } from '@/lib/mcp/rateLimit';
 import { checkTeamAccessEnvelope } from '@/lib/mcp/oauth/rpc';
 import { scopesFor, toolsFor } from '@/lib/mcp/server';
+import * as serverModule from '@/lib/mcp/server';
 import { PROMPTS } from '@/lib/mcp/prompts';
 import { TEAM_TOOL_NAMES } from '@/lib/mcp/tools/team';
 import { INSTRUCTIONS_BOTH_TEAM, instructionsFor, TEAM_INSTRUCTIONS, TEAM_TOOL_MESSAGES, TOOL_MESSAGES } from '@/lib/mcp/tools/text';
@@ -150,6 +151,32 @@ describe('tools/list by grant', () => {
     expect(scopesFor(true, false, true)).toEqual(['mcp:read', 'mcp:team']);
     expect(scopesFor(true, false, false)).toEqual(['mcp:team']);
     expect(scopesFor(false, true, true)).toEqual(['mcp:read', 'mcp:todos']);
+  });
+});
+
+describe('what the route passes on by grant: writes, messages and templates need personal access', () => {
+  it.each([
+    ['personal', NEW.personal, true, false],
+    ['both', NEW.both, true, true],
+    ['team only (the three answers are true and do not count)', NEW.team, false, true],
+    ['personal, answer without the personal key', OLD.personal, true, false],
+    ['team, answer without the personal key', OLD.team, false, true],
+  ])('%s', async (_l, answer, personal, team) => {
+    teamAnswer = answer;
+    const real = serverModule.getMcpHandler();
+    const seen: Array<Record<string, unknown> | undefined> = [];
+    jest.spyOn(serverModule, 'getMcpHandler').mockReturnValue({
+      ...real,
+      fetch: (req: Request, opts?: Parameters<typeof real.fetch>[1]) => {
+        seen.push(opts?.authInfo?.extra);
+        return real.fetch(req, opts);
+      },
+    } as typeof real);
+    await names();
+    expect(seen.length).toBeGreaterThan(0);
+    for (const extra of seen) {
+      expect(extra).toMatchObject({ personal, team, canWrite: personal, canReadMessages: personal, canUseTemplates: personal });
+    }
   });
 });
 
