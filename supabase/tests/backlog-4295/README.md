@@ -1,7 +1,7 @@
 # BACKLOG-4295 PR-1 kit: web read wrappers (migration 20261225100000)
 
 Generated files in this folder are written by `gen.py` (with `harness.py`); do not hand-edit them. This README is
-hand-written.
+hand-written, and `answer-s0-refused.txt` is a saved kt-sql answer (a refused first send) that the judge's selftest reads.
 
 | Migration | Generator | Apply file | Rollback |
 |---|---|---|---|
@@ -31,6 +31,11 @@ anon, authenticated, service_role first). The owner is `auth.uid()` from the cal
 The pre-check pins the ten dependency bodies (five readers, `_mcp_bump`, `_mcp_impersonating`, `_mcp_reader_ok`,
 `_mcp_refuse`, `cloud_autosave_entitled`); a later migration that changes one of them must re-pin here.
 
+Apply after 20261221115000 (BACKLOG-4275): the two message readers are pinned at the bodies 20261221100000 leaves, with
+the last argument `p_files`. On a database without them the pre-check refuses and nothing changes. The wrappers pass
+`p_files` false, always. To roll back 20261221100000, roll this migration back first: that rollback puts the readers'
+earlier signatures back and does not look for this one, and the two message functions would then answer an error.
+
 ## Notes for PR-2 (the portal pages)
 
 - Call with POST (`supabase.rpc` default) and the signed-in session client: a GET runs read-only and the budget write
@@ -41,13 +46,15 @@ The pre-check pins the ten dependency bodies (five readers, `_mcp_bump`, `_mcp_i
 - `not_entitled` also means the messages upload switch is off (message wrappers), the same code as no licence.
 - `checklists.more` true: a reader cut applied (30 lists, 500 items, 60 KB); re-call with `p_checklist_id`. There is no
   only-open option. A todo's `due_date` is in frame v2 only (the AI writes switch on).
+- Message answers name no file: `files` is `[]` and `files_more` is 0 for every message, whatever the files switch or the
+  person's attachments setting is. An attachment count on a page is therefore always 0.
 - Known differences from the AI path: the web path has no global off switch (the AI path has `mcp_settings.enabled`;
   here only the rollback removes the functions) and writes no call-log row (`mcp_call_log`) and no message-read row.
 
 ## Hosted-test calls (WRITTEN, NOT SENT)
 
-For the hosted test database only, never production, with the ten dependencies at the pinned bodies and 20261225100000
-NOT applied. Each call file is many top-level statements sent as one call (one implicit transaction):
+For the hosted test database only, never production, with 20261221100000 to 20261221115000 applied (the ten dependencies
+at the pinned bodies) and 20261225100000 NOT applied. Each call file is many top-level statements sent as one call (one implicit transaction):
 statement_timeout 45 s, lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; exactly one main block, ending in an
 unconditional `RAISE EXCEPTION '<KIND>-ANSWER <json>'`: nothing persists. The fixture refuses (no answer) if the ledger
 row or a web_ function is already present, or if AG's state is not entitled with messages upload on and AG's install
@@ -58,12 +65,13 @@ active.
 | 1 | `harness-4295-s0-structure.sql` | structure: fixture, migration, one call of each wrapper as AG, one refusal, the budget rows, the rollback | 2 to 5 s |
 | 2 | `harness-4295-controls-1.sql` | clean, M_owner_from_request, M_no_entitlement_list, M_no_entitlement_deal, M_support_list, M_support_deal, M_support_msgs | 5 to 15 s |
 | 3 | `harness-4295-controls-2.sql` | clean, M_support_msg, M_labels_dropped, M_needs_review_hidden, M_grant_anon, M_no_budget, M_invoker | 5 to 15 s |
-| 4 | `harness-4295-controls-3.sql` | clean, M_no_signed_in | 2 to 6 s |
+| 4 | `harness-4295-controls-3.sql` | clean, M_no_signed_in, M_files_list, M_files_get, M_files_switch | 4 to 12 s |
 
 Timings are estimates, not measured. Send one call at a time from the repo root, appending each answer to `answers.txt`:
 
 1. `python3 -I supabase/tests/backlog-4295/gen.py check`.
 2. Send s0; `python3 -I supabase/tests/backlog-4295/gen.py judge answers.txt s0`. **Stop unless it prints `s0: structure OK`.**
+   A refused migration prints `s0: structure RED, migration refused, nothing changed` with the reason and exits 1.
 3. Send controls 1, 2, 3; then `python3 -I supabase/tests/backlog-4295/gen.py judge answers.txt` (exit 0 only when every
    clean unit is all PASS and every mutation unit is red on its named checks).
 
@@ -74,11 +82,12 @@ committed: stop and report.
 
 - Fixture, direct (`SET LOCAL session_replication_role` around the inserts, never `set_config()`): auth.users,
   public.users, public.organizations, public.organization_plans, public.organization_members, public.cloud_deals,
-  public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_messages, public.cloud_message_links;
+  public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_messages, public.cloud_message_links,
+  public.cloud_message_files (one row);
   UPDATE public.cloud_autosave_settings (the fixture users' rows: active install, notice version).
 - Fixture, through product functions: member_addons (`assign_member_addon` as service_role), cloud_autosave_settings
   (`set_my_cloud_autosave` as the user).
-- Fixture, singleton: UPDATE public.cloud_release_switches (messages_upload on, only when it is off; see Locks).
+- Fixture, singleton: UPDATE public.cloud_release_switches (messages_upload and files_upload on, only when one is off; see Locks).
 - Controls: public.impersonation_sessions (one row for AG, inserted and deleted per wrapper), public.mcp_rate_counters
   (the web_ buckets of the fixture users, written by the wrappers; cleared and set by the harness, keyed to them).
 - The migration and rollback under test: CREATE / DROP FUNCTION of the four web_ wrappers, their grants, DELETE of the
@@ -86,8 +95,8 @@ committed: stop and report.
 
 ### Locks
 
-- `public.cloud_release_switches`: the singleton row is updated (messages_upload on) only when the switch is off; its row
-  lock is held until the call ends. Other sessions that change the switch wait; readers do not.
+- `public.cloud_release_switches`: the singleton row is updated (messages_upload and files_upload on) only when one of them is
+  off (files_upload is off by default, so expect it); its row lock is held until the call ends. Other sessions that change the switch wait; readers do not.
 - `_mcp_bump` prunes up to 200 `mcp_rate_counters` rows older than a day (row locks, SKIP LOCKED), undone with the call.
 - No table lock; the catalog rows of the four new functions per unit.
 

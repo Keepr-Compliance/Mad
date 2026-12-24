@@ -11,8 +11,8 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public.web_list_deals(text,text,integer,text)', 'abd932605e7c4377d37d754dc6304f53'),
       ('public.web_get_deal(text,text)', 'bb2a87176996b31ca9399995f8b02a20'),
-      ('public.web_list_deal_messages(text,text,text,integer,text)', 'f8c2987d7f6cc15c85f6e21fef7a294f'),
-      ('public.web_get_message(text,integer)', '2f11cd73e0152095ebc8b6c1c7ce2a9d')) x(fn, want) LOOP
+      ('public.web_list_deal_messages(text,text,text,integer,text)', 'b335320c805d7bbbcce31b1d76cbfee6'),
+      ('public.web_get_message(text,integer)', 'ea0a4d4236434f8298768da3aa64da59')) x(fn, want) LOOP
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
     IF v IS DISTINCT FROM r.want THEN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
@@ -44,8 +44,8 @@ BEGIN
     ('_mcp_r_list_deals unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deals(text,text,integer,timestamptz,uuid)')) IS NOT DISTINCT FROM 'c187c21a125495ce7cccd96d88952211'),
     ('_mcp_r_get_deal unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_deal(uuid)')) IS NOT DISTINCT FROM '6ad91466d4b1e52ab160b21f8eba70dd'),
     ('_mcp_r_deal_checklists unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_deal_checklists(uuid,boolean,uuid)')) IS NOT DISTINCT FROM 'c8b91cac998caf8b9774f8970188574d'),
-    ('_mcp_r_list_deal_messages unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)')) IS NOT DISTINCT FROM '2256a4f31b7a4dc604c298158bea93a4'),
-    ('_mcp_r_get_message unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')) IS NOT DISTINCT FROM 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa'),
+    ('_mcp_r_list_deal_messages unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)')) IS NOT DISTINCT FROM '36065e57b3f93b6ec34372cc09ebf766'),
+    ('_mcp_r_get_message unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)')) IS NOT DISTINCT FROM '1e8c464d936c49fd88cdeba720f87aa2'),
     ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'))
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;

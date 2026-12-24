@@ -3,8 +3,8 @@
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
--- controls call 3 of 3: fixtures, then per unit migration 20261225100000 (md5 f59e72f6d71fe0da789497bf12e184a3) as committed or
--- with one named wrapper mutation on top, and its rollback. Units: clean, M_no_signed_in.
+-- controls call 3 of 3: fixtures, then per unit migration 20261225100000 (md5 ccae33b62d3a8af6e938521512cb2ef1) as committed or
+-- with one named wrapper mutation on top, and its rollback. Units: clean, M_no_signed_in, M_files_list, M_files_get, M_files_switch.
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;
@@ -101,8 +101,8 @@ BEGIN
       ('public._mcp_r_list_deals(text,text,integer,timestamptz,uuid)', 'c187c21a125495ce7cccd96d88952211'),
       ('public._mcp_r_get_deal(uuid)', '6ad91466d4b1e52ab160b21f8eba70dd'),
       ('public._mcp_r_deal_checklists(uuid,boolean,uuid)', 'c8b91cac998caf8b9774f8970188574d'),
-      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)', '2256a4f31b7a4dc604c298158bea93a4'),
-      ('public._mcp_r_get_message(uuid,integer)', 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa'),
+      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)', '36065e57b3f93b6ec34372cc09ebf766'),
+      ('public._mcp_r_get_message(uuid,integer,boolean)', '1e8c464d936c49fd88cdeba720f87aa2'),
       ('public._mcp_bump(text,interval,integer)', '9a8047a8d2fdf6b0599afd58fdb20ecc'),
       ('public._mcp_impersonating(uuid)', '4acea2daf391be7e3d2e5d7cca11c069'),
       ('public._mcp_reader_ok(regprocedure)', '0aa3f2d0b231ecabe30105360800ae99'),
@@ -287,13 +287,13 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
       v_res := public._mcp_r_list_deal_messages(lower(p_deal_id)::uuid, p_channel, p_review IS NOT DISTINCT FROM 'linked_only',   /*WEB:review*/
-                                                coalesce(p_limit, 20), v_key, v_id);
+                                                coalesce(p_limit, 20), v_key, v_id, false);               /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -341,12 +341,12 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
-      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1));
+      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), false);   /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -382,13 +382,13 @@ BEGIN
     ('web_get_deal execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.web_get_deal(text,text)'), 'EXECUTE') = false),
     ('web_get_deal execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.web_get_deal(text,text)'), 'EXECUTE') = true),
     ('web_get_deal execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.web_get_deal(text,text)'), 'EXECUTE') = false),
-    ('web_list_deal_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)')) IS NOT DISTINCT FROM 'f8c2987d7f6cc15c85f6e21fef7a294f'),
+    ('web_list_deal_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)')) IS NOT DISTINCT FROM 'b335320c805d7bbbcce31b1d76cbfee6'),
     ('web_list_deal_messages owner definer volatile config', (SELECT p.prosecdef AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)')) IS TRUE),
     ('web_list_deal_messages execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = false),
     ('web_list_deal_messages execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = false),
     ('web_list_deal_messages execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = true),
     ('web_list_deal_messages execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.web_list_deal_messages(text,text,text,integer,text)'), 'EXECUTE') = false),
-    ('web_get_message body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_get_message(text,integer)')) IS NOT DISTINCT FROM '2f11cd73e0152095ebc8b6c1c7ce2a9d'),
+    ('web_get_message body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_get_message(text,integer)')) IS NOT DISTINCT FROM 'ea0a4d4236434f8298768da3aa64da59'),
     ('web_get_message owner definer volatile config', (SELECT p.prosecdef AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.web_get_message(text,integer)')) IS TRUE),
     ('web_get_message execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.web_get_message(text,integer)'), 'EXECUTE') = false),
     ('web_get_message execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.web_get_message(text,integer)'), 'EXECUTE') = false),
@@ -571,13 +571,13 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
       v_res := public._mcp_r_list_deal_messages(lower(p_deal_id)::uuid, p_channel, p_review IS NOT DISTINCT FROM 'linked_only',   /*WEB:review*/
-                                                coalesce(p_limit, 20), v_key, v_id);
+                                                coalesce(p_limit, 20), v_key, v_id, false);               /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -625,12 +625,12 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
-      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1));
+      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), false);   /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -657,8 +657,8 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public.web_list_deals(text,text,integer,text)', 'abd932605e7c4377d37d754dc6304f53'),
       ('public.web_get_deal(text,text)', 'bb2a87176996b31ca9399995f8b02a20'),
-      ('public.web_list_deal_messages(text,text,text,integer,text)', 'f8c2987d7f6cc15c85f6e21fef7a294f'),
-      ('public.web_get_message(text,integer)', '2f11cd73e0152095ebc8b6c1c7ce2a9d')) x(fn, want) LOOP
+      ('public.web_list_deal_messages(text,text,text,integer,text)', 'b335320c805d7bbbcce31b1d76cbfee6'),
+      ('public.web_get_message(text,integer)', 'ea0a4d4236434f8298768da3aa64da59')) x(fn, want) LOOP
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
     IF v IS DISTINCT FROM r.want THEN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
@@ -682,8 +682,8 @@ BEGIN
     ('_mcp_r_list_deals unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deals(text,text,integer,timestamptz,uuid)')) IS NOT DISTINCT FROM 'c187c21a125495ce7cccd96d88952211'),
     ('_mcp_r_get_deal unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_deal(uuid)')) IS NOT DISTINCT FROM '6ad91466d4b1e52ab160b21f8eba70dd'),
     ('_mcp_r_deal_checklists unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_deal_checklists(uuid,boolean,uuid)')) IS NOT DISTINCT FROM 'c8b91cac998caf8b9774f8970188574d'),
-    ('_mcp_r_list_deal_messages unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)')) IS NOT DISTINCT FROM '2256a4f31b7a4dc604c298158bea93a4'),
-    ('_mcp_r_get_message unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')) IS NOT DISTINCT FROM 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa'),
+    ('_mcp_r_list_deal_messages unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)')) IS NOT DISTINCT FROM '36065e57b3f93b6ec34372cc09ebf766'),
+    ('_mcp_r_get_message unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)')) IS NOT DISTINCT FROM '1e8c464d936c49fd88cdeba720f87aa2'),
     ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'))
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
@@ -698,7 +698,7 @@ BEGIN
   PERFORM pg_temp.fx_check('20261225100000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261225100000'), NULL);
   PERFORM pg_temp.fx_check('no web_ function yet', pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['AG', 'BC', 'NL', 'OT', 'DA1', 'DB1', 'CA1', 'IA1', 'MA1', 'MA2', 'MB1']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['AG', 'BC', 'NL', 'OT', 'DA1', 'DB1', 'CA1', 'IA1', 'MA1', 'MA2', 'MB1', 'FA1']) x;
   -- DIRECT (GoTrue and the billing flows write these): users, the brokerage, its plan, members
   SET LOCAL session_replication_role = replica;
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
@@ -731,8 +731,8 @@ BEGIN
     r := pg_temp.as_user(ua, 'SELECT to_jsonb(public.cloud_autosave_entitled())');
     PERFORM pg_temp.fx_check('entitled ' || ua, r = to_jsonb(ua IN ('AG', 'BC')), r::text);
   END LOOP;
-  -- the messages upload switch on for this call (singleton row; rolled back with the call)
-  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id AND messages_upload IS NOT TRUE;
+  -- the messages and files upload switches on for this call (singleton row; rolled back with the call)
+  UPDATE public.cloud_release_switches SET messages_upload = true, files_upload = true WHERE id AND (messages_upload AND files_upload) IS NOT TRUE;
   -- DIRECT, as the desktop's upload leaves them: each person's install is their own fixture id
   SET LOCAL session_replication_role = replica;
   UPDATE public.cloud_autosave_settings SET active_install_id = user_id
@@ -752,10 +752,13 @@ BEGIN
   VALUES (pg_temp.f('AG'), pg_temp.f('MA1'), pg_temp.f('DA1'), 'linked', false, pg_temp.hash('LA1'), now() - interval '2 hours'),
          (pg_temp.f('AG'), pg_temp.f('MA2'), pg_temp.f('DA1'), 'needs_review', true, pg_temp.hash('LA2'), now() - interval '1 hour'),
          (pg_temp.f('BC'), pg_temp.f('MB1'), pg_temp.f('DB1'), 'linked', false, pg_temp.hash('LB1'), now() - interval '1 hour');
+  INSERT INTO public.cloud_message_files (id, owner_user_id, cloud_message_id, local_attachment_id, filename, mime_type, size_bytes, content_hash)
+  VALUES (pg_temp.f('FA1'), pg_temp.f('AG'), pg_temp.f('MA1'), 'fx4295-fa1', 'Fixture 4295.pdf', 'application/pdf', 10, pg_temp.hash('FA1'));
   SET LOCAL session_replication_role = origin;
   r := pg_temp.as_user('AG', 'SELECT public.get_my_cloud_autosave_state()');
   PERFORM pg_temp.fx_check('AG state', r -> 'entitled' = 'true'::jsonb AND r #> '{switches,messages_upload}' = 'true'::jsonb
                            AND r ->> 'active_install_id' = pg_temp.s('AG'), r::text);
+  PERFORM pg_temp.fx_check('files switch on', (SELECT w.files_upload FROM public.cloud_release_switches w WHERE w.id), NULL);
 END
 $fx4295$;
 CREATE FUNCTION pg_temp.u_clean() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -775,12 +778,14 @@ BEGIN
   res := res || jsonb_build_object('C_deal_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msgs('DA1'));
   res := res || jsonb_build_object('C_msgs_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA2'), 'review_state', 'needs_review', 'hidden_from_export', true)) AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA1'), 'review_state', 'linked')), left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msgs_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND (SELECT count(*) = 1 AND bool_and(m -> 'files' = '[]'::jsonb AND m -> 'files_more' = '0'::jsonb) FROM jsonb_array_elements(a #> '{result,messages}') m WHERE m ->> 'message_id' = pg_temp.s('MA1')), left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msgs('DB1'));
   res := res || jsonb_build_object('C_msgs_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msg('MA2'));
   res := res || jsonb_build_object('C_msg_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'), 'review_state', 'needs_review', 'hidden_from_export', true)), left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msg('MA1'));
   res := res || jsonb_build_object('C_msg_body', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,message,body_text}' = 'Fixture 4295 body one. Inspection is booked for Tuesday.', left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msg_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,files}' = '[]'::jsonb AND a #> '{result,files_more}' = '0'::jsonb, left((a #> '{result,files}')::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msg('MB1'));
   res := res || jsonb_build_object('C_msg_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.as_user('AG', 'SELECT public.web_get_deal(''not-a-uuid'', NULL)');
@@ -901,12 +906,12 @@ BEGIN
   IF v_b IS DISTINCT FROM 'ok' THEN
     RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
   END IF;
-  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer)'::regprocedure) IS NOT TRUE THEN
+  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS NOT TRUE THEN
     v_out := 'error';
   ELSE
     BEGIN
       PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
-      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1));
+      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), false);   /*WEB:files*/
       RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
     EXCEPTION
       WHEN SQLSTATE 'MC000' THEN NULL;
@@ -939,12 +944,535 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.web_get_message(text, integer) FROM P
   res := res || jsonb_build_object('C_deal_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msgs('DA1'));
   res := res || jsonb_build_object('C_msgs_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA2'), 'review_state', 'needs_review', 'hidden_from_export', true)) AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA1'), 'review_state', 'linked')), left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msgs_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND (SELECT count(*) = 1 AND bool_and(m -> 'files' = '[]'::jsonb AND m -> 'files_more' = '0'::jsonb) FROM jsonb_array_elements(a #> '{result,messages}') m WHERE m ->> 'message_id' = pg_temp.s('MA1')), left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msgs('DB1'));
   res := res || jsonb_build_object('C_msgs_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msg('MA2'));
   res := res || jsonb_build_object('C_msg_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'), 'review_state', 'needs_review', 'hidden_from_export', true)), left((a)::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msg('MA1'));
   res := res || jsonb_build_object('C_msg_body', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,message,body_text}' = 'Fixture 4295 body one. Inspection is booked for Tuesday.', left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msg_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,files}' = '[]'::jsonb AND a #> '{result,files_more}' = '0'::jsonb, left((a #> '{result,files}')::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MB1'));
+  res := res || jsonb_build_object('C_msg_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', 'SELECT public.web_get_deal(''not-a-uuid'', NULL)');
+  res := res || jsonb_build_object('C_bad_input', pg_temp.pass(a = '{"ok": false, "error": "invalid_input"}'::jsonb, left((a)::text, 900)));
+  -- the budget: the web buckets only; a full minute answers rate_limited
+  res := res || jsonb_build_object('C_budget_buckets', pg_temp.pass(EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'web_read_min:' || pg_temp.s('AG')) AND EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'web_read_day:' || pg_temp.s('AG')) AND NOT EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket IN ('call_user:' || pg_temp.s('AG'), 'find_people_user:' || pg_temp.s('AG'))), left(((SELECT string_agg(c.bucket || '=' || c.count, ',') FROM public.mcp_rate_counters c WHERE c.bucket LIKE '%' || pg_temp.s('AG')))::text, 900)));
+  UPDATE public.mcp_rate_counters SET count = 120 WHERE bucket = 'web_read_min:' || pg_temp.s('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_list());
+  res := res || jsonb_build_object('C_budget_minute', pg_temp.pass(a = '{"ok": false, "error": "rate_limited"}'::jsonb, left((a)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  -- refusals, each wrapper
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_list_deals'), 'authenticated'));
+  res := res || jsonb_build_object('C_list_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deals'), 'anon');
+  res := res || jsonb_build_object('C_list_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deals'), 'service_role');
+  res := res || jsonb_build_object('C_list_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_get_deal'), 'authenticated'));
+  res := res || jsonb_build_object('C_deal_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_deal'), 'anon');
+  res := res || jsonb_build_object('C_deal_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_deal'), 'service_role');
+  res := res || jsonb_build_object('C_deal_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_list_deal_messages'), 'authenticated'));
+  res := res || jsonb_build_object('C_msgs_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deal_messages'), 'anon');
+  res := res || jsonb_build_object('C_msgs_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deal_messages'), 'service_role');
+  res := res || jsonb_build_object('C_msgs_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_get_message'), 'authenticated'));
+  res := res || jsonb_build_object('C_msg_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_message'), 'anon');
+  res := res || jsonb_build_object('C_msg_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_message'), 'service_role');
+  res := res || jsonb_build_object('C_msg_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  -- a second run refuses
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261225100000 REFUSED%', left((t)::text, 900)));
+  -- the rollback (the committed statements put back first for a mutation unit)
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fns') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL AND pg_catalog.to_regprocedure('public.web_get_message(text,integer)') IS NULL, left((t)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_files_list() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; a jsonb; applied text; t text;
+BEGIN
+  -- the migration (as committed, or with this unit's wrapper on top)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.web_list_deal_messages(p_deal_id text, p_channel text, p_review text, p_limit integer, p_cursor text)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_res jsonb;
+  v_out text := 'ok';
+  v_b   text;
+  v_key timestamptz;
+  v_id  uuid;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN public._mcp_refuse('not_signed_in');                                             /*WEB:signed_in*/
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*WEB:support*/
+    RETURN public._mcp_refuse('impersonating');
+  END IF;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                          /*WEB:entitled*/
+    RETURN public._mcp_refuse('not_entitled');
+  END IF;
+  IF (p_deal_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') IS NOT TRUE                                                         /*ARG:deal_id*/
+     OR (p_channel IS NULL OR p_channel IN ('email', 'text')) IS NOT TRUE                         /*ARG:channel*/
+     OR (p_review IS NULL OR p_review IN ('all', 'linked_only')) IS NOT TRUE                      /*ARG:review*/
+     OR (p_limit IS NULL OR p_limit BETWEEN 1 AND 50) IS NOT TRUE                                 /*ARG:limit*/
+     OR (p_cursor IS NULL OR (char_length(p_cursor) <= 80 AND p_cursor ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) IS NOT TRUE /*ARG:cursor*/ THEN
+    RETURN public._mcp_refuse('invalid_input');
+  END IF;
+  IF p_cursor IS NOT NULL THEN
+    BEGIN
+      v_key := split_part(p_cursor, '|', 1)::timestamptz;
+      v_id := split_part(p_cursor, '|', 2)::uuid;
+    EXCEPTION WHEN OTHERS THEN
+      RETURN public._mcp_refuse('invalid_input');
+    END;
+  END IF;
+  v_b := public._mcp_bump('web_read_min:' || v_uid::text, interval '1 minute', 120);           /*WEB:budget_min*/
+  IF v_b IS NOT DISTINCT FROM 'ok' THEN
+    v_b := public._mcp_bump('web_read_day:' || v_uid::text, interval '1 day', 10000);         /*WEB:budget_day*/
+  END IF;
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
+  END IF;
+  IF public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure) IS NOT TRUE THEN
+    v_out := 'error';
+  ELSE
+    BEGIN
+      PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
+      v_res := public._mcp_r_list_deal_messages(lower(p_deal_id)::uuid, p_channel, p_review IS NOT DISTINCT FROM 'linked_only',   /*WEB:review*/
+                                                coalesce(p_limit, 20), v_key, v_id, true);               /*WEB:files*/
+      RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
+    EXCEPTION
+      WHEN SQLSTATE 'MC000' THEN NULL;
+      WHEN query_canceled THEN v_out := 'timeout'; v_res := NULL;
+      WHEN OTHERS THEN v_out := 'error'; v_res := NULL;
+    END;
+  END IF;
+  IF v_out = 'ok' THEN
+    v_out := CASE WHEN v_res IS NULL THEN 'error'
+                  WHEN v_res ? 'not_entitled' THEN 'not_entitled'
+                  WHEN v_res ? 'not_found' THEN 'not_found'
+                  WHEN v_res ? 'too_large' OR octet_length(v_res::text) > 500000 THEN 'too_large'
+                  ELSE 'ok' END;
+  END IF;
+  IF v_out IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(v_out);
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'result', v_res);                                     /*WEB:frame*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.web_list_deal_messages(text, text, text, integer, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.web_list_deal_messages(text, text, text, integer, text) TO authenticated;$m$]::text[]);
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  PERFORM pg_temp.budget_clear();
+  -- owner scope and the frames
+  a := pg_temp.as_user('AG', pg_temp.q_list());
+  res := res || jsonb_build_object('C_list_own', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,deals}' @> jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'))) AND NOT a #> '{result,deals}' @> jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DB1'))), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_deal('DA1'));
+  res := res || jsonb_build_object('C_deal_own', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,deal,deal,deal_id}' = pg_temp.s('DA1') AND a #> '{result,checklists,checklists}' @> jsonb_build_array(jsonb_build_object('checklist_id', pg_temp.s('CA1'), 'items', jsonb_build_array(jsonb_build_object('item_id', pg_temp.s('IA1'), 'title', 'Fixture 4295 todo')))), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_deal('DB1'));
+  res := res || jsonb_build_object('C_deal_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msgs('DA1'));
+  res := res || jsonb_build_object('C_msgs_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA2'), 'review_state', 'needs_review', 'hidden_from_export', true)) AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA1'), 'review_state', 'linked')), left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msgs_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND (SELECT count(*) = 1 AND bool_and(m -> 'files' = '[]'::jsonb AND m -> 'files_more' = '0'::jsonb) FROM jsonb_array_elements(a #> '{result,messages}') m WHERE m ->> 'message_id' = pg_temp.s('MA1')), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msgs('DB1'));
+  res := res || jsonb_build_object('C_msgs_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MA2'));
+  res := res || jsonb_build_object('C_msg_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'), 'review_state', 'needs_review', 'hidden_from_export', true)), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MA1'));
+  res := res || jsonb_build_object('C_msg_body', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,message,body_text}' = 'Fixture 4295 body one. Inspection is booked for Tuesday.', left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msg_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,files}' = '[]'::jsonb AND a #> '{result,files_more}' = '0'::jsonb, left((a #> '{result,files}')::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MB1'));
+  res := res || jsonb_build_object('C_msg_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', 'SELECT public.web_get_deal(''not-a-uuid'', NULL)');
+  res := res || jsonb_build_object('C_bad_input', pg_temp.pass(a = '{"ok": false, "error": "invalid_input"}'::jsonb, left((a)::text, 900)));
+  -- the budget: the web buckets only; a full minute answers rate_limited
+  res := res || jsonb_build_object('C_budget_buckets', pg_temp.pass(EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'web_read_min:' || pg_temp.s('AG')) AND EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'web_read_day:' || pg_temp.s('AG')) AND NOT EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket IN ('call_user:' || pg_temp.s('AG'), 'find_people_user:' || pg_temp.s('AG'))), left(((SELECT string_agg(c.bucket || '=' || c.count, ',') FROM public.mcp_rate_counters c WHERE c.bucket LIKE '%' || pg_temp.s('AG')))::text, 900)));
+  UPDATE public.mcp_rate_counters SET count = 120 WHERE bucket = 'web_read_min:' || pg_temp.s('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_list());
+  res := res || jsonb_build_object('C_budget_minute', pg_temp.pass(a = '{"ok": false, "error": "rate_limited"}'::jsonb, left((a)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  -- refusals, each wrapper
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_list_deals'), 'authenticated'));
+  res := res || jsonb_build_object('C_list_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deals'), 'anon');
+  res := res || jsonb_build_object('C_list_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deals'), 'service_role');
+  res := res || jsonb_build_object('C_list_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_get_deal'), 'authenticated'));
+  res := res || jsonb_build_object('C_deal_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_deal'), 'anon');
+  res := res || jsonb_build_object('C_deal_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_deal'), 'service_role');
+  res := res || jsonb_build_object('C_deal_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_list_deal_messages'), 'authenticated'));
+  res := res || jsonb_build_object('C_msgs_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deal_messages'), 'anon');
+  res := res || jsonb_build_object('C_msgs_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deal_messages'), 'service_role');
+  res := res || jsonb_build_object('C_msgs_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_get_message'), 'authenticated'));
+  res := res || jsonb_build_object('C_msg_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_message'), 'anon');
+  res := res || jsonb_build_object('C_msg_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_message'), 'service_role');
+  res := res || jsonb_build_object('C_msg_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  -- a second run refuses
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261225100000 REFUSED%', left((t)::text, 900)));
+  -- the rollback (the committed statements put back first for a mutation unit)
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fns') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL AND pg_catalog.to_regprocedure('public.web_get_message(text,integer)') IS NULL, left((t)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_files_get() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; a jsonb; applied text; t text;
+BEGIN
+  -- the migration (as committed, or with this unit's wrapper on top)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.web_get_message(p_message_id text, p_part integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_res jsonb;
+  v_out text := 'ok';
+  v_b   text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN public._mcp_refuse('not_signed_in');                                             /*WEB:signed_in*/
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*WEB:support*/
+    RETURN public._mcp_refuse('impersonating');
+  END IF;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                          /*WEB:entitled*/
+    RETURN public._mcp_refuse('not_entitled');
+  END IF;
+  IF (p_message_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') IS NOT TRUE                                                      /*ARG:message_id*/
+     OR (p_part IS NULL OR p_part BETWEEN 1 AND 100000) IS NOT TRUE THEN                          /*ARG:part*/
+    RETURN public._mcp_refuse('invalid_input');
+  END IF;
+  v_b := public._mcp_bump('web_read_min:' || v_uid::text, interval '1 minute', 120);           /*WEB:budget_min*/
+  IF v_b IS NOT DISTINCT FROM 'ok' THEN
+    v_b := public._mcp_bump('web_read_day:' || v_uid::text, interval '1 day', 10000);         /*WEB:budget_day*/
+  END IF;
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
+  END IF;
+  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS NOT TRUE THEN
+    v_out := 'error';
+  ELSE
+    BEGIN
+      PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
+      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), true);   /*WEB:files*/
+      RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
+    EXCEPTION
+      WHEN SQLSTATE 'MC000' THEN NULL;
+      WHEN query_canceled THEN v_out := 'timeout'; v_res := NULL;
+      WHEN OTHERS THEN v_out := 'error'; v_res := NULL;
+    END;
+  END IF;
+  IF v_out = 'ok' THEN
+    v_out := CASE WHEN v_res IS NULL THEN 'error'
+                  WHEN v_res ? 'not_entitled' THEN 'not_entitled'
+                  WHEN v_res ? 'not_found' THEN 'not_found'
+                  WHEN v_res ? 'too_large' OR octet_length(v_res::text) > 500000 THEN 'too_large'
+                  ELSE 'ok' END;
+  END IF;
+  IF v_out IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(v_out);
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'result', v_res);                                     /*WEB:frame*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.web_get_message(text, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.web_get_message(text, integer) TO authenticated;$m$]::text[]);
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  PERFORM pg_temp.budget_clear();
+  -- owner scope and the frames
+  a := pg_temp.as_user('AG', pg_temp.q_list());
+  res := res || jsonb_build_object('C_list_own', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,deals}' @> jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'))) AND NOT a #> '{result,deals}' @> jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DB1'))), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_deal('DA1'));
+  res := res || jsonb_build_object('C_deal_own', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,deal,deal,deal_id}' = pg_temp.s('DA1') AND a #> '{result,checklists,checklists}' @> jsonb_build_array(jsonb_build_object('checklist_id', pg_temp.s('CA1'), 'items', jsonb_build_array(jsonb_build_object('item_id', pg_temp.s('IA1'), 'title', 'Fixture 4295 todo')))), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_deal('DB1'));
+  res := res || jsonb_build_object('C_deal_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msgs('DA1'));
+  res := res || jsonb_build_object('C_msgs_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA2'), 'review_state', 'needs_review', 'hidden_from_export', true)) AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA1'), 'review_state', 'linked')), left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msgs_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND (SELECT count(*) = 1 AND bool_and(m -> 'files' = '[]'::jsonb AND m -> 'files_more' = '0'::jsonb) FROM jsonb_array_elements(a #> '{result,messages}') m WHERE m ->> 'message_id' = pg_temp.s('MA1')), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msgs('DB1'));
+  res := res || jsonb_build_object('C_msgs_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MA2'));
+  res := res || jsonb_build_object('C_msg_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'), 'review_state', 'needs_review', 'hidden_from_export', true)), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MA1'));
+  res := res || jsonb_build_object('C_msg_body', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,message,body_text}' = 'Fixture 4295 body one. Inspection is booked for Tuesday.', left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msg_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,files}' = '[]'::jsonb AND a #> '{result,files_more}' = '0'::jsonb, left((a #> '{result,files}')::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MB1'));
+  res := res || jsonb_build_object('C_msg_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', 'SELECT public.web_get_deal(''not-a-uuid'', NULL)');
+  res := res || jsonb_build_object('C_bad_input', pg_temp.pass(a = '{"ok": false, "error": "invalid_input"}'::jsonb, left((a)::text, 900)));
+  -- the budget: the web buckets only; a full minute answers rate_limited
+  res := res || jsonb_build_object('C_budget_buckets', pg_temp.pass(EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'web_read_min:' || pg_temp.s('AG')) AND EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'web_read_day:' || pg_temp.s('AG')) AND NOT EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket IN ('call_user:' || pg_temp.s('AG'), 'find_people_user:' || pg_temp.s('AG'))), left(((SELECT string_agg(c.bucket || '=' || c.count, ',') FROM public.mcp_rate_counters c WHERE c.bucket LIKE '%' || pg_temp.s('AG')))::text, 900)));
+  UPDATE public.mcp_rate_counters SET count = 120 WHERE bucket = 'web_read_min:' || pg_temp.s('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_list());
+  res := res || jsonb_build_object('C_budget_minute', pg_temp.pass(a = '{"ok": false, "error": "rate_limited"}'::jsonb, left((a)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  -- refusals, each wrapper
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_list_deals'), 'authenticated'));
+  res := res || jsonb_build_object('C_list_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deals'));
+  res := res || jsonb_build_object('C_list_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deals'), 'anon');
+  res := res || jsonb_build_object('C_list_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deals'), 'service_role');
+  res := res || jsonb_build_object('C_list_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_get_deal'), 'authenticated'));
+  res := res || jsonb_build_object('C_deal_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_deal'));
+  res := res || jsonb_build_object('C_deal_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_deal'), 'anon');
+  res := res || jsonb_build_object('C_deal_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_deal'), 'service_role');
+  res := res || jsonb_build_object('C_deal_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_list_deal_messages'), 'authenticated'));
+  res := res || jsonb_build_object('C_msgs_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_list_deal_messages'));
+  res := res || jsonb_build_object('C_msgs_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deal_messages'), 'anon');
+  res := res || jsonb_build_object('C_msgs_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_list_deal_messages'), 'service_role');
+  res := res || jsonb_build_object('C_msgs_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  a := pg_temp.j(pg_temp.call_as(NULL, pg_temp.q_of('web_get_message'), 'authenticated'));
+  res := res || jsonb_build_object('C_msg_no_uid', pg_temp.pass(a = '{"ok": false, "error": "not_signed_in"}'::jsonb, left((a)::text, 900)));
+  INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
+  VALUES (pg_temp.f('AG'), pg_temp.f('BC'), 'active', now() + interval '1 hour', now() + interval '1 hour');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_support', pg_temp.pass(a = '{"ok": false, "error": "impersonating"}'::jsonb, left((a)::text, 900)));
+  DELETE FROM public.impersonation_sessions WHERE admin_user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('NL', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_no_licence', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = NULL WHERE user_id = pg_temp.f('AG');
+  a := pg_temp.as_user('AG', pg_temp.q_of('web_get_message'));
+  res := res || jsonb_build_object('C_msg_notice', pg_temp.pass(a = '{"ok": false, "error": "not_entitled"}'::jsonb, left((a)::text, 900)));
+  UPDATE public.cloud_autosave_settings SET notice_version = public._cloud_autosave_current_notice_version() WHERE user_id = pg_temp.f('AG');
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_message'), 'anon');
+  res := res || jsonb_build_object('C_msg_anon_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  t := pg_temp.call_as(pg_temp.f('AG'), pg_temp.q_of('web_get_message'), 'service_role');
+  res := res || jsonb_build_object('C_msg_service_role_no_execute', pg_temp.pass(t LIKE 'ERR 42501%', left((t)::text, 900)));
+  PERFORM pg_temp.budget_clear();
+  -- a second run refuses
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261225100000 REFUSED%', left((t)::text, 900)));
+  -- the rollback (the committed statements put back first for a mutation unit)
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fns') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regprocedure('public.web_list_deals(text,text,integer,text)') IS NULL AND pg_catalog.to_regprocedure('public.web_get_message(text,integer)') IS NULL, left((t)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_files_switch() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; a jsonb; applied text; t text;
+BEGIN
+  -- the migration (as committed, or with this unit's wrapper on top)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.web_get_message(p_message_id text, p_part integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_res jsonb;
+  v_out text := 'ok';
+  v_b   text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN public._mcp_refuse('not_signed_in');                                             /*WEB:signed_in*/
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                         /*WEB:support*/
+    RETURN public._mcp_refuse('impersonating');
+  END IF;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                          /*WEB:entitled*/
+    RETURN public._mcp_refuse('not_entitled');
+  END IF;
+  IF (p_message_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') IS NOT TRUE                                                      /*ARG:message_id*/
+     OR (p_part IS NULL OR p_part BETWEEN 1 AND 100000) IS NOT TRUE THEN                          /*ARG:part*/
+    RETURN public._mcp_refuse('invalid_input');
+  END IF;
+  v_b := public._mcp_bump('web_read_min:' || v_uid::text, interval '1 minute', 120);           /*WEB:budget_min*/
+  IF v_b IS NOT DISTINCT FROM 'ok' THEN
+    v_b := public._mcp_bump('web_read_day:' || v_uid::text, interval '1 day', 10000);         /*WEB:budget_day*/
+  END IF;
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(CASE WHEN v_b = 'rate_limited' THEN 'rate_limited' ELSE 'busy' END);
+  END IF;
+  IF public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS NOT TRUE THEN
+    v_out := 'error';
+  ELSE
+    BEGIN
+      PERFORM set_config('transaction_read_only', 'on', true);                                 /*WEB:read_only*/
+      v_res := public._mcp_r_get_message(lower(p_message_id)::uuid, coalesce(p_part, 1), (SELECT w.files_upload FROM public.cloud_release_switches w WHERE w.id));   /*WEB:files*/
+      RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'web read block done';
+    EXCEPTION
+      WHEN SQLSTATE 'MC000' THEN NULL;
+      WHEN query_canceled THEN v_out := 'timeout'; v_res := NULL;
+      WHEN OTHERS THEN v_out := 'error'; v_res := NULL;
+    END;
+  END IF;
+  IF v_out = 'ok' THEN
+    v_out := CASE WHEN v_res IS NULL THEN 'error'
+                  WHEN v_res ? 'not_entitled' THEN 'not_entitled'
+                  WHEN v_res ? 'not_found' THEN 'not_found'
+                  WHEN v_res ? 'too_large' OR octet_length(v_res::text) > 500000 THEN 'too_large'
+                  ELSE 'ok' END;
+  END IF;
+  IF v_out IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(v_out);
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'result', v_res);                                     /*WEB:frame*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.web_get_message(text, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.web_get_message(text, integer) TO authenticated;$m$]::text[]);
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  PERFORM pg_temp.budget_clear();
+  -- owner scope and the frames
+  a := pg_temp.as_user('AG', pg_temp.q_list());
+  res := res || jsonb_build_object('C_list_own', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,deals}' @> jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'))) AND NOT a #> '{result,deals}' @> jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DB1'))), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_deal('DA1'));
+  res := res || jsonb_build_object('C_deal_own', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,deal,deal,deal_id}' = pg_temp.s('DA1') AND a #> '{result,checklists,checklists}' @> jsonb_build_array(jsonb_build_object('checklist_id', pg_temp.s('CA1'), 'items', jsonb_build_array(jsonb_build_object('item_id', pg_temp.s('IA1'), 'title', 'Fixture 4295 todo')))), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_deal('DB1'));
+  res := res || jsonb_build_object('C_deal_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msgs('DA1'));
+  res := res || jsonb_build_object('C_msgs_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA2'), 'review_state', 'needs_review', 'hidden_from_export', true)) AND a #> '{result,messages}' @> jsonb_build_array(jsonb_build_object('message_id', pg_temp.s('MA1'), 'review_state', 'linked')), left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msgs_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND (SELECT count(*) = 1 AND bool_and(m -> 'files' = '[]'::jsonb AND m -> 'files_more' = '0'::jsonb) FROM jsonb_array_elements(a #> '{result,messages}') m WHERE m ->> 'message_id' = pg_temp.s('MA1')), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msgs('DB1'));
+  res := res || jsonb_build_object('C_msgs_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MA2'));
+  res := res || jsonb_build_object('C_msg_labels', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA1'), 'review_state', 'needs_review', 'hidden_from_export', true)), left((a)::text, 900)));
+  a := pg_temp.as_user('AG', pg_temp.q_msg('MA1'));
+  res := res || jsonb_build_object('C_msg_body', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #>> '{result,message,body_text}' = 'Fixture 4295 body one. Inspection is booked for Tuesday.', left((a)::text, 900)));
+  res := res || jsonb_build_object('C_msg_no_files', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,files}' = '[]'::jsonb AND a #> '{result,files_more}' = '0'::jsonb, left((a #> '{result,files}')::text, 900)));
   a := pg_temp.as_user('AG', pg_temp.q_msg('MB1'));
   res := res || jsonb_build_object('C_msg_other', pg_temp.pass(a = '{"ok": false, "error": "not_found"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.as_user('AG', 'SELECT public.web_get_deal(''not-a-uuid'', NULL)');
@@ -1039,7 +1567,7 @@ END $h$;
 DO $units3$
 DECLARE res jsonb := '{}'; meta jsonb;
 BEGIN
-  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', 'f59e72f6d71fe0da789497bf12e184a3', 'rollback_md5', 'c8c5c4a52d0c53c0c6531d0540ea9e03');
+  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', 'ccae33b62d3a8af6e938521512cb2ef1', 'rollback_md5', 'c77e0373654b300597f5a1ee22486a57');
   BEGIN
     res := res || jsonb_build_object('clean', pg_temp.u_clean());
     RAISE EXCEPTION 'undo-unit';
@@ -1052,6 +1580,27 @@ BEGIN
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_no_signed_in', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    RAISE NOTICE 'MUTATION APPLIED M_files_list';
+    res := res || jsonb_build_object('M_files_list', pg_temp.u_m_files_list());
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_files_list', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    RAISE NOTICE 'MUTATION APPLIED M_files_get';
+    res := res || jsonb_build_object('M_files_get', pg_temp.u_m_files_get());
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_files_get', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    RAISE NOTICE 'MUTATION APPLIED M_files_switch';
+    res := res || jsonb_build_object('M_files_switch', pg_temp.u_m_files_switch());
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_files_switch', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   meta := meta || jsonb_build_object('ended', clock_timestamp());
   RAISE EXCEPTION 'CONTROLS-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
