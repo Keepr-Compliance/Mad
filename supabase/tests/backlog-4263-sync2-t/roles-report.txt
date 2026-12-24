@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220190000
-files 908
+files 910
 statements 1243
 wrong_role 0
 migration_wrong_role 0
@@ -1399,6 +1399,7 @@ input bcd4a063c4edf76c822e0743dcba7049 supabase/tests/backlog-4263-prod/postchec
 input c37ee7c930d139f526fb1957ba1d5fb2 supabase/tests/backlog-4263-prod/postcheck-20261220170000.sql
 input 8f4fccaf3b55b87f1594397bcd8a86c2 supabase/tests/backlog-4263-prod/postcheck-20261220180000.sql
 input 184c4f664438eb791a2b6fff34f4d3ea supabase/tests/backlog-4263-prod/postcheck-20261220190000.sql
+input 05a98014604a6e4d95a0ef71a509d47a supabase/tests/backlog-4263-prod/postcheck-20261228100000.sql
 input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postcheck-final-249.sql
 input 5d92fe7a58188dc60198d71af9fb3e16 supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
 input a9f1301c4323db4afd2be9a7b96c4c0a supabase/tests/backlog-4263-prod/postcheck-final-4271sw.sql
@@ -1411,6 +1412,7 @@ input c9f541d685db2081ae81e29be1526e92 supabase/tests/backlog-4263-prod/postchec
 input 8fcb3adee2d2a785b05a5fc7beee9e21 supabase/tests/backlog-4263-prod/postcheck-final-4284c.sql
 input 50ff3f8bb80d3f58691f5a6e9931310f supabase/tests/backlog-4263-prod/postcheck-final-4284r.sql
 input c3a31ac91dcfbf3058a15c5816c3f1c0 supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql
+input d572e961a38530ffe9131b9845e97616 supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql
 input 53e349bb6303df75e7f900291de287b6 supabase/tests/backlog-4263-prod/postcheck-final-m1.sql
 input a57eb4d59ec1b591e9e79f00b247188f supabase/tests/backlog-4263-prod/postcheck-final-m2.sql
 input 4099e0084fa460f38d8e52c3dc2f5716 supabase/tests/backlog-4263-prod/postcheck-final-s3a1.sql
