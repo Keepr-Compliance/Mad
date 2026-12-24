@@ -25,6 +25,7 @@ function person(value: string): { address: string; name: string | null } {
 export function toThreadMessage(m: MessageRow): Message {
   const from = m.from ? person(m.from) : null;
   const to = m.to.map(person);
+  // Always 0 today: the web functions pass p_files false, so no count is shown (pendingWording.ts, above DEALS-103).
   const files = m.files.length + m.files_more;
   return {
     id: m.message_id,

@@ -808,6 +808,8 @@ export const PENDING_WORDING: {
     text: 'Back',
     approved: false,
   },
+  // No text says so on the page: attachments are not counted on the web. The web functions pass p_files false
+  // (migration 20261231100000), so a count needs a change to those readers when files are switched on.
   deals_messages_more: {
     id: 'DEALS-103',
     servedAt: 'app/dashboard/deals/[id]/page.tsx (under Messages, when they do not fit on one page)',

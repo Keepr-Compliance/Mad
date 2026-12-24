@@ -581,12 +581,28 @@ describe('messages of a deal', () => {
     expect(document.querySelector('img, b, a[href="https://example.test/x"]')).toBeNull();
   });
 
-  it('files are counted, a missing date is said to be unknown', async () => {
+  // The web functions pass p_files false (migration 20261231100000): files [] and files_more 0 on every message.
+  it('no attachment count anywhere: not a paperclip, not a zero', async () => {
+    const f = clone(MESSAGES);
+    f.result.messages = f.result.messages.map((m: object) => ({ ...m, files: [], files_more: 0 })); // as p_files false returns them
+    mockHandler = withMessages(f);
+    await dealPage(MSG_DEAL_ID);
+    expect(cards()).toHaveLength(7);
+    expect(document.querySelector('svg.lucide-paperclip')).toBeNull();
+    openCard('Read then removed');
+    const time = bubble('Body rd').querySelector('p.whitespace-pre-wrap + div') as HTMLElement;
+    expect(time.children).toHaveLength(1);
+    expect(document.querySelector('svg.lucide-paperclip')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/attachment/i);
+  });
+
+  it('a missing date is said to be unknown; files, which no web function returns today, would be counted', async () => {
     const f = clone(MESSAGES);
     f.result.messages = [{ ...f.result.messages[0], sent_at: null, files: [{ file_id: fid(1) }], files_more: 2 }]; // value flips
     mockHandler = withMessages(f);
     await dealPage(MSG_DEAL_ID);
     expect(cards()[0]).toHaveTextContent('Unknown date3');
+    expect(cards()[0].querySelector('svg.lucide-paperclip')).not.toBeNull();
     openCard('Read then removed');
     expect(bubble('Body rd')).toHaveTextContent('Unknown date3');
   });
