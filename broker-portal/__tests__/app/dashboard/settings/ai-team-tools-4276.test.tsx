@@ -172,6 +172,7 @@ describe('the card', () => {
     await userEvent.click(sw);
     expect(await screen.findByRole('alert')).toHaveTextContent(PENDING_WORDING.ai_team_switch_unconfirmed.text);
     expect(screen.getByRole('alert')).not.toHaveTextContent(PENDING_WORDING.ai_team_switch_failed.text);
+    expect(screen.queryByText(SAVING)).toBeNull();
     expect(sw).toHaveAttribute('aria-checked', 'true');
   });
 });

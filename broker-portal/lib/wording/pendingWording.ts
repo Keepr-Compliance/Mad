@@ -4,7 +4,7 @@
  * not approved yet. The BACKLOG-4276 PR-3 entries (TEAM-*: the team tools' texts, the approval page's team wording
  * (version 4) and the team connect e-mail line) are drafts, not approved yet. So are the BACKLOG-4276 PR-4 entries
  * (TEAM-S*: the brokerage switch card (TEAM-S4 is registered but not served); TEAM-N1: the agents' notice, not served yet).
- * TEAM-S7 (the card's saving text) is a draft, not approved yet.
+ * TEAM-S7 (the card's saving text) was approved by the owner on 2026-12-24.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -409,7 +409,7 @@ export const PENDING_WORDING: {
     id: 'TEAM-S7',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (next to the switch while a change is being saved)',
     text: 'Saving…',
-    approved: false,
+    approved: true,
   },
   ai_team_agent_notice: {
     id: 'TEAM-N1',
