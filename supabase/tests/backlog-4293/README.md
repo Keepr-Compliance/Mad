@@ -11,8 +11,9 @@ Checks: `python3 -I gen.py check`, `python3 -I gen.py selftest` and the negative
 `python3 -I gen.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part `rest`).
 Text checks in jest: `broker-portal/__tests__/migrations/brokerage-groups-4293.test.ts`.
 
-**Nothing here has been sent to a database.** The truth table in `gen.py` (`TRUTH`) is the specification the calls
-compare against, built on the owner's rulings below; the predicate's behaviour is unverified until the calls are judged.
+**Rehearsed once on the test database, rolled back (2026-12-24, pm_comments 399f8314): green.** Migration md5 8346b932:
+every clean unit 300/300, all 27 mutation units red on their named checks. Nothing has been applied anywhere. The truth
+table in `gen.py` (`TRUTH`) is the specification the calls compare against, built on the owner's rulings below.
 
 ## What the migration adds
 
@@ -75,7 +76,7 @@ suspended admin. The predicate is correct because it ANDs the two; `M_gate_dropp
 Consequence to tell the owner: the first live group a brokerage creates hides every not-yet-grouped agent from its
 brokers at once; archiving the last group restores today's behaviour.
 
-## Hosted-test calls (WRITTEN, NOT SENT)
+## Hosted-test calls (rolled back; sent once on 2026-12-24)
 
 **Precondition: BACKLOG-4276 q30 (20261229100000) is applied on the test database before any of these calls.** The kit
 does not apply it; every call's fixture refuses first, with `precondition 20261229100000 (BACKLOG-4276 q30) in the
@@ -92,18 +93,19 @@ refusal, RLS reads (the `R_roster_*` cells: who reads a group's membership), the
 submitter in a brokerage with only an archived group and in one that never had a group), catalog facts, the four pins,
 a second run refused, the rollback run and everything gone.
 
-| Order | File | Units | Expected |
+| Order | File | Units | Measured (whole call; a unit took 0.27 to 0.54 s) |
 |---|---|---|---|
-| 1 | `harness-4293p1-s0-structure.sql` | clean, M_clause_true | 3 to 8 s |
-| 2 | `harness-4293p1-controls-1.sql` | clean + 10 predicate mutations | 8 to 20 s (unmeasured) |
-| 3 | `harness-4293p1-controls-2.sql` | clean + 10 write / grant / RLS / rollback mutations | 8 to 20 s (unmeasured) |
-| 4 | `harness-4293p1-controls-3.sql` | clean + 2 own-submission and 4 membership-read mutations | 6 to 16 s (unmeasured) |
+| 1 | `harness-4293p1-s0-structure.sql` | clean, M_clause_true | 0.9 s |
+| 2 | `harness-4293p1-controls-1.sql` | clean + 10 predicate mutations | 3.6 s |
+| 3 | `harness-4293p1-controls-2.sql` | clean + 10 write / grant / RLS / rollback mutations | 4.2 s |
+| 4 | `harness-4293p1-controls-3.sql` | clean + 2 own-submission and 4 membership-read mutations | 2.5 s |
 
 Send (hosted test database only; never production), from the repo root, one call at a time:
 
 1. `python3 -I supabase/tests/backlog-4293/gen.py check`.
 2. Send s0, append the answer to `answers.txt`, then `python3 -I supabase/tests/backlog-4293/gen.py judge answers.txt s0`.
-   **Stop unless it prints `s0: structure OK`.**
+   **Stop unless it prints `s0: structure OK`.** The judge reads the file as `kt-sql` saved it (no unwrapping by hand);
+   `answers/p1-s0-2026-12-24.raw` is the real first answer and a selftest case.
 3. Send c1, c2, then c3, appending; then `python3 -I supabase/tests/backlog-4293/gen.py judge answers.txt`.
 
 Each call is expected to answer with an error (HTTP 400) carrying `GROUPS-ANSWER`. An HTTP 200 answer means something
@@ -112,8 +114,11 @@ committed: stop and report.
 ### Locks
 
 - Each unit creates two tables with foreign keys to `public.organizations` and `public.organization_members`: SHARE ROW
-  EXCLUSIVE on both until the unit ends (well under a second per unit; the whole call at most 45 s). Writes to those two
-  tables from other sessions wait for it.
+  EXCLUSIVE on both from the unit's start (other sessions' writes to those tables wait, reads do not). At the unit's
+  rollback step, DROP TABLE removes those foreign keys and takes **ACCESS EXCLUSIVE** on the same two tables until the
+  unit ends: reads wait too. Measured: a whole unit is 0.27 to 0.54 s, so neither lock is held longer than that per unit.
+- The real migration takes only SHARE ROW EXCLUSIVE on the two tables; a real run of the rollback file takes ACCESS
+  EXCLUSIVE on them (lock_timeout 3 s in both).
 - The fixture writes `auth.users`, `public.users`, `public.organizations`, `public.organization_members` (row locks on
   its own new rows only).
 
