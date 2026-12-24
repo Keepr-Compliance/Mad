@@ -22,7 +22,9 @@ const W = PENDING_WORDING as Record<string, PendingText>;
 describe('texts reused from the desktop app', () => {
   it.each(Object.entries(DESKTOP_SOURCES))('%s is still the desktop string', (key, [file, snippet]) => {
     expect([file, read(file).includes(snippet)]).toEqual([file, true]);
-    expect(blank(snippet)).toContain(blank(W[key].text));
+    // the whole literal (between quotes, tags or line ends), not a part of it
+    const pieces = blank(snippet).split(/["`<>\n]/);
+    expect(pieces).toContain(blank(W[key].text));
   });
 
   /** New texts: the desktop has none for these. A new deals_* entry must be added here or to desktopSources.ts. */
