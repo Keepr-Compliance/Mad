@@ -20,6 +20,8 @@ export interface AiAppRow {
   lastUsed: string;
   /** BACKLOG-4263 PR-6: what the connection may do; null when the database does not say. */
   allowed: string | null;
+  /** BACKLOG-4276: shown when the connection has team access; null otherwise. */
+  allowedTeam: string | null;
   /** BACKLOG-4263 P11: shown when the connection may not read emails and texts; null when it may, or when unknown. */
   hint: string | null;
 }
@@ -63,6 +65,11 @@ export function AiAppsList({ rows }: { rows: AiAppRow[] }) {
               {row.allowed !== null && (
                 <p className="text-gray-600" data-testid="ai-app-allowed">
                   {row.allowed}
+                </p>
+              )}
+              {row.allowedTeam !== null && (
+                <p className="text-gray-600" data-testid="ai-app-allowed-team">
+                  {row.allowedTeam}
                 </p>
               )}
               {row.hint !== null && (

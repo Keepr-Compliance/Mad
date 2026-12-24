@@ -104,6 +104,14 @@ describe('the pending-wording registry', () => {
       ['ai_team_switch_failed', 'TEAM-S5'], // BACKLOG-4276 PR-4
       ['ai_team_switch_unconfirmed', 'TEAM-S6'], // BACKLOG-4276 follow-up
       ['ai_team_agent_notice', 'TEAM-N1'], // BACKLOG-4276 PR-4 (not served yet)
+      ['both_consent_lead', 'BOTH-1'], // BACKLOG-4276, personal and team access in one connection
+      ['both_consent_write_lead', 'BOTH-2'], // BACKLOG-4276, personal and team access in one connection
+      ['both_consent_team_scope', 'BOTH-3'], // BACKLOG-4276, personal and team access in one connection
+      ['both_instructions_team', 'BOTH-4'], // BACKLOG-4276, personal and team access in one connection
+      ['both_email_team', 'BOTH-5'], // BACKLOG-4276, personal and team access in one connection
+      ['apps_allowed_team', 'APPS-TEAM'], // BACKLOG-4276, personal and team access in one connection
+      ['refused_access', 'REFUSED-1'], // BACKLOG-4276, personal and team access in one connection
+      ['refused_team', 'REFUSED-2'], // BACKLOG-4276, personal and team access in one connection
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(k === 'ai_team_switch_title' ? 10 : 20);
@@ -235,6 +243,14 @@ describe('the pending-wording registry', () => {
     ['ai_team_switch_last_change', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_unconfirmed', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_failed', 'components/settings/AiTeamToolsCard.tsx'],
+    ['both_consent_lead', 'lib/mcp/account/messages.ts'],
+    ['both_consent_write_lead', 'lib/mcp/account/messages.ts'],
+    ['both_consent_team_scope', 'lib/mcp/account/messages.ts'],
+    ['both_instructions_team', 'lib/mcp/tools/text.ts'],
+    ['both_email_team', 'lib/email/templates/ai-app-connected.ts'],
+    ['apps_allowed_team', 'lib/mcp/account/messages.ts'],
+    ['refused_access', 'lib/mcp/account/messages.ts'],
+    ['refused_team', 'lib/mcp/account/messages.ts'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });

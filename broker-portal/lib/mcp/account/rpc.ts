@@ -70,7 +70,7 @@ type Refused<C extends string> = { kind: 'refused'; error: C };
 // mcp_authorize_view(p_request_id text, p_browser_binding_sha256 bytea)
 // ---------------------------------------------------------------------------
 
-const VIEW_ERRORS = ['not_signed_in', 'impersonating', 'disabled', 'request_invalid'] as const;
+const VIEW_ERRORS = ['not_signed_in', 'impersonating', 'disabled', 'busy', 'not_entitled', 'request_invalid'] as const;
 type ViewError = (typeof VIEW_ERRORS)[number];
 
 const VIEW_KEYS = [
@@ -109,10 +109,12 @@ interface ConsentView {
   /** BACKLOG-4263 PR-5: approving grants 'mcp:todos' (read, and change todos); the page shows that wording. */
   canChangeTodos: boolean;
   /**
-   * BACKLOG-4276 PR-3: approving grants 'mcp:team' (deals submitted to the brokerage, no personal data); the page shows
-   * the team wording, and only on an approval-page version that has it (NOTICE_TEXT[v].team).
+   * BACKLOG-4276: approving grants team access (deals submitted to the brokerage). The page shows the team wording, and
+   * only on an approval-page version that has it (NOTICE_TEXT[v].team).
    */
   team: boolean;
+  /** Approving grants personal access (the person's own Keepr data). True with team true: approving grants both. */
+  personal: boolean;
   /** Seconds since the request was started, as the database computed it; absent when the answer has no age. */
   ageSeconds?: number;
 }
@@ -131,9 +133,18 @@ function isDaysOrNull(v: unknown): boolean {
   return v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366);
 }
 
-function viewKeysOk(v: Record<string, unknown>, hasAge: boolean, hasConsent: boolean): boolean {
+/**
+ * BACKLOG-4276 (migration 20261220200000): the answer also carries `team` (boolean), always beside the age and the three
+ * consent keys. 'mcp:read' or 'mcp:todos' with team true offers both; 'mcp:team' offers team access only and always has
+ * team true. Before that migration there is no such key, and team access is the scope 'mcp:team'.
+ */
+const VIEW_TEAM_KEY = 'team';
+
+function viewKeysOk(v: Record<string, unknown>, hasAge: boolean, hasConsent: boolean, hasTeam: boolean): boolean {
+  if (hasTeam && !(hasAge && hasConsent && typeof v.team === 'boolean' && (v.team || v.scope !== 'mcp:team'))) return false;
   const base = hasAge ? VIEW_KEYS_WITH_AGE : VIEW_KEYS;
-  if (!hasExactKeys(v, hasConsent ? [...base, ...VIEW_CONSENT_KEYS] : base)) return false;
+  const keys = hasConsent ? [...base, ...VIEW_CONSENT_KEYS] : base;
+  if (!hasExactKeys(v, hasTeam ? [...keys, VIEW_TEAM_KEY] : keys)) return false;
   if (hasAge && !isAgeSeconds(v[VIEW_AGE_KEY])) return false;
   if (
     hasConsent &&
@@ -153,8 +164,9 @@ function checkView(v: unknown, requestId: string): ViewResult {
   if (v.ok === true) {
     const hasAge = Object.prototype.hasOwnProperty.call(v, VIEW_AGE_KEY);
     const hasConsent = Object.prototype.hasOwnProperty.call(v, 'message_scope');
+    const hasTeam = Object.prototype.hasOwnProperty.call(v, VIEW_TEAM_KEY);
     if (
-      viewKeysOk(v, hasAge, hasConsent) &&
+      viewKeysOk(v, hasAge, hasConsent, hasTeam) &&
       v.request_id === requestId &&
       isClientName(v.client_name) &&
       isProvider(v.provider) &&
@@ -174,7 +186,8 @@ function checkView(v: unknown, requestId: string): ViewResult {
         nonce: v.nonce,
         replacesExisting: v.replaces_existing,
         canChangeTodos: v.scope === 'mcp:todos',
-        team: v.scope === 'mcp:team',
+        team: hasTeam ? v.team === true : v.scope === 'mcp:team',
+        personal: v.scope !== 'mcp:team',
       };
       if (hasAge) view.ageSeconds = v[VIEW_AGE_KEY] as number;
       return view;
@@ -205,6 +218,7 @@ const APPROVE_ERRORS = [
   'impersonating',
   'disabled',
   'not_entitled',
+  'busy',
   'invalid_request',
   'request_invalid',
 ] as const;
@@ -285,6 +299,8 @@ interface Connection {
   lastUsedAt: string | null;
   /** BACKLOG-4263 PR-6: granted 'mcp:todos'; null when the database does not say (before 20261118140000). */
   canChangeTodos: boolean | null;
+  /** BACKLOG-4276: the stored grant is 'mcp:team' (team access only). A connection with both shows its personal scope here. */
+  teamOnly: boolean;
 }
 
 type ListResult = { kind: 'ok'; connections: Connection[] } | Refused<'not_signed_in'> | Transport;
@@ -310,6 +326,7 @@ function checkConnection(v: unknown): Connection | null {
     lastUsedAt: v.last_used_at as string | null,
     // An unknown scope value says nothing about this row: no "Allowed" line, the row and its Disconnect stay.
     canChangeTodos: v.scope === 'mcp:todos' ? true : v.scope === 'mcp:read' ? false : null,
+    teamOnly: v.scope === 'mcp:team',
   };
 }
 
@@ -376,7 +393,14 @@ export async function disconnectAllMine(): Promise<DisconnectResult> {
 // showed before (no message wording, no hint).
 // ---------------------------------------------------------------------------
 
-type AccessResult = { kind: 'ok'; messages: ReadonlyMap<string, boolean> } | { kind: 'unknown'; reason: 'missing' | 'refused' | 'transport' };
+type AccessResult =
+  | {
+      kind: 'ok';
+      messages: ReadonlyMap<string, boolean>;
+      /** BACKLOG-4276: whether the connection has team access; a connection the database said nothing about is absent. */
+      team: ReadonlyMap<string, boolean>;
+    }
+  | { kind: 'unknown'; reason: 'missing' | 'refused' | 'transport' };
 
 /** PostgREST's code for a function it cannot find (the migration is not applied). */
 const FUNCTION_NOT_FOUND = 'PGRST202';
@@ -388,10 +412,14 @@ const FUNCTION_NOT_FOUND = 'PGRST202';
  */
 const ACCESS_ROW_KEYS = ['id', 'messages'];
 const ACCESS_ROW_KEYS_CEILING = [...ACCESS_ROW_KEYS, 'message_scope_max', 'text_days', 'email_days'];
+/** BACKLOG-4276 (migration 20261220200000): the five keys plus exactly `team`, a boolean. */
+const ACCESS_ROW_KEYS_TEAM = [...ACCESS_ROW_KEYS_CEILING, 'team'];
 
-function isAccessRow(row: unknown): row is { id: string; messages: boolean } {
+function isAccessRow(row: unknown): row is { id: string; messages: boolean; team?: boolean } {
   if (!isObject(row)) return false;
-  if (hasExactKeys(row, ACCESS_ROW_KEYS_CEILING)) {
+  const withTeam = hasExactKeys(row, ACCESS_ROW_KEYS_TEAM);
+  if (withTeam && typeof row.team !== 'boolean') return false;
+  if (withTeam || hasExactKeys(row, ACCESS_ROW_KEYS_CEILING)) {
     if (
       !(row.message_scope_max === 'deal' || row.message_scope_max === 'people' || row.message_scope_max === 'all') ||
       !isDaysOrNull(row.text_days) ||
@@ -409,13 +437,15 @@ export function checkConnectionAccess(v: unknown): AccessResult {
   if (!isObject(v)) return { kind: 'unknown', reason: 'transport' };
   if (v.ok === true && hasExactKeys(v, ['ok', 'connections']) && Array.isArray(v.connections)) {
     const out = new Map<string, boolean>();
+    const team = new Map<string, boolean>();
     for (const row of v.connections) {
       if (!isAccessRow(row)) {
         return { kind: 'unknown', reason: 'transport' };
       }
       out.set(row.id, row.messages);
+      if (row.team !== undefined) team.set(row.id, row.team);
     }
-    return { kind: 'ok', messages: out };
+    return { kind: 'ok', messages: out, team };
   }
   return refusal(v, ['not_signed_in', 'impersonating'] as const) ? { kind: 'unknown', reason: 'refused' } : { kind: 'unknown', reason: 'transport' };
 }

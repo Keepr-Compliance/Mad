@@ -119,9 +119,9 @@ export const CONSENT_V3 = {
 
 /**
  * BACKLOG-4276 PR-3: approval page version 4. Everything version 3 shows for a personal connection, unchanged, plus the
- * wording for a team connection ('mcp:team': deals submitted to the brokerage, never anyone's personal data). A team
- * request is approved only on a version that has `team`; on any other the page shows M_C.noticeVersion. The team
- * wording is a draft (lib/wording/pendingWording.ts, CONSENT-4-LEAD, CONSENT-4, CONSENT-4-AGREE), not approved yet.
+ * wording for team access (deals submitted to the brokerage). Team access is approved only on a version that has
+ * `team`; on any other the page shows M_C.noticeVersion. `team` itself is the wording for team access alone; `team.both`
+ * is what the page adds to the personal wording when approving grants both (registry entries BOTH-*).
  */
 const fill = (text: string, provider: string) => text.split('{provider}').join(provider);
 export const CONSENT_V4 = {
@@ -130,6 +130,11 @@ export const CONSENT_V4 = {
     lead: (provider: string) => fill(PENDING_WORDING.consent_v4_team_lead.text, provider),
     scope: PENDING_WORDING.consent_v4_team_scope.text,
     agreement: (provider: string) => fill(PENDING_WORDING.consent_v4_team_agreement.text, provider),
+    both: {
+      lead: (provider: string) => fill(PENDING_WORDING.both_consent_lead.text, provider),
+      writeLead: (provider: string) => fill(PENDING_WORDING.both_consent_write_lead.text, provider),
+      scope: PENDING_WORDING.both_consent_team_scope.text,
+    },
   },
 } as const;
 
@@ -148,8 +153,13 @@ export interface ConsentText {
   signedInAs: (_email: string) => string;
   startedAgo: (_seconds: number) => string;
   write: { lead: (_provider: string) => string; scope: string; changes: string };
-  /** BACKLOG-4276: the wording for a team connection; a version without it cannot approve one. */
-  team?: { lead: (_provider: string) => string; scope: string; agreement: (_provider: string) => string };
+  /** BACKLOG-4276: the wording for team access, alone and beside personal access; a version without it cannot approve it. */
+  team?: {
+    lead: (_provider: string) => string;
+    scope: string;
+    agreement: (_provider: string) => string;
+    both: { lead: (_provider: string) => string; writeLead: (_provider: string) => string; scope: string };
+  };
 }
 
 /** The approval page text per version the database answers. A version not listed here cannot be approved on this page. */
@@ -167,6 +177,10 @@ export const M_C = {
   disabled: 'AI app connections are turned off right now.',
   failed: 'Keepr could not complete this request. Try again in a minute.',
   notEntitled: 'Connecting an AI app needs Keepr Cloud on your account.',
+  // BACKLOG-4276: the app asked for access this person does not have (says nothing about which), or lost all that was shown
+  notEntitledAccess: PENDING_WORDING.refused_access.text,
+  // BACKLOG-4276: the page showed team access only, and the person no longer has it
+  notEntitledTeam: PENDING_WORDING.refused_team.text,
   noReturn: 'Keepr could not send you back to the app. Go back to the app and connect again.',
   sessionEnded: 'Your session ended. Sign in again, then go back to the app and connect again.',
 } as const;
@@ -187,6 +201,8 @@ export const AI_APPS = {
   // BACKLOG-4263 P11: the connection was approved on approval page version 2 or later (mcp_list_my_connection_access)
   allowedTodosMessages: 'Allowed: read your deals and the emails and texts attached to them, and change your todos.',
   allowedReadMessages: 'Allowed: read your deals and the emails and texts attached to them.',
+  // BACKLOG-4276: a connection with team access; alone, or as a second line under the personal one
+  allowedTeam: PENDING_WORDING.apps_allowed_team.text,
   noMessages: 'This app cannot read emails or texts. To allow it, connect it again from the app.',
   disconnect: 'Disconnect',
   disconnectAll: 'Disconnect all AI apps',

@@ -80,6 +80,12 @@ function objectKeys(body: string, re: RegExp): string[] {
   return keys.map((k) => k.slice(1, -1));
 }
 
+/**
+ * BACKLOG-4276: migration 20261220200000 adds one key to each of the three answers (view: team; claim: personal; access
+ * list: team). Each "positive" test below expects the key set of the newest definition present, before or from that
+ * version on, so it holds with and without that migration in the tree.
+ */
+const COMBINED = '20261220200000';
 const sortObj = (o: Record<string, unknown>) => Object.keys(o).sort();
 
 // ---------------------------------------------------------------------------
@@ -113,9 +119,9 @@ describe('mcp_authorize_view answer keys (BACKLOG-4271)', () => {
   const { file, body } = newestDefinition('mcp_authorize_view');
   const keys = objectKeys(body, /jsonb_build_object\(\s*'ok',\s*true/);
 
-  it('positive: the newest definition is 20261220100000 and its keys are the new 13', () => {
+  it('positive: the newest definition is 20261220100000 or later and its keys are the new 13, plus team from 20261220200000 on', () => {
     expect(file >= '20261220100000').toBe(true);
-    expect([...keys].sort()).toEqual(sortObj(VIEW_NEW13));
+    expect([...keys].sort()).toEqual(sortObj(file >= COMBINED ? { ...VIEW_NEW13, team: false } : VIEW_NEW13));
   });
 
   it.each([
@@ -156,9 +162,9 @@ describe('ai_app_notice_claim answer keys (BACKLOG-4271)', () => {
   const { file, body } = newestDefinition('ai_app_notice_claim');
   const keys = objectKeys(body, /jsonb_build_object\(\s*'id'/);
 
-  it('positive: the newest definition is 20261220170000 (BACKLOG-4276 PR-3) and its element keys are the 10 plus team', () => {
+  it('positive: the newest definition is 20261220170000 (BACKLOG-4276 PR-3) and its element keys are the 10 plus team, plus personal from 20261220200000 on', () => {
     expect(file >= '20261220170000').toBe(true);
-    expect([...keys].sort()).toEqual(sortObj(CLAIM_TEAM));
+    expect([...keys].sort()).toEqual(sortObj(file >= COMBINED ? { ...CLAIM_TEAM, personal: false } : CLAIM_TEAM));
   });
 
   it.each([
@@ -206,9 +212,9 @@ describe('mcp_list_my_connection_access row keys (BACKLOG-4271)', () => {
   const { file, body } = newestDefinition('mcp_list_my_connection_access');
   const keys = objectKeys(body, /jsonb_build_object\(\s*'id'/);
 
-  it('positive: the newest definition is 20261220100000 and its row keys are the new 5', () => {
+  it('positive: the newest definition is 20261220100000 or later and its row keys are the new 5, plus team from 20261220200000 on', () => {
     expect(file >= '20261220100000').toBe(true);
-    expect([...keys].sort()).toEqual(sortObj(ROW_NEW));
+    expect([...keys].sort()).toEqual(sortObj(file >= COMBINED ? { ...ROW_NEW, team: false } : ROW_NEW));
   });
 
   it.each([

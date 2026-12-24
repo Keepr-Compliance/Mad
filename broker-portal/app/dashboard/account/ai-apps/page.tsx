@@ -5,6 +5,9 @@
  * BACKLOG-4263 P11: each row says whether that connection may read the emails and texts attached to the person's
  * deals (mcp_list_my_connection_access; before migration 20261123150000 the labels stay as they were), and the page
  * lists the emails and texts AI apps read (mcp_list_my_message_reads), also when no app is connected.
+ *
+ * BACKLOG-4276: a connection with team access says so: alone ('mcp:team' in the list), or as a second line when the
+ * access answer says team (from migration 20261220200000). A connection without it shows nothing about team access.
  */
 
 import { notFound, redirect } from 'next/navigation';
@@ -102,7 +105,10 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
 
   const rows: AiAppRow[] = list.connections.map((c) => {
     // the message permission of this connection, when the database says (after 20261123150000)
-    const messages = access !== null && access.kind === 'ok' ? access.messages.get(c.id) : undefined;
+    // a connection with team access only reads no messages, whatever the access answer says about its version
+    const messages = access !== null && access.kind === 'ok' && !c.teamOnly ? access.messages.get(c.id) : undefined;
+    const team = access !== null && access.kind === 'ok' ? access.team.get(c.id) : undefined;
+    const hasTeam = c.teamOnly ? team !== false : team === true;
     const allowed =
       c.canChangeTodos === null
         ? null
@@ -121,6 +127,7 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
       connected: AI_APPS.connected(formatDateTime(c.consentedAt)),
       lastUsed: c.lastUsedAt === null ? AI_APPS.notUsed : AI_APPS.lastUsed(formatDate(c.lastUsedAt)),
       allowed,
+      allowedTeam: hasTeam ? AI_APPS.allowedTeam : null,
       hint: messages === false ? AI_APPS.noMessages : null,
     };
   });
