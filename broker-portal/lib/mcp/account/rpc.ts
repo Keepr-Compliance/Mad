@@ -399,6 +399,9 @@ type AccessResult =
       messages: ReadonlyMap<string, boolean>;
       /** BACKLOG-4276: whether the connection has team access; a connection the database said nothing about is absent. */
       team: ReadonlyMap<string, boolean>;
+      /** The connections the database says would gain checklist templates, or team access, by connecting again. */
+      templatesReconnect: ReadonlySet<string>;
+      teamReconnect: ReadonlySet<string>;
     }
   | { kind: 'unknown'; reason: 'missing' | 'refused' | 'transport' };
 
@@ -412,12 +415,26 @@ const FUNCTION_NOT_FOUND = 'PGRST202';
  */
 const ACCESS_ROW_KEYS = ['id', 'messages'];
 const ACCESS_ROW_KEYS_CEILING = [...ACCESS_ROW_KEYS, 'message_scope_max', 'text_days', 'email_days'];
-/** BACKLOG-4276 (migration 20261220200000): the five keys plus exactly `team`, a boolean. */
+/**
+ * BACKLOG-4276 (migration 20261220200000): the five keys plus `team`, or plus `team` and both reconnect keys; each a
+ * boolean. One reconnect key without the other is no shape the database has.
+ */
 const ACCESS_ROW_KEYS_TEAM = [...ACCESS_ROW_KEYS_CEILING, 'team'];
+const ACCESS_ROW_KEYS_RECONNECT = [...ACCESS_ROW_KEYS_TEAM, 'templates_reconnect', 'team_reconnect'];
 
-function isAccessRow(row: unknown): row is { id: string; messages: boolean; team?: boolean } {
+interface AccessRow {
+  id: string;
+  messages: boolean;
+  team?: boolean;
+  templates_reconnect?: boolean;
+  team_reconnect?: boolean;
+}
+
+function isAccessRow(row: unknown): row is AccessRow {
   if (!isObject(row)) return false;
-  const withTeam = hasExactKeys(row, ACCESS_ROW_KEYS_TEAM);
+  const withReconnect = hasExactKeys(row, ACCESS_ROW_KEYS_RECONNECT);
+  if (withReconnect && (typeof row.templates_reconnect !== 'boolean' || typeof row.team_reconnect !== 'boolean')) return false;
+  const withTeam = withReconnect || hasExactKeys(row, ACCESS_ROW_KEYS_TEAM);
   if (withTeam && typeof row.team !== 'boolean') return false;
   if (withTeam || hasExactKeys(row, ACCESS_ROW_KEYS_CEILING)) {
     if (
@@ -438,14 +455,18 @@ export function checkConnectionAccess(v: unknown): AccessResult {
   if (v.ok === true && hasExactKeys(v, ['ok', 'connections']) && Array.isArray(v.connections)) {
     const out = new Map<string, boolean>();
     const team = new Map<string, boolean>();
+    const templatesReconnect = new Set<string>();
+    const teamReconnect = new Set<string>();
     for (const row of v.connections) {
       if (!isAccessRow(row)) {
         return { kind: 'unknown', reason: 'transport' };
       }
       out.set(row.id, row.messages);
       if (row.team !== undefined) team.set(row.id, row.team);
+      if (row.templates_reconnect === true) templatesReconnect.add(row.id);
+      if (row.team_reconnect === true) teamReconnect.add(row.id);
     }
-    return { kind: 'ok', messages: out, team };
+    return { kind: 'ok', messages: out, team, templatesReconnect, teamReconnect };
   }
   return refusal(v, ['not_signed_in', 'impersonating'] as const) ? { kind: 'unknown', reason: 'refused' } : { kind: 'unknown', reason: 'transport' };
 }

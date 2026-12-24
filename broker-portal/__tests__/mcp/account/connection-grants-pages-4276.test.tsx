@@ -5,7 +5,8 @@
  * Database answers, TRANSCRIBED from the database contract (pm_comments 4c3f733b, sections 1, 3 and 4), not captured:
  * - mcp_authorize_view: the 13 keys of today plus `team` on every ok answer. 'mcp:read' / 'mcp:todos' with team false is
  *   personal, with team true both; 'mcp:team' always has team true. not_entitled and busy are refusals of view and approve.
- * - mcp_list_my_connection_access: the 5 keys of today plus `team`. `messages` is true for a team-only connection too.
+ * - mcp_list_my_connection_access: the 5 keys of today plus `team`, templates_reconnect and team_reconnect (the last two
+ *   from the coordinator's stated meanings; the contract addendum was not posted when this was written). `messages` is true for a team-only connection too.
  * - mcp_list_my_connections: unchanged; a connection with both shows 'mcp:read' or 'mcp:todos', a team-only one 'mcp:team'.
  */
 
@@ -199,6 +200,10 @@ describe('Allow refused as not_entitled: the text follows what the page showed',
 describe('the AI apps page', () => {
   const ACCESS5 = (over: Record<string, unknown> = {}) => ({ id: CONNECTION_ID, messages: true, message_scope_max: 'deal', text_days: null, email_days: null, ...over });
   const ACCESS6 = (team: boolean, over: Record<string, unknown> = {}) => ACCESS5({ team, ...over });
+  const ACCESS8 = (templates_reconnect: unknown, team_reconnect: unknown, over: Record<string, unknown> = {}) =>
+    ACCESS6(false, { templates_reconnect, team_reconnect, ...over });
+  const TEMPLATES_HINT = 'To use checklist templates, connect this app again.';
+  const TEAM_HINT = 'To add team tools, connect this app again.';
   const TEAM_LINE = 'Allowed: read deals submitted to your brokerage.';
 
   async function apps(connections: unknown[], access: unknown[]) {
@@ -230,6 +235,44 @@ describe('the AI apps page', () => {
     expect((await apps([connectionRow({ scope })], [access])).row(0)).toEqual(want);
   });
 
+  describe('the reconnect hints', () => {
+    const shown = () => ['ai-app-templates-hint', 'ai-app-team-hint'].map((id) => screen.queryAllByTestId(id).map((e) => e.textContent));
+
+    it.each([
+      ['templates only', ACCESS8(true, false), [TEMPLATES_HINT], []],
+      ['team only', ACCESS8(false, true), [], [TEAM_HINT]],
+      ['both', ACCESS8(true, true), [TEMPLATES_HINT], [TEAM_HINT]],
+      ['neither', ACCESS8(false, false), [], []],
+      ['keys absent (6 keys)', ACCESS6(false), [], []],
+      ['keys absent (5 keys)', ACCESS5(), [], []],
+      ['keys absent (2 keys)', { id: CONNECTION_ID, messages: true }, [], []],
+    ])('%s', async (_l, access, templates, team) => {
+      expect(checkConnectionAccess({ ok: true, connections: [access] }).kind).toBe('ok');
+      const { row, text } = await apps([connectionRow({ scope: 'mcp:todos' })], [access]);
+      expect(shown()).toEqual([templates, team]);
+      expect(row(0)).toEqual({ allowed: AI_APPS.allowedTodosMessages, team: null, hint: null });
+      if (team.length === 0) expect(text).not.toMatch(TEAM_WORDS);
+    });
+
+    it('each hint is on its own connection', async () => {
+      await apps(
+        [connectionRow({ scope: 'mcp:todos' }), connectionRow({ id: CONNECTION_ID_2, scope: 'mcp:read' })],
+        [ACCESS8(true, false), ACCESS8(false, true, { id: CONNECTION_ID_2 })]
+      );
+      const [a, b] = screen.getAllByTestId('ai-app-row');
+      expect(a).toHaveTextContent(TEMPLATES_HINT);
+      expect(a).not.toHaveTextContent(TEAM_HINT);
+      expect(b).toHaveTextContent(TEAM_HINT);
+      expect(b).not.toHaveTextContent(TEMPLATES_HINT);
+    });
+
+    it('a connection with both kinds of access keeps its team line beside a templates hint', async () => {
+      const { row } = await apps([connectionRow({ scope: 'mcp:todos' })], [ACCESS8(true, false, { team: true })]);
+      expect(row(0).team).toBe(TEAM_LINE);
+      expect(shown()).toEqual([[TEMPLATES_HINT], []]);
+    });
+  });
+
   it('two connections: only the one with team access says so', async () => {
     const { row } = await apps(
       [connectionRow({ scope: 'mcp:read' }), connectionRow({ id: CONNECTION_ID_2, scope: 'mcp:read' })],
@@ -250,8 +293,16 @@ describe('the AI apps page', () => {
     ['team null', ACCESS6(true, { team: null })],
     ['team without the three ceiling keys', { id: CONNECTION_ID, messages: true, team: true }],
     ['an unknown key beside team', ACCESS6(true, { x: 1 })],
+    ['7 keys: templates_reconnect alone', ACCESS6(false, { templates_reconnect: true })],
+    ['7 keys: team_reconnect alone', ACCESS6(false, { team_reconnect: true })],
+    ['7 keys: both reconnect keys without team', (({ team: _t, ...r }) => r)(ACCESS8(true, true) as Record<string, unknown>)],
+    ['9 keys', ACCESS8(true, true, { x: 1 })],
+    ['templates_reconnect not a boolean', ACCESS8('true', false)],
+    ['team_reconnect null', ACCESS8(false, null)],
   ])('a malformed access row is unknown, the row keeps its scope wording: %s', async (_l, access) => {
     expect(checkConnectionAccess({ ok: true, connections: [access] })).toEqual({ kind: 'unknown', reason: 'transport' });
     expect((await apps([connectionRow({ scope: 'mcp:read' })], [access])).row(0)).toEqual({ allowed: AI_APPS.allowedRead, team: null, hint: null });
+    expect(screen.queryByTestId('ai-app-templates-hint')).toBeNull();
+    expect(screen.queryByTestId('ai-app-team-hint')).toBeNull();
   });
 });

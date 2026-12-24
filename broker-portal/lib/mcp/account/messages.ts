@@ -203,6 +203,9 @@ export const AI_APPS = {
   allowedReadMessages: 'Allowed: read your deals and the emails and texts attached to them.',
   // BACKLOG-4276: a connection with team access; alone, or as a second line under the personal one
   allowedTeam: PENDING_WORDING.apps_allowed_team.text,
+  // BACKLOG-4276: hints, each shown only when the database says connecting again adds it
+  templatesReconnect: PENDING_WORDING.apps_templates_reconnect.text,
+  teamReconnect: PENDING_WORDING.apps_team_reconnect.text,
   noMessages: 'This app cannot read emails or texts. To allow it, connect it again from the app.',
   disconnect: 'Disconnect',
   disconnectAll: 'Disconnect all AI apps',

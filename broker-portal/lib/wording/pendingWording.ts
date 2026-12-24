@@ -4,7 +4,7 @@
  * not approved yet. The BACKLOG-4276 PR-3 entries (TEAM-*: the team tools' texts, the approval page's team wording
  * (version 4) and the team connect e-mail line) are drafts, not approved yet. So are the BACKLOG-4276 PR-4 entries
  * (TEAM-S*: the brokerage switch card (TEAM-S4 is registered but not served); TEAM-N1: the agents' notice, not served yet).
- * The entries BOTH-*, APPS-TEAM and REFUSED-* (BACKLOG-4276, one connection with personal and team access) are drafts,
+ * The entries BOTH-*, APPS-* and REFUSED-* (BACKLOG-4276, one connection with personal and team access) are drafts,
  * not approved yet.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
@@ -91,6 +91,8 @@ export const PENDING_WORDING: {
   readonly both_instructions_team: PendingText;
   readonly both_email_team: PendingText;
   readonly apps_allowed_team: PendingText;
+  readonly apps_templates_reconnect: PendingText;
+  readonly apps_team_reconnect: PendingText;
   readonly refused_access: PendingText;
   readonly refused_team: PendingText;
 } = {
@@ -455,6 +457,18 @@ export const PENDING_WORDING: {
     id: 'APPS-TEAM',
     servedAt: 'lib/mcp/account/messages.ts AI_APPS.allowedTeam (AI apps page, a connection with team access)',
     text: 'Allowed: read deals submitted to your brokerage.',
+    approved: false,
+  },
+  apps_templates_reconnect: {
+    id: 'APPS-TEMPLATES-HINT',
+    servedAt: 'lib/mcp/account/messages.ts AI_APPS.templatesReconnect (AI apps page, a connection the database answers templates_reconnect true for)',
+    text: 'To use checklist templates, connect this app again.',
+    approved: false,
+  },
+  apps_team_reconnect: {
+    id: 'APPS-TEAM-HINT',
+    servedAt: 'lib/mcp/account/messages.ts AI_APPS.teamReconnect (AI apps page, a connection the database answers team_reconnect true for)',
+    text: 'To add team tools, connect this app again.',
     approved: false,
   },
   refused_access: {

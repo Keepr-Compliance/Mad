@@ -81,8 +81,8 @@ function objectKeys(body: string, re: RegExp): string[] {
 }
 
 /**
- * BACKLOG-4276: migration 20261220200000 adds one key to each of the three answers (view: team; claim: personal; access
- * list: team). Each "positive" test below expects the key set of the newest definition present, before or from that
+ * BACKLOG-4276: migration 20261220200000 adds keys to the three answers (view: team; claim: personal; access
+ * list: team, templates_reconnect, team_reconnect). Each "positive" test below expects the key set of the newest definition present, before or from that
  * version on, so it holds with and without that migration in the tree.
  */
 const COMBINED = '20261220200000';
@@ -212,9 +212,9 @@ describe('mcp_list_my_connection_access row keys (BACKLOG-4271)', () => {
   const { file, body } = newestDefinition('mcp_list_my_connection_access');
   const keys = objectKeys(body, /jsonb_build_object\(\s*'id'/);
 
-  it('positive: the newest definition is 20261220100000 or later and its row keys are the new 5, plus team from 20261220200000 on', () => {
+  it('positive: the newest definition is 20261220100000 or later and its row keys are the new 5, plus team and the two reconnect keys from 20261220200000 on', () => {
     expect(file >= '20261220100000').toBe(true);
-    expect([...keys].sort()).toEqual(sortObj(file >= COMBINED ? { ...ROW_NEW, team: false } : ROW_NEW));
+    expect([...keys].sort()).toEqual(sortObj(file >= COMBINED ? { ...ROW_NEW, team: false, templates_reconnect: false, team_reconnect: false } : ROW_NEW));
   });
 
   it.each([

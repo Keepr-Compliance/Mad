@@ -110,6 +110,8 @@ describe('the pending-wording registry', () => {
       ['both_instructions_team', 'BOTH-4'], // BACKLOG-4276, personal and team access in one connection
       ['both_email_team', 'BOTH-5'], // BACKLOG-4276, personal and team access in one connection
       ['apps_allowed_team', 'APPS-TEAM'], // BACKLOG-4276, personal and team access in one connection
+      ['apps_templates_reconnect', 'APPS-TEMPLATES-HINT'], // BACKLOG-4276, AI apps page hints
+      ['apps_team_reconnect', 'APPS-TEAM-HINT'], // BACKLOG-4276, AI apps page hints
       ['refused_access', 'REFUSED-1'], // BACKLOG-4276, personal and team access in one connection
       ['refused_team', 'REFUSED-2'], // BACKLOG-4276, personal and team access in one connection
     ]);
@@ -249,6 +251,8 @@ describe('the pending-wording registry', () => {
     ['both_instructions_team', 'lib/mcp/tools/text.ts'],
     ['both_email_team', 'lib/email/templates/ai-app-connected.ts'],
     ['apps_allowed_team', 'lib/mcp/account/messages.ts'],
+    ['apps_templates_reconnect', 'lib/mcp/account/messages.ts'],
+    ['apps_team_reconnect', 'lib/mcp/account/messages.ts'],
     ['refused_access', 'lib/mcp/account/messages.ts'],
     ['refused_team', 'lib/mcp/account/messages.ts'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {

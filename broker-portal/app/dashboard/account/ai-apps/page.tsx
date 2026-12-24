@@ -7,7 +7,8 @@
  * lists the emails and texts AI apps read (mcp_list_my_message_reads), also when no app is connected.
  *
  * BACKLOG-4276: a connection with team access says so: alone ('mcp:team' in the list), or as a second line when the
- * access answer says team (from migration 20261220200000). A connection without it shows nothing about team access.
+ * access answer says team (from migration 20261220200000). A connection without it shows nothing about team access,
+ * unless the database says this person can add it by connecting again (team_reconnect).
  */
 
 import { notFound, redirect } from 'next/navigation';
@@ -129,6 +130,8 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
       allowed,
       allowedTeam: hasTeam ? AI_APPS.allowedTeam : null,
       hint: messages === false ? AI_APPS.noMessages : null,
+      templatesHint: access !== null && access.kind === 'ok' && access.templatesReconnect.has(c.id) ? AI_APPS.templatesReconnect : null,
+      teamHint: access !== null && access.kind === 'ok' && access.teamReconnect.has(c.id) ? AI_APPS.teamReconnect : null,
     };
   });
   return (
