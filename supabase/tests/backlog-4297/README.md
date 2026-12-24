@@ -23,10 +23,11 @@ migration; its design is on the tracker (BACKLOG-4297 comments).
 
 An earlier s0 was sent once, on 2026-12-24 (rolled back), when this migration still had version 20261228100000: both
 units stopped at a helper the file never defined (`pg_temp.keys`, 42883). The answer as the sender saved it is
-`answers/s0-20261224.raw`, a selftest case of `judge`. The four files as they stand now ran on 2026-12-24 (rolled
-back): s0 structure OK, clean units all PASS, all 22 mutation units red. `gen.py check` refuses a file that calls a
-`pg_temp` function it does not define with that many arguments; argument types are not checked. It also refuses files
-that disagree on the version (file names, pre-check, ledger INSERT, rollback DELETE, the constant in `gen.py`).
+`answers/s0-20261224.raw`, a selftest case of `judge`. Fixed files ran green on 2026-12-24 (rolled back). Since then
+the rollback inside all four files changed, so the files as they stand now have NOT been sent. `gen.py check` refuses
+a file that calls a `pg_temp` function it does not define with that many arguments; argument types are not checked. It
+also refuses files that disagree on the version (file names, pre-check, ledger INSERT, rollback DELETE, the constant
+in `gen.py`).
 
 For the hosted test database only, never production. Valid while 20270101100000 is NOT applied (the fixture refuses
 otherwise). Each call file is many top-level statements sent as one call (one implicit transaction): statement_timeout
@@ -44,20 +45,22 @@ for a mutation unit); AG connects through the real chain (begin, view, approve, 
 (every role, every license status, outsiders, one and two brokerages, never set / off / on), the setter's and the
 reader's refusals (broker, agent, admin of another brokerage, IT admin of another brokerage, suspended admin, outsider,
 personal organization, no user, missing input, support session), API-role grants, AG's connection kept while off and allowed again when on, a
-forged off row for a personal organization ignored, a second run refusing, the rollback refusing while a brokerage is
-off and then running.
+forged off row for a personal organization ignored, a second run refusing. Then the rollback: with a brokerage off it
+refuses without an acknowledgement and with a wrong number, and runs with the exact one; with none off it refuses a number
+left over from before and runs without one; each run keeps every row in private holding tables; after a second apply, a second
+rollback appends to them.
 
 | Order | File | Units | Expected |
 |---|---|---|---|
-| 1 | `harness-4297-s0-structure.sql` | structure: clean, M_pred_always_true | measured 0.7 s |
-| 2 | `harness-4297-controls-1.sql` | clean + 7 mutations | measured 1.2 s |
-| 3 | `harness-4297-controls-2.sql` | clean + 7 mutations | measured 1.1 s |
-| 4 | `harness-4297-controls-3.sql` | clean + 7 mutations (incl. M_set_any_org_it_admin, SR review S1) | measured 1.2 s |
+| 1 | `harness-4297-s0-structure.sql` | structure: clean, M_pred_always_true | measured 0.7 s with the earlier rollback |
+| 2 | `harness-4297-controls-1.sql` | clean + 7 mutations | measured 1.2 s with the earlier rollback |
+| 3 | `harness-4297-controls-2.sql` | clean + 7 mutations | measured 1.1 s with the earlier rollback |
+| 4 | `harness-4297-controls-3.sql` | clean + 12 mutations (6 of them on the rollback) | not measured |
 
 The answer's `meta` carries the timings, and `judge` prints them: `total_s` (from the start of the transaction),
 `fixture_ms`, `unit_ms` per unit (undo included) and `exclusive_ms` per unit (see the lock section). Before c1, c2 and
-c3: expected time = (s0 total_s - the sum of its unit_ms) + 8 x its slowest unit; over 30 s, do not send. Nothing else
-bounds a whole call: statement_timeout restarts for every statement in it.
+c3: expected time = (s0 total_s - the sum of its unit_ms) + the number of units (8, 8 and 13) x its slowest unit; over
+30 s, do not send. Nothing else bounds a whole call: statement_timeout restarts for every statement in it.
 
 Send one call at a time from the repo root, appending each answer, exactly as the sender saved it, to a new `answers.txt`
 (`judge` reads the raw file; the same call twice in one file is refused):
@@ -89,11 +92,13 @@ file writes (its own statements and the embedded migration and rollback).
   keys) until the unit's subtransaction ends. It blocks writes to both tables, sign-ins included. `unit_ms` is its upper
   bound: the migration is the unit's first step;
 - in a unit whose rollback run succeeds, on the same two tables: ACCESS EXCLUSIVE from the DROP TABLEs (they drop those
-  foreign keys) until the unit's subtransaction ends. It blocks reads too. `exclusive_ms` is its upper bound, from the start
-  of that rollback run; null when no rollback ran. By the rollback's own pre-check (it refuses a function body it did not
-  write) that is clean in every call, and M_pred_grant_authenticated, M_table_truncate and M_rb_off_ignored in c3; the
-  other mutation units keep SHARE ROW EXCLUSIVE only. If a reader holds either table for 3 s, the DROP gives up (55P03) and
-  C_rb_runs is red with that code: stop and report.
+  foreign keys) until that run is undone, at the latest until the unit's subtransaction ends. It blocks reads too.
+  `exclusive_ms` is its upper bound, from the start of the first run that succeeds; null when none does. By the rollback's own
+  pre-check (it refuses a function body it did not write) that is clean in every call, and in c3 M_pred_grant_authenticated,
+  M_table_truncate and the six M_rb_ units; the other mutation units keep SHARE ROW EXCLUSIVE only. If a reader holds either
+  table for 3 s, the DROP gives up (55P03) and the C_rb_ checks are red with that code: stop and report;
+- the rollback also creates and fills public._rollback_4297_ai_connection_settings and
+  public._rollback_4297_ai_connection_settings_audit (undone with the unit).
 
 On a real apply the same foreign-key locks are held until the migration's transaction COMMITs, not only while the
 CREATE TABLE statements run (the migration's header says the latter; the header is not corrected: a comment is
@@ -116,34 +121,57 @@ part of the file's md5, and the file is pinned as it ran). lock_timeout 3 s boun
   brokerage is allowed, no person is not. That a MEMBER of a brokerage without a row is allowed follows from the body md5
   and from the harness check C_never_set_all; the post-check does not read members. `gen.py check` compares the file with
   the migration's text. Also run `../backlog-4263-prod/postcheck-20270101100000.sql`.
-- `rollback-20270101100000.sql` refuses (nothing changed) while: any brokerage has the switch off; another public function
-  names the predicate or the tables (a later wiring migration: roll that back first); a later version of the claimed range
+- `rollback-20270101100000.sql`: locks both tables, checks, copies every row of both into two holding tables, drops what the
+  migration added, deletes the ledger row. It refuses (nothing changed) while: a brokerage has the switch off and their exact
+  number is not acknowledged; a number is acknowledged that is not the number found; another public function names the
+  predicate or the tables (a later wiring migration: roll that back first); a later version of the claimed range
   (to 20270101190000) is in the ledger; or a function body is not the one this migration wrote.
 
-### Rolling back while a brokerage is switched off
+### What a rollback does to a brokerage that had the switch off
 
-Why it refuses (`rollback-20270101100000.sql:31-33`): no row means ON, so dropping the table would turn AI app connections
-back on for a brokerage that turned them off, without telling anyone, and would delete the only record of that choice. As
-long as nothing calls the predicate (this migration alone) only the record is at stake; once a later migration enforces the
-switch, that migration's rollback is the one that turns connections back on, so it needs the same refusal.
+AI app connections are allowed for it again from the moment the rollback commits: the predicate is gone, and no row means
+on. (Until a later migration enforces the switch, they were never blocked in the first place.) Its choice is not lost: it is
+in the holding tables. The operator must tell the owner which brokerages were off.
 
-What it blocks: 15 earlier rollbacks refuse while any later version is in the ledger, so they wait for this one, and one
-switched-off brokerage holds them all: 20261217100000, 110000, 120000; 20261220110000, 120000, 130000, 160000, 170000,
-180000, 190000; 20261229100000, 110000; 20261230100000, 110000; 20261231100000. Fixing forward avoids this.
+Holding tables: public._rollback_4297_ai_connection_settings and public._rollback_4297_ai_connection_settings_audit, the
+rows of the two tables plus `rolled_back_at`. Owner postgres, row security on, no policy, no privilege for PUBLIC, anon,
+authenticated or service_role (TRUNCATE included): only the owner role reads them. A later rollback appends, it never
+replaces. They have no foreign keys: deleting a person or a brokerage does not remove their ids there, so drop the tables
+by hand once the owner no longer needs them.
 
-What a rollback loses, for good: every row of org_ai_connection_settings (which brokerage is off, who set it, when) and of
-org_ai_connection_settings_audit (every change). Applying the migration again starts with every brokerage on.
+### Rolling back
 
-Procedure, in this order:
+It blocks others: 15 earlier rollbacks refuse while any later version is in the ledger, so they wait for this one:
+20261217100000, 110000, 120000; 20261220110000, 120000, 130000, 160000, 170000, 180000, 190000; 20261229100000, 110000;
+20261230100000, 110000; 20261231100000. Fixing forward avoids all of this.
+
 1. Operator, read-only: `SELECT organization_id, updated_by, updated_at FROM public.org_ai_connection_settings WHERE connections_enabled IS FALSE;`
-   Save all rows of both tables outside the database, in a private place, never in this repository.
-2. No row: go to 4. Otherwise the owner (not the operator) decides, with that list: fix forward instead, or roll back.
-3. To roll back, each listed brokerage must be on again. Its own admin or IT admin does that, signed in, through
-   set_org_ai_connections (audited), after being told that people there can connect AI apps again. The operator cannot call
-   it: it refuses anyone else. If the brokerage does not answer, only the owner may approve a direct UPDATE of that one row,
-   in writing on the tracker; it leaves no audit row, so record the brokerage, the time and the approval there.
-4. Operator: before-note (ACCESS EXCLUSIVE on public.organizations and auth.users to COMMIT), repeat the read of step 1,
-   roll back any later BACKLOG-4297 version first, then send this rollback as one call. It checks again by itself. A switch
-   turned off in the moment between that check and the DROP would be lost: do it at a quiet time.
-5. Then the earlier rollbacks, newest version first. To put a brokerage's choice back after a new apply, use the copy from
-   step 1; it is not restored by itself.
+   Give the owner the list. The owner decides, on the tracker: fix forward, or roll back although these brokerages are off.
+2. Before-note, with the locks below. Roll back any later BACKLOG-4297 version first.
+3. None off: send the rollback file as one call. Some off: put this line before the file, in the same call, with the number
+   of brokerages the owner decided on: `SET LOCAL keepr.rollback_4297_ack_off_count = '<n>';`
+   If the number has changed since, it refuses and names both numbers: go back to step 1, do not just raise the number.
+   Never turn a switch on by hand to get past it: that falsifies the record.
+4. Read the holding tables (rows with the new `rolled_back_at`) and tell the owner which brokerages were off and are now
+   allowed again.
+5. Then the earlier rollbacks, newest version first.
+
+Locks, all to COMMIT: ACCESS EXCLUSIVE on the two switch tables from the first statement, so no switch can change between
+the check and the drop; from the DROP on, ACCESS EXCLUSIVE on public.organizations and auth.users (their foreign keys). What
+waits: set_org_ai_connections, get_org_ai_connections and everything that calls ai_connections_allowed. Today that is the
+settings call alone; once a later migration wires the predicate in, every AI app authorisation and tool call waits for the
+length of the rollback. lock_timeout 3 s bounds each wait of the rollback itself. A call that already reads
+public.organizations and waits for the switch table while the rollback waits for public.organizations is a deadlock:
+PostgreSQL ends one of the two; if it is the rollback, nothing has changed, send it again.
+A race between two sessions cannot be shown inside one harness call (a session never waits for its own lock), so
+`gen.py check` proves the order of the statements instead: lock, check, copy, drop.
+
+### Applying again after a rollback
+
+The holding tables do not stop it: the migration's pre-check looks only for its own ledger row, its two tables and its three
+functions (C_rb_reapply_appends runs it that way). They can stay. Every brokerage starts on: nothing is restored by itself.
+To put a choice back, use the holding tables and the owner's decision.
+
+## P2 (the wiring, not built)
+
+Its rollback is the one that really lets people connect again: it needs the same lock, acknowledgement and copy.

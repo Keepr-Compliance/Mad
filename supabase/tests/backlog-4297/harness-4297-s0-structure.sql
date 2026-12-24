@@ -235,6 +235,46 @@ BEGIN
   SELECT s.updated_at INTO v FROM public.org_ai_connection_settings s WHERE s.organization_id = pg_temp.f(o);
   RETURN v;
 END $h$;
+-- every row of the two tables, for comparison with what a rollback keeps
+CREATE FUNCTION pg_temp.rows_now() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE x jsonb; y jsonb;
+BEGIN
+  SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.organization_id), '[]') INTO x FROM public.org_ai_connection_settings s;
+  SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]') INTO y FROM public.org_ai_connection_settings_audit a;
+  RETURN jsonb_build_object('settings', x, 'audit', y);
+END $h$;
+-- what the holding tables hold from this call (rolled_back_at is the call's now())
+CREATE FUNCTION pg_temp.rows_kept() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE x jsonb; y jsonb;
+BEGIN
+  SELECT coalesce(jsonb_agg(to_jsonb(s) - 'rolled_back_at' ORDER BY s.organization_id), '[]') INTO x FROM public._rollback_4297_ai_connection_settings s WHERE s.rolled_back_at = now();
+  SELECT coalesce(jsonb_agg(to_jsonb(a) - 'rolled_back_at' ORDER BY a.id), '[]') INTO y FROM public._rollback_4297_ai_connection_settings_audit a WHERE a.rolled_back_at = now();
+  RETURN jsonb_build_object('settings', x, 'audit', y);
+END $h$;
+CREATE FUNCTION pg_temp.hold_private() RETURNS boolean LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) = 2 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres'
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid)
+           AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) g WHERE g.grantee = 0))
+    FROM pg_catalog.pg_class c
+   WHERE c.oid IN (pg_catalog.to_regclass('public._rollback_4297_ai_connection_settings'), pg_catalog.to_regclass('public._rollback_4297_ai_connection_settings_audit'))
+$h$;
+-- the rollback with acknowledgement ack (NULL: none); undo true: its effects are undone after they have been read
+CREATE FUNCTION pg_temp.rollback_with(stmts text[], ack text, undo boolean) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE t text; r jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('keepr.rollback_4297_ack_off_count', coalesce(ack, ''), true);
+    t := pg_temp.run(stmts);
+    r := jsonb_build_object('t', t, 'gone', pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL);
+    IF t = 'ok' THEN r := r || jsonb_build_object('kept', pg_temp.rows_kept(), 'private', pg_temp.hold_private()); END IF;
+    IF undo THEN RAISE EXCEPTION 'undo-rollback'; END IF;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-rollback' THEN r := jsonb_build_object('t', 'PROBE ' || SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
+  END;
+  PERFORM set_config('keepr.rollback_4297_ack_off_count', '', true);
+  RETURN r;
+END $h$;
 CREATE FUNCTION pg_temp.active_conns(u text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
   SELECT count(*) FROM public.mcp_connections c WHERE c.user_id = pg_temp.f(u) AND c.status = 'active'
 $h$;
@@ -409,8 +449,8 @@ BEGIN
   END IF;
 END
 $post4297p1$;$m$]::text[]),
-('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$DO $pre4297p1rb$
-DECLARE bad text[] := '{}'; v text; r record;
+('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.org_ai_connection_settings, public.org_ai_connection_settings_audit IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4297p1rb$
+DECLARE bad text[] := '{}'; v text; r record; v_off bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public.ai_connections_allowed(uuid)', '0144861d7efeb21b6e866828e43f6189'),
@@ -433,14 +473,39 @@ BEGIN
                     AND p.proname NOT IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')
                     AND p.prosrc ~ '(ai_connections_allowed|org_ai_connection_settings)'));
   END IF;
-  IF EXISTS (SELECT 1 FROM public.org_ai_connection_settings s WHERE s.connections_enabled IS FALSE) THEN
-    bad := bad || 'a brokerage has AI app connections off: rolling back would turn them on'::text;   /*RB:off_rows*/
+  v_off := (SELECT count(*) FROM public.org_ai_connection_settings s WHERE s.connections_enabled IS FALSE);
+  v_ack := nullif(pg_catalog.current_setting('keepr.rollback_4297_ack_off_count', true), '');
+  IF v_off > 0 AND v_ack IS NULL THEN                                                            /*RB:ack_missing*/
+    bad := bad || format('%s brokerage(s) off, none acknowledged: this would allow AI app connections for them again; keepr.rollback_4297_ack_off_count not set', v_off);
+  ELSIF v_ack IS NOT NULL AND v_ack IS DISTINCT FROM v_off::text THEN                            /*RB:ack_compare*/
+    bad := bad || format('acknowledged %s brokerage(s) off, found %s', v_ack, v_off);
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: %', bad;
   END IF;
 END
-$pre4297p1rb$;$r$, $r$DROP FUNCTION public.get_org_ai_connections(uuid);                                             /*RB:drop*/$r$, $r$DROP FUNCTION public.set_org_ai_connections(uuid, boolean);$r$, $r$DROP FUNCTION public.ai_connections_allowed(uuid);$r$, $r$DROP TABLE public.org_ai_connection_settings_audit;$r$, $r$DROP TABLE public.org_ai_connection_settings;$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270101100000';$r$, $r$DO $post4297p1rb$
+$pre4297p1rb$;$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connection_settings (
+  rolled_back_at timestamptz NOT NULL, organization_id uuid NOT NULL, connections_enabled boolean NOT NULL, updated_by uuid NULL, updated_at timestamptz NOT NULL
+);$r$, $r$CREATE TABLE IF NOT EXISTS public._rollback_4297_ai_connection_settings_audit (
+  rolled_back_at timestamptz NOT NULL, id uuid NOT NULL, organization_id uuid NOT NULL, changed_by uuid NULL, enabled_before boolean NULL,
+  enabled_after boolean NOT NULL, changed_at timestamptz NOT NULL
+);$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings FROM PUBLIC, anon, authenticated, service_role;$r$, $r$ALTER TABLE public._rollback_4297_ai_connection_settings_audit ENABLE ROW LEVEL SECURITY;$r$, $r$REVOKE ALL ON TABLE public._rollback_4297_ai_connection_settings_audit FROM PUBLIC, anon, authenticated, service_role;$r$, $r$DO $copy4297p1rb$
+DECLARE n bigint;
+BEGIN
+  INSERT INTO public._rollback_4297_ai_connection_settings (rolled_back_at, organization_id, connections_enabled, updated_by, updated_at)
+  SELECT now(), organization_id, connections_enabled, updated_by, updated_at FROM public.org_ai_connection_settings;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings) THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings copied', n;
+  END IF;
+  INSERT INTO public._rollback_4297_ai_connection_settings_audit (rolled_back_at, id, organization_id, changed_by, enabled_before, enabled_after, changed_at)
+  SELECT now(), id, organization_id, changed_by, enabled_before, enabled_after, changed_at FROM public.org_ai_connection_settings_audit;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n IS DISTINCT FROM (SELECT count(*) FROM public.org_ai_connection_settings_audit) THEN
+    RAISE EXCEPTION 'ROLLBACK 20270101100000 REFUSED, nothing changed: % of the rows of public.org_ai_connection_settings_audit copied', n;
+  END IF;
+END
+$copy4297p1rb$;$r$, $r$DROP FUNCTION public.get_org_ai_connections(uuid);                                             /*RB:drop*/$r$, $r$DROP FUNCTION public.set_org_ai_connections(uuid, boolean);$r$, $r$DROP FUNCTION public.ai_connections_allowed(uuid);$r$, $r$DROP TABLE public.org_ai_connection_settings_audit;$r$, $r$DROP TABLE public.org_ai_connection_settings;$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270101100000';$r$, $r$DO $post4297p1rb$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
@@ -448,7 +513,17 @@ BEGIN
                                     AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections'))),
     ('tables gone', pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL),
     ('_mcp_impersonating unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_impersonating(uuid)')) IS NOT DISTINCT FROM '4acea2daf391be7e3d2e5d7cca11c069'),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000'))
+    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000')),
+    ('_rollback_4297_ai_connection_settings no privilege anon', NOT has_table_privilege('anon', 'public._rollback_4297_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings no privilege authenticated', NOT has_table_privilege('authenticated', 'public._rollback_4297_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings no privilege service_role', NOT has_table_privilege('service_role', 'public._rollback_4297_ai_connection_settings', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings no privilege public', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a WHERE c.oid = 'public._rollback_4297_ai_connection_settings'::regclass AND a.grantee = 0)),
+    ('_rollback_4297_ai_connection_settings owner, row security, no policy', (SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.oid = 'public._rollback_4297_ai_connection_settings'::regclass) IS TRUE),
+    ('_rollback_4297_ai_connection_settings_audit no privilege anon', NOT has_table_privilege('anon', 'public._rollback_4297_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings_audit no privilege authenticated', NOT has_table_privilege('authenticated', 'public._rollback_4297_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings_audit no privilege service_role', NOT has_table_privilege('service_role', 'public._rollback_4297_ai_connection_settings_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+    ('_rollback_4297_ai_connection_settings_audit no privilege public', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a WHERE c.oid = 'public._rollback_4297_ai_connection_settings_audit'::regclass AND a.grantee = 0)),
+    ('_rollback_4297_ai_connection_settings_audit owner, row security, no policy', (SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.oid = 'public._rollback_4297_ai_connection_settings_audit'::regclass) IS TRUE)
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
@@ -535,7 +610,7 @@ $fx4297b$;
 SELECT pg_temp.put_tx('fx1', clock_timestamp()::text);
 CREATE FUNCTION pg_temp.u_clean() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; m jsonb; ch jsonb; applied text; t text; n0 bigint;
-  rt timestamptz; rb_at timestamptz;
+  rt timestamptz; rb_at timestamptz; ra jsonb; qs jsonb;
 BEGIN
   -- the migration (as committed, or with this unit's statements on top)
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
@@ -635,22 +710,59 @@ BEGIN
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
-  -- the rollback refuses while a brokerage is off, then runs
+  -- the rollback, one brokerage (OT) off: refused without an acknowledgement and with a wrong number; runs with the exact one
   a := pg_temp.setc('AD', 'OT', false);
+  qs := pg_temp.rows_now();
   rt := clock_timestamp();
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), NULL, true);
+  t := ra ->> 't';
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
-  a := pg_temp.setc('AD', 'OT', true);
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%1 brokerage(s) off, none acknowledged%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   rt := clock_timestamp();
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '2', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_refuses_wrong_count', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%acknowledged 2 brokerage(s) off, found 1%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
+  res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
+  a := pg_temp.setc('AD', 'OT', true);
+  qs := pg_temp.rows_now();
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_refuses_stale_count', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%acknowledged 1 brokerage(s) off, found 0%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), NULL, false);
+  t := ra ->> 't';
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')) AND (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_impersonating(uuid)'::regprocedure) = '4acea2daf391be7e3d2e5d7cca11c069' AND pg_temp.active_conns('AG') = 1, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_zero_off_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0, left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
+  -- applied again with the holding tables present (its pre-check does not mind them), then rolled back again: appended
+  IF res ->> 'C_rb_runs' = 'PASS' THEN
+  qs := pg_temp.rows_kept();
+  c := to_jsonb(pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig')));
+  a := pg_temp.setc('AD', 'OT', false);
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', false);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  d := pg_temp.rows_kept();
+  res := res || jsonb_build_object('C_rb_reapply_appends', pg_temp.pass(c = '"ok"'::jsonb AND t = 'ok' AND jsonb_array_length(d -> 'settings') = jsonb_array_length(qs -> 'settings') + 1 AND jsonb_array_length(d -> 'audit') = jsonb_array_length(qs -> 'audit') + 1 AND d -> 'audit' @> (qs -> 'audit'), left((jsonb_build_object('apply', c, 't', t, 'before', jsonb_array_length(qs -> 'settings'), 'after', jsonb_array_length(d -> 'settings')))::text, 900)));
+  ELSE
+  res := res || '{"C_rb_reapply_appends": "FAIL: the rollback before it did not run"}'::jsonb;
+  END IF;
   RETURN res || jsonb_build_object('_rb_at', rb_at);
 END $h$;
 CREATE FUNCTION pg_temp.u_m_pred_always_true() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; m jsonb; ch jsonb; applied text; t text; n0 bigint;
-  rt timestamptz; rb_at timestamptz;
+  rt timestamptz; rb_at timestamptz; ra jsonb; qs jsonb;
 BEGIN
   -- the migration (as committed, or with this unit's statements on top)
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.ai_connections_allowed(p_user uuid)
@@ -753,23 +865,60 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_connections_allowed(uuid) FROM PUB
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270101100000 REFUSED%', left((t)::text, 900)));
-  -- the rollback refuses while a brokerage is off, then runs
+  -- the rollback, one brokerage (OT) off: refused without an acknowledgement and with a wrong number; runs with the exact one
   a := pg_temp.setc('AD', 'OT', false);
+  qs := pg_temp.rows_now();
   rt := clock_timestamp();
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), NULL, true);
+  t := ra ->> 't';
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
-  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NOT NULL, left((t)::text, 900)));
-  a := pg_temp.setc('AD', 'OT', true);
+  res := res || jsonb_build_object('C_rb_refuses_while_off', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%1 brokerage(s) off, none acknowledged%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
   rt := clock_timestamp();
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '2', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_refuses_wrong_count', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%acknowledged 2 brokerage(s) off, found 1%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_ack_runs', pg_temp.pass(t = 'ok' AND ra -> 'gone' = 'true'::jsonb, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_ack_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(ra #> '{kept,settings}') e WHERE e.value ->> 'organization_id' = pg_temp.s('OT') AND e.value -> 'connections_enabled' = 'false'::jsonb AND e.value ->> 'updated_by' = pg_temp.s('AD')), left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
+  res := res || jsonb_build_object('C_rb_hold_private', pg_temp.pass(ra -> 'private' = 'true'::jsonb, left((jsonb_build_object('t', t, 'private', ra -> 'private'))::text, 900)));
+  -- nobody off: a number left over from before is refused; without one it runs and still keeps every row
+  a := pg_temp.setc('AD', 'OT', true);
+  qs := pg_temp.rows_now();
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', true);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  res := res || jsonb_build_object('C_rb_refuses_stale_count', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270101100000 REFUSED%acknowledged 1 brokerage(s) off, found 0%' AND ra -> 'gone' = 'false'::jsonb, left((ra)::text, 900)));
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), NULL, false);
+  t := ra ->> 't';
   IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_settings') IS NULL AND pg_catalog.to_regclass('public.org_ai_connection_settings_audit') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('ai_connections_allowed', 'set_org_ai_connections', 'get_org_ai_connections')) AND (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_impersonating(uuid)'::regprocedure) = '4acea2daf391be7e3d2e5d7cca11c069' AND pg_temp.active_conns('AG') = 1, left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_zero_off_keeps_rows', pg_temp.pass(ra -> 'kept' = qs AND jsonb_array_length(qs -> 'settings') = 2 AND jsonb_array_length(qs -> 'audit') > 0, left((jsonb_build_object('t', t, 'kept', jsonb_array_length(ra #> '{kept,settings}'), 'of', jsonb_array_length(qs -> 'settings'), 'audit', jsonb_array_length(ra #> '{kept,audit}'), 'audit_of', jsonb_array_length(qs -> 'audit')))::text, 900)));
+  -- applied again with the holding tables present (its pre-check does not mind them), then rolled back again: appended
+  IF res ->> 'C_rb_runs' = 'PASS' THEN
+  qs := pg_temp.rows_kept();
+  c := to_jsonb(pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig')));
+  a := pg_temp.setc('AD', 'OT', false);
+  rt := clock_timestamp();
+  ra := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '1', false);
+  t := ra ->> 't';
+  IF t = 'ok' AND rb_at IS NULL THEN rb_at := rt; END IF;
+  d := pg_temp.rows_kept();
+  res := res || jsonb_build_object('C_rb_reapply_appends', pg_temp.pass(c = '"ok"'::jsonb AND t = 'ok' AND jsonb_array_length(d -> 'settings') = jsonb_array_length(qs -> 'settings') + 1 AND jsonb_array_length(d -> 'audit') = jsonb_array_length(qs -> 'audit') + 1 AND d -> 'audit' @> (qs -> 'audit'), left((jsonb_build_object('apply', c, 't', t, 'before', jsonb_array_length(qs -> 'settings'), 'after', jsonb_array_length(d -> 'settings')))::text, 900)));
+  ELSE
+  res := res || '{"C_rb_reapply_appends": "FAIL: the rollback before it did not run"}'::jsonb;
+  END IF;
   RETURN res || jsonb_build_object('_rb_at', rb_at);
 END $h$;
 DO $unitss0$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; xm jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 's0', 'started', clock_timestamp(), 'migration_md5', '6773ac7fc7e00cc8fa8b0daff880c300', 'rollback_md5', 'd710bb959f124063900437d0607c5d15',
+  meta := jsonb_build_object('call', 's0', 'started', clock_timestamp(), 'migration_md5', '6773ac7fc7e00cc8fa8b0daff880c300', 'rollback_md5', 'b9b81b74efe24cd35965005baa6254a8',
     'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));
   r := NULL;
   t0 := clock_timestamp();
