@@ -44,6 +44,14 @@ const ON: AiTeamToolsState = { enabled: true, planAllows: true, changedBy: 'Case
 const OFF: AiTeamToolsState = { enabled: false, planAllows: true, changedBy: 'Morgan Moved', changedAt: '2026-12-21T09:00:00Z' };
 const TITLE = PENDING_WORDING.ai_team_switch_title.text;
 
+/** names of the event-handler props (on*) React holds for a rendered DOM element, whose value is a function */
+function reactHandlers(el: HTMLElement): string[] {
+  const key = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
+  if (!key) throw new Error('no React props on the element');
+  const props = (el as unknown as Record<string, Record<string, unknown>>)[key];
+  return Object.keys(props).filter((k) => /^on[A-Z]/.test(k) && typeof props[k] === 'function').sort();
+}
+
 beforeEach(() => {
   mockSet.mockReset();
   mockSet.mockResolvedValue({ ok: true, state: OFF });
@@ -76,12 +84,15 @@ describe('IT admin: the card is read-only', () => {
     expect(screen.getByTestId('ai-team-tools-last-change')).toHaveTextContent('Last changed by Morgan Moved on Dec 21, 2026.');
   });
 
-  it('a click dispatched on the element directly (not through the disabled attribute) still calls nothing', () => {
-    render(<AiTeamToolsCard initial={ON} canChange={false} />);
-    const sw = screen.getByRole('switch', { name: TITLE });
-    sw.removeAttribute('disabled');
-    sw.click();
-    expect(mockSet).not.toHaveBeenCalled();
+  // Structural, not only behavioural: React suppresses clicks on a disabled button, so a click test cannot see a handler
+  // that is bound anyway. Read the props React holds for the rendered element: in read-only mode no event handler at all.
+  it('the read-only switch has no event handler bound (React props of the rendered element); the admin switch has one', () => {
+    const { unmount } = render(<AiTeamToolsCard initial={ON} canChange={false} />);
+    const handlers = reactHandlers(screen.getByRole('switch', { name: TITLE }));
+    expect(handlers).toEqual([]);
+    unmount();
+    render(<AiTeamToolsCard initial={ON} canChange />);
+    expect(reactHandlers(screen.getByRole('switch', { name: TITLE }))).toEqual(['onClick']);
   });
 
   it('no flag at all: read-only (fail closed)', () => {

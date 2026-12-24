@@ -1,8 +1,9 @@
 /**
  * The brokerage switch for AI team tools (BACKLOG-4276 PR-4): read and write through the database functions only.
  *
- *   get_org_ai_team_tools(p_org)            migration 20261220180000. Answer keys: ok, team_tools_enabled, plan_allows,
- *                                           updated_by, updated_at; a refusal answers ok false and error only.
+ *   get_org_ai_team_tools(p_org)            migration 20261220180000, member check widened to IT admins by 20261229110000.
+ *                                           Answer keys: ok, team_tools_enabled, plan_allows, updated_by, updated_at; a
+ *                                           refusal answers ok false and error only.
  *   set_org_ai_team_tools(p_org, p_enabled) migration 20261220150000. Answer: { ok: true, team_tools_enabled } or
  *                                           { ok: false, error }.
  * Both are SECURITY DEFINER, EXECUTE authenticated only, and refuse a support session and a personal organization.
