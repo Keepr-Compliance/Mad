@@ -112,7 +112,7 @@
 # Made by supabase/tests/backlog-4272-release/gen_4271b.py write; its check recomputes md5 and bytes.
 096|read|supabase/tests/backlog-4272-release/state-read-4271.sql|6ccad97ed57e1bfb67c0deb9fd4e086a|9476
 097|apply|supabase/tests/backlog-4271-sw/chunk-1250.sql|cd94e595b51088a8c6830fe75527423d|3450
-098|read|supabase/tests/backlog-4272-release/size-read-4271.sql|fa0fd1f15c8a0ce668976558f8372c2b|3133
+098|read|supabase/tests/backlog-4272-release/size-read-4271.sql|678ebcf91422acb9a6e75966298654fd|3138
 099|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 100|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 101|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
@@ -163,7 +163,7 @@
 146|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 147|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 148|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
-149|read|supabase/tests/backlog-4272-release/size-read-4271.sql|fa0fd1f15c8a0ce668976558f8372c2b|3133
+149|read|supabase/tests/backlog-4272-release/size-read-4271.sql|678ebcf91422acb9a6e75966298654fd|3138
 150|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 151|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 152|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
@@ -214,7 +214,7 @@
 197|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 198|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 199|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
-200|read|supabase/tests/backlog-4272-release/size-read-4271.sql|fa0fd1f15c8a0ce668976558f8372c2b|3133
+200|read|supabase/tests/backlog-4272-release/size-read-4271.sql|678ebcf91422acb9a6e75966298654fd|3138
 201|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 202|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 203|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
@@ -265,7 +265,7 @@
 248|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 249|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 250|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
-251|read|supabase/tests/backlog-4272-release/size-read-4271.sql|fa0fd1f15c8a0ce668976558f8372c2b|3133
+251|read|supabase/tests/backlog-4272-release/size-read-4271.sql|678ebcf91422acb9a6e75966298654fd|3138
 252|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 253|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 254|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
@@ -316,7 +316,7 @@
 299|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 300|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 301|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
-302|read|supabase/tests/backlog-4272-release/size-read-4271.sql|fa0fd1f15c8a0ce668976558f8372c2b|3133
+302|read|supabase/tests/backlog-4272-release/size-read-4271.sql|678ebcf91422acb9a6e75966298654fd|3138
 303|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 304|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 305|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
@@ -367,7 +367,7 @@
 350|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 351|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 352|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
-353|read|supabase/tests/backlog-4272-release/size-read-4271.sql|fa0fd1f15c8a0ce668976558f8372c2b|3133
+353|read|supabase/tests/backlog-4272-release/size-read-4271.sql|678ebcf91422acb9a6e75966298654fd|3138
 354|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 355|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 356|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
@@ -418,7 +418,7 @@
 401|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 402|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 403|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
-404|read|supabase/tests/backlog-4272-release/size-read-4271.sql|fa0fd1f15c8a0ce668976558f8372c2b|3133
+404|read|supabase/tests/backlog-4272-release/size-read-4271.sql|678ebcf91422acb9a6e75966298654fd|3138
 405|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 406|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938
 407|apply|supabase/tests/backlog-4271-sw/chunk-500-pre.sql|bba1453dc68a5607392c50074f74b040|3938

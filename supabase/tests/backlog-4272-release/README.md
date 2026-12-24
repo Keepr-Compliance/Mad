@@ -142,19 +142,19 @@ fallback list, 98d4e56bd); 001-097 are already ok.
 |---|---|---|
 | 096 | read | `state-read-4271.sql`: state read opening sitting B (already ok; skipped) |
 | 097 | apply | `SW/chunk-1250.sql` md5 `cd94e595b51088a8c6830fe75527423d`: the 1,250 request already ok (097.2); skipped by `next` |
-| 098 | read | `size-read-4271.sql`: size read (stop line 460,000,000 bytes) |
+| 098 | read | `size-read-4271.sql`: size read (stop line 1,500,000,000 bytes) |
 | 099-148 | apply | `SW/chunk-500-pre.sql` x50 |
-| 149 | read | `size-read-4271.sql`: size read (stop line 460,000,000 bytes) |
+| 149 | read | `size-read-4271.sql`: size read (stop line 1,500,000,000 bytes) |
 | 150-199 | apply | `SW/chunk-500-pre.sql` x50 |
-| 200 | read | `size-read-4271.sql`: size read (stop line 460,000,000 bytes) |
+| 200 | read | `size-read-4271.sql`: size read (stop line 1,500,000,000 bytes) |
 | 201-250 | apply | `SW/chunk-500-pre.sql` x50 |
-| 251 | read | `size-read-4271.sql`: size read (stop line 460,000,000 bytes) |
+| 251 | read | `size-read-4271.sql`: size read (stop line 1,500,000,000 bytes) |
 | 252-301 | apply | `SW/chunk-500-pre.sql` x50 |
-| 302 | read | `size-read-4271.sql`: size read (stop line 460,000,000 bytes) |
+| 302 | read | `size-read-4271.sql`: size read (stop line 1,500,000,000 bytes) |
 | 303-352 | apply | `SW/chunk-500-pre.sql` x50 |
-| 353 | read | `size-read-4271.sql`: size read (stop line 460,000,000 bytes) |
+| 353 | read | `size-read-4271.sql`: size read (stop line 1,500,000,000 bytes) |
 | 354-403 | apply | `SW/chunk-500-pre.sql` x50 |
-| 404 | read | `size-read-4271.sql`: size read (stop line 460,000,000 bytes) |
+| 404 | read | `size-read-4271.sql`: size read (stop line 1,500,000,000 bytes) |
 | 405-414 | apply | `SW/chunk-500-pre.sql` x10 |
 | 415 | apply | `SW/final-20261220120000.sql` (the final request): pre-check, post-check (no NULL, no mismatch), ledger row |
 | 416 | read | `../backlog-4263-prod/postcheck-20261220120000.sql`: post-check of 20261220120000 |
@@ -211,14 +211,24 @@ Reuse: in the rolled-back order (call d1) the space a rolled-back 2,500 chunk wr
 in the same transaction: each 1,250 chunk still grew the heap 50 pages, as in k2. That space is reusable only after a
 vacuum records it as free. The mechanism of reuse after autovacuum is UNTRACED: no call measured it; it is PostgreSQL's
 documented behavior (vacuum marks dead tuples' space free for new rows; files do not shrink), not observed here.
-Against the stop line: production's database was 415,419,539 bytes at 095, 44.6 MB under 460,000,000. With no reuse that
-is about 208 chunks at 214 kB: the size read at 302 (after 200 chunks) reads about 458 MB, the one at 353 (after 250) over
-the line, so without a vacuum in between the stop rule is expected to fire there (earlier if the database has grown
-since 095). Whether autovacuum runs during the fill on production, and how much it reclaims, is UNTRACED.
-The coordinator's estimate (ruling b301a27c), next to the measurement above: about +65 MB with no reuse (to about 480 MB
-plus the 130000 index); with heap reuse after each autovacuum, roughly at most 10 MB of heap (about one trigger's worth
-of chunks, 62 x 20 pages) and at most 15 MB of index (305 x 6 pages). An estimate: the reuse mechanism is UNTRACED. The
-size read's raise keeps the database under the plan limit either way; a stop leaves bloat, not damage.
+
+What to expect on production (estimates; reuse UNTRACED):
+- Autovacuum should trigger at about 30,516 dead tuples (50 + 0.2 x 152,328). From 7,564 before the first 500 chunk that
+  is around chunk 46, before the size read at 149. Whether it runs then, and how much space it returns, is UNTRACED.
+- If it never runs, the read at 200 sees about 57,564 dead tuples and the read at 251 about 82,564: it raises on the
+  dead-tuple term there.
+- Database size at the end of the fill, 130000 index included (its part, about 9-12 MB, is an estimate): about 492-495 MB
+  with no reuse, about 450-455 MB with reuse after each autovacuum. Both are far under the bytes term.
+
+What the size read's two terms guard:
+- **Database bytes over 1,500,000,000: the disk.** The Free plan has a fixed 2 GB disk; at 95% disk usage Supabase puts
+  the database into read-only mode, and a full disk stops PostgreSQL (Supabase docs, "Understanding Database and Disk
+  Size"). The write-ahead log (WAL) uses the same disk, grows during heavy writes, and can pass the default
+  `max_wal_size` of 1 GB. This term reads database bytes only: it does not see WAL, so it is not proof of free disk.
+- **Dead tuples over 61,500: bloat.** Autovacuum is not keeping up with the fill.
+- **Neither term protects the organization's 500 MB database-size quota.** That is a billing quota summed over the
+  organization's projects and averaged over the billing period; it does not trigger read-only mode. Production plus the
+  test project already exceed it before this sitting. That is the owner's plan decision, not a stop rule here.
 
 ### The chunk requests
 
@@ -246,15 +256,19 @@ After every chunk `next`, before the next one, the operator reads both the answe
 ### Stop rules for the chunk requests
 
 - **A size read that raises: stop and report.** It raises (`P0001 SIZE READ 4271 STOP: ...`, every value in the error
-  text) when the database holds more than 460,000,000 bytes or `cloud_message_links` has more than 61,500 dead
-  tuples (twice the default autovacuum trigger of about 30,755: autovacuum is not keeping up). The sender records it as
+  text) when the database holds more than 1,500,000,000 bytes (the disk guard) or `cloud_message_links` has more than
+  61,500 dead tuples (the bloat guard: twice the default autovacuum trigger of about 30,755). The sender records it as
   refused and deletes the arm itself. A missing statistics row or a NULL `n_dead_tup` counts as 0 for the dead-tuple
-  term and is reported (`stats_row`, `n_dead_tup_null`); nothing else raises. Resume only on the coordinator's word, after
-  a fresh `chunk-read-4271-size.sql` (outside the sender; the same values, never raises) shows `last_autovacuum` later
-  than in the raise and `over_stop_line` and `over_dead_line` both false. Then: a new arm on the same list, and `next`.
-  The sender sends the raised entry N again as attempt N.2: its refusal is older than the new arm, so it does not block
-  (keepr-prod-apply.js: a non-ok last result blocks only when its time is at or after the arm's creation; test T10). That
-  second size read raises again if either condition still holds. There is no separate pause rule.
+  term and is reported (`stats_row`, `n_dead_tup_null`); nothing else raises. Which term raised decides what comes next:
+  - **Dead tuples only:** it can clear by itself once autovacuum runs. Resume only on the coordinator's word, after a fresh
+    `chunk-read-4271-size.sql` (outside the sender; the same values, never raises) shows `last_autovacuum` later than in
+    the raise and `over_stop_line` and `over_dead_line` both false.
+  - **Database bytes (alone or with dead tuples):** it cannot clear by waiting. Vacuum makes space reusable but does not
+    normally shrink the files. Do not wait for autovacuum: it needs the coordinator's ruling.
+- **Resuming after a raise at entry N:** a new arm on the same list, then `next`. The sender sends entry N again as
+  attempt N.2: its refusal is older than the new arm, so it does not block (keepr-prod-apply.js: a non-ok last result
+  blocks only when its time is at or after the arm's creation; test T10). That second size read raises again if either
+  condition still holds. There is no separate pause rule.
 - A chunk that raises (over 3,000 ms since just before its UPDATE, or short with NULLs left) is refused and rolled
   back; the sender deletes the arm. Stop. Send `chunk-read-4271-500.sql` and report. Resume only on the coordinator's word.
 - A chunk whose `elapsed_ms` is over 6,000 with an ok result: stop, delete the arm by hand, send
