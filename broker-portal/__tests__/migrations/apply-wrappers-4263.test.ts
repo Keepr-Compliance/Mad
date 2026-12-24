@@ -164,6 +164,13 @@ const CASES: Array<{
     version: '20261229100000',
     name: 'backlog_4276_submissions_rows_linear',
   },
+  {
+    // BACKLOG-4293 P1: version 20261230100000, from the range claimed on the tracker (20261230100000-20261230190000)
+    migration: 'supabase/migrations/20261230100000_backlog_4293_groups.sql',
+    apply: 'supabase/tests/backlog-4293/apply-20261230100000.sql',
+    version: '20261230100000',
+    name: 'backlog_4293_groups',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {
