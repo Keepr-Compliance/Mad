@@ -472,7 +472,9 @@ describe('BACKLOG-4263 production post-checks', () => {
     // the readers: security definer, empty search_path, owned by mcp_reader, executable by mcp_reader and by no API role
     const fn = cte(pc, 'fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par)');
     const fx = cte(pc, 'fx(sig, role, want, kind)').map((r) => r.join(' | '));
-    for (const sig of ['_mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '_mcp_r_get_message(uuid,integer)']) {
+    // BACKLOG-4275 PR-1 (20261221100000) adds a last argument p_files boolean to both readers: a final at or after it pins them there
+    const pFiles = (NAMED.find((f) => f.name === k)?.last ?? k) >= '20261221100000' ? ',boolean' : '';
+    for (const sig of [`_mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid${pFiles})`, `_mcp_r_get_message(uuid,integer${pFiles})`]) {
       const r = fn.find((x) => x[0] === `public.${sig}`)!;
       expect(`${sig} ${r[2]} ${r[3]} ${r[6]}`).toBe(`${sig} mcp_reader true search_path=""`);
       for (const role of API) expect(fx).toContain(`public.${sig} | ${role} | ${role === 'mcp_reader'} | function execute api role`);
