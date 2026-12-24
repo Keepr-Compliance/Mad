@@ -2,8 +2,9 @@
 
 Writes and checks:
   apply-20261217100000.sql, apply-20261217110000.sql, apply-20261217120000.sql
-      each = the migration file byte for byte, then exactly one ledger INSERT (the 4271 apply-file shape, no header
-      lines, so the first len(migration) bytes have the migration file's md5).
+      each = the migration file byte for byte, then exactly one ledger INSERT (the 4271 apply-file shape). A version in
+      MARKERS (not yet sent) has one line before the migration bytes, "-- marker: <token>\n", <token> a block tag of
+      the migration; the others have no header lines.
   harness-4284-g2-cold.sql
       ONE rolled-back call for gate G2 on a database where 20261217100000 and 20261217110000 are COMMITTED. It refuses
       unless both ledger rows exist and the 16 function bodies equal the post-check md5s
@@ -58,8 +59,9 @@ MIGRATIONS = {
 PINNED = {
     '20261217100000': 'b2ed61b5be13696ac58ab01fc35a8ebb',
     '20261217110000': '10b4cc6f5462d2f9546fff73ec7bdf84',
-    '20261217120000': '6d00c466aa9d167857502c93471cdff3',
+    '20261217120000': '71707f038bbc3f8011187e0a91f58e2b',
 }
+MARKERS = {'20261217120000': 'pre4284c'}
 md5 = lambda b: hashlib.md5(b).hexdigest()
 
 
@@ -78,13 +80,23 @@ def read_bytes(path):
         return fh.read()
 
 
+def marker_line(version):
+    return f'-- marker: {MARKERS[version]}\n'.encode('utf-8') if version in MARKERS else b''
+
+
 def apply_bytes(version, mig_dir=MIGDIR):
-    return read_bytes(os.path.join(mig_dir, MIGRATIONS[version])) + ledger_insert(version, ledger_name(version))
+    return marker_line(version) + read_bytes(os.path.join(mig_dir, MIGRATIONS[version])) + ledger_insert(version, ledger_name(version))
 
 
-def apply_problems(version, mig, apply_):
+def apply_problems(version, mig, whole):
     """problems of one apply file against its migration bytes"""
     bad = []
+    head = marker_line(version)
+    if whole[:len(head)] != head:
+        bad.append(f'apply-{version}.sql: line 1 is not {head!r}')
+    if version in MARKERS and f'${MARKERS[version]}$'.encode('utf-8') not in mig:
+        bad.append(f'apply-{version}.sql: the marker {MARKERS[version]} is not a block tag of the migration')
+    apply_ = whole[len(head):]
     n = len(mig)
     if md5(apply_[:n]) != md5(mig):
         bad.append(f'apply-{version}.sql: the first {n} bytes have md5 {md5(apply_[:n])}, the migration file {md5(mig)}')
@@ -98,8 +110,8 @@ def apply_problems(version, mig, apply_):
             bad.append(f'apply-{version}.sql: the ledger INSERT writes version {m.group(1).decode()}, not {version}')
         if m.group(2).decode() != ledger_name(version):
             bad.append(f'apply-{version}.sql: the ledger INSERT writes name {m.group(2).decode()}, not {ledger_name(version)}')
-    if md5(apply_) != PINNED[version]:
-        bad.append(f'apply-{version}.sql: md5 {md5(apply_)} is not the pinned {PINNED[version]}')
+    if md5(whole) != PINNED[version]:
+        bad.append(f'apply-{version}.sql: md5 {md5(whole)} is not the pinned {PINNED[version]}')
     return bad
 
 
@@ -347,7 +359,7 @@ def check(mig_dir=MIGDIR, apply_dir=HERE):
             continue
         a = read_bytes(p)
         bad += apply_problems(v, mig, a)
-        if a != mig + ledger_insert(v, ledger_name(v)):
+        if a != marker_line(v) + mig + ledger_insert(v, ledger_name(v)):
             bad.append(f'apply-{v}.sql: differs from what write makes')
     g2p = os.path.join(HERE, G2_FILE)
     want = g2_text()
@@ -475,14 +487,16 @@ def planted_answer(run2_ms=832, run2_status='added', run2_written=200, cap=200, 
 def selftest(green_ok=False):
     wrong = 0
     mig = read_bytes(os.path.join(MIGDIR, MIGRATIONS['20261217120000']))
-    good = mig + ledger_insert('20261217120000', ledger_name('20261217120000'))
+    mk = marker_line('20261217120000')
+    good = mk + mig + ledger_insert('20261217120000', ledger_name('20261217120000'))
     i = mig.index(b'SET LOCAL lock_timeout')
     cases = [
         ('the committed apply 20261217120000', good, False),
-        ('one migration byte changed', mig[:i] + b'X' + mig[i + 1:] + ledger_insert('20261217120000', ledger_name('20261217120000')), True),
-        ('the ledger version wrong', mig + ledger_insert('20261217110000', ledger_name('20261217120000')), True),
-        ('the ledger name wrong', mig + ledger_insert('20261217120000', 'backlog_4284_templates_read_side'), True),
-        ('no ledger INSERT', mig, True),
+        ('one migration byte changed', mk + mig[:i] + b'X' + mig[i + 1:] + ledger_insert('20261217120000', ledger_name('20261217120000')), True),
+        ('the ledger version wrong', mk + mig + ledger_insert('20261217110000', ledger_name('20261217120000')), True),
+        ('the ledger name wrong', mk + mig + ledger_insert('20261217120000', 'backlog_4284_templates_read_side'), True),
+        ('no ledger INSERT', mk + mig, True),
+        ('no line-1 marker', good[len(mk):], True),
         ('two ledger INSERTs', good + ledger_insert('20261217120000', ledger_name('20261217120000'))[1:], True),
     ]
     for name, a, want in cases:

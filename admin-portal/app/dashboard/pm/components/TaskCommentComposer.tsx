@@ -12,12 +12,31 @@ import { useState, useCallback } from 'react';
 import { Send } from 'lucide-react';
 import { addComment } from '@/lib/pm-queries';
 
-interface TaskCommentComposerProps {
-  itemId: string;
-  onCommentAdded: () => void;
-}
+/**
+ * Default: posts a backlog-item comment (pm_add_comment) for `itemId`.
+ * With `onSubmit` (BACKLOG-4292 decisions): hands the text to the caller instead;
+ * a thrown Error's message is shown under the box.
+ */
+type TaskCommentComposerProps =
+  | {
+      itemId: string;
+      onCommentAdded: () => void;
+      onSubmit?: undefined;
+      submitLabel?: string;
+    }
+  | {
+      onSubmit: (body: string) => Promise<void>;
+      itemId?: undefined;
+      onCommentAdded?: () => void;
+      submitLabel?: string;
+    };
 
-export function TaskCommentComposer({ itemId, onCommentAdded }: TaskCommentComposerProps) {
+export function TaskCommentComposer({
+  itemId,
+  onCommentAdded,
+  onSubmit,
+  submitLabel = 'Comment',
+}: TaskCommentComposerProps) {
   const [body, setBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,15 +46,19 @@ export function TaskCommentComposer({ itemId, onCommentAdded }: TaskCommentCompo
     setSubmitting(true);
     setError(null);
     try {
-      await addComment(itemId, null, body.trim());
+      if (onSubmit) {
+        await onSubmit(body.trim());
+      } else if (itemId) {
+        await addComment(itemId, null, body.trim());
+      }
       setBody('');
-      onCommentAdded();
+      onCommentAdded?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add comment');
     } finally {
       setSubmitting(false);
     }
-  }, [body, itemId, onCommentAdded]);
+  }, [body, itemId, onCommentAdded, onSubmit]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -68,7 +91,7 @@ export function TaskCommentComposer({ itemId, onCommentAdded }: TaskCommentCompo
             className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium text-white bg-primary-600 rounded-md hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Send className="h-3.5 w-3.5" />
-            {submitting ? 'Sending...' : 'Comment'}
+            {submitting ? 'Sending...' : submitLabel}
           </button>
         </div>
       </div>

@@ -78,10 +78,13 @@ export default async function SettingsPage() {
     verifiedDomains = [];
   }
 
-  // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins only: the getter and the setter refuse every other
-  // role (IT admin included). Any failure or refusal is no card; it must never take Settings down with it.
+  // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins change it; IT admins see it read-only (q27: the
+  // getter admits both from migration 20261229110000; the setter and setAiTeamToolsEnabled still refuse an IT admin).
+  // Only admin and it_admin reach this line (a broker got the People-only page above). Any failure or refusal is no
+  // card; it must never take Settings down with it.
   let aiTeamTools: AiTeamToolsState | null = null;
-  if (access.role === 'admin') {
+  const aiTeamToolsCanChange = access.role === 'admin';
+  if (access.role === 'admin' || access.role === 'it_admin') {
     try {
       aiTeamTools = await readAiTeamToolsState((await createClient()) as unknown as SwitchClient, access.organizationId);
     } catch {
@@ -95,6 +98,7 @@ export default async function SettingsPage() {
       peopleOrganizationId={access.organizationId}
       verifiedDomains={verifiedDomains}
       aiTeamTools={aiTeamTools}
+      aiTeamToolsCanChange={aiTeamToolsCanChange}
     />
   );
 }

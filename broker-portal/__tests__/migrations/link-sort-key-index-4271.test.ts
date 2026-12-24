@@ -164,9 +164,13 @@ describe('BACKLOG-4271 X3: migration 20261220130000', () => {
     expect(RB110).toContain("RAISE EXCEPTION 'ROLLBACK 20261220110000 REFUSED, nothing changed: %', bad;");
   });
 
-  it('the apply file is the migration byte for byte, then one ledger insert', () => {
-    expect(APPLY.startsWith(MIG)).toBe(true);
-    expect(APPLY.slice(MIG.length)).toBe(
+  it('the apply file is a line-1 marker, then the migration byte for byte, then one ledger insert', () => {
+    const marker = '-- marker: pre4271x3\n';
+    expect(APPLY.startsWith(marker)).toBe(true);
+    expect(MIG).toContain('$pre4271x3$');
+    const body = APPLY.slice(marker.length);
+    expect(body.startsWith(MIG)).toBe(true);
+    expect(body.slice(MIG.length)).toBe(
       "\nINSERT INTO supabase_migrations.schema_migrations (version, name, statements)\n" +
         "VALUES ('20261220130000', 'backlog_4271_link_sort_key_index_reader', ARRAY[]::text[]);\n",
     );
