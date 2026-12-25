@@ -33,8 +33,9 @@ when 20270108100000 **or any later version** is there. If a later block reaches 
 every applied version before it is applied anywhere: change `V` in `migration.py` and the path in
 `broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send the calls again.
 
-The post-check holds the exact list of functions that name the active computer (`NAMES_ACTIVE`). A migration that lands earlier
-and adds one more stops this one there: read the new function, then add its name.
+The read-only post-check and the calls hold the exact list of functions that name the active computer (`NAMES_ACTIVE`). If a
+migration that lands earlier adds one more, they go red: read the new function, then add its name. The migration itself checks
+only that no reader and not the erase step names it.
 
 ## Controls
 

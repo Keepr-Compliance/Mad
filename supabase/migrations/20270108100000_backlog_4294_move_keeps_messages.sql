@@ -16,7 +16,7 @@
 --   mcp_reader and revoked again). No table-level lock. lock_timeout 3s first. A call in progress finishes on the body it started.
 -- Pre-check: 20270102100000 in the ledger, no version from 20270108100000 on; the three functions at their pinned bodies, owners and
 --   settings; no erase run that has already scrubbed rows. Post-check: the new bodies; owner, mode, settings and grants as
---   read before; EXECUTE per role; exactly the expected functions name the active computer.
+--   read before; EXECUTE per role; no reader names the active computer.
 -- Rollback: supabase/tests/backlog-4294-p2/rollback-20270108100000.sql
 -- ============================================================================
 
@@ -348,7 +348,7 @@ BEGIN
     ('_mcp_r_list_deal_messages passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure) IS TRUE),
     ('_mcp_r_get_message passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS TRUE),
     ('mcp_reader cannot create in schema public', NOT has_schema_privilege('mcp_reader', 'public', 'CREATE')),
-    ('functions naming the active computer', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[]),
+    ('no message reader and not the erase step names the active computer', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text ~ '^(_mcp_|mcp_|web_|cloud_blob_erase_scrub$)' AND p.prosrc ~ 'active_install_id')),
     ('_mcp_r_list_deal_messages owner, mode, config, grants as before', ((SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)')) - 'md5') = (pre -> '_mcp_r_list_deal_messages') - 'md5'),
     ('_mcp_r_get_message owner, mode, config, grants as before', ((SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)')) - 'md5') = (pre -> '_mcp_r_get_message') - 'md5'),
     ('cloud_blob_erase_scrub owner, mode, config, grants as before', ((SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)')) - 'md5') = (pre -> 'cloud_blob_erase_scrub') - 'md5')

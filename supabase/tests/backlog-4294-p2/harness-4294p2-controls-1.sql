@@ -5,7 +5,7 @@ SET LOCAL transaction_timeout = '30s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- BACKLOG-4294 phase 2 controls, call c1 (send order s0, c1, c2, c4, c3; stop unless s0 is OK). Per unit: migration 20270108100000
--- (md5 0b63bd6c7192e163388b286b02b90254) as committed or with one named mutation, then the checks.
+-- (md5 480d00dc0b1474153d6ae469cbc210ad) as committed or with one named mutation, then the checks.
 -- Units: clean, M_list_deal_filter, M_list_message_filter, M_flag_still_true, M_flag_key_dropped, M_get_not_fixed, M_get_deal_filter, M_get_message_filter, M_hide_no_computer, M_web_filter.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4294-p2/gen.py judge <saved answers> [s0]
 DO $guard4294p2$
@@ -630,7 +630,7 @@ BEGIN
     ('_mcp_r_list_deal_messages passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure) IS TRUE),
     ('_mcp_r_get_message passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure) IS TRUE),
     ('mcp_reader cannot create in schema public', NOT has_schema_privilege('mcp_reader', 'public', 'CREATE')),
-    ('functions naming the active computer', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[]),
+    ('no message reader and not the erase step names the active computer', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text ~ '^(_mcp_|mcp_|web_|cloud_blob_erase_scrub$)' AND p.prosrc ~ 'active_install_id')),
     ('_mcp_r_list_deal_messages owner, mode, config, grants as before', ((SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)')) - 'md5') = (pre -> '_mcp_r_list_deal_messages') - 'md5'),
     ('_mcp_r_get_message owner, mode, config, grants as before', ((SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)')) - 'md5') = (pre -> '_mcp_r_get_message') - 'md5'),
     ('cloud_blob_erase_scrub owner, mode, config, grants as before', ((SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)')) - 'md5') = (pre -> 'cloud_blob_erase_scrub') - 'md5')
@@ -4143,7 +4143,7 @@ END $h$;
 DO $unitsc1$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
 BEGIN
-  meta := (SELECT jsonb_object_agg(x.k, x.v) FROM pg_temp.t_meta x) || jsonb_build_object('call', 'c1', 'migration_md5', '0b63bd6c7192e163388b286b02b90254', 'rollback_md5', '673927e79a98d2c06ac0d5ab67c1f559');
+  meta := (SELECT jsonb_object_agg(x.k, x.v) FROM pg_temp.t_meta x) || jsonb_build_object('call', 'c1', 'migration_md5', '480d00dc0b1474153d6ae469cbc210ad', 'rollback_md5', '673927e79a98d2c06ac0d5ab67c1f559');
   r := NULL;
   t0 := clock_timestamp();
   IF pg_temp.ms(now(), t0) > 20000 THEN r := to_jsonb('SKIPPED: the call had run 20 s'::text); ELSE

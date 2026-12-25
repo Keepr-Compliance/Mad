@@ -178,7 +178,7 @@ HEADER = f"""-- ================================================================
 --   mcp_reader and revoked again). No table-level lock. lock_timeout 3s first. A call in progress finishes on the body it started.
 -- Pre-check: {PREV} in the ledger, no version from {V} on; the three functions at their pinned bodies, owners and
 --   settings; no erase run that has already scrubbed rows. Post-check: the new bodies; owner, mode, settings and grants as
---   read before; EXECUTE per role; exactly the expected functions name the active computer.
+--   read before; EXECUTE per role; no reader names the active computer.
 -- Rollback: {REL}/rollback-{V}.sql
 -- ============================================================================
 
@@ -232,6 +232,10 @@ def state_rows(pins=NEW_MD5):
     return rows
 
 
+# in the migration: the property only. The exact list is in the post-check file and in the calls (a line of a migration that
+# lists the message-level setter would trip the step-3 release gate, electron/__tests__/step3RpcNoCaller-4274.test.ts)
+NO_READER_ROW = ('no message reader and not the erase step names the active computer', "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace"
+                 " AND p.proname::text ~ '^(_mcp_|mcp_|web_|cloud_blob_erase_scrub$)' AND p.prosrc ~ 'active_install_id')")
 NAMES_ROW = ('functions naming the active computer', f"{NAMES_SQL} = ARRAY[{', '.join(lit(x) for x in NAMES_ACTIVE)}]::text[]")
 
 
@@ -244,7 +248,7 @@ def checks_do(tag, what, rows, declare=''):
 
 
 KEPT = [(f'{fn} owner, mode, config, grants as before', f"({facts(SIG[fn])} - 'md5') = (pre -> '{fn}') - 'md5'") for fn in REPLACED]
-POST = checks_do('post4294p2', f'POST-CHECK {V}', state_rows() + [NAMES_ROW] + KEPT,
+POST = checks_do('post4294p2', f'POST-CHECK {V}', state_rows() + [NO_READER_ROW] + KEPT,
                  f" pre jsonb := nullif(current_setting('keepr.m{V}_pre', true), '')::jsonb;")
 rule = lambda t: '-- ' + '=' * 76 + f' {t}\n'
 AS_READER = "GRANT CREATE ON SCHEMA public TO mcp_reader;\nSET ROLE mcp_reader;\n"
