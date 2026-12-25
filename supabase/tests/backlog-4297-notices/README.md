@@ -67,8 +67,8 @@ something was committed: stop. Limits: statement 25 s, transaction 30 s, lock wa
 - **No lock on `auth.users` that anybody waits for**, in the apply, the calls and the rollback. The recipients function and the claim read it, and
   the calls write rows of their own invented people (row locks on those rows only).
 - `org_ai_connection_settings_audit`: SHARE ROW EXCLUSIVE in the apply until commit, and in every unit of the calls until it is undone (foreign key
-  and trigger); ACCESS EXCLUSIVE in the rollback until commit, which every unit runs too. Changes of the switch wait. Nothing else writes or
-  reads that table.
+  and trigger); ACCESS EXCLUSIVE in the rollback until commit, which every unit runs too. Changes of the switch wait, and so
+  do deletions of a brokerage or a person (their foreign keys write that table).
 - `org_ai_connection_notices`: ACCESS EXCLUSIVE in the rollback; the e-mail job waits. A wait of ours ends after 3 s and nothing changes.
 - Written by the calls and undone: auth.users, users, organizations, organization_plans, organization_members, org_ai_connection_settings,
   org_ai_connection_settings_audit, org_ai_connection_notices, supabase_migrations.schema_migrations (a DELETE of 0 rows).
