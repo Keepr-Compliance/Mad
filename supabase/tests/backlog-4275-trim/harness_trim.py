@@ -1210,6 +1210,7 @@ def static_plants(g):
         ('scan: the alias of the switch row is the loop variable w', 'scan alias: w is', sub(hk, 'sw.messages_upload FROM public.cloud_release_switches sw WHERE sw.id', 'w.messages_upload FROM public.cloud_release_switches w WHERE w.id')),
         ('scan: a record read before it is assigned', 'scan record: the record w', sub(hk, "  PERFORM pg_temp.put('RUN', gen_random_uuid());\n", "  PERFORM pg_temp.put('RUN', w.u);\n")),
         ('scan: a parameter named like a column', 'scan column: size_bytes is', {**base, hk: base[hk].replace('pg_temp.q_size(k text, bytes bigint)', 'pg_temp.q_size(k text, size_bytes bigint)').replace('SET size_bytes = bytes WHERE', 'SET size_bytes = size_bytes WHERE')}),
+        ('scan: an output column of a subquery named like a variable', 'scan column: v_n is', {**base, mk: base[mk].replace(' AS n,\n', ' AS v_n,\n').replace('AND o.n <= v_left;', 'AND v_n <= v_left;')}),
         ('scan: a CTE of the trim named like a variable', 'scan alias: v_n is', {**base, mk: base[mk].replace('      o AS (\n', '      v_n AS (\n')}),
         ('scan: three columns into two variables', 'scan into: 3 expressions into 2', sub(mk, 'SELECT coalesce(array_agg(o.id ORDER BY o.id),', 'SELECT 1, coalesce(array_agg(o.id ORDER BY o.id),')),
         ('scan: a format() argument missing', 'scan format: 3 places, 2 arguments', sub(hk, "format('SELECT public.cloud_blob_erase_claim(%L::boolean, %s, 1)', dry, lim)", "format('SELECT public.cloud_blob_erase_claim(%L::boolean, %s, %s)', dry, lim)")),

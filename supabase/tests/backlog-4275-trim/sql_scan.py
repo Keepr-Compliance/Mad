@@ -5,8 +5,8 @@ fixture: the loop variable w was also the alias of a table, and PL/pgSQL reads w
 For each body, with its parameters and declared variables (nested dollar-quoted texts are bodies of their own; string
 literals and comments are left out):
   alias     a variable is also a table alias, a CTE name or the alias of a subquery or function in FROM
-  column    a variable stands unqualified in a statement that reads or writes a table (or a VALUES list with column names)
-            that has a column of that name: "column reference is ambiguous" at run time
+  column    a variable stands unqualified in a statement that reads or writes a table (or a VALUES list with column names,
+            or a subquery with that output name) that has a column of that name: "column reference is ambiguous" at run time
   record    a record variable is read before anything assigns it
   into      SELECT ... INTO a, b with another number of expressions than targets
   format    format() with another number of arguments than %L / %I / %s
@@ -204,6 +204,8 @@ def problems(text, columns):
                             say(t, 'alias', f'{alias} is a variable of this body and an alias of {name or "a subquery"}')
                 if t[0] == 'w' and w in var and i + 2 < len(st) and low(st[i + 1]) == 'as' and st[i + 2][1] == '(' and (prev in ('with', 'recursive') or prev == ','):
                     say(t, 'alias', f'{w} is a variable of this body and a CTE name')
+                if w == 'as' and i + 1 < len(st) and st[i + 1][0] == 'w' and any(low(x) == 'from' for x in st):
+                    here.add(low(st[i + 1]))   # an output column of a subquery or CTE
                 # names that are never read as variables: INSERT INTO t (cols), SET col =
                 if w == 'insert':
                     k = next((k for k in range(i, len(st)) if st[k][1] == '(' or low(st[k]) in ('select', 'values')), len(st))
