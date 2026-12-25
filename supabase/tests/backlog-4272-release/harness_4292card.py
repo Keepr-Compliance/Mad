@@ -1,5 +1,6 @@
 """BACKLOG-4292 card rehearsal: one rolled-back call for the hosted test database, never production. Imported by gen_4292.py,
-which writes and checks harness-4292-card-rehearsal.sql and judges its answer. WRITTEN, NOT SENT.
+which writes and checks harness-4292-card-rehearsal.sql and judges its answer. Sent once on 2026-12-25 and judged OK
+(pm_comments row 4c77a7d7); gen_4292.py pins the bytes that were sent.
 
 The call has the shape of harness-4275-card-rehearsal.sql and uses that file's helpers and judge (a private copy of the module
 harness_4275card, with this card's marker and expectations). It runs the COMMITTED files; the only texts of its own are the

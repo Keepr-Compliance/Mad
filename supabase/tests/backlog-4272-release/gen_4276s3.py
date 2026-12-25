@@ -29,8 +29,8 @@ import gen_4276 as g76                                                          
 REPO, REL, PROD, rd, rt, md5, sql_lit = g76.REPO, g76.REL, g76.PROD, g76.rd, g76.rt, g76.md5, g76.sql_lit
 LIST_PATH, README_PATH = g76.LIST_PATH, g76.README_PATH
 # ---- set when this card goes behind the BACKLOG-4292 card
-FIRST = None                                       # the entry after the last one of that card
-BASE_MD5 = None                                    # md5 of RELEASE-LIST.txt through the entry before FIRST
+FIRST = 477                                        # the entry after the last one of that card
+BASE_MD5 = '9b7a67537c86d35f98e3c32bdc201e49'                                    # md5 of RELEASE-LIST.txt through the entry before FIRST
 ROWS_BEFORE = 382                                  # ledger rows once 20261222130000 is applied
 # ----
 JOINED = FIRST is not None and BASE_MD5 is not None
@@ -51,7 +51,10 @@ PIN = {g76.mig_path(V30): '6c2c8c082d581f3f38e26198a564ac03', g76.mig_path(V27):
        APPLY[V30]: '4396d3dee24b64e0c26aad5e3dfefded', APPLY[V27]: 'ecfd61c361211ae70bd1cb1423c7c86b',
        ROLLBACK[V30]: '9ba4dd33acde1ad211427c056cfed063', ROLLBACK[V27]: '988a3f5d4fec70c2e45336bc51df098f',
        KIT27: 'fb56995329f6de55601a9981ba7a1fa8', FINAL: 'a18cf43f75637f9196875ba089fa2339'}
-REHEARSAL_RUN_MD5 = None                           # set to the md5 of the bytes sent, once they were sent and judged
+REHEARSAL_RUN_MD5 = 'a6168fdc18a80de6053ec97f8bb22acc'   # the bytes sent on the hosted test database (tracker row 2e02bf95)
+APPLY_STOP_S = 10                                  # stop when an apply took longer than this, even when it answers ok
+LOGS = '~/Library/Logs/keepr-prod-apply/release-4272'
+ARM = '~/Library/Application Support/keepr-prod-apply/arm.json'
 ENTRIES = [('read', PREREAD, 'pre-read: raises unless the database is in the state the two migrations need'),
            ('apply', APPLY[V30], f'migration {V30} unchanged and its ledger row (marker `pre4276q30`)'),
            ('read', CHECK30, f'post-check of {V30}; raises'),
@@ -351,8 +354,6 @@ def readme_section(base, fb=rd):
     rows = '\n'.join(f'| {seq(i)} | {k} | `{p}` | `{md5(fb(p))}` | {r} |' for i, (k, p, r) in enumerate(ENTRIES))
     a30, a27, pre, chk, kit, post, fin = (at(p) for p in (APPLY[V30], APPLY[V27], PREREAD, CHECK30, KIT27, POSTREAD, FINAL))
     of_list = f"`RELEASE-LIST.txt` through entry {seq(len(ENTRIES) - 1)} has md5\n`{md5(base + block_text(fb))}`." if JOINED else 'The entries are not in `RELEASE-LIST.txt` yet.'
-    ran = (f'Result: file md5 `{REHEARSAL_RUN_MD5}`, sent once and judged `rehearsal: OK`. The file here is the one that was sent.'
-           if REHEARSAL_RUN_MD5 else 'Not sent yet.')
     live = '\n'.join(f'  - {k}' for k, _ in live_terms())
     return f"""{BEGIN_LINE}
 ## Entries {seq(0)}-{seq(len(ENTRIES) - 1)}: BACKLOG-4276, migrations {V30} and {V27}
@@ -368,6 +369,9 @@ Sitting 3, on a new arm. Production starts at ledger {PREV}, {ROWS_BEFORE} rows.
 - **P1.** BACKLOG-4275 and BACKLOG-4292 are applied and every entry before {pre} is done.
 - **P2.** Armed from a pushed commit; the before-note states its SHA and the list md5.
 - **P3.** Both apply files are byte for byte the ones applied on the hosted test database.
+- **P4.** A quiet window, outside minutes 20 to 26 of the hour (the erase job runs at :23).
+
+PostgreSQL: production answered 17.6 on 2026-12-25, the hosted test database 17.11: the same major version.
 
 No portal or desktop deploy has to go first. The settings card for IT admins appears with the portal that has it.
 
@@ -375,6 +379,8 @@ No portal or desktop deploy has to go first. The settings card for IT admins app
 
 Each apply replaces one function: its catalogue row only, no table. Callers do not wait. `lock_timeout` is 3 s. **Expected on
 production: about 1 s each.**
+
+`elapsed_ms` of a send is in `{LOGS}/<entry>.<attempt>.result`. Read it after {a30} and after {a27}.
 
 ### What each read guards
 
@@ -400,14 +406,19 @@ production: about 1 s each.**
 | {a30}, {a27} | P0001 `MIGRATION <version> REFUSED, nothing changed: ...` or `POST-CHECK <version> FAILED: ...`; or any other SQLSTATE | rolled back, that migration is not applied; report |
 | {a30}, {a27} | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
 | {a30}, {a27} | result unknown | the lost-answer procedure below |
-| {chk} | 22P02 `POSTCHECK Q30 REFUSED: ...`; any other error; or a compared value that differs from {pre} | {V27} is not sent; ask the coordinator before any rollback |
+| {a30}, {a27} | **ok, but `elapsed_ms` in its result file is above {APPLY_STOP_S * 1000}** | send nothing further, even on ok; delete `{ARM}`; report the time. The migration is applied: no rollback without a go |
+| {chk} | 22P02 `POSTCHECK Q30 REFUSED: ...`; or any other error | {V27} is not sent; ask the coordinator before any rollback |
+| {chk} | **ok, but `rows_grants`, `rows_result_md5` or `rows_arguments_md5` is not the value {pre} answered** | send nothing further, even on ok; delete `{ARM}`; report both answers. {V27} is not sent |
 | {kit} | 22P02 `POSTCHECK {V27} FAILED: ...`; or any other error | stop; ask the coordinator before any rollback |
 | {post} | 22P02 `POSTREAD 4276S3 REFUSED: ...`; or any other error | stop; report the terms and values |
 | {fin} | 22P02 `POSTCHECK final-4276t6 FAILED: ...`; or any other error | stop; report; no rollback |
+| {fin} | **ok, but `report_only` holds more than the one line below** | report the lines; no rollback |
 
 - The operator reads every answer before the next `next`. No red is reinterpreted during the sitting.
-- A non-empty `report_only` at {fin} comes back as `ok`; the one line expected there is the service_role grants of
-  `submission_checklist_items` (`../backlog-4263-prod/README.md`, F-12b).
+- On a red the sender deletes the arm itself (not on a first 55P03 or 40P01). On an ok it keeps it until the last
+  entry is done: a stop on an ok answer is the operator's, by deleting `{ARM}`.
+- The one `report_only` line expected at {fin} is the service_role grants of `submission_checklist_items`
+  (`../backlog-4263-prod/README.md`, F-12b).
 - A stop between the two applies leaves a working state: the two migrations do not use each other.
 
 ### Lost answer on an apply
@@ -418,6 +429,9 @@ production: about 1 s each.**
    apply row of the same version can count it too: read the rollback row first.
 3. Report. On the coordinator's go: a new arm, one `state`, then `resolve <entry> applied --read <state answer>` when the ledger row
    is present. `resolve <entry> not-applied` followed by `next` sends the apply again: only on a separate go.
+
+A rollback is sent as an apply too. For it `marker-read-4276s3.sql` reads the other way round: `ledger_row` false and `running` 0
+on its row means the rollback **was applied**; `ledger_row` true and `running` 0 means it was not.
 
 ### Rollback (not list entries)
 
@@ -433,12 +447,18 @@ Both refuse, changing nothing, when the body is not this card's or any later ver
 next sitting is applied, that one goes first.
 
 **These two go back before anything of BACKLOG-4292 or BACKLOG-4275 does.** The SQL does not protect that order downwards: a
-rollback of those two items does not look at these versions. After one, {kit} and {fin} no longer describe the database.
+rollback of those two items does not look at these versions. After one of BACKLOG-4275, {kit} and {fin} no longer describe the
+database; after one of BACKLOG-4292 they do not notice.
 
 ### Rehearsal
 
 `harness-4276s3-card-rehearsal.sql` is one rolled-back call for the hosted test database, never production. Its order, its
-expected answer and what it cannot show are in its header; `gen_4276s3.py judge <saved answer>` reads the answer. {ran}
+expected answer and what it cannot show are in its header; `gen_4276s3.py judge <saved answer>` reads the answer.
+
+Result: sent once on 2026-12-25 at commit 2df0dfa70, file md5 `{REHEARSAL_RUN_MD5}`, judged `rehearsal: OK`; 1,039.1 ms in
+all, locks held at most 954.9 ms; {fin}'s file ran at its own state for the first time and was ok (pm_comments row 2e02bf95,
+accepted in row d2505b80). The file here is the one that was sent: the check refuses when it moves. {pre}'s file was sent
+alone just before and refused there on the four terms expected of a database that is past this card.
 {END_LINE}
 """
 
