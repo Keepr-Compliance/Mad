@@ -8,8 +8,9 @@
  * The entries BOTH-*, APPS-* and REFUSED-* (BACKLOG-4276, one connection with personal and team access) were
  * approved by the owner on 2026-12-24 (pm_comments 9691adf8).
  * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): all approved on 2026-12-25.
- * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and the BACKLOG-4297 entries (CONN-*: the brokerage switch
- * for AI app connections) were approved by the owner on 2026-12-25 (pm_comments 3eea3b15).
+ * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and five BACKLOG-4297 entries (CONN-S1, CONN-S2, CONN-R1,
+ * CONN-R2, CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
+ * 3eea3b15). CONN-P1 was approved by the lane under the owner's delegation of wording (pm_comments 76adb553).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -1070,14 +1071,14 @@ export const PENDING_WORDING: {
   },
   ai_conn_desktop_off: {
     id: 'CONN-D1',
-    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal, first line, while the switch is off. Not yet on the desktop AI apps screen',
+    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal and the AI apps card of My Account, first line, while the switch is off. Not yet on the desktop AI apps screen',
     text: 'Your brokerage has turned off AI app connections.',
     approved: true,
   },
-  // BACKLOG-4297: approved on 2026-12-25 (pm_comments daa133c3)
+  // BACKLOG-4297: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 76adb553)
   ai_conn_apps_empty_off: {
     id: 'CONN-P1',
-    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal, when no app is connected and the switch is off',
+    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal and the AI apps card of My Account, when no app is connected and the switch is off',
     text: 'You have no AI apps connected.',
     approved: true,
   },
