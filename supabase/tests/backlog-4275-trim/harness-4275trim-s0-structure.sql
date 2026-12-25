@@ -378,13 +378,14 @@ BEGIN
          pg_temp.s(o), pg_temp.s('U'), 'cloud_autosave', on_), 'service_role'));
   RETURN coalesce(a ->> 'state', left(a::text, 160));
 END $h$;
--- the trim and the limit reader: refused to service_role directly (no EXECUTE), and to postgres with no claims
+-- the trim and the limit reader: refused to service_role directly (no EXECUTE), and to postgres with no claims. The message is
+-- kept: with EXECUTE granted, service_role is refused at the first table instead, with the same code
 CREATE FUNCTION pg_temp.q_caller() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; x jsonb; q record;
 BEGIN
   FOR q IN SELECT * FROM (VALUES ('trim', 'SELECT public._cloud_files_trim(1)'),
                                  ('limit', format('SELECT to_jsonb(public._cloud_file_trim_limit_mb(%L::uuid))', pg_temp.s('U')))) v(k, sql) LOOP
-    r := r || jsonb_build_object(q.k || '_service', left(pg_temp.call_as(NULL, q.sql, 'service_role'), 9));
+    r := r || jsonb_build_object(q.k || '_service', left(pg_temp.call_as(NULL, q.sql, 'service_role'), 90));
     PERFORM pg_temp.claims(NULL);
     BEGIN
       EXECUTE q.sql INTO x;
@@ -1947,7 +1948,7 @@ BEGIN
     EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261221115000')
     AND NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '20270103100000')
     AND (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_blob_erase_claim(boolean,integer,integer)')) IS NOT DISTINCT FROM '3ddf2b6857085524aca99bbc2ee5a7b6'
-    AND coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false)
+    AND coalesce((SELECT sw.messages_upload FROM public.cloud_release_switches sw WHERE sw.id), false)
     AND public._cloud_erase_job_live() IS NOT TRUE
     AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs)
     AND EXISTS (SELECT 1 FROM storage.buckets b WHERE b.id = 'cloud-deal-files')
@@ -2022,7 +2023,7 @@ BEGIN
   res := res || jsonb_build_object('C_acl_exact', pg_temp.pass(ok, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_columns', pg_temp.pass(pg_temp.q_cols() = '{"cloud_autosave_settings.files_over_limit_mb": "integer", "cloud_autosave_settings.files_over_seen_at": "timestamp with time zone", "cloud_autosave_settings.files_over_since": "timestamp with time zone", "cloud_message_files.trimmed_at": "timestamp with time zone"}'::jsonb, left((pg_temp.q_cols())::text, 900)));
   x := pg_temp.q_caller();
-  res := res || jsonb_build_object('C_caller', pg_temp.pass(x ->> 'trim_service' = 'ERR 42501' AND x ->> 'limit_service' = 'ERR 42501' AND x ->> 'trim_postgres' = 'ERR 42501' AND x ->> 'limit_postgres' = 'ERR 42501', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_caller', pg_temp.pass(x ->> 'trim_service' = 'ERR 42501 permission denied for function _cloud_files_trim' AND x ->> 'limit_service' = 'ERR 42501 permission denied for function _cloud_file_trim_limit_mb' AND x ->> 'trim_postgres' = 'ERR 42501' AND x ->> 'limit_postgres' = 'ERR 42501', left((x)::text, 900)));
   x := pg_temp.q_seed();
   res := res || jsonb_build_object('C_seed', pg_temp.pass(x ->> 'F1' = 'applied' AND x ->> 'F2' = 'applied' AND x ->> 'F3a' = 'applied' AND x ->> 'F3b' = 'applied' AND x ->> 'F4' = 'applied' AND x ->> 'V1' = 'applied' AND x ->> 'blobs_u' = '4', left((x)::text, 900)));
   x := pg_temp.q_wait();
@@ -2095,7 +2096,7 @@ BEGIN
   res := res || jsonb_build_object('C_acl_exact', pg_temp.pass(ok, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_columns', pg_temp.pass(pg_temp.q_cols() = '{"cloud_autosave_settings.files_over_limit_mb": "integer", "cloud_autosave_settings.files_over_seen_at": "timestamp with time zone", "cloud_autosave_settings.files_over_since": "timestamp with time zone", "cloud_message_files.trimmed_at": "timestamp with time zone"}'::jsonb, left((pg_temp.q_cols())::text, 900)));
   x := pg_temp.q_caller();
-  res := res || jsonb_build_object('C_caller', pg_temp.pass(x ->> 'trim_service' = 'ERR 42501' AND x ->> 'limit_service' = 'ERR 42501' AND x ->> 'trim_postgres' = 'ERR 42501' AND x ->> 'limit_postgres' = 'ERR 42501', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_caller', pg_temp.pass(x ->> 'trim_service' = 'ERR 42501 permission denied for function _cloud_files_trim' AND x ->> 'limit_service' = 'ERR 42501 permission denied for function _cloud_file_trim_limit_mb' AND x ->> 'trim_postgres' = 'ERR 42501' AND x ->> 'limit_postgres' = 'ERR 42501', left((x)::text, 900)));
   x := pg_temp.q_seed();
   res := res || jsonb_build_object('C_seed', pg_temp.pass(x ->> 'F1' = 'applied' AND x ->> 'F2' = 'applied' AND x ->> 'F3a' = 'applied' AND x ->> 'F3b' = 'applied' AND x ->> 'F4' = 'applied' AND x ->> 'V1' = 'applied' AND x ->> 'blobs_u' = '4', left((x)::text, 900)));
   x := pg_temp.q_wait();

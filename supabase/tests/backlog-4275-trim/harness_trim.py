@@ -32,6 +32,7 @@ import re
 import sqlite3
 
 import harness_f3 as H3
+import sql_scan as SCAN
 
 H2, H1, P, PF = H3.H2, H3.H1, H3.P, H3.PF
 statements, pick, line_of, block_of, mutate, dangling = H2.statements, H2.pick, H2.line_of, H2.block_of, H2.mutate, H3.dangling
@@ -494,13 +495,14 @@ BEGIN
          pg_temp.s(o), pg_temp.s('U'), 'cloud_autosave', on_), 'service_role'));
   RETURN coalesce(a ->> 'state', left(a::text, 160));
 END $h$;
--- the trim and the limit reader: refused to service_role directly (no EXECUTE), and to postgres with no claims
+-- the trim and the limit reader: refused to service_role directly (no EXECUTE), and to postgres with no claims. The message is
+-- kept: with EXECUTE granted, service_role is refused at the first table instead, with the same code
 CREATE FUNCTION pg_temp.q_caller() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; x jsonb; q record;
 BEGIN
   FOR q IN SELECT * FROM (VALUES ('trim', 'SELECT public._cloud_files_trim(1)'),
                                  ('limit', format('SELECT to_jsonb(public._cloud_file_trim_limit_mb(%L::uuid))', pg_temp.s('U')))) v(k, sql) LOOP
-    r := r || jsonb_build_object(q.k || '_service', left(pg_temp.call_as(NULL, q.sql, 'service_role'), 9));
+    r := r || jsonb_build_object(q.k || '_service', left(pg_temp.call_as(NULL, q.sql, 'service_role'), 90));
     PERFORM pg_temp.claims(NULL);
     BEGIN
       EXECUTE q.sql INTO x;
@@ -597,7 +599,7 @@ def fixtures(g):
            f"    EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{g.PREV}')\n"
            f"    AND NOT {g.LATER}\n"
            f"    AND {g.body_md5(g.CLAIM_SIG)} IS NOT DISTINCT FROM '{g.OLD_CLAIM_PIN}'\n"
-           "    AND coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false)\n"
+           "    AND coalesce((SELECT sw.messages_upload FROM public.cloud_release_switches sw WHERE sw.id), false)\n"
            "    AND public._cloud_erase_job_live() IS NOT TRUE\n"
            "    AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs)\n"
            "    AND EXISTS (SELECT 1 FROM storage.buckets b WHERE b.id = 'cloud-deal-files')\n"
@@ -635,7 +637,7 @@ def part(g):
     s += P_('C_acl_exact', 'ok', 'fa')
     s += P_('C_columns', f"pg_temp.q_cols() = '{cols}'::jsonb", 'pg_temp.q_cols()')
     s += "  x := pg_temp.q_caller();\n"
-    s += P_('C_caller', "x ->> 'trim_service' = 'ERR 42501' AND x ->> 'limit_service' = 'ERR 42501' AND x ->> 'trim_postgres' = 'ERR 42501' AND x ->> 'limit_postgres' = 'ERR 42501'", 'x')
+    s += P_('C_caller', "x ->> 'trim_service' = 'ERR 42501 permission denied for function _cloud_files_trim' AND x ->> 'limit_service' = 'ERR 42501 permission denied for function _cloud_file_trim_limit_mb' AND x ->> 'trim_postgres' = 'ERR 42501' AND x ->> 'limit_postgres' = 'ERR 42501'", 'x')
     s += "  x := pg_temp.q_seed();\n"
     s += P_('C_seed', ' AND '.join(f"x ->> '{k}' = 'applied'" for k in ALL.split(',')) + " AND x ->> 'blobs_u' = '4'", 'x')
     s += "  x := pg_temp.q_wait();\n"
@@ -1041,6 +1043,9 @@ def static_problems(files_, g):
     for s, fname in RACE.items():
         t = files_.get(f'{g.REL}/{fname}')
         bad += race_static(t, s) if t is not None else [f'race {s}: missing']
+    columns = SCAN.table_columns()
+    for p, t in files_.items():
+        bad += [f'{os.path.basename(p)}:{ln} scan {rule}: {msg}' for ln, rule, msg in SCAN.problems(t, columns)]
     names, muts = check_names(g), mutations(g)
     placed = [u for c in CALLS.values() for u in c[0]]
     if sorted(placed) != sorted(muts) or len(set(placed)) != len(placed):
@@ -1201,6 +1206,13 @@ def static_plants(g):
         ('harness: DDL in the call text', 'DDL on a public or storage object', sub(hk, tail, "  ALTER TABLE public.cloud_blobs ADD COLUMN x int;\n" + tail)),
         ('harness: a claim and a read of the state in one statement', 'in the same statement',
          sub(hk, "    a := pg_temp.q_claim(true, 500);\n    r := r || jsonb_build_object('dry', pg_temp.q_after(a),", "    r := r || jsonb_build_object('dry', pg_temp.q_after(pg_temp.q_claim(true, 500)),")),
+        # the scan of every body (sql_scan.py); the first is the line that stopped the first send of s0
+        ('scan: the alias of the switch row is the loop variable w', 'scan alias: w is', sub(hk, 'sw.messages_upload FROM public.cloud_release_switches sw WHERE sw.id', 'w.messages_upload FROM public.cloud_release_switches w WHERE w.id')),
+        ('scan: a record read before it is assigned', 'scan record: the record w', sub(hk, "  PERFORM pg_temp.put('RUN', gen_random_uuid());\n", "  PERFORM pg_temp.put('RUN', w.u);\n")),
+        ('scan: a parameter named like a column', 'scan column: size_bytes is', {**base, hk: base[hk].replace('pg_temp.q_size(k text, bytes bigint)', 'pg_temp.q_size(k text, size_bytes bigint)').replace('SET size_bytes = bytes WHERE', 'SET size_bytes = size_bytes WHERE')}),
+        ('scan: a CTE of the trim named like a variable', 'scan alias: v_n is', {**base, mk: base[mk].replace('      o AS (\n', '      v_n AS (\n')}),
+        ('scan: three columns into two variables', 'scan into: 3 expressions into 2', sub(mk, 'SELECT coalesce(array_agg(o.id ORDER BY o.id),', 'SELECT 1, coalesce(array_agg(o.id ORDER BY o.id),')),
+        ('scan: a format() argument missing', 'scan format: 3 places, 2 arguments', sub(hk, "format('SELECT public.cloud_blob_erase_claim(%L::boolean, %s, 1)', dry, lim)", "format('SELECT public.cloud_blob_erase_claim(%L::boolean, %s, %s)', dry, lim)")),
         ('race: the trim side writes a table itself', 'writes [', sub(rk, "  t0 := clock_timestamp();\n", "  t0 := clock_timestamp();\n  UPDATE public.cloud_blobs SET size_bytes = 1 WHERE false;\n")),
     ]
 

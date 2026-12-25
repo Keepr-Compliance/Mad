@@ -1,6 +1,7 @@
 # BACKLOG-4275: migration 20270103100000, online file copies over a lowered attachment limit (WRITTEN, NOT SENT)
 
-`gen_trim.py` (with `harness_trim.py`) writes every `.sql` here and the migration. Nothing here has run on PostgreSQL.
+`gen_trim.py` (with `harness_trim.py`) writes every `.sql` here and the migration. The first send of `s0` stopped in the fixture (a
+loop variable that was also a table alias); no unit has run on PostgreSQL yet.
 
 | File | What |
 |---|---|
@@ -13,7 +14,8 @@
 
 ```
 python3 -I gen_trim.py            write the files
-python3 -I gen_trim.py check      files match, static rules
+python3 -I gen_trim.py check      files match, static rules, the scan of every body (sql_scan.py)
+python3 -I sql_scan.py FILE...    the scan alone: variables that are also aliases or columns, records read too early, INTO and format() counts
 python3 -I gen_trim.py files      the send list: md5, lock class, hold estimate, expected answer
 python3 -I gen_trim.py footprint  what the calls write
 python3 -I gen_trim.py judge ANSWERS [s0]
