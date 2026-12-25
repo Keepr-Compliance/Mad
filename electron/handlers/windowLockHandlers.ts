@@ -2,8 +2,9 @@
  * Window-lock IPC (BACKLOG-4274 L3). Both channels are allowed while the
  * window is locked (`ipcLockRegistry.json`).
  *
- * - `lock:get-state`: no arguments; returns `{ locked }` (plus a display name
- *   only when LOCK_SCREEN_SHOWS_ACCOUNT is true; it is false).
+ * - `lock:get-state`: no arguments; returns `{ locked }`, plus, while locked,
+ *   the stored account's masked e-mail (never the full address or a display
+ *   name).
  * - `lock:sign-out`: no arguments; signs out the session stored on this
  *   computer and ends the lock; returns `{ success }`.
  * Neither handler reads anything the renderer sends.

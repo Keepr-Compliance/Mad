@@ -24,7 +24,7 @@ Audit logs are the authoritative record of administrative actions within the Kee
 This policy applies to all records stored in the `public.admin_audit_logs` table in the Supabase PostgreSQL database. This includes but is not limited to:
 
 - Administrative user actions (user management, role changes)
-- Authentication events (login, logout, failed attempts)
+- Authentication events (admin portal login, login denied to an account without an internal role, logout).
 - Configuration changes (organization settings, feature toggles)
 - Data access events (exports, bulk operations)
 - Security-related actions (permission changes, API key management)

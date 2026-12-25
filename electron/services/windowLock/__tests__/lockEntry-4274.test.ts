@@ -63,6 +63,9 @@ const DATA = {
   expiresAt: 1, createdAt: 1, supabaseTokens: { access_token: "a0", refresh_token: "r0" },
 } as never;
 
+/** `lock:get-state` for a locked window whose stored account is STORED_A. */
+const LOCKED_ON_A = { locked: true, account: { name: "a***@example.com" } };
+
 /** A normal (unlocked) sign-in whose save fails every retry: the flag stays set. */
 async function failedNormalSignInSave(): Promise<void> {
   mockSave.mockResolvedValue(false);
@@ -93,7 +96,7 @@ it("E1 the state: a normal sign-in's failed save leaves the flag set, then the w
 it("E2 lock:get-state answers signOutOnly only while locked and only while the flag is set", async () => {
   expect(await lockStateForWindow()).toEqual({ locked: false });
   setWindowLocked(true);
-  expect(await lockStateForWindow()).toEqual({ locked: true });
+  expect(await lockStateForWindow()).toEqual(LOCKED_ON_A);
   setWindowLocked(false);
   await failedNormalSignInSave();
   expect(await lockStateForWindow()).toEqual({ locked: false }); // never shown to an unlocked window
@@ -138,6 +141,6 @@ it("E5 a later good save clears the flag: sign-in is offered again", async () =>
   expect(await lockStateForWindow()).toEqual({ locked: true, signOutOnly: true });
   mockSave.mockResolvedValue(true);
   await expect(st.saveSignInSession(DATA)).resolves.toBe(true);
-  expect(await lockStateForWindow()).toEqual({ locked: true });
+  expect(await lockStateForWindow()).toEqual(LOCKED_ON_A);
   expect(await refuseLockedSignIn(true, { id: "supabase-a" })).toBeNull();
 });
