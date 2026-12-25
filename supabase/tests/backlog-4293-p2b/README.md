@@ -116,18 +116,13 @@ are `00000000-0000-4293-8003-*`. The apply writes one function and one ledger ro
 
 ## Cumulative post-checks (`../backlog-4263-prod`)
 
-That generator was run on this base. It gave one new line in `apply-order.txt` (`postcheck: -`, as for 20261230100000 and
-20261230110000) and nothing else: it makes a per-version file, a final file and `expected.json` facts only for migrations that
-name an object of the AI-connection or cloud lanes, and this one names none. The read-only check of this version is the
-post-check in this folder.
+That generator makes a per-version file, a final file and `expected.json` facts only for migrations that name an `mcp_`, `_mcp_`,
+`cloud_`, `_cloud_` or `ai_app_` object. This one names none, as 20261230100000 and 20261230110000 do not. So this version has one
+line in `apply-order.txt` (`postcheck: -`) and no cumulative file: the read-only check of this version is the post-check in this
+folder.
 
-This base does not hold two migrations that are applied on the hosted test database: 20261231100000 (web wrappers) and
-20270101100000 (master switch). So these cannot be generated here and are owed when the branches are chained, on a base that
-holds every migration applied before each file:
-
-- `apply-order.txt` with the lines of 20261231100000 and 20270101100000 between 20261230110000 and 20270102100000;
-- `postcheck-20261231100000.sql` and `postcheck-final-4295w1.sql`;
-- `postcheck-20270101100000.sql` and `postcheck-final-4297p1.sql`;
-- `expected.json` and that folder's `README.md`.
-
-Until then no cumulative final describes the hosted test database's present state on this branch.
+The generator was run on a base that holds every version up to this one, 20261231100000 and 20270101100000 included.
+It wrote every file as it already was: `postcheck-20261231100000.sql`, `postcheck-final-4295w1.sql`,
+`postcheck-20270101100000.sql`, `postcheck-final-4297p1.sql`, `expected.json` and that folder's `README.md`. The last final is
+`postcheck-final-4297p1.sql`. It stays valid after this version is applied, and it asserts nothing about
+`group_review_scope_for` or the ledger row 20270102100000.
