@@ -374,8 +374,8 @@ BEGIN
   RETURN t;
 END $h$;
 -- plpgsql: its table is made after the helpers, and a sql body is resolved when it is created
-CREATE FUNCTION pg_temp.sql(key text) RETURNS text[] LANGUAGE plpgsql STABLE AS $h$
-BEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key); END $h$;
+CREATE FUNCTION pg_temp.stmts(p_key text) RETURNS text[] LANGUAGE plpgsql STABLE AS $h$
+BEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = p_key); END $h$;
 CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;
 INSERT INTO pg_temp.t_sql (k, v) VALUES
 ('mig', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$LOCK TABLE public.org_ai_connection_settings IN SHARE MODE;$m$, $m$DO $pre4297p2$
@@ -2012,7 +2012,7 @@ BEGIN
   b := pg_temp.as_user('BC', 'SELECT public.mcp_disconnect_all_mine()');
   res := res || jsonb_build_object('C_off_disconnect_works', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND b -> 'ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 0 AND pg_temp.active_conns('BC') = 0, left((jsonb_build_array(a, b))::text, 900)));
   res := res || jsonb_build_object('C_tables_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x, unnest(ARRAY['public.org_ai_connection_settings', 'public.org_ai_connection_settings_audit']) y WHERE has_table_privilege(x::name, y, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')), left(('privileges')::text, 900)));
-  t := pg_temp.run_undo(pg_temp.sql('mig'), NULL);
+  t := pg_temp.run_undo(pg_temp.stmts('mig'), NULL);
   res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270105100000 REFUSED%', left((t)::text, 900)));
   -- the rollback, OT off: refused while an override names the key; without and with a wrong acknowledgement; then it runs
   t := pg_temp.run_undo(rb, '1');
@@ -2033,13 +2033,13 @@ END $h$;
 DO $unitsc2$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c2', 'started', clock_timestamp(), 'migration_md5', 'a60c19e7237911160b3a4c06299ec94e', 'rollback_md5', '1204bddf85dea06766f341002e93829d');
+  meta := jsonb_build_object('call', 'c2', 'started', clock_timestamp(), 'migration_md5', '7b99b03b69e96571c0739455a01f51a4', 'rollback_md5', '1204bddf85dea06766f341002e93829d');
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit(pg_temp.sql('mig'), NULL, pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), NULL, pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2053,7 +2053,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_enter_logs_org_off';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_enter_logs_org_off'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_enter_logs_org_off'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2067,7 +2067,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_enter_team_tools_only';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_enter_team_tools_only'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_enter_team_tools_only'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2081,7 +2081,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_enter_after_counters';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_enter_after_counters'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_enter_after_counters'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2095,7 +2095,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_enter_before_enabled';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_enter_before_enabled'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_enter_before_enabled'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2109,7 +2109,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_enter_ends_connection';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_enter_ends_connection'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_enter_ends_connection'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2123,7 +2123,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_enter_auth_uid';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_enter_auth_uid'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_enter_auth_uid'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2137,7 +2137,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_view_no_switch';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_view_no_switch'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_view_no_switch'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -2151,7 +2151,7 @@ BEGIN
   ELSE
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_approve_no_switch';
-    r := pg_temp.unit(pg_temp.sql('mig'), pg_temp.sql('M_approve_no_switch'), pg_temp.sql('rb'));
+    r := pg_temp.unit(pg_temp.stmts('mig'), pg_temp.stmts('M_approve_no_switch'), pg_temp.stmts('rb'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;

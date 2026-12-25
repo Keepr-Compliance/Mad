@@ -53,12 +53,20 @@ the six gates where none belongs (`M_refresh_gated`, `M_check_access_gated`, `M_
 `M_pre_ignores_off`, `M_rb_off_ignored`, `M_rb_any_count`, `M_rb_plan_ignored`. The offline reader runs the two connect-page functions
 only up to the new check.
 
+### Names PL/pgSQL would mix up
+
+SQLite cannot see them, and they stopped a sibling kit's first send (`55000: record "w" is not assigned yet`). `check` runs `collisions.py`
+over every DO block and function body of every file, nested ones included: a variable, parameter or loop variable that is also a table alias,
+or a column in the same statement, is red; so is a `format()` whose placeholders and arguments differ in number. It reads text: a clean
+result is not proof. `selftest` plants each shape and shows it red. The accepted hits (three phase 1 helpers
+that have run on PostgreSQL) and the reasons are in `KEEP`.
+
 ## Locks and tables written
 
 Everything in the calls is rolled back.
 
 - **Table lock:** SHARE on `org_ai_connection_settings`, per unit until it is undone, from the migration and the rollback. Reads go on; the
-  setter waits. The real apply and the rollback take the same one until commit. No other table is locked, none is rewritten.
+  setter waits, and so does deleting an organization or an auth user: the foreign keys (CASCADE, SET NULL) write that table. The real apply and the rollback take the same one until commit. No other table is locked, none is rewritten.
 - Row locks for the whole call: the `mcp_settings` row, and the shared `mcp_rate_counters` row of app registrations (another
   registration on that database waits).
 - Written by the calls: auth.users, users, organizations, organization_plans, organization_members, mcp_settings, mcp_rate_counters,
@@ -73,7 +81,9 @@ Everything in the calls is rolled back.
 1. The portal that knows `org_off` is live first: an older one shows the code as "unavailable".
 2. `precheck-20270105100000.sql`: one row, `ok`. It raises when a term is red, for instance when a brokerage is already off.
 3. `apply-20270105100000.sql` as one call. The pre-check inside runs again, under the lock.
-4. `postcheck-20270105100000.sql`: one row, `ok`; it raises when a term is red. It pins no plan row and no switch.
+4. Right after it, `postcheck-20270105100000.sql`: one row, `ok`; it raises when a term is red. It pins no plan row and no switch, so also read
+   `reported.brokerages_off` in the row and **expect 0**. A turn-off that was already running during the apply waits for the lock, then finishes
+   with the old body, which has no plan rule: the number is then not 0. Stop and report it; do not turn a switch by hand.
 5. The plan key is turned on per plan or organization afterwards. Until then nobody can turn connections off.
 
 The pre-check refuses when a later version is in the ledger. If another version block reaches a database first, renumber this one

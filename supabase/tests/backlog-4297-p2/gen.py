@@ -9,6 +9,7 @@
   python3 -I gen.py selftest [--control-green-ok]   every mutation applied and, where the reader can run it, red on its checks; every text
                                     rule red on a plant; the judge on planted answers (--control-green-ok: negative control, exits 1)
 Texts: migration.py. Calls and mutations: harness.py. PostgreSQL has not parsed any of these files."""
+import functools
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import collisions  # noqa: E402
 import harness as H  # noqa: E402
 import migration as M  # noqa: E402
 import model  # noqa: E402
@@ -114,6 +116,9 @@ def static_problems(files, latest=None, readme=None):
             w = re.search(r'\bWHERE\b(.*)$', m.group(3), re.S)
             if not w or not (re.fullmatch(r'\s*id\s*', w.group(1)) or 'pg_temp.' in w.group(1)):
                 bad.append(f'{p}: not keyed to rows of this call: {m.group(0)[:100]!r}')
+    for p, t in files.items():
+        if p.endswith('.sql'):
+            bad += name_problems(p, t)
     called = [u for c in H.CALLS.values() for u in c]
     if sorted(called) != sorted(H.MUT) or len(set(H.CHECKS)) != len(H.CHECKS):
         bad.append('harness: a mutation is in no call or in two, or a check name is used twice')
@@ -135,6 +140,11 @@ def early_problems(p, own):
             if (f'CREATE FUNCTION pg_temp.{call}(' if call else f'CREATE TEMP TABLE {name} ') not in above:
                 bad.append(f'{p}: the sql helper {m.group(1)} is created before {call or name}')
     return bad
+
+
+@functools.lru_cache(maxsize=None)
+def name_problems(p, t):
+    return collisions.scan(p, t) + collisions.formats(p, t)
 
 
 def written(hs):
@@ -187,6 +197,16 @@ def judge(text, only=None):
 TSQL = 'CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\n'
 
 
+# (what, file, text, mutated text, words): the shape that stopped the first send of the storage-limit kit (55000), in each kind of body
+COLLISIONS = [
+    ('a call variable as a table alias', f"{REL}/{H.FNAME['s0']}", 'FROM jsonb_each_text(m1) e WHERE e.value', 'FROM jsonb_each_text(m1) c WHERE c.value', 'unit: variable c is also a table alias'),
+    ('a loop record as a table alias', f"{REL}/{H.FNAME['s0']}", 'FROM pg_temp.t_tools x ORDER BY x.tool LOOP', 'FROM pg_temp.t_tools t ORDER BY t.tool LOOP', 'tools: variable t is also a table alias'),
+    ('the rollback pre-check: a DO block', RB_P, f"FROM {M.T_SET} s WHERE s.connections_enabled IS FALSE);\n  v_ack", f"FROM {M.T_SET} r WHERE r.connections_enabled IS FALSE);\n  v_ack", 'variable r is also a table alias'),
+    ('a function of the migration: a variable named as a column', MIG, 'DECLARE\n  v_uid uuid := auth.uid();\n  v_old boolean;\n', 'DECLARE\n  v_uid uuid := auth.uid();\n  v_old boolean;\n  organization_id uuid := p_org;\n',
+     'set_org_ai_connections: variable organization_id is also a column'),
+    ('a placeholder too many', f"{REL}/{H.FNAME['s0']}", "'SELECT public.get_org_ai_connections(%L::uuid)'", "'SELECT public.get_org_ai_connections(%L::uuid, %L)'", 'getc: format() has 1 argument(s)')]
+
+
 def plants():
     """(what, files, latest texts, README, words of the problem)"""
     base = all_files()
@@ -211,8 +231,9 @@ def plants():
             ('a call that commits', {**base, c0: base[c0] + 'COMMIT;\n'}, None, None, 'may commit'),
             ('a helper that is not there', sub(c0, 'CREATE FUNCTION pg_temp.my(u text)', 'CREATE FUNCTION pg_temp.mine(u text)'), None, None, 'calls pg_temp.my '),
             ('a sql helper created before its table', {**base, c0: base[c0].replace(TSQL, '').replace('CREATE FUNCTION pg_temp.unit(', TSQL + 'CREATE FUNCTION pg_temp.unit(')
-                                                      .replace('LANGUAGE plpgsql STABLE AS $h$\nBEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key); END $h$;', 'LANGUAGE sql STABLE AS $h$ SELECT x.v FROM pg_temp.t_sql x $h$;')},
-             None, None, 'the sql helper sql is created before t_sql'),
+                                                      .replace('LANGUAGE plpgsql STABLE AS $h$\nBEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = p_key); END $h$;', 'LANGUAGE sql STABLE AS $h$ SELECT x.v FROM pg_temp.t_sql x $h$;')},
+             None, None, 'the sql helper stmts is created before t_sql'),
+            *[(what, sub(p, old, new), None, None, words) for what, p, old, new, words in COLLISIONS],
             ('an update of every row', sub(c0, '   WHERE op.organization_id = pg_temp.f(o);\n', ';\n'), None, None, 'not keyed'),
             ('a longer limit', sub(c0, "transaction_timeout = '30s'", "transaction_timeout = '90s'"), None, None, 'time limits'),
             ('the README without mcp_tokens', base, None, rd(README).replace('mcp_tokens', 'x'), 'does not name public.mcp_')]
@@ -249,6 +270,9 @@ def selftest(green_ok):
         say(bool(runnable) and not green, f'     offline red: {[c for c, v in got.items() if not v]}' + (f'; STAYED GREEN {green}' if green else ''))
     print(f'{offline} mutations red offline; {len(db)} decided only on the database: {", ".join(db)}')
     say(not static_problems(all_files()), f'text rules green on the committed files {static_problems(all_files())}')
+    for what, p, old, new, _ in COLLISIONS:
+        hit = [l for l in edit(all_files()[p], old, new, what).split('\n') if l not in all_files()[p].split('\n')]
+        say(bool(hit), f'MUTATION APPLIED collision, {what}: + {hit[0].strip()[:150] if hit else "NOTHING"}')
     for what, files, latest, readme, words in plants():
         got = static_problems(files, latest, readme)
         say(any(words in g for g in got), f'text rule red on: {what}' + ('' if got else ' STAYED GREEN'))

@@ -17,7 +17,8 @@
 -- NOT CHANGED: mcp_check_access, the *_access functions, mcp_refresh, mcp_exchange_code, mcp_register_client, mcp_authorize_begin,
 --   mcp_authorize_deny, mcp_disconnect, mcp_disconnect_all_mine and the lists. No connection or token is changed or removed.
 -- Pre-check: refuses when a brokerage already has connections off, or when this version or a later one is in the ledger.
--- Locks: lock_timeout 3s; SHARE on org_ai_connection_settings until commit (the setter waits, readers do not).
+-- Locks: lock_timeout 3s; SHARE on org_ai_connection_settings until commit. Readers do not wait. The setter waits, and so does deleting
+--   an organization or an auth user (their foreign keys write that table).
 -- Rollback: supabase/tests/backlog-4297-p2/rollback-20270105100000.sql
 -- ============================================================================
 

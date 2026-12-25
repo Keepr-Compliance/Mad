@@ -141,8 +141,8 @@ BEGIN
   RETURN t;
 END $h$;
 -- plpgsql: its table is made after the helpers, and a sql body is resolved when it is created
-CREATE FUNCTION pg_temp.sql(key text) RETURNS text[] LANGUAGE plpgsql STABLE AS $h$
-BEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key); END $h$;
+CREATE FUNCTION pg_temp.stmts(p_key text) RETURNS text[] LANGUAGE plpgsql STABLE AS $h$
+BEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = p_key); END $h$;
 """.replace('ACKNAME', ACK).replace('KEY', KEY)
 
 EXTRA = ['PE', 'NL', 'SX', 'XS', 'AN']
@@ -309,7 +309,7 @@ BODY = (
     + P('C_off_disconnect_works', "a -> 'ok' = 'true'::jsonb AND b -> 'ok' = 'true'::jsonb AND pg_temp.active_conns('AG') = 0 AND pg_temp.active_conns('BC') = 0", "jsonb_build_array(a, b)")
     + P('C_tables_no_api_role', "NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x, unnest(ARRAY['public.org_ai_connection_settings', 'public.org_ai_connection_settings_audit']) y"
         " WHERE has_table_privilege(x::name, y, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))", "'privileges'")
-    + "  t := pg_temp.run_undo(pg_temp.sql('mig'), NULL);\n"
+    + "  t := pg_temp.run_undo(pg_temp.stmts('mig'), NULL);\n"
     + P('C_rerun_refused', f"t LIKE 'ERR P0001 MIGRATION {V} REFUSED%'", "t")
     + "  -- the rollback, OT off: refused while an override names the key; without and with a wrong acknowledgement; then it runs\n"
     "  t := pg_temp.run_undo(rb, '1');\n"
@@ -421,7 +421,7 @@ def call_file(call):
             (part, text), = what.items()
             rows.append(f"('{u}', {stmts(text)})")
             keys[u] = (u, None, 'rb') if part == 'mig' else ('mig', None, u)
-    q = lambda k: 'NULL' if k is None else f"pg_temp.sql('{k}')"
+    q = lambda k: 'NULL' if k is None else f"pg_temp.stmts('{k}')"
     unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
             "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; m0 jsonb; m1 jsonb; i0 jsonb; c0 jsonb; q0 jsonb; acc0 jsonb; applied text; t text; n0 bigint; n1 bigint;\n"
             "BEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
