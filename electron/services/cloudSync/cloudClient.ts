@@ -96,9 +96,10 @@ export class CloudClient {
     private readonly timeoutMs: number = CLIENT_RPC_TIMEOUT_MS,
   ) {}
 
-  async call(fn: string, args: Record<string, JsonValue>): Promise<CallResult> {
+  /** `timeoutMs`: a shorter limit for this one call; the request is aborted when it passes. */
+  async call(fn: string, args: Record<string, JsonValue>, timeoutMs: number = this.timeoutMs): Promise<CallResult> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await this.transport(fn, args, controller.signal);
       return classifyResponse(res);

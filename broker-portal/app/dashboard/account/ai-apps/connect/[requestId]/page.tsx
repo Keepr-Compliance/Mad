@@ -78,6 +78,8 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
         return <Notice message={M_C.supportSession} />;
       case 'disabled':
         return <Notice message={M_C.disabled} />;
+      case 'org_off':
+        return <Notice message={M_C.orgOff} />;
       case 'request_invalid':
         return <Notice message={M_C.requestInvalid} />;
       case 'not_entitled':
