@@ -4,7 +4,7 @@
  * not approved yet. The BACKLOG-4276 PR-3 entries (TEAM-*: the team tools' texts, the approval page's team wording
  * (version 4) and the team connect e-mail line) are drafts, not approved yet. So are the BACKLOG-4276 PR-4 entries
  * (TEAM-S*: the brokerage switch card (TEAM-S4 is registered but not served); TEAM-N1: the agents' notice, not served yet).
- * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): G-1..G-38 approved on 2026-12-25; G-39 is not approved yet.
+ * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): all approved on 2026-12-25.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -85,7 +85,7 @@ export const PENDING_WORDING: {
   readonly ai_team_switch_unconfirmed: PendingText;
   readonly ai_team_switch_failed: PendingText;
   readonly ai_team_agent_notice: PendingText;
-  // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). G-1..G-38 approved by the owner on 2026-12-25; G-39 is NOT approved
+  // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
   readonly groups_title: PendingText;
   readonly groups_line: PendingText;
   readonly groups_empty: PendingText;
@@ -685,11 +685,11 @@ export const PENDING_WORDING: {
     text: 'Role for {name} in {group}',
     approved: true,
   },
-  // Not one of the 38 texts of the approved design: a draft, NOT approved.
+  // Not one of the 38 texts of the design: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77).
   groups_err_changed: {
     id: 'G-39',
     servedAt: 'lib/groups/texts.ts; group windows: someone else changed the group while the window was open (nothing is overwritten)',
     text: 'Someone changed this group while you were editing. Close this window and open it again.',
-    approved: false,
+    approved: true,
   },
 };

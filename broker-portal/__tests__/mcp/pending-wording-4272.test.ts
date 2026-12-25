@@ -248,6 +248,8 @@ describe('the pending-wording registry', () => {
     ['groups_load_failed', 'Groups could not be loaded.'],
     ['groups_filter_label', 'Filter by group'],
     ['groups_part_label', 'Role for {name} in {group}'],
+    // BACKLOG-4293 G-39: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77)
+    ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
@@ -358,10 +360,10 @@ describe('the pending-wording registry', () => {
     for (const k of keys) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(true);
   });
 
-  it('the BACKLOG-4293 groups texts: the 38 of the approved design are approved, the one added while building is not', () => {
+  it('the BACKLOG-4293 groups texts: all 39 are approved', () => {
     const groups = ENTRIES.filter(([k]) => k.startsWith('groups_'));
-    expect(groups.filter(([, e]) => e.approved)).toHaveLength(38);
-    expect(groups.filter(([, e]) => !e.approved).map(([k]) => k)).toEqual(['groups_err_changed']);
+    expect(groups).toHaveLength(39);
+    expect(groups.filter(([, e]) => !e.approved).map(([k]) => k)).toEqual([]);
     // The forms for exactly one, as the approved design gives them.
     expect(groups.filter(([, e]) => e.one !== undefined).map(([, e]) => [e.id, e.one])).toEqual([
       ['G-11', '1 agent'],
