@@ -127,6 +127,39 @@ export type CloudSyncPullNowResult =
   | { accepted: true }
   | { accepted: false; reason: "off" | "running" | "backoff" | "recent" };
 
+/** BACKLOG-4274: why "Sync now" could not run a pass (nothing was started). */
+export type CloudSyncCannotSyncReason =
+  | "off"
+  | "needs_confirmation"
+  | "signed_out"
+  /** The person is signed in to Keepr, but the cloud session belongs to another account. */
+  | "other_account"
+  | "offline"
+  | "other_computer"
+  | "install_removed"
+  | "other_project"
+  | "turning_off"
+  | "update_needed"
+  /** The licence is not active, the account's state is on hold, or this build must not upload. */
+  | "paused";
+
+/**
+ * BACKLOG-4274: the answer to "Sync now", once the pass ended. "stopped": Keepr Cloud was turned off, or the person
+ * signed out or locked Keepr, during the pass. "recent": nothing was run, the last "Sync now" ended moments ago
+ * (CloudSyncSyncStatus.waitMs).
+ */
+export type CloudSyncNowResult =
+  | { state: "synced" | "failed" | "stopped" | "recent" }
+  | { state: "cannot_run"; reason: CloudSyncCannotSyncReason };
+
+/** BACKLOG-4274: the "Sync now" row. */
+export interface CloudSyncSyncStatus {
+  /** ISO time this user's last successful pass finished, or null. */
+  lastSyncedAt: string | null;
+  /** Milliseconds until "Sync now" can run a pass again; 0 when it can. */
+  waitMs: number;
+}
+
 export interface WindowApiCloudSync {
   getView: () => Promise<CloudSyncView>;
   turnOn: (args: { noticeVersion: number }) => Promise<CloudSyncResult>;
@@ -136,6 +169,10 @@ export interface WindowApiCloudSync {
   retry: () => Promise<CloudSyncResult>;
   /** BACKLOG-4273: a deal was opened; ask main for one cloud pass now (main decides; the answer is for logging). */
   pullNow: () => Promise<CloudSyncPullNowResult>;
+  /** BACKLOG-4274: one pass now (or the running one), answered when it ended. */
+  syncNow: () => Promise<CloudSyncNowResult>;
+  /** BACKLOG-4274: local read only, no server call. */
+  syncStatus: () => Promise<CloudSyncSyncStatus>;
   openAiApps: () => Promise<CloudSyncResult>;
   /**
    * BACKLOG-4285: the AI apps block. `refreshAddress` false reuses the address main read last (polling); true reads
