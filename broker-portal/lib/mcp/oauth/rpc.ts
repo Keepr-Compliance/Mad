@@ -790,6 +790,7 @@ export async function attachTemplateFor(cfg: ClientConfig, a: AttachTemplateArgs
 // Team tools (BACKLOG-4276), supabase/migrations/20261220160000_backlog_4276_team_readers.sql
 // mcp_team_access(p_secret text, p_at_digest bytea, p_resource text)                 (:616-645)
 //   -> {ok:true, team:boolean} | {ok:false, error:'not_connected'}
+//   From migration 20261220200000: {ok:true, team:boolean, personal:boolean}; both keys describe the grant.
 // mcp_team_list_brokerages(p_secret, p_at_digest, p_resource)                        (:648-676)
 // mcp_team_list_submissions(p_secret, p_at_digest, p_resource, p_organization_id uuid, p_statuses text[],
 //                           p_agent_ids uuid[], p_from timestamptz, p_to timestamptz, p_sort text, p_cursor text)   (:680-717)
@@ -803,12 +804,19 @@ export async function attachTemplateFor(cfg: ClientConfig, a: AttachTemplateArgs
 // organization_id was omitted and the person may read more than one brokerage.
 // ---------------------------------------------------------------------------
 
-type TeamAccessResult = { kind: 'ok'; team: boolean } | { kind: 'not_connected' } | Transport;
+type TeamAccessResult = { kind: 'ok'; team: boolean; personal?: boolean } | { kind: 'not_connected' } | Transport;
 
-/** Only exactly {ok:true, team:<boolean>} is a success; anything else (an older database included) is not. */
+/**
+ * Only exactly {ok:true, team:<boolean>} or exactly {ok:true, team:<boolean>, personal:<boolean>} is a success; anything
+ * else (an older database included) is not. The first is the answer before 20261220200000: there a connection was either
+ * team or personal, so `personal` is absent here and the route reads it as "not team".
+ */
 export function checkTeamAccessEnvelope(v: unknown): TeamAccessResult {
   if (!isObject(v)) return transport(null);
   if (v.ok === true && hasExactKeys(v, ['ok', 'team']) && typeof v.team === 'boolean') return { kind: 'ok', team: v.team };
+  if (v.ok === true && hasExactKeys(v, ['ok', 'team', 'personal']) && typeof v.team === 'boolean' && typeof v.personal === 'boolean') {
+    return { kind: 'ok', team: v.team, personal: v.personal };
+  }
   if (hasExactKeys(v, ['ok', 'error']) && refusal(v, ['not_connected'] as const)) return { kind: 'not_connected' };
   return transport(null);
 }

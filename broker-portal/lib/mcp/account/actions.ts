@@ -40,9 +40,21 @@ const APPROVE_MESSAGES: Record<string, string> = {
   invalid_request: M_C.failed,
 };
 
+/**
+ * BACKLOG-4276: what the consent page showed when it was not personal access alone. It only picks the text of a
+ * not_entitled refusal; what is granted is decided by the database from its own record of what was shown.
+ */
+const SHOWN_NOT_ENTITLED: Record<'both' | 'team', string> = { both: M_C.notEntitledAccess, team: M_C.notEntitledTeam };
+
 type Decision = 'approve' | 'deny';
 
-async function decide(which: Decision, argc: number, requestId: unknown, nonce: unknown): Promise<ConsentActionResult> {
+async function decide(
+  which: Decision,
+  argc: number,
+  requestId: unknown,
+  nonce: unknown,
+  shown: 'personal' | 'both' | 'team' = 'personal'
+): Promise<ConsentActionResult> {
   const started = Date.now();
   if (!mcpEnabled()) {
     log('consent', `${which}_off`, 404, started);
@@ -79,6 +91,7 @@ async function decide(which: Decision, argc: number, requestId: unknown, nonce: 
   }
   if (result.kind === 'refused') {
     log('consent', `${which}_${result.error}`, 200, started);
+    if (result.error === 'not_entitled' && shown !== 'personal') return refused(SHOWN_NOT_ENTITLED[shown]);
     return refused(APPROVE_MESSAGES[result.error] ?? M_C.failed);
   }
 
@@ -101,8 +114,13 @@ async function decide(which: Decision, argc: number, requestId: unknown, nonce: 
   return { kind: 'redirect', location };
 }
 
-/** Allow on the consent page. Arguments: the request id and the nonce of this render. */
+/**
+ * Allow on the consent page. Arguments: the request id and the nonce of this render; a page that showed team access adds
+ * 'both' or 'team'. Any other third argument is refused as a bad argument (the count stays 3).
+ */
 export async function approveAiApp(...args: unknown[]): Promise<ConsentActionResult> {
+  const shown = args[2];
+  if (args.length === 3 && (shown === 'both' || shown === 'team')) return decide('approve', 2, args[0], args[1], shown);
   return decide('approve', args.length, args[0], args[1]);
 }
 

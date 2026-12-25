@@ -3,8 +3,12 @@
  * Disconnect all. Exists only while MCP is on.
  *
  * BACKLOG-4263 P11: each row says whether that connection may read the emails and texts attached to the person's
- * deals (mcp_list_my_connection_access; before migration 20261123150000 the labels stay as they were), and the page
+ * deals (mcp_list_my_connection_access; without its answer a row says nothing about what it can read), and the page
  * lists the emails and texts AI apps read (mcp_list_my_message_reads), also when no app is connected.
+ *
+ * BACKLOG-4276: a connection with team access says so: alone ('mcp:team' in the list), or as a second line when the
+ * access answer says team (from migration 20261220200000). A connection without it shows nothing about team access,
+ * unless the database says this person can add it by connecting again (team_reconnect).
  */
 
 import { notFound, redirect } from 'next/navigation';
@@ -101,10 +105,15 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
   }
 
   const rows: AiAppRow[] = list.connections.map((c) => {
-    // the message permission of this connection, when the database says (after 20261123150000)
-    const messages = access !== null && access.kind === 'ok' ? access.messages.get(c.id) : undefined;
+    // what the database says about this connection; null when the call failed, was refused or left the connection out:
+    // the scope alone can understate what the app may read, so the row then has no "Allowed" line and no hint
+    const known = access !== null && access.kind === 'ok' && access.messages.has(c.id) ? access : null;
+    // a connection with team access only reads no messages, whatever the access answer says about its version
+    const messages = known !== null && !c.teamOnly ? known.messages.get(c.id) : undefined;
+    const team = known?.team.get(c.id);
+    const hasTeam = known !== null && (c.teamOnly ? team !== false : team === true);
     const allowed =
-      c.canChangeTodos === null
+      known === null || c.canChangeTodos === null
         ? null
         : messages === true
           ? c.canChangeTodos
@@ -121,7 +130,10 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
       connected: AI_APPS.connected(formatDateTime(c.consentedAt)),
       lastUsed: c.lastUsedAt === null ? AI_APPS.notUsed : AI_APPS.lastUsed(formatDate(c.lastUsedAt)),
       allowed,
+      allowedTeam: hasTeam ? AI_APPS.allowedTeam : null,
       hint: messages === false ? AI_APPS.noMessages : null,
+      templatesHint: known?.templatesReconnect.has(c.id) ? AI_APPS.templatesReconnect : null,
+      teamHint: known?.teamReconnect.has(c.id) ? AI_APPS.teamReconnect : null,
     };
   });
   return (
