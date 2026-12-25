@@ -532,8 +532,10 @@ took 23 to 120 ms; there `mcp_connections` was empty at the committed apply. `lo
 
 - The operator reads every answer before the next `next`. A non-empty `report_only` at 452 comes back as `ok`; which
   lines are expected there: `../backlog-4263-prod/README.md` (F-12b).
-- A red 452 blocks 453: the sender sends 452 again under every new arm. On the coordinator's go, send the text of
-  `postread-4276tc.sql` as a read-only query outside the sender.
+- A red 452 blocks 453: the sender sends 452 again under every new arm. On the coordinator's ruling, `accept 452 --notice <row>`
+  records the red read as accepted; the next arm then sends 453 as a normal entry.
+- The sitting of 2026-12-25 ended at a red 452 (one term about a plan row, accepted). 453 was not sent; it is the first
+  entry the next arm sends (the BACKLOG-4275 section below).
 - `postcheck-20261220200000.sql` in `../backlog-4263-prod/` is not listed: every object row it checks is also in 452.
 
 ### Lost answer on 450
@@ -584,29 +586,31 @@ BACKLOG-4275 (its section below). On that branch, after merging develop:
 ## Entries 454-465: BACKLOG-4275, migrations 20261221100000, 20261221110000, 20261221115000
 
 Sitting 1, on a new arm. Production starts at ledger 20261220200000, 375 rows. `RELEASE-LIST.txt` through entry 465 has
-md5 `a348187baf0a293a79916e7aa7f9294f`.
+md5 `e218af07d852ec86544cc8f72d061140`.
 
 | entry | kind | file | md5 | role |
 |---|---|---|---|---|
 | 454 | read | `supabase/tests/backlog-4272-release/preread-4275.sql` | `29c96a73a9ac264aecd92f9b77b15411` | pre-read: raises unless the database is in the state the three migrations need |
 | 455 | apply | `supabase/tests/backlog-4275/apply-20261221100000.sql` | `ef7b172be8e225c9c84e5ece89560da7` | migration 20261221100000 unchanged and its ledger row (marker `pre4275f1`) |
 | 456 | read | `supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql` | `097ede6ee632a7b744c3511bf6aa0d56` | post-check of 20261221100000; raises |
-| 457 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4275f1.sql` | `cc92b129553148113dbda34c09fdd483` | cumulative post-check, state through 20261221100000; raises |
+| 457 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4275f1.sql` | `92e7449c6ce5ceb7a7168121bbc1bf92` | cumulative post-check, state through 20261221100000; raises |
 | 458 | apply | `supabase/tests/backlog-4275/apply-20261221110000.sql` | `530f17d4d54c9b8f5d5a1b50155472d1` | migration 20261221110000 unchanged and its ledger row (marker `pre4275f2`) |
 | 459 | read | `supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql` | `e5b325f0370458b667feaa3f8431a175` | post-check of 20261221110000; raises |
-| 460 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4275f2.sql` | `f7a1534e0a28e46d10fff7a9aa5ebb4d` | cumulative post-check, state through 20261221110000; raises |
+| 460 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4275f2.sql` | `57ae47036ca297fdb8bd9fbbb8fdaa7e` | cumulative post-check, state through 20261221110000; raises |
 | 461 | read | `supabase/tests/backlog-4272-release/midread-4275.sql` | `102ecc32643316056b7bec4aaa77c07f` | mid-read: what 20261221115000 needs, and the locks on `storage.objects` and `auth.users`; raises |
 | 462 | apply | `supabase/tests/backlog-4275/apply-20261221115000.sql` | `0999f9e6acd6f234556960d64815850f` | migration 20261221115000 unchanged and its ledger row (marker `pre4275f3`) |
 | 463 | read | `supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql` | `25734e56ee60f68c5c6b8f12f4f19130` | post-check of 20261221115000; raises |
 | 464 | read | `supabase/tests/backlog-4272-release/postread-4275.sql` | `5830264503b3e721f2c88aaaec54e96c` | post-read: ledger, one transaction per migration; raises |
-| 465 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql` | `e2b5839b46cd11e1d57f3462aebc1c29` | cumulative post-check, state through 20261221115000; raises |
+| 465 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql` | `6cd4a1863b1915a91ae19bcdbaa76a23` | cumulative post-check, state through 20261221115000; raises |
 
 ### Before entry 454
 
-- Entry 452 is recorded as accepted with the sender's `accept` command (rulings d3f23c65, 413fade7). Without it the sender sends
-  452 again and deletes the arm.
-- Entry 453 has never been sent: this arm sends it first, for real. The go names it. It must answer ok: the ledger still ends
-  at 20261220200000 with 375 rows.
+1. The coordinator writes the notice row that accepts the red entry 452. `accept 452 --notice <that row>` records it; it sends
+   nothing. Without it the sender sends 452 again and deletes the arm. `accept` works only while the list names 452 at the same
+   path and md5, for a read whose last attempt was refused.
+2. Arm. The first `next` sends **entry 453**, for real, through the sender: it was never sent before. The go names it. It must
+   answer ok: the ledger still ends at 20261220200000 with 375 rows.
+3. Then 454 onward, one `next` at a time.
 
 ### Preconditions
 
@@ -695,4 +699,7 @@ While these three are applied, the rollback of 20261220200000 refuses (a later v
 
 `harness-4275-card-rehearsal.sql` is one rolled-back call for the hosted test database, never production. Its order, its
 expected answer and what it cannot show are in its header; `gen_4275.py judge <saved answer>` reads the answer.
+
+Result: sent once on 2026-12-25 at commit 43bd37381, file md5 `a71a907f04cd858f125a146f6c422b39`, judged `rehearsal: OK`; 1,913.7 ms in all,
+locks held at most 1,746.3 ms (pm_comments row 8f9079aa, accepted in row 8f12844e). The file here is the one that was sent.
 <!-- gen_4275 end -->

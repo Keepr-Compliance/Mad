@@ -30,8 +30,10 @@ function lockedView(view: WindowLockView): WindowLockView {
 }
 
 /**
- * How long the start waits for `lock:get-state`. Main answers it
- * synchronously; LoadingOrchestrator bounds each of its own start calls at 2 s.
+ * How long the start waits for `lock:get-state`. While locked, main reads the
+ * stored account first and waits at most 1 s for it
+ * (`LOCK_ACCOUNT_READ_TIMEOUT_MS`); LoadingOrchestrator bounds each of its own
+ * start calls at 2 s.
  */
 export const LOCK_STATE_START_TIMEOUT_MS = 3_000;
 

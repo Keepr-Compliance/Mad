@@ -478,7 +478,7 @@
 454|read|supabase/tests/backlog-4272-release/preread-4275.sql|29c96a73a9ac264aecd92f9b77b15411|13539
 455|apply|supabase/tests/backlog-4275/apply-20261221100000.sql|ef7b172be8e225c9c84e5ece89560da7|62560
 456|read|supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql|097ede6ee632a7b744c3511bf6aa0d56|30916
-457|read|supabase/tests/backlog-4263-prod/postcheck-final-4275f1.sql|cc92b129553148113dbda34c09fdd483|242370
+457|read|supabase/tests/backlog-4263-prod/postcheck-final-4275f1.sql|92e7449c6ce5ceb7a7168121bbc1bf92|242275
 458|apply|supabase/tests/backlog-4275/apply-20261221110000.sql|530f17d4d54c9b8f5d5a1b50155472d1|57207
 459|read|supabase/tests/backlog-4272-release/rollback-preread-4275f2.sql|85f8ae95dfbdbed4d1885e11bee53a34|7613
 460|apply|supabase/tests/backlog-4275/rollback-20261221110000.sql|7822d051650fd7116da1f7d3ee80a076|31402

@@ -46,7 +46,7 @@ it("locked for an unreadable stored session: sign-out only; its sign-out clears 
   setSessionFileAwaitingWrite(true); // a pending sign-in was dropped; its wait stays
   await lockForUndecidedStoredSession(async () => setWindowLocked(true));
   expect(isWindowLocked()).toBe(true);
-  expect(await lockStateForWindow(false)).toEqual({ locked: true, signOutOnly: true });
+  expect(await lockStateForWindow()).toEqual({ locked: true, signOutOnly: true });
   const reload = jest.fn();
   expect(await signOutFromLockScreen({ reloadWindow: reload })).toEqual({ success: true });
   expect(mockClear).toHaveBeenCalledTimes(1);

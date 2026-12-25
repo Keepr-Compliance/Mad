@@ -1,6 +1,6 @@
 /**
  * Every user-visible string of the My deals pages (BACKLOG-4295 PR-2), read from the pending-wording registry in this
- * one place (the AI_APPS pattern). The DEALS-* entries are not approved yet; those marked "desktop" there are the Keepr
+ * one place (the AI_APPS pattern). The DEALS-* entries were approved by the owner on 2026-12-25; those marked "desktop" there are the Keepr
  * desktop app's own strings. Words the review page already has are not here: its shared parts carry them
  * (components/submission/*Parts.tsx, lib/submissions/listWords.ts). No database text is ever shown as a message: a refusal code maps to one of the texts below.
  */

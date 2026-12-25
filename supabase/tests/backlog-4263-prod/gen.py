@@ -15,6 +15,8 @@ and, in ../backlog-4263-prod-verify/ (TEST DATABASE ONLY, never production; kept
                             database that is not the test database
   README.md
 
+and, in ../backlog-4276-term/ (TEST DATABASE ONLY): harness-4276-term.sql and README.md, the ai_team_tools term on four states.
+
 `python3 gen.py guard-control <out>`  writes the refusal control (two mutant guards, then the unmodified controls file)
 
 `python3 gen.py`          writes the files
@@ -615,6 +617,13 @@ DATA_SET['20261221115000'] = [('storage policy Cloud deal files: owner uploads r
 DATA_EXPR['storage policy Cloud deal files: owner uploads registered blob'] = (
     "(SELECT CASE WHEN strpos(x.w, 'bucket_id = ''cloud-deal-files''') > 0 AND strpos(x.w, 'split_part(') > 0 AND strpos(x.w, 'cloud_autosave_entitled()') > 0 AND strpos(x.w, 'b.uploaded_at IS NULL') > 0 AND strpos(x.w, 'b.purge_requested_at IS NULL') > 0 AND strpos(x.w, '_cloud_files_upload_open(objects.name)') > 0"
     f" THEN 'helper' ELSE coalesce(x.w, '(none)') END FROM (SELECT {_STO_WC} AS w) x)")
+# BACKLOG-4276: whether a plan includes ai_team_tools is a setting a person changes, not something a migration sets. The
+# finals whose last version is FEATURE_TERM_FROM or later pin only what 20261220150000 set: the key exists and its
+# default is 'false'. Every earlier file keeps the first term (its bytes ran on production).
+FEATURE_TERM_FROM = '20261221100000'
+FEATURE_TERM_OLD, FEATURE_TERM_NEW = 'feature ai_team_tools default and plan rows', 'feature ai_team_tools default'
+FEATURE_TERM_WANT = 'false'
+DATA_EXPR[FEATURE_TERM_NEW] = "coalesce((SELECT f.default_value FROM public.feature_definitions f WHERE f.key = 'ai_team_tools'), '(no such feature)')"
 per = {}          # version -> what the migration touched
 default_dep = {}  # assertion id -> why it rests on a default or on state from before the lane
 stmt_kinds = {}
@@ -1138,6 +1147,8 @@ for f in MIGS:
     for _name, _val in DATA_SET.get(v, []):
         state.setdefault('data', {})[_name] = _val
         touch(v, 'data', _name)
+        if _name == FEATURE_TERM_OLD:
+            state['data'][FEATURE_TERM_NEW] = FEATURE_TERM_WANT  # the later finals pin this one (final_keys)
     for _k, _x in PRE_LANE_POLICY_PINS.get(v, {}).items():
         state['prepol'][_k] = _x
         touch(v, 'prepol', _k)
@@ -1574,6 +1585,8 @@ def final_keys(versions, st):
                     keys[k2].append(x)
     keys['cons'] = [c for c in keys['cons'] if c in st['cons']]
     keys['colgrants'] = colgrant_tables(st, keys['tables'], max(versions))
+    if max(versions) >= FEATURE_TERM_FROM:
+        keys['data'] = [FEATURE_TERM_NEW if n == FEATURE_TERM_OLD else n for n in keys['data']]
     return keys
 
 
@@ -1601,9 +1614,9 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4276t1': 'a6afccbbe18fbb5c92355c0e40f3c091', 'final-4276t2': '7152fe365578ec1761e32402c23ba796', 'final-4276t3': 'cdb8dc1c4a59f4247ada808611b9d97b',
           'final-4276t4': '02944728f7c6769cdbeca7a64269b60f', 'final-4276t5': 'c9f541d685db2081ae81e29be1526e92',
           'final-4276tc': '6bc4cdb0f60960467ca39383967b2781',
-          'final-4275f1': 'cc92b129553148113dbda34c09fdd483', 'final-4275f2': 'f7a1534e0a28e46d10fff7a9aa5ebb4d',
-          'final-4275f3': 'e2b5839b46cd11e1d57f3462aebc1c29', 'final-4276t6': '5f554cd7e5f7e0ce47c935dd2594c0b4',
-          'final-4295w1': 'fab7d06ab75be8d02cca72986118d286'}
+          'final-4275f1': '92e7449c6ce5ceb7a7168121bbc1bf92', 'final-4275f2': '57ae47036ca297fdb8bd9fbbb8fdaa7e',
+          'final-4275f3': '6cd4a1863b1915a91ae19bcdbaa76a23', 'final-4276t6': 'a18cf43f75637f9196875ba089fa2339',
+          'final-4295w1': 'c27f52a4be558912a383added2378a7d'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -2110,6 +2123,13 @@ FINAL_SELECT = """SELECT CASE WHEN f.must IS NULL THEN 'ok'
 RUN_ORDER = ['final'] + VERSIONS + [n for n, _ in NAMED_FINALS]
 VERIFY_ORDER = ['final'] + TEN_VERSIONS  # the test-database harness below covers the ten (unchanged)
 FILES = {k: render(k) for k in RUN_ORDER}
+# BACKLOG-4276: the later finals read the feature's default only, never a plan row; the earlier ones keep the first term
+for _n, _l in NAMED_FINALS:
+    if _l >= FEATURE_TERM_FROM:
+        assert 'plan_features' not in FILES[_n], ('a final from FEATURE_TERM_FROM on reads plan rows', _n)
+        assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_NEW)} THEN {DATA_EXPR[FEATURE_TERM_NEW]}") == 1 and FEATURE_TERM_OLD not in FILES[_n], ('the feature term', _n)
+    elif _l >= '20261220150000':
+        assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_OLD)} THEN {DATA_EXPR[FEATURE_TERM_OLD]}") == 1 and f"({lit(FEATURE_TERM_NEW)}," not in FILES[_n], ('the first feature term', _n)
 for _n, _m in FROZEN.items():  # a frozen final is never written differently
     assert md5(FILES[_n]) == _m, ('FROZEN FINAL WOULD MOVE', _n, md5(FILES[_n]), _m)
 # BACKLOG-4276: every file whose last version is QUALIFIED_FROM or later reads returns and result without the
@@ -2389,6 +2409,9 @@ the measured text of an identical expression on an earlier table (`gen.py`, `PRE
 `PREDICTED_PREDICATE`; report only). Those of `20261203100000`, and its policy USING texts, were measured on the
 dry-run database in one rolled-back call (`gen.py`, `MEASURED_CHECKDEF_DRYRUN`, `MEASURED_PREDICATE_DRYRUN`,
 `MEASURED_POLICY_DRYRUN`; report only).
+Finals through `{FEATURE_TERM_FROM}` or later pin `{FEATURE_TERM_NEW}` = `{FEATURE_TERM_WANT}` and read no plan row: which plans include
+the feature is a setting, not schema. The files before them keep the first term (`{FEATURE_TERM_OLD}`), as they ran.
+The term's test-database harness is `../backlog-4276-term/`.
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 
@@ -2581,6 +2604,96 @@ time and continues past an error still stops there.
 forced, in the top-level guard and in the writing block) must refuse before the first write, then the unmodified
 `verify-controls.sql` runs to its rollback.
 """
+# ------------------------------------------------------------------------------------------------ BACKLOG-4276 term harness
+# ../backlog-4276-term/ (TEST DATABASE ONLY): both feature terms, copied from the finals that carry them, on four data
+# states. Generated here, so `check` fails when the harness and the finals differ.
+TREL = 'supabase/tests/backlog-4276-term'
+TDIR = os.path.join(REPO, TREL)
+TERM_FINALS = {'new': (LAST_FINAL, FEATURE_TERM_NEW, FEATURE_TERM_WANT), 'old': ('final-4276tc', FEATURE_TERM_OLD, 'false/false')}
+_K = "'ai_team_tools'"
+_DEL = f"DELETE FROM public.plan_features WHERE feature_id = (SELECT f.id FROM public.feature_definitions f WHERE f.key = {_K})"
+_INS = ("INSERT INTO public.plan_features (plan_id, feature_id, enabled) SELECT p.id, f.id, true FROM public.plans p CROSS JOIN "
+        f"public.feature_definitions f WHERE f.key = {_K} ORDER BY p.id LIMIT 1")
+TERM_ARMS = [  # (arm, statements (the last one must write exactly one row), new term, new green, old term, old green)
+    ('plan_row_present', [_DEL, _INS], 'false', True, 'false/true', False),
+    ('no_plan_row', [_DEL, _INS, _DEL], 'false', True, 'false/false', True),
+    ('default_flipped', [_DEL, f"UPDATE public.feature_definitions SET default_value = 'true' WHERE key = {_K}"], 'true', False, 'true/false', False),
+    ('key_renamed', [_DEL, f"UPDATE public.feature_definitions SET key = 'x4276_renamed' WHERE key = {_K}"], '(no such feature)', False, None, False)]
+
+
+def term_expr(which):
+    """the expression as the final's own text has it (between its WHEN name THEN and the next WHEN or END)"""
+    final, name, want = TERM_FINALS[which]
+    text = FILES[final]
+    assert text.count(f"({lit(name)}, {lit(want)})") == 1, (final, name, want)
+    at = text.index(f'WHEN {lit(name)} THEN ') + len(f'WHEN {lit(name)} THEN ')
+    ends = [i for i in (text.find(" WHEN '", at), text.find(' END\n', at)) if i >= 0]
+    expr = text[at:min(ends)]
+    assert expr == DATA_EXPR[name], ('the harness expression is not the one the final reads', final)
+    return expr
+
+
+def term_arm(arm, stmts, new, new_ok, old, old_ok):
+    q = lambda x: 'NULL' if x is None else lit(x)
+    return (f"  -- {arm}: new term {'green' if new_ok else 'red'}, old term {'green' if old_ok else 'red'}\n  BEGIN\n"
+            + ''.join(f"    x_stmt := {dq1(s)};\n    EXECUTE x_stmt;\n    GET DIAGNOSTICS x_rows = ROW_COUNT;\n" for s in stmts)
+            + f"""    EXECUTE x_new_sql INTO x_new;
+    EXECUTE x_old_sql INTO x_old;
+    EXECUTE x_state_sql INTO x_state;
+    x_ok := x_rows = 1 AND x_new IS NOT DISTINCT FROM {q(new)} AND x_old IS NOT DISTINCT FROM {q(old)}
+            AND (x_new IS NOT DISTINCT FROM {lit(TERM_FINALS['new'][2])}) = {str(new_ok).lower()} AND (x_old IS NOT DISTINCT FROM {lit(TERM_FINALS['old'][2])}) = {str(old_ok).lower()};
+    x_arm := jsonb_build_object('statement', x_stmt, 'rows', x_rows, 'read_back', x_state, 'new_term', x_new, 'new', CASE WHEN x_new IS NOT DISTINCT FROM {lit(TERM_FINALS['new'][2])} THEN 'green' ELSE 'red' END,
+                                'old_term', x_old, 'old', CASE WHEN x_old IS NOT DISTINCT FROM {lit(TERM_FINALS['old'][2])} THEN 'green' ELSE 'red' END, 'as_expected', x_ok);
+    RAISE EXCEPTION 'undo-4276-term';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'undo-4276-term' THEN RAISE; END IF;
+    x_all := x_all AND coalesce(x_ok, false);
+    r := r || jsonb_build_object({lit(arm)}, x_arm);
+  END;
+""")
+
+
+def dq1(s):
+    assert '$s4276$' not in s and '\n' not in s
+    return f'$s4276${s}$s4276$'
+
+
+TERM_HARNESS = f"""-- harness-4276-term.sql (generated by {REL}/gen.py; do not hand-edit). {NEVER}
+-- One DO block: the test-database guard, four arms (each undone in its own subtransaction), then RAISE: nothing is kept.
+-- Row writes only (public.plan_features, public.feature_definitions, the ai_team_tools rows); no LOCK, no schema change.
+-- Pass: the error text starts with TERM4276 and holds "all_as_expected": true. Run with ~/.claude/bin/kt-sql.
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '20s';
+DO $term4276$
+DECLARE
+  n bigint := 0; r jsonb := '{{}}'; x_arm jsonb; x_state jsonb; x_before jsonb; x_after jsonb;
+  x_stmt text; x_rows bigint; x_new text; x_old text; x_ok boolean; x_all boolean := true;
+  x_new_sql text := {dq1('SELECT ' + term_expr('new'))};
+  x_old_sql text := {dq1('SELECT ' + term_expr('old'))};
+  x_state_sql text := $s4276$SELECT jsonb_build_object('features', (SELECT jsonb_agg(jsonb_build_object('key', f.key, 'default_value', f.default_value) ORDER BY f.key) FROM public.feature_definitions f WHERE f.key IN ('ai_team_tools', 'x4276_renamed')), 'plan_rows', (SELECT count(*) FROM public.plan_features pf JOIN public.feature_definitions f ON f.id = pf.feature_id WHERE f.key IN ('ai_team_tools', 'x4276_renamed')))$s4276$;
+BEGIN
+{guard_checks().replace('verify-controls.sql', 'harness-4276-term.sql')}  EXECUTE x_state_sql INTO x_before;
+""" + ''.join(term_arm(*a) for a in TERM_ARMS) + """  EXECUTE x_state_sql INTO x_after;
+  x_all := x_all AND x_before = x_after;
+  RAISE EXCEPTION 'TERM4276 %', jsonb_build_object('all_as_expected', x_all, 'before', x_before, 'after_equals_before', x_before = x_after, 'arms', r);
+END
+$term4276$;
+"""
+TERM_README = f"""# The ai_team_tools term of the cumulative post-checks (BACKLOG-4276)
+
+**TEST DATABASE ONLY. Never run on production.** Generated by `../backlog-4263-prod/gen.py`; do not hand-edit. Its
+`check` fails when this harness and the finals differ.
+
+`harness-4276-term.sql` is one `DO` block that ends in `RAISE`, so nothing is kept. It evaluates the term of
+`postcheck-{TERM_FINALS['new'][0]}.sql` (new) and of `postcheck-{TERM_FINALS['old'][0]}.sql` (old), copied from those files, on four states:
+
+| Arm | New term | Old term |
+|---|---|---|
+""" + ''.join(f"| `{a}` | {'green' if no else 'red'} (`{nw}`) | {'green' if oo else 'red'} (`{'NULL' if ol is None else ol}`) |\n" for a, _, nw, no, ol, oo in TERM_ARMS) + """
+Each arm prints the statement that changed the state, its row count (must be 1), the state read back, and both values.
+Pass: `all_as_expected` is true and `after_equals_before` is true. Run: `~/.claude/bin/kt-sql harness-4276-term.sql`.
+"""
+TOUTS = {'harness-4276-term.sql': TERM_HARNESS, 'README.md': TERM_README}
 VOUTS = {'verify-run.sql': verify_run, 'verify-controls.sql': verify_controls, 'README.md': VERIFY_README}
 FIRST_WRITE = CONTROLS[0][2][0]
 GUARD_MUTANTS = {'a_production_rows_present': guard(a='n > -1'), 'b_test_marker_absent': guard(b=GUARD_B.replace("'53a3", "'0000")),
@@ -2659,6 +2772,7 @@ if len(sys.argv) > 2 and sys.argv[1] == 'guard-control':
     sys.exit(0)
 ALL_OUTS = {os.path.join(HERE, k): v for k, v in OUTS.items()}
 ALL_OUTS.update({os.path.join(VDIR, k): v for k, v in VOUTS.items()})
+ALL_OUTS.update({os.path.join(TDIR, k): v for k, v in TOUTS.items()})
 if len(sys.argv) > 1 and sys.argv[1] == 'check':
     extra = [f for f in os.listdir(HERE) if f.startswith('verify-')]
     bad = [os.path.relpath(k, REPO) for k, v in ALL_OUTS.items() if not os.path.exists(k) or open(k, encoding='utf-8').read() != v] + extra
@@ -2667,6 +2781,7 @@ if len(sys.argv) > 1 and sys.argv[1] == 'check':
     print('differs: ' + ', '.join(bad) if bad else 'all generated files match')
     sys.exit(1 if bad else 0)
 os.makedirs(VDIR, exist_ok=True)
+os.makedirs(TDIR, exist_ok=True)
 for k, v in ALL_OUTS.items():
     open(k, 'w', encoding='utf-8').write(v)
 for k in RUN_ORDER:

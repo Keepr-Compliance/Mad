@@ -51,6 +51,7 @@ ROLLBACK_PIN = {V1: '18a41f42c2d48ac47fd3b27778b61929', V2: '7822d051650fd7116da
 BASE_MD5 = 'dc9ee4cdc55c33af992d9da14d5a416a'      # RELEASE-LIST.txt through entry 453, as on develop
 FIRST = 454
 ROWS_BEFORE = 375                                  # ledger rows after entry 450
+REHEARSAL_RUN_MD5 = 'a71a907f04cd858f125a146f6c422b39'   # the bytes sent on the hosted test database (tracker row 8f9079aa)
 APPLY_STOP_S = 10                                  # ruling 413fade7: stop when the 115000 apply took longer than this
 ENTRIES = [('read', PREREAD, 'pre-read: raises unless the database is in the state the three migrations need'),
            ('apply', APPLY[V1], f'migration {V1} unchanged and its ledger row (marker `pre4275f1`)'),
@@ -374,10 +375,12 @@ md5 `{md5(base + block_text(fb))}`.
 
 ### Before entry {FIRST}
 
-- Entry 452 is recorded as accepted with the sender's `accept` command (rulings d3f23c65, 413fade7). Without it the sender sends
-  452 again and deletes the arm.
-- Entry 453 has never been sent: this arm sends it first, for real. The go names it. It must answer ok: the ledger still ends
-  at {PREV} with {ROWS_BEFORE} rows.
+1. The coordinator writes the notice row that accepts the red entry 452. `accept 452 --notice <that row>` records it; it sends
+   nothing. Without it the sender sends 452 again and deletes the arm. `accept` works only while the list names 452 at the same
+   path and md5, for a read whose last attempt was refused.
+2. Arm. The first `next` sends **entry 453**, for real, through the sender: it was never sent before. The go names it. It must
+   answer ok: the ledger still ends at {PREV} with {ROWS_BEFORE} rows.
+3. Then {FIRST} onward, one `next` at a time.
 
 ### Preconditions
 
@@ -464,6 +467,9 @@ While these three are applied, the rollback of {PREV} refuses (a later version i
 
 `harness-4275-card-rehearsal.sql` is one rolled-back call for the hosted test database, never production. Its order, its
 expected answer and what it cannot show are in its header; `gen_4275.py judge <saved answer>` reads the answer.
+
+Result: sent once on 2026-12-25 at commit 43bd37381, file md5 `{REHEARSAL_RUN_MD5}`, judged `rehearsal: OK`; 1,913.7 ms in all,
+locks held at most 1,746.3 ms (pm_comments row 8f9079aa, accepted in row 8f12844e). The file here is the one that was sent.
 {END_LINE}
 """
 
@@ -543,6 +549,8 @@ def static_problems():
     likes = re.findall(r"(NOT )?LIKE '%((?:[^']|'')*)%'", pre_block(V3))
     if [x.replace('\\', '').replace("''", "'") for n, x in likes if not n] != POLICY_HAS or [x.replace('\\', '') for n, x in likes if n] != [POLICY_HAS_NOT]:
         bad.append(f'{V3}: the policy patterns of its pre-check are not the ones the reads look for')
+    if md5(rd(REHEARSAL)) != REHEARSAL_RUN_MD5:
+        bad.append(f'{REHEARSAL}: not the file that was sent and judged; the README states its result')
     for v in VERSIONS:                       # the witness is written by v and by no later migration of the card
         w = g76.fname(WITNESS[v])
         if [x for x in VERSIONS if f'CREATE OR REPLACE FUNCTION public.{w}(' in rt(g76.mig_path(x))] != [v]:

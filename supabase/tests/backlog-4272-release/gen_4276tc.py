@@ -328,8 +328,10 @@ took 23 to 120 ms; there `mcp_connections` was empty at the committed apply. `lo
 
 - The operator reads every answer before the next `next`. A non-empty `report_only` at {d} comes back as `ok`; which
   lines are expected there: `../backlog-4263-prod/README.md` (F-12b).
-- A red {d} blocks {e}: the sender sends {d} again under every new arm. On the coordinator's go, send the text of
-  `postread-4276tc.sql` as a read-only query outside the sender.
+- A red {d} blocks {e}: the sender sends {d} again under every new arm. On the coordinator's ruling, `accept {d} --notice <row>`
+  records the red read as accepted; the next arm then sends {e} as a normal entry.
+- The sitting of 2026-12-25 ended at a red {d} (one term about a plan row, accepted). {e} was not sent; it is the first
+  entry the next arm sends (the BACKLOG-4275 section below).
 - `postcheck-{V}.sql` in `../backlog-4263-prod/` is not listed: every object row it checks is also in {d}.
 
 ### Lost answer on {b}
