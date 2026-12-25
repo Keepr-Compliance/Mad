@@ -7,7 +7,9 @@
  * Auth: CRON_SECRET bearer via lib/auth/cronAuth (refuses when CRON_SECRET is unset). An
  * unauthorized call makes no database call and sends nothing.
  *
- * Always 200 after the check, with counts only: no address, no id.
+ * Always 200 after the check, with counts only: no address, no id. backstopQueued: notices the claim had to queue
+ * itself; changesWithoutNotices: changes of the last 7 days that still have none (reported as an error when above 0).
+ * Both are absent when the claim did not answer.
  */
 
 import { NextResponse } from 'next/server';
@@ -22,6 +24,6 @@ export async function GET(req: Request): Promise<Response> {
   if (!isAuthorizedCronRequest(req.headers.get('authorization'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const { claimed, sent, queued, skipped, failed } = await drainAiConnectionNotices();
-  return NextResponse.json({ claimed, sent, queued, skipped, failed });
+  const { claimed, sent, queued, skipped, failed, backstopQueued, changesWithoutNotices } = await drainAiConnectionNotices();
+  return NextResponse.json({ claimed, sent, queued, skipped, failed, backstopQueued, changesWithoutNotices });
 }

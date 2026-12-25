@@ -51,6 +51,20 @@ def static_problems(files):
             bad.append(f'{fn}: mode')
         if f'DROP FUNCTION {M.SIGS[fn]};' not in rb:
             bad.append(f'rollback: does not drop {fn}')
+    on = M.stmt_of(mig, '_org_ai_connection_notice_on_change')
+    if " SET lock_timeout = '1s' AS $fn$" not in on or mig.count(M.CONFIG_MD5['_org_ai_connection_notice_on_change']) != 1 or files[POST_P].count('lock_timeout=1s') != 2:
+        bad.append('the trigger function: no lock limit, or no post-check pins it')
+    for p in (MIG, RB_P):
+        if re.search(r'REFERENCES auth\.|LOCK TABLE[^;]*auth\.|(ALTER|DROP) TABLE auth\.|(INSERT INTO|UPDATE|DELETE FROM) auth\.', files[p]):
+            bad.append(f'{p}: locks or writes auth.users')
+    # a check must answer red on any input, never raise: jsonb_object_keys and jsonb_array_* raise on a scalar. Keys go through pg_temp.keys, and
+    # arrays only come from pg_temp.mine, which always answers one
+    raw = 'jsonb_object_keys(' in H.BODY
+    for m in re.finditer(r'jsonb_array_(?:elements|length)\((\w+)', H.BODY):
+        raw |= m.group(1) != 'pg_temp' and re.findall(rf'(?<!\w){m.group(1)} := (\S+?)\(', H.BODY[:m.start()])[-1:] != ['pg_temp.mine']
+    raw |= any(not x.startswith('.mine(') for x in re.findall(r'jsonb_array_(?:elements|length)\(pg_temp(\.\w+\()', H.BODY))
+    if raw:
+        bad.append('harness: a check may raise on a scalar')
     # phase 1's rollback refuses while a function names its tables
     if 'org_ai_connection_settings' not in M.prosrc(M.FN[Q]):
         bad.append("phase 1's rollback would not see this migration")
@@ -125,6 +139,9 @@ def plants():
             ('the setter replaced', {**f, MIG: f[MIG] + 'CREATE OR REPLACE FUNCTION public.set_org_ai_connections(p_org uuid)\n$fn$;\n'}, 'does not write exactly'),
             ('another table altered', sub(MIG, 'CREATE TRIGGER', f'ALTER TABLE {M.AUD} ADD COLUMN x int;\nCREATE TRIGGER'), 'changes something else'),
             ('no TRUNCATE revoke', sub(MIG, f'REVOKE TRUNCATE ON TABLE {M.T} FROM anon, authenticated;\n', ''), 'not closed'),
+            ('no lock limit on the trigger function', sub(MIG, " SET lock_timeout = '1s' AS $fn$", ' AS $fn$'), 'no lock limit'),
+            ('a post-check that does not pin it', {**f, POST_P: f[POST_P].replace(", 'lock_timeout=1s'", '')}, 'no lock limit'),
+            ('a foreign key to auth.users', sub(MIG, '  user_id          uuid NOT NULL,', '  user_id          uuid NOT NULL REFERENCES auth.users (id),'), 'locks or writes auth.users'),
             ('a function left by the rollback', sub(RB_P, 'DROP FUNCTION public.org_ai_connection_notice_claim(integer);\n', ''), 'does not drop org_ai_connection_notice_claim'),
             ('a write in the pre-check file', {**f, PRE_P: f[PRE_P] + 'DELETE FROM public.x;\n'}, 'not one read-only statement'),
             ('a post-check that only answers', sub(POST_P, '::integer::text END AS answer', '::text END AS answer'), 'does not raise'),
@@ -146,6 +163,8 @@ def selftest(green_ok):
     say(counted == ['0>1', '1>0', 'None>0'], f'offline, 6 before/after pairs: counted as a change {counted} (None: never set, which is on)')
     say(model.identities(M.FN[Q]), 'offline, who made the change: display name, first and last name, none, 200 characters, no account')
     f = model.fair(M.FN[C])
+    g = model.gaps(M.FN[C])
+    say(all(g.values()), f'offline, changes without notices (9 cases) and deleted accounts (5 rows): {g}')
     say(all(f.values()), f'offline, the claim with 200 due rows of one brokerage before 1 of another: {f}')
     for u, (what, red) in H.MUT.items():
         text = what if isinstance(what, str) else what['rb']
@@ -155,16 +174,24 @@ def selftest(green_ok):
         gone = [l for l in whole.split('\n') if l not in text.split('\n')]
         say(bool(diff or gone), f'MUTATION APPLIED {u}: ' + (f'+ {diff[0].strip()[:130]}' if diff else f'- {gone[0].strip()[:130]}' if gone else 'NOTHING CHANGED'))
         queued = text.startswith(f'CREATE OR REPLACE FUNCTION public.{Q}(')
-        if not queued and u not in ('M_oldest_first', 'M_one_per_brokerage'):
+        claim = {'M_oldest_first': model.fair, 'M_one_per_brokerage': model.fair, 'M_sent_again': model.fair, 'M_gap_hidden': model.gaps, 'M_gap_every_call': model.gaps,
+                 'M_deleted_handed_out': model.gaps, 'M_deleted_alerted': model.gaps}.get(u)
+        if not queued and claim is None:
             db.append(u)
             continue
         offline += 1
-        r = model.checks(what) if queued else model.fair(what)
+        r = model.checks(what) if queued else claim(what)
         say(not any(r[c] for c in red), f'     offline red: {[c for c, v in r.items() if not v]}')
     print(f'{offline} mutations red offline; {len(db)} decided only on the database: {", ".join(db)}')
     say(not static_problems(all_files()), f'text rules green on the committed files {static_problems(all_files())}')
     for what, files, words in plants():
         say(any(words in g for g in static_problems(files)), f'text rule red on: {what}')
+    body = H.BODY
+    H.BODY = M.edit(body, "pg_temp.keys(x -> 'changed_by') = 'email,name'", "(SELECT string_agg(k, ',') FROM jsonb_object_keys(x -> 'changed_by') k) = 'email,name'")
+    say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that raises when changed_by is null')
+    H.BODY = M.edit(body, 'c := pg_temp.mine(pg_temp.claim(20));', 'c := pg_temp.claim(20);')
+    say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that reads the raw answer as an array')
+    H.BODY = body
     good = {c: {'clean': {x: 'PASS' for x in H.CHECKS}, **{u: {'T_applied': 'PASS', **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.CHECKS}} for u in us}} for c, us in H.CALLS.items()}
     wrap = lambda calls, **k: ''.join(json.dumps({'message': f'ERROR: P0001: {H.MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': M.MIG_MD5, 'rollback_md5': md5(M.ROLLBACK), **k}, 'units': u}) + '\nCONTEXT: x'}) + '\nHTTP 400\n' for c, u in calls.items())
     alter = lambda c, u, x, v: {**good, c: {**good[c], u: {**good[c][u], x: v} if x else v}}

@@ -62,7 +62,7 @@ DEPS = {'public.member_status_grants_access(text)': md5(GRANTS_BODY),
 # ------------------------------------------------------------------------------------------------ table
 TABLE = f"""CREATE TABLE {T} (
   id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id          uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  user_id          uuid NOT NULL,
   audit_id         uuid NOT NULL REFERENCES {AUD} (id) ON DELETE CASCADE,
   changed_at       timestamptz NOT NULL,
   changed_by_email text NULL,
@@ -123,9 +123,9 @@ $fn$;
 """ + grants(SIGS['_org_ai_connection_notice_queue'])
 
 HANDLER = ("  EXCEPTION WHEN OTHERS THEN   /*ON_CHANGE:keep*/\n"
-           "    RAISE WARNING 'org_ai_connection_notices: not queued with the change (%), the claim queues it', SQLSTATE;\n")
+           "    RAISE WARNING 'org_ai_connection_notices: not queued with the change (% %), the claim queues it', SQLSTATE, left(SQLERRM, 200);\n")
 FN['_org_ai_connection_notice_on_change'] = """CREATE OR REPLACE FUNCTION public._org_ai_connection_notice_on_change()
-RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' SET lock_timeout = '1s' AS $fn$
 BEGIN
   BEGIN
     PERFORM public._org_ai_connection_notice_queue(NEW.id);
@@ -134,6 +134,8 @@ BEGIN
 END
 $fn$;
 """ + grants(SIGS['_org_ai_connection_notice_on_change'])
+# the settings each function carries. The trigger's lock wait ends after 1 s as an error its handler catches; a cancelled statement is not one
+CONFIG = {fn: ['search_path=""'] + (['lock_timeout=1s'] if fn == '_org_ai_connection_notice_on_change' else []) for fn in SIGS}
 
 BACKSTOP = f"""  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
   -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
@@ -146,15 +148,38 @@ BACKSTOP = f"""  -- a change whose notices could not be written with it: queue t
                   ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
     BEGIN
       PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/
+      v_late := v_late + (SELECT count(*) FROM {T} n WHERE n.audit_id = v_audit);   /*GAP:late*/
     EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'org_ai_connection_notices: still not queued (%)', SQLSTATE;
+      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
     END;
   END LOOP;
 """
+WINDOW = "a.changed_at > now() - interval '7 days'"
+MISSING = f"""  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
+  SELECT count(*) INTO v_missing
+    FROM {AUD} a
+   WHERE {WINDOW}
+     AND {CHANGED}   /*GAP:changed*/
+     AND NOT EXISTS (SELECT 1 FROM {T} n WHERE n.audit_id = a.id)
+     AND EXISTS (SELECT 1 FROM public.organization_members m
+                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
+                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
+"""
+DELETED = f"""  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
+  UPDATE {T} n
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL   /*DELETED:skip*/
+   WHERE n.id IN (SELECT x.id FROM {T} x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
+                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+"""
+RETURN = "  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/\n"
 _c = SRC_CLAIM.replace('cloud_computer_move_notice_claim', 'org_ai_connection_notice_claim').replace('cloud_computer_move_notices', 'org_ai_connection_notices').replace('moved_at', 'changed_at')
 _c = edit(_c, '/*CALLER:move_claim*/', '/*CALLER:claim*/')
-_c = edit(_c, '  v_min integer;\n', '  v_min integer;\n  v_audit uuid;\n')
-_c = edit(_c, "  SELECT g.give_up_after,", BACKSTOP + "  SELECT g.give_up_after,")
+_c = edit(_c, '  v_min integer;\n', '  v_min integer;\n  v_audit uuid;\n  v_late integer := 0;\n  v_missing integer;\n')
+_c = edit(_c, "  SELECT g.give_up_after,", BACKSTOP + MISSING + DELETED + "  SELECT g.give_up_after,")
+_c = edit(_c, '  RETURN v_rows;\n', RETURN)
 _c = edit(_c, 'RETURNING n.id, n.user_id, n.changed_at, n.attempts)', 'RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)')
 # fair between brokerages: each one's oldest due notice first, then each one's second, and so on. The conditions stand twice: the inner ones
 # choose what is ranked, the outer ones are checked again on the locked row
@@ -232,21 +257,27 @@ PRE_TERMS = ([(f'ledger {P1V} present', f"EXISTS (SELECT 1 FROM {LEDGER} m WHERE
                 ('no trigger on the history table', f"NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('{AUD}') AND NOT t.tgisinternal)")])
 
 
-def fn_terms(fn):
+CONFIG_MD5 = {fn: md5(','.join(sorted(c))) for fn, c in CONFIG.items()}
+
+
+def fn_terms(fn, by_md5):
+    """by_md5: the migration's own DO block pins the settings as it pins the bodies (lock-timeout-first-4263.test.ts lets no top-level statement
+    name that setting); the standalone post-check names them"""
     sig, (secdef, roles) = SIGS[fn], MODES[fn]
     oid = f'pg_catalog.to_regprocedure({lit(sig)})'
     want = ', '.join(lit(r + ':EXECUTE') for r in roles)
+    cfg = 'ARRAY[' + ', '.join(lit(c) for c in CONFIG[fn]) + ']'
+    same = (f"(SELECT md5(string_agg(c, ',' ORDER BY c COLLATE \"C\")) FROM unnest(p.proconfig) c) = {lit(CONFIG_MD5[fn])}" if by_md5 else f'p.proconfig @> {cfg} AND p.proconfig <@ {cfg}')
     return [(f'{fn} body', body_ok(sig, FN_MD5[fn])),
             (f'{fn} owner mode config', f"(SELECT p.prosecdef = {str(secdef).lower()} AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres'"
-             f" AND p.proconfig = ARRAY['search_path=\"\"'] FROM pg_catalog.pg_proc p WHERE p.oid = {oid}) IS TRUE"),
+             f" AND {same} FROM pg_catalog.pg_proc p WHERE p.oid = {oid}) IS TRUE"),
             (f'{fn} exact grants', f"{oid} IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE \"C\"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC'"
              " ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o"
              " CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a"
              f" WHERE o.oid = {oid} AND a.grantee <> o.proowner) g) = ARRAY[{want}]::text[]")]
 
 
-POST_TERMS = ([t for fn in FN for t in fn_terms(fn)]
-              + [('notice table: row security, no policy, no API role',
+_more = ([('notice table: row security, no policy, no API role',
                   "(SELECT c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid)"
                   " AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE a.grantee <> c.relowner)"
                   f" FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('{T}')) IS TRUE"),
@@ -256,6 +287,7 @@ POST_TERMS = ([t for fn in FN for t in fn_terms(fn)]
                   f" AND t.tgfoid = pg_catalog.to_regprocedure('{SIGS['_org_ai_connection_notice_on_change']}'))"
                   f" FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('{AUD}') AND NOT t.tgisinternal) IS TRUE")]
               + READS + [(f'{s} unchanged', body_ok(s, w)) for s, w in DEPS.items()])
+POST_INSIDE, POST_TERMS = ([t for fn in FN for t in fn_terms(fn, by)] + _more for by in (True, False))
 values = lambda terms: ',\n'.join(f'    ({lit(k)}, {c})' for k, c in terms)
 
 
@@ -273,16 +305,19 @@ MIGRATION = f"""-- =============================================================
 -- New table org_ai_connection_notices: one row per change and recipient, with its sending state. Row security on, no policy, no privilege
 --   for PUBLIC or any API role, TRUNCATE included.
 -- New trigger {TRG} on org_ai_connection_settings_audit (after insert, each row): queues the notices in the transaction
---   of the change. An error there is a WARNING: the change stays. The next claim queues what is missing (changes of the last 7 days).
+--   of the change. An error there is a WARNING: the change stays. A lock wait there ends after 1 second, as such an error. The next claim
+--   queues what is missing (changes of the last 7 days).
 -- Recipients, fixed when the row is queued: every active (member_status_grants_access) admin and it_admin of the brokerage, the person
 --   who made the change included. A call that sets the value already in force is no change (never set = on) and queues nothing.
 -- New, service_role only, each refusing any other caller inside: org_ai_connection_notice_claim, _done, _gave_up_list, _gave_up_ack:
 --   the computer-move notices' texts (lease 5 minutes, _security_notice_backoff, _security_notice_giveup). The claim takes turns between
---   brokerages (each one's oldest due notice first) and also answers the new value, the brokerage's name and who made the change.
+--   brokerages (each one's oldest due notice first) and also answers the new value, the brokerage's name and who made the change; besides the
+--   notices, how many it had to queue itself and how many changes still have none.
 -- Who made the change (account e-mail and name) is copied into the row when it is queued; later edits do not change it. Null when that
---   account no longer existed.
+--   account no longer existed. A notice whose recipient's account was deleted is skipped ('account_deleted').
 -- New, no API role: _org_ai_connection_notice_queue, _org_ai_connection_notice_on_change.
--- Locks: lock_timeout 3s; SHARE ROW EXCLUSIVE on auth.users and org_ai_connection_settings_audit until commit (writes wait, reads do not).
+-- Locks: lock_timeout 3s; SHARE ROW EXCLUSIVE on org_ai_connection_settings_audit until commit (changes of the switch wait). auth.users: no
+--   foreign key and no lock that makes a sign-in wait.
 -- Rollback: {REL}/rollback-{V}.sql
 -- ============================================================================
 
@@ -291,7 +326,7 @@ SET LOCAL lock_timeout = '3s';
 """ + (check_block('pre4297n', PRE_TERMS, f'MIGRATION {V} REFUSED, nothing changed') + '\n' + _s('table') + TABLE + '\n'
        + _s('who gets a notice (no API role)') + FN['_org_ai_connection_notice_queue'] + '\n' + FN['_org_ai_connection_notice_on_change'] + TRIGGER + '\n'
        + _s('email job (service_role; every check is inside)')
-       + '\n'.join(FN[f] for f in FN if MODES[f][0]) + '\n' + _s('post-check') + check_block('post4297n', POST_TERMS, f'POST-CHECK {V} FAILED'))
+       + '\n'.join(FN[f] for f in FN if MODES[f][0]) + '\n' + _s('post-check') + check_block('post4297n', POST_INSIDE, f'POST-CHECK {V} FAILED'))
 MIG_MD5 = md5(MIGRATION)
 APPLY = (f"-- apply-{V}.sql (generated by {REL}/gen.py; do not hand-edit) marker: pre4297n\n-- Migration: {MIG}  file md5 {MIG_MD5}\n"
          "-- One transaction: the migration text unchanged, then its ledger row. Send this file as one call.\n\n"

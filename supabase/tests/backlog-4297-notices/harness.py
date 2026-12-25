@@ -33,7 +33,7 @@ CREATE FUNCTION pg_temp.job(q text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ S
 CREATE FUNCTION pg_temp.claim(n int) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ SELECT pg_temp.job(format('public.org_ai_connection_notice_claim(%s)', n)) $h$;
 -- the claimed rows of this call's people (the test database may hold others)
 CREATE FUNCTION pg_temp.mine(a jsonb) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
-  SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a) = 'array' THEN a ELSE '[]' END) x WHERE (x ->> 'user_id')::uuid IN (SELECT t.v FROM pg_temp.t_fx t)
+  SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a -> 'notices') = 'array' THEN a -> 'notices' ELSE '[]' END) x WHERE (x ->> 'user_id')::uuid IN (SELECT t.v FROM pg_temp.t_fx t)
 $h$;
 CREATE FUNCTION pg_temp.done(i text, n int, st text, e text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
   SELECT pg_temp.job(format('public.org_ai_connection_notice_done(%L::uuid, %s, %L, %L)', i, n, st, e))
@@ -70,6 +70,18 @@ BEGIN
   END IF;
   SET LOCAL session_replication_role = origin;
 END $h$;
+-- u's account and profile are gone (triggers off: nothing else is removed)
+CREATE FUNCTION pg_temp.gone(u text) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  SET LOCAL session_replication_role = replica;
+  DELETE FROM public.users WHERE id = pg_temp.f(u);
+  DELETE FROM auth.users WHERE id = pg_temp.f(u);
+  SET LOCAL session_replication_role = origin;
+END $h$;
+-- an object's keys, sorted; NULL for anything else (jsonb_object_keys raises on a scalar)
+CREATE FUNCTION pg_temp.keys(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
+  SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(CASE WHEN jsonb_typeof(a) = 'object' THEN a ELSE '{}'::jsonb END) k
+$h$;
 -- the account address the fixture gave u
 CREATE FUNCTION pg_temp.addr(u text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test' $h$;
 -- the statements with acknowledgement ack, then everything undone: what they answered
@@ -136,8 +148,9 @@ BODY = (
     "  t := pg_temp.run(mig);\n" + ck('C_applies', "t = 'ok'", 't') + "  IF t <> 'ok' THEN RETURN res; END IF;\n"
     "  IF extra IS NOT NULL THEN t := pg_temp.run(extra); res := res || jsonb_build_object('T_applied', pg_temp.pass(t = 'ok', t)); IF t <> 'ok' THEN RETURN res; END IF; END IF;\n"
     "  PERFORM pg_temp.claim(0);\n"
+    + ck('C_lock_limit', f"(SELECT p.proconfig @> ARRAY['lock_timeout=1s'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{M.SIGS['_org_ai_connection_notice_on_change']}'))", "'the trigger function has no lock limit'")
     # one change, never set before -> off
-    "  a := pg_temp.setc('AD', 'OT', false);\n  t := pg_temp.who('OT');\n"
+    +    "  a := pg_temp.setc('AD', 'OT', false);\n  t := pg_temp.who('OT');\n"
     + ck('C_setter_answers', "a = '{\"ok\": true, \"connections_enabled\": false}'::jsonb", 'a::text')
     + ck('C_off_one_each', f"t = '{who(WANT)}'", 't')
     + ck('C_changer_included', "t ~ '(^|,)AD:1(,|$)'", 't')
@@ -147,9 +160,9 @@ BODY = (
     # recipients are fixed at the change
     + "  PERFORM pg_temp.later(true);\n"
     # the e-mail job
-    "  b := pg_temp.mine(pg_temp.claim(50));\n"
-    + ck('C_claim_keys', "(SELECT bool_and((SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(x) k) = 'attempts,changed_at,changed_by,enabled,id,organization_name,user_id'"
-         " AND (SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(x -> 'changed_by') k) = 'email,name') FROM jsonb_array_elements(b) x)", 'b::text')
+    "  q0 := pg_temp.claim(50);\n  b := pg_temp.mine(q0);\n"
+    + ck('C_claim_keys', "pg_temp.keys(q0) = 'backstop_queued,changes_without_notices,notices' AND (SELECT bool_and(pg_temp.keys(x) = 'attempts,changed_at,changed_by,enabled,id,organization_name,user_id'"
+         " AND pg_temp.keys(x -> 'changed_by') = 'email,name') FROM jsonb_array_elements(b) x)", 'q0::text')
     + ck('C_claim_says', "(SELECT bool_and(x ->> 'enabled' = 'false' AND x ->> 'organization_name' = 'Fixture 4297 OT' AND x ->> 'attempts' = '1') FROM jsonb_array_elements(b) x)", 'b::text')
     + ck('C_identity_at_change', "(SELECT bool_and(x #>> '{changed_by,name}' = 'Fixture 4297 AD' AND x #>> '{changed_by,email}' = pg_temp.addr('AD')) FROM jsonb_array_elements(b) x)", 'b::text')
     + ck('C_fixed_at_change', "(SELECT string_agg(z.k, ',' ORDER BY z.k) FROM jsonb_array_elements(b) x JOIN pg_temp.t_fx z ON z.v = (x ->> 'user_id')::uuid) = 'A2,AD,IT'", 'b::text')
@@ -180,9 +193,12 @@ BODY = (
     + f"  ALTER TABLE {T} ADD CONSTRAINT x4297_broken CHECK (false) NOT VALID;\n  a := pg_temp.setc('XA', 'OX', false);\n"
     + ck('C_error_keeps_change', "a = '{\"ok\": true, \"connections_enabled\": false}'::jsonb AND (SELECT s.connections_enabled IS FALSE FROM public.org_ai_connection_settings s WHERE s.organization_id = pg_temp.f('OX'))"
          " AND (SELECT count(*) = 2 FROM public.org_ai_connection_settings_audit x WHERE x.organization_id = pg_temp.f('OX')) AND pg_temp.who('OX') = ''", 'a::text')
-    + ck('C_claim_survives_error', "jsonb_typeof(pg_temp.claim(0)) = 'array'", "'the claim failed'")
-    + f"  ALTER TABLE {T} DROP CONSTRAINT x4297_broken;\n  UPDATE public.org_ai_connection_settings_audit SET changed_by = NULL WHERE organization_id = pg_temp.f('OX');\n  PERFORM pg_temp.claim(0); PERFORM pg_temp.claim(0);\n"
+    + "  c := pg_temp.claim(0);\n"
+    + ck('C_claim_survives_error', "jsonb_typeof(c -> 'notices') = 'array'", 'c::text')
+    + ck('C_gap_reported', "c -> 'changes_without_notices' = '1' AND c -> 'backstop_queued' = '0'", 'c::text')
+    + f"  ALTER TABLE {T} DROP CONSTRAINT x4297_broken;\n  UPDATE public.org_ai_connection_settings_audit SET changed_by = NULL WHERE organization_id = pg_temp.f('OX');\n  c := pg_temp.claim(0); a := pg_temp.claim(0);\n"
     + ck('C_error_queued_later', f"pg_temp.who('OX') = '{who(XWANT)}'", "pg_temp.who('OX')")
+    + ck('C_gap_closed', "c -> 'backstop_queued' = '3' AND c -> 'changes_without_notices' = '0' AND a -> 'backstop_queued' = '0' AND a -> 'changes_without_notices' = '0'", "c::text || a::text")
     + "  c := pg_temp.mine(pg_temp.claim(50));\n"
     + ck('C_changer_gone_null', "(SELECT count(*) = 3 AND bool_and(x -> 'changed_by' = 'null'::jsonb) FROM jsonb_array_elements(c) x WHERE x ->> 'organization_name' = 'Fixture 4297 OX')", 'c::text')
     # 201 older due notices of OT (67 changes, 3 people), one newer of OX: one claim of the sender's size reaches OX, and every one comes out
@@ -195,6 +211,11 @@ BODY = (
     + ck('C_fair_sent_early', "(SELECT min(x.i) <= 2 FROM jsonb_array_elements(c) WITH ORDINALITY x(v, i) WHERE x.v ->> 'user_id' = pg_temp.s('XI'))", 'c::text')
     + "  n := jsonb_array_length(c);\n  FOR k IN 1..5 LOOP n := n + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;\n"
     + ck('C_fair_drops_none', "n = 202", 'n::text')
+    # the changer's own account is deleted before the send: that notice is skipped, the others still name the person
+    + "  a := pg_temp.setc('IT', 'OT', false);\n  PERFORM pg_temp.gone('IT');\n  c := pg_temp.mine(pg_temp.claim(50));\n"
+    + ck('C_deleted_skipped', "(SELECT string_agg(z.k, ',' ORDER BY z.k) FROM jsonb_array_elements(c) x JOIN pg_temp.t_fx z ON z.v = (x ->> 'user_id')::uuid) = 'A2,AD'"
+         f" AND (SELECT count(*) = 1 FROM {T} n WHERE n.user_id = pg_temp.f('IT') AND n.status = 'skipped' AND n.last_error = 'account_deleted' AND n.attempts = 0)", 'c::text')
+    + ck('C_deleted_changer_named', "(SELECT bool_and(x #>> '{changed_by,name}' = 'Fixture 4297 IT' AND x #>> '{changed_by,email}' = pg_temp.addr('IT')) FROM jsonb_array_elements(c) x)", 'c::text')
     # no API role
     + f"  t := '';\n  FOREACH r IN ARRAY {arr(ROLES)} LOOP\n"
     f"    FOREACH q IN ARRAY ARRAY['SELECT to_jsonb(count(*)) FROM {T}', 'SELECT to_jsonb(1) FROM public._org_ai_connection_notice_queue(gen_random_uuid()) z'] LOOP\n"
@@ -222,6 +243,8 @@ CHECKS = re.findall(r"jsonb_build_object\('(C_\w+)', pg_temp\.pass", BODY)
 _q, _t, _cl = '_org_ai_connection_notice_queue', '_org_ai_connection_notice_on_change', 'org_ai_connection_notice_claim'
 e = lambda fn, old, new: edit(FN[fn], old, new, fn)
 _noauth = lambda fn, k: e(fn, f"IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:{k}*/", 'IF false THEN')
+_due = lambda k: f"     WHERE x.status = 'due'\n       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:{k}*/"
+_sent = lambda k: _due(k).replace("= 'due'", "IN ('due', 'sent')")
 MUT = {
     # who gets one
     'M_to_every_role': (e(_q, "m.role IN ('admin', 'it_admin')", 'true'), ['C_off_one_each', 'C_nobody_else']),
@@ -241,19 +264,25 @@ MUT = {
     'M_no_trigger': (f'DROP TRIGGER {TRG} ON {AUD};\n', ['C_off_one_each']),
     'M_error_stops_change': (e(_t, M.HANDLER, ''), ['C_error_keeps_change']),
     # the e-mail job
+    'M_no_lock_limit': (f"ALTER FUNCTION {M.SIGS[_t]} RESET lock_timeout;\n", ['C_lock_limit']),
     'M_no_backstop': (e(_cl, '      PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/\n', '      NULL;\n'), ['C_error_queued_later']),
     'M_no_lease': (edit(e(_cl, "lease_until = now() + interval '5 minutes'", 'lease_until = NULL'), 'next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)', 'next_attempt_at = now()'), ['C_leased']),
-    'M_sent_again': (e(_cl, "     WHERE x.status = 'due'\n       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/", "     WHERE x.status IN ('due', 'sent')\n       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/"), ['C_sent_never_again']),
+    'M_sent_again': (edit(e(_cl, _due('ranked'), _sent('ranked')), _due('free'), _sent('free'), 'the locked rows'), ['C_sent_never_again']),
     'M_old_attempt_accepted': (e('org_ai_connection_notice_done', '     AND n.attempts = p_attempts\n', ''), ['C_late_done_ignored']),
     'M_one_more_key': (e(_cl, "'enabled', a.enabled_after,", "'enabled', a.enabled_after, 'organization_id', o.id,"), ['C_claim_keys']),
     'M_ack_any_status': (e('org_ai_connection_notice_gave_up_ack', "AND n.status = 'failed' AND n.alerted_at IS NULL", 'AND n.alerted_at IS NULL'), ['C_gave_up_acked']),
     'M_oldest_first': (e(_cl, 'ORDER BY r.turn, x.changed_at, x.id', 'ORDER BY x.changed_at, x.id'), ['C_fair']),
     'M_fair_but_sent_last': (e(_cl, 'ORDER BY u.turn, u.changed_at, u.id', 'ORDER BY u.changed_at, u.id'), ['C_fair_sent_early']),
     'M_one_per_brokerage': (e(_cl, 'JOIN r ON r.id = x.id\n', 'JOIN r ON r.id = x.id AND r.turn = 1\n'), ['C_fair']),
-    'M_rest_skipped': (e(_cl, '  RETURN v_rows;\n', f"  UPDATE {T} n SET status = 'skipped' WHERE n.status = 'due' AND n.attempts = 0;\n  RETURN v_rows;\n"), ['C_fair_drops_none']),
+    'M_rest_skipped': (e(_cl, M.RETURN, f"  UPDATE {T} n SET status = 'skipped' WHERE n.status = 'due' AND n.attempts = 0;\n" + M.RETURN), ['C_fair_drops_none']),
     'M_name_read_later': (e(_cl, "jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name)",
                             "jsonb_build_object('email', u.changed_by_email, 'name', (SELECT z.display_name FROM public.users z WHERE z.email LIKE '%-renamed-profile@example.test' LIMIT 1))"), ['C_identity_at_change']),
     'M_address_from_profile': (e(_q, 'acc.email,', 'p.email,'), ['C_identity_at_change']),
+    'M_gap_hidden': (e(_cl, '   /*GAP:changed*/', ' AND false'), ['C_gap_reported']),
+    'M_gap_every_call': (e(_cl, M.CHANGED + '   /*GAP:changed*/', 'true'), ['C_gap_closed']),
+    'M_gap_late_uncounted': (e(_cl, f'      v_late := v_late + (SELECT count(*) FROM {T} n WHERE n.audit_id = v_audit);   /*GAP:late*/\n', ''), ['C_gap_closed']),
+    'M_deleted_handed_out': (e(_cl, M.DELETED, ''), ['C_deleted_skipped']),
+    'M_deleted_alerted': (e(_cl, "SET status = 'skipped', last_error = 'account_deleted'", "SET status = 'failed', last_error = 'account_deleted'"), ['C_deleted_skipped']),
     # who may call and read
     'M_claim_any_caller': (_noauth(_cl, 'claim'), ['C_job_checks_caller']),
     'M_done_any_caller': (_noauth('org_ai_connection_notice_done', 'done'), ['C_job_checks_caller']),
@@ -269,8 +298,11 @@ MUT = {
     'M_rb_any_count': ({'rb': edit(M.ROLLBACK, M.RB_COMPARE, '  ELSIF false THEN\n')}, ['C_rb_refuses_wrong_count']),
 }
 _n = list(MUT)
-CALLS = {'s0': ['M_no_trigger'], 'c1': _n[:7], 'c2': _n[7:12] + _n[13:15], 'c3': _n[15:20], 'c4': _n[20:26], 'c5': _n[26:]}
-FNAME = {'s0': 'harness-4297n-s0-structure.sql', **{f'c{i}': f'harness-4297n-controls-{i}.sql' for i in (1, 2, 3, 4, 5)}}
+_at = lambda a, b: _n[_n.index(a):_n.index(b)]
+CALLS = {'s0': ['M_no_trigger'], 'c1': _at('M_to_every_role', 'M_every_call'), 'c2': _at('M_every_call', 'M_no_trigger') + _at('M_error_stops_change', 'M_no_lease'),
+         'c3': _at('M_no_lease', 'M_oldest_first'), 'c4': _at('M_oldest_first', 'M_gap_hidden'), 'c5': _at('M_claim_any_caller', 'M_rb_unsent_ignored') + _n[_n.index('M_rb_unsent_ignored'):],
+         'c6': _at('M_gap_hidden', 'M_claim_any_caller')}
+FNAME = {'s0': 'harness-4297n-s0-structure.sql', **{f'c{i}': f'harness-4297n-controls-{i}.sql' for i in (1, 2, 3, 4, 5, 6)}}
 
 
 def call_file(call):
@@ -282,7 +314,7 @@ def call_file(call):
         keys[u] = ('mig', u, 'rb') if isinstance(what, str) else ('mig', None, u)
     q = lambda k: 'NULL' if k is None else f"(SELECT x.v FROM pg_temp.t_sql x WHERE x.k = '{k}')"
     unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
-            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; t text; r text; q text; i1 text; i2 text; n bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
+            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; n bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
     main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;", "BEGIN",
             f"  meta := jsonb_build_object('call', '{call}', 'migration_md5', '{M.MIG_MD5}', 'rollback_md5', '{md5(M.ROLLBACK)}');"]
     for u in keys:

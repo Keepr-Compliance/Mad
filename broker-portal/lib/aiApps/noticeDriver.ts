@@ -15,6 +15,7 @@
  *      only. The answer of the list also tells the database's age: PGRST202/42883 (function missing) = a database
  *      without migration 20261210100000, and only then does the run use today's behaviour (the "old" mode below).
  *   2. Claim (one call; the database sets each row's next try at claim).
+ *      A copy whose claim reports gaps (NoticeConfig.gaps) logs them here; events without a notice raise one signal.
  *   3. Rows, one at a time, while the run is younger than NOTICE_RUN_BUDGET_MS. One e-mail per claimed row: rows
  *      are never merged or skipped for sharing a person. The run stops starting rows on the first 429/5xx from the
  *      mail provider. Rows not tried get NO call: their lease expires and their next try was set at claim.
@@ -81,6 +82,9 @@ export const GAVE_UP_ACK_FN = 'security_notice_gave_up_ack';
 export const ACK_CHUNK = 500;
 
 export interface DrainSummary {
+  /** Only from a copy whose claim reports gaps (NoticeConfig.gaps). */
+  backstopQueued?: number;
+  changesWithoutNotices?: number;
   claimed: number;
   sent: number;
   queued: number;
@@ -115,6 +119,8 @@ export const RUN_CODES = {
   listInvalid: 'list_answer_invalid',
   ackError: 'ack_error',
   ackTimeout: 'ack_timeout',
+  backstopQueued: 'backstop_queued',
+  changesWithoutNotices: 'changes_without_notices',
 } as const;
 
 export interface NoticeRow {
@@ -140,6 +146,11 @@ export interface NoticeConfig<R extends NoticeRow> {
   /** The copy's own give-up list and acknowledgement. Absent: the shared pair of migration 20261210100000. */
   gaveUp?: { listFn: string; ackFn: string; parse(_data: unknown): GiveUpGroup[] | null };
   parse(_data: unknown): R[] | null;
+  /**
+   * What the claim's answer says about events that had no notice: how many notices the claim itself had to queue, and
+   * how many events still have none. Called only after `parse` accepted the answer.
+   */
+  gaps?(_data: unknown): { backstopQueued: number; changesWithoutNotices: number };
   eventTime(_row: R): string;
 }
 
@@ -497,6 +508,16 @@ export async function runNoticeJob<R extends NoticeRow>(config: NoticeSenderConf
     return summary;
   }
   summary.claimed = rows.length;
+  if (config.gaps) {
+    const g = config.gaps(data);
+    summary.backstopQueued = g.backstopQueued;
+    summary.changesWithoutNotices = g.changesWithoutNotices;
+    if (g.backstopQueued > 0) noticeLog('warn', code(run, RUN_CODES.backstopQueued), g.backstopQueued);
+    if (g.changesWithoutNotices > 0) {
+      noticeLog('error', code(run, RUN_CODES.changesWithoutNotices), g.changesWithoutNotices);
+      signalOnce(run, 'claim', config.kind, RUN_CODES.changesWithoutNotices);
+    }
+  }
 
   const origin = portalOrigin();
   let stopped: string | null = null;

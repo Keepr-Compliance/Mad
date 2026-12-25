@@ -226,7 +226,7 @@ export const PENDING_WORDING: {
   readonly groups_filter_label: PendingText;
   readonly groups_part_label: PendingText;
   readonly groups_err_changed: PendingText;
-  // BACKLOG-4297: the e-mail about a change of the AI app connections switch. NOT approved yet
+  // BACKLOG-4297: the e-mail about a change of the AI app connections switch, approved on 2026-12-25 (pm_comments b4b63fdd)
   readonly switch_email_subject_off: PendingText;
   readonly switch_email_subject_on: PendingText;
   readonly switch_email_off: PendingText;
@@ -1370,59 +1370,59 @@ export const PENDING_WORDING: {
     text: 'Someone changed this group while you were editing. Close this window and open it again.',
     approved: true,
   },
-  // BACKLOG-4297: the e-mail to a brokerage's admins and IT admins when the AI app connections switch changes. NOT approved yet.
+  // BACKLOG-4297: the e-mail to a brokerage's admins and IT admins when the AI app connections switch changes. Approved on 2026-12-25 by the lane under the owner's delegation (pm_comments b4b63fdd).
   switch_email_subject_off: {
     id: 'CONN-E1',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the subject, connections turned off',
     text: 'AI app connections were turned off for your brokerage',
-    approved: false,
+    approved: true,
   },
   switch_email_subject_on: {
     id: 'CONN-E2',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the subject, connections turned on',
     text: 'AI app connections were turned on for your brokerage',
-    approved: false,
+    approved: true,
   },
   switch_email_off: {
     id: 'CONN-E3',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned off',
     text: 'On {when}, {name} turned off AI app connections for {brokerage}.',
-    approved: false,
+    approved: true,
   },
   switch_email_on: {
     id: 'CONN-E4',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned on',
     text: 'On {when}, {name} turned on AI app connections for {brokerage}.',
-    approved: false,
+    approved: true,
   },
   switch_email_off_no_name: {
     id: 'CONN-E5',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned off by a person whose account no longer exists',
     text: 'On {when}, AI app connections were turned off for {brokerage}.',
-    approved: false,
+    approved: true,
   },
   switch_email_on_no_name: {
     id: 'CONN-E6',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned on by a person whose account no longer exists',
     text: 'On {when}, AI app connections were turned on for {brokerage}.',
-    approved: false,
+    approved: true,
   },
   switch_email_off_means: {
     id: 'CONN-E7',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned off',
     text: 'AI apps have stopped working with Keepr for everyone in your brokerage. Connections are kept and work again when an admin turns this back on.',
-    approved: false,
+    approved: true,
   },
   switch_email_on_means: {
     id: 'CONN-E8',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned on',
     text: 'People in your brokerage can use AI apps with Keepr again. Their connections were kept.',
-    approved: false,
+    approved: true,
   },
   switch_email_unexpected: {
     id: 'CONN-E9',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the last line, both ways',
     text: 'If you did not expect this, ask your other admins, and contact support if none of them made this change.',
-    approved: false,
+    approved: true,
   },
 };

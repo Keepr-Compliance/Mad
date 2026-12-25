@@ -4,7 +4,7 @@
 `migration.py` (texts) and `harness.py` (calls, mutations). Do not hand-edit them. Phase 1 is `../backlog-4297/`.
 
 **No PostgreSQL has parsed any of these files.** Offline, `gen.py selftest` runs the recipients statement and the claim's choice of
-rows as they are written through SQLite (`model.py`), with 15 of the 37 mutations. The other 22, and everything about the trigger, the
+rows as they are written through SQLite (`model.py`), with 20 of the 43 mutations. The other 23, and everything about the trigger, the
 grants, the leases and the rollback, are decided only on the database.
 
 ## What it adds
@@ -21,14 +21,21 @@ No existing function is replaced. The sender is `broker-portal/lib/aiApps/switch
 - **Recipients are fixed when the change is made** (as the connect e-mail fixes its person): active admins and IT admins, the changer
   included. The address is looked up when the e-mail is sent. An admin added later gets none; one removed before the send still gets it.
 - **Who made the change is copied into the row when it is queued**: the account e-mail (`auth.users`) and the name (`users`: display name, else
-  first and last name, 200 characters). A later rename, a new address or a deleted account does not change a waiting notice. The copy goes
+  first and last name, 200 characters). For a row queued by a later claim (below) that is the identity at that time, not at the time of the
+  change. A later rename, a new address or a deleted account does not change a waiting notice. The copy goes
   with the row: 30 days after the change, or 90 for a given-up row whose alert was acknowledged.
 - **The claim takes turns between brokerages**: each one's oldest due notice first, then each one's second. Many changes in one brokerage
   delay only its own notices. None is dropped or merged. The answer and the backstop use the same order.
 - **A change is a change of the value.** Never set means on. Setting the value already in force writes a history row and sends nothing.
 - **An error while queuing never stops the change.** It is a WARNING in the database log, and the next claim (every 5 minutes) queues the
   missing rows, for changes of the last 7 days, to those who are admins at that moment. The connect e-mail does the opposite since 20261123170000 (no notice, no connection).
-  A cancelled statement (statement timeout) still cancels the change: PostgreSQL does not let a handler of OTHERS catch it.
+  A lock wait in the trigger ends after 1 second (`lock_timeout` on the trigger function) and is such an error. A statement that is cancelled
+  by its own timeout still cancels the change: a handler of OTHERS does not catch that.
+- **The claim reports gaps**: `backstop_queued`, the notices it had to queue itself, and `changes_without_notices`, the changes of the last 7
+  days that still have no notice although the brokerage has an active admin or IT admin. The sender logs both, answers both and raises an
+  error signal when the second is above 0. An admin added after a change that has notices is not a gap.
+- **No foreign key to `auth.users`.** A notice whose recipient's account was deleted is `skipped` with `account_deleted`, without an alert; its
+  row stays up to 30 days. A deleted changer is still named from the copy in the row.
 - Lease, retry times and give-up (24 hours and 8 claims, then an alert) are the texts of the computer-move notices.
 
 ## Calls
@@ -37,10 +44,11 @@ No existing function is replaced. The sender is `broker-portal/lib/aiApps/switch
 |---|---|---|
 | 1 | `harness-4297n-s0-structure.sql` | clean, 1 mutation |
 | 2 | `harness-4297n-controls-1.sql` | clean, 7 mutations (who gets one) |
-| 3 | `harness-4297n-controls-2.sql` | clean, 7 mutations (which changes, an error, the backstop) |
+| 3 | `harness-4297n-controls-2.sql` | clean, 8 mutations (which changes, an error, the lock limit, the backstop) |
 | 4 | `harness-4297n-controls-3.sql` | clean, 5 mutations (the e-mail job) |
 | 5 | `harness-4297n-controls-4.sql` | clean, 6 mutations (turns between brokerages, who made the change) |
 | 6 | `harness-4297n-controls-5.sql` | clean, 11 mutations (callers, grants, rollback) |
+| 7 | `harness-4297n-controls-6.sql` | clean, 5 mutations (gaps, deleted accounts) |
 
 Hosted test database only, with 20270101100000 applied and nothing at or above 20270109100000 (the fixture refuses otherwise); 20270105100000
 may be applied or not. Each is one call that ends in `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means
@@ -49,15 +57,19 @@ something was committed: stop. Limits: statement 25 s, transaction 30 s, lock wa
 1. `gen.py check`, then `gen.py sends` for the md5 of every file. Send the pre-check: when its `changes_last_7_days` is not 0, stop: older
    notices would take places in the claims the checks count.
 2. Send s0, save the answer; `gen.py judge answers.txt s0` must say OK. If 12 times its slowest unit is over 18 s, stop.
-3. Send c1 to c5 one at a time into the same file; `gen.py judge answers.txt` must exit 0.
+3. Send c1 to c6 one at a time into the same file; `gen.py judge answers.txt` must exit 0.
+
+**Not exercised by the kit: a real lock wait.** It needs two sessions. The kit and the post-check only pin that the trigger function carries
+`lock_timeout=1s`; that the wait then ends as a caught error, and the change stays, is read from PostgreSQL's rules, not shown.
 
 ## Locks and tables written
 
-- **Table locks**, in the calls (until each unit is undone), the apply and the rollback (until commit): SHARE ROW EXCLUSIVE on `auth.users`
-  and `org_ai_connection_settings_audit` from the foreign keys and the trigger. Sign-ins and changes of the switch wait, reads do not. The
-  rollback, which every unit of the calls runs too, takes ACCESS EXCLUSIVE on `org_ai_connection_settings_audit` and
-  `org_ai_connection_notices`, and, from the DROP TABLE until its end, on `auth.users`: sign-ins and reads of it wait. A wait of ours ends
-  after 3 s and nothing changes.
+- **No lock on `auth.users` that anybody waits for**, in the apply, the calls and the rollback. The recipients function and the claim read it, and
+  the calls write rows of their own invented people (row locks on those rows only).
+- `org_ai_connection_settings_audit`: SHARE ROW EXCLUSIVE in the apply until commit, and in every unit of the calls until it is undone (foreign key
+  and trigger); ACCESS EXCLUSIVE in the rollback until commit, which every unit runs too. Changes of the switch wait. Nothing else writes or
+  reads that table.
+- `org_ai_connection_notices`: ACCESS EXCLUSIVE in the rollback; the e-mail job waits. A wait of ours ends after 3 s and nothing changes.
 - Written by the calls and undone: auth.users, users, organizations, organization_plans, organization_members, org_ai_connection_settings,
   org_ai_connection_settings_audit, org_ai_connection_notices, supabase_migrations.schema_migrations (a DELETE of 0 rows).
 
@@ -71,8 +83,9 @@ something was committed: stop. Limits: statement 25 s, transaction 30 s, lock wa
 4. The portal may go live before or after. Before: the job sends nothing and raises one error signal a day (`claim_missing_function`).
    After: notices wait and are sent with the late sentence.
 
-From the apply on, a check that pins the triggers of `org_ai_connection_settings_audit` (`../backlog-4263-prod/postcheck-20270101100000.sql`)
-is red: it needs a new final from the generator.
+From the apply on, three frozen checks that pin an empty trigger list for `org_ai_connection_settings_audit` are red:
+`../backlog-4263-prod/postcheck-20270101100000.sql`, `postcheck-final-4297p1.sql` and `postcheck-final-4293p2b.sql`. They stay as they are; the
+generator stage adds a new named final.
 
 ## Rollback
 

@@ -1,6 +1,6 @@
 /**
  * The e-mail about a change of the AI app connections switch (BACKLOG-4297): sent a few minutes after somebody
- * changes it, to every active admin and IT admin of that brokerage. Every sentence is PENDING
+ * changes it, to every active admin and IT admin of that brokerage. Every sentence is approved
  * wording, read from lib/wording/pendingWording.ts (CONN-E1 to CONN-E9); the button is the approved "Contact support".
  *
  * Two inputs were typed by people: the changer's name and the brokerage's name. Both are cleaned and cut here, stand

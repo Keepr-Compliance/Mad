@@ -379,6 +379,16 @@ describe('the pending-wording registry', () => {
     ['groups_part_label', 'Role for {name} in {group}'],
     // BACKLOG-4293 G-39: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77)
     ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
+    // BACKLOG-4297, the switch e-mail: pm_comments b4b63fdd, in the row's order
+    ['switch_email_subject_off', 'AI app connections were turned off for your brokerage'],
+    ['switch_email_off', 'On {when}, {name} turned off AI app connections for {brokerage}.'],
+    ['switch_email_off_means', 'AI apps have stopped working with Keepr for everyone in your brokerage. Connections are kept and work again when an admin turns this back on.'],
+    ['switch_email_unexpected', 'If you did not expect this, ask your other admins, and contact support if none of them made this change.'],
+    ['switch_email_subject_on', 'AI app connections were turned on for your brokerage'],
+    ['switch_email_on', 'On {when}, {name} turned on AI app connections for {brokerage}.'],
+    ['switch_email_on_means', 'People in your brokerage can use AI apps with Keepr again. Their connections were kept.'],
+    ['switch_email_off_no_name', 'On {when}, AI app connections were turned off for {brokerage}.'],
+    ['switch_email_on_no_name', 'On {when}, AI app connections were turned on for {brokerage}.'],
     // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, S2, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
     // 3eea3b15). CONN-P1 has its own line below.
     ['deals_title', 'My deals'],

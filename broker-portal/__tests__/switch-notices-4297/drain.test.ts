@@ -35,6 +35,7 @@ import {
   SWITCH_DONE_FN,
   SWITCH_GAVE_UP_ACK_FN,
   SWITCH_GAVE_UP_LIST_FN,
+  ANSWER_KEYS,
   parseSwitchClaimAnswer,
   parseSwitchGaveUpList,
 } from '@/lib/aiApps/switchNotices';
@@ -43,6 +44,9 @@ const MIGRATION = readFileSync(path.resolve(__dirname, '../../../supabase/migrat
 const SECRET = 'cron-secret-value';
 type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
 
+/** What the claim says about gaps. */
+let late = 0;
+let missing = 0;
 /** What each fake notice is about, by notice id. */
 let about: Record<string, { enabled: boolean; organization_name: string; changed_by: Record<string, string | null> | null }>;
 const BY = { email: 'avery@example.test', name: 'Avery Example' };
@@ -59,11 +63,14 @@ let logs: unknown[][];
 beforeEach(() => {
   db = makeFakeDb();
   about = {};
+  late = 0;
+  missing = 0;
   const rpc = (db.service as { rpc: Rpc }).rpc;
   db.override[SWITCH_CLAIM_FN] = async (a) => {
     const r = await rpc(FN.claim.connect, a);
     const rows = r.data as Array<{ id: string; user_id: string; connected_at: string; attempts: number }>;
-    return { data: rows.map((x) => ({ id: x.id, user_id: x.user_id, changed_at: x.connected_at, attempts: x.attempts, ...about[x.id] })), error: null };
+    const notices = rows.map((x) => ({ id: x.id, user_id: x.user_id, changed_at: x.connected_at, attempts: x.attempts, ...about[x.id] }));
+    return { data: { notices, backstop_queued: late, changes_without_notices: missing }, error: null };
   };
   db.override[SWITCH_DONE_FN] = (a) => rpc(FN.done.connect, a);
   db.override[SWITCH_GAVE_UP_LIST_FN] = async () => ({ data: ((await rpc(FN.list)).data as { connect: unknown[] }).connect, error: null });
@@ -88,7 +95,7 @@ describe('one e-mail per change and person', () => {
   it('one change, two admins (one of them made it) -> one e-mail each', async () => {
     change(ID.c1, USER_A, false);
     change(ID.c2, USER_B, false);
-    expect(await run()).toEqual({ claimed: 2, sent: 2, queued: 0, skipped: 0, failed: 0 });
+    expect(await run()).toEqual({ claimed: 2, sent: 2, queued: 0, skipped: 0, failed: 0, backstopQueued: 0, changesWithoutNotices: 0 });
     expect(sends().map((s) => s.to)).toEqual([ADDRESS_A, ADDRESS_B]);
     expect(sends().map((s) => s.logMetadata)).toEqual([ID.c1, ID.c2].map((notice_id) => ({ kind: 'ai_connections_switched', notice_id })));
   });
@@ -108,8 +115,8 @@ describe('one e-mail per change and person', () => {
     change(ID.c2, USER_B, false, BASE - 1000);
     const claim = db.override[SWITCH_CLAIM_FN];
     db.override[SWITCH_CLAIM_FN] = async (a) => {
-      const r = (await claim(a)) as { data: unknown[]; error: null };
-      return { ...r, data: [...r.data].reverse() };
+      const r = (await claim(a)) as { data: { notices: unknown[] }; error: null };
+      return { ...r, data: { ...r.data, notices: [...r.data.notices].reverse() } };
     };
     await run();
     expect(sends().map((s) => s.to)).toEqual([ADDRESS_B, ADDRESS_A]);
@@ -125,7 +132,7 @@ describe('one e-mail per change and person', () => {
     change(ID.c1, USER_A, false);
     await run();
     db.now += 24 * HOUR;
-    expect(await run()).toEqual({ claimed: 0, sent: 0, queued: 0, skipped: 0, failed: 0 });
+    expect(await run()).toEqual({ claimed: 0, sent: 0, queued: 0, skipped: 0, failed: 0, backstopQueued: 0, changesWithoutNotices: 0 });
     expect(mockSend).toHaveBeenCalledTimes(1);
   });
 });
@@ -173,6 +180,42 @@ describe('giving up uses this copy\'s own list and acknowledgement', () => {
   });
 });
 
+describe('changes without a notice', () => {
+  const GAP = ['security_notice_claim', 'switch', 'changes_without_notices', '2026-12-10'];
+  const line = (code: string) => logs.filter((l) => l[0] === `[cron/ai-connection-notices] ${code}`);
+
+  it('some still have none -> one error signal per run, both counts in the log and the answer, the e-mails still go out', async () => {
+    change(ID.c1, USER_A, false);
+    late = 3;
+    missing = 2;
+    expect(await run()).toEqual({ claimed: 1, sent: 1, queued: 0, skipped: 0, failed: 0, backstopQueued: 3, changesWithoutNotices: 2 });
+    expect(mockSentry.events.map((e) => [e.ctx.level, e.ctx.fingerprint])).toEqual([['error', GAP]]);
+    expect([line('backstop_queued'), line('changes_without_notices')]).toEqual([[['[cron/ai-connection-notices] backstop_queued', 3]], [['[cron/ai-connection-notices] changes_without_notices', 2]]]);
+    await run();
+    expect(mockSentry.events).toHaveLength(2);
+  });
+
+  it('the claim queued what was missing -> logged, no signal', async () => {
+    late = 1;
+    await run();
+    expect(mockSentry.events).toEqual([]);
+    expect(line('backstop_queued')).toHaveLength(1);
+  });
+
+  it('nothing missing -> nothing logged, nothing signalled', async () => {
+    await run();
+    expect([logs, mockSentry.events]).toEqual([[], []]);
+  });
+
+  it('the signal carries a fixed code only', async () => {
+    missing = 1;
+    await run();
+    expect(mockSentry.events.map((e) => [e.message, e.ctx.tags, e.ctx.extra])).toEqual([
+      ['security notice claim: switch changes_without_notices', { notice_signal: 'claim', notice_kind: 'switch', notice_code: 'changes_without_notices' }, undefined],
+    ]);
+  });
+});
+
 describe('before the migration is applied', () => {
   it('nothing is sent; the missing claim is signalled', async () => {
     for (const fn of [SWITCH_CLAIM_FN, SWITCH_GAVE_UP_LIST_FN]) db.override[fn] = () => ({ data: null, error: missingFunction(fn) });
@@ -186,7 +229,7 @@ describe('nothing personal in a log line or signal', () => {
     change(ID.c1, USER_A, false);
     mockSend.mockImplementation(async () => ({ success: false, outcome: 'failed', errorStatus: 503 }));
     await run();
-    db.override[SWITCH_CLAIM_FN] = () => ({ data: [{ id: ID.c1, changed_by: BY }], error: null });
+    db.override[SWITCH_CLAIM_FN] = () => ({ data: { notices: [{ id: ID.c1, changed_by: BY }], backstop_queued: 0, changes_without_notices: 0 }, error: null });
     await run();
     const out = JSON.stringify([logs, mockSentry.events.map((e) => [e.message, e.ctx])]);
     expect(logs.length).toBeGreaterThan(1);
@@ -195,6 +238,7 @@ describe('nothing personal in a log line or signal', () => {
 });
 
 describe('the contract with migration 20270109100000', () => {
+  const answer = (notices: unknown, over = {}) => ({ notices, backstop_queued: 0, changes_without_notices: 0, ...over });
   const SHAPE = { id: ID.c1, user_id: USER_A, changed_at: iso(BASE), attempts: 1, enabled: false, organization_name: 'Example realty', changed_by: BY };
 
   it('the claim answers exactly the keys the parser accepts', () => {
@@ -223,11 +267,21 @@ describe('the contract with migration 20270109100000', () => {
     ['enabled as text', { ...SHAPE, enabled: 'false' }, false],
     ['an unreadable time', { ...SHAPE, changed_at: 'x' }, false],
     ['attempts 0', { ...SHAPE, attempts: 0 }, false],
-  ])('claim answer: %s', (_l, row, ok) => expect(parseSwitchClaimAnswer([row]) !== null).toBe(ok));
+  ])('claim answer: %s', (_l, row, ok) => expect(parseSwitchClaimAnswer(answer([row])) !== null).toBe(ok));
+
+  it('the answer around the rows: exactly the three keys the migration writes, counts of 0 or more', () => {
+    const end = MIGRATION.indexOf('/*KEYS:answer*/');
+    const line = MIGRATION.slice(MIGRATION.lastIndexOf('RETURN jsonb_build_object(', end), end);
+    expect(Array.from(line.matchAll(/'(\w+)', v_/g), (m) => m[1]).sort()).toEqual(ANSWER_KEYS);
+    expect(parseSwitchClaimAnswer(answer([]))).toEqual([]);
+    for (const bad of [[], [SHAPE], null, answer({}), answer([], { more: 1 }), answer([], { backstop_queued: -1 }), answer([], { changes_without_notices: null }), answer([], { changes_without_notices: 1.5 })]) {
+      expect(parseSwitchClaimAnswer(bad)).toBeNull();
+    }
+  });
 
   it('more rows than asked for are refused', () => {
-    expect(parseSwitchClaimAnswer(Array(CLAIM_LIMIT).fill(SHAPE))).toHaveLength(CLAIM_LIMIT);
-    expect(parseSwitchClaimAnswer(Array(CLAIM_LIMIT + 1).fill(SHAPE))).toBeNull();
+    expect(parseSwitchClaimAnswer(answer(Array(CLAIM_LIMIT).fill(SHAPE)))).toHaveLength(CLAIM_LIMIT);
+    expect(parseSwitchClaimAnswer(answer(Array(CLAIM_LIMIT + 1).fill(SHAPE)))).toBeNull();
   });
 
   it('the give-up list: grouped per code; the shared list\'s object is not accepted', () => {

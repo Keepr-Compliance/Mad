@@ -125,6 +125,9 @@ const SCENARIOS: Array<[string, () => Promise<void>]> = [
     mockPost.mockImplementation(never);
     await connect();
   }],
+  ['a copy that reports gaps (BACKLOG-4297)', async () => {
+    await settle(runNoticeJob({ ...CONNECT_NOTICE_CONFIG, gaps: () => ({ backstopQueued: 2, changesWithoutNotices: 1 }) }));
+  }],
   ['a row that throws', async () => {
     due();
     const poison = Object.defineProperty({ id: ID.c3, attempts: 1 }, 'user_id', { get() { throw new Error(ADDRESS_A); } });
@@ -154,6 +157,8 @@ const LOG_LINES = [
   '[cron/ai-app-notices] row_threw',
   '[cron/ai-app-notices] provider_throttled',
   '[cron/ai-app-notices] budget_end',
+  '[cron/ai-app-notices] backstop_queued',
+  '[cron/ai-app-notices] changes_without_notices',
   '[cron/ai-app-notices] some notices not sent',
   '[cron/cloud-notices] some move notices not sent',
   '[security-notice] gave_up connect attempts',
@@ -170,6 +175,7 @@ const SIGNAL_CODES = [
   'first_failure:send_timeout',
   'claim:provider_throttled',
   'claim:budget_end',
+  'claim:changes_without_notices',
   'claim:list_error',
   'claim:list_threw',
   'claim:list_timeout',
@@ -265,7 +271,7 @@ describe('every call site was driven', () => {
     expect(a.match(/Sentry\.\w+/g)).toEqual(['Sentry.captureMessage', 'Sentry.getClient', 'Sentry.captureMessage']);
   });
   it('the number of log call sites is pinned (a new one must join LOG_LINES)', () => {
-    expect((src('noticeDriver.ts').match(/noticeLog\(/g) ?? []).length).toBe(20);
+    expect((src('noticeDriver.ts').match(/noticeLog\(/g) ?? []).length).toBe(22);
     expect((src('noticeAlert.ts').match(/noticeLog\(/g) ?? []).length).toBe(4);
   });
 });

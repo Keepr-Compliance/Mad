@@ -22,7 +22,7 @@ export const SWITCH_DONE_FN = 'org_ai_connection_notice_done';
 export const SWITCH_GAVE_UP_LIST_FN = 'org_ai_connection_notice_gave_up_list';
 export const SWITCH_GAVE_UP_ACK_FN = 'org_ai_connection_notice_gave_up_ack';
 
-/** One element of org_ai_connection_notice_claim's answer (20270109100000, the KEYS:claim statement). */
+/** One element of `notices` in org_ai_connection_notice_claim's answer (20270109100000, the KEYS:claim statement). */
 export interface ClaimedSwitchNotice {
   id: string;
   user_id: string;
@@ -68,10 +68,16 @@ function isClaimedSwitchNotice(v: unknown): v is ClaimedSwitchNotice {
   );
 }
 
-/** The whole answer, or null when any part of it is not the contract's shape. */
+export const ANSWER_KEYS = ['backstop_queued', 'changes_without_notices', 'notices'];
+const isCount = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+/** The rows of the answer {notices, backstop_queued, changes_without_notices}, or null when any part is not the contract's shape. */
 export function parseSwitchClaimAnswer(data: unknown): ClaimedSwitchNotice[] | null {
-  if (!Array.isArray(data) || data.length > CLAIM_LIMIT) return null;
-  return data.every(isClaimedSwitchNotice) ? (data as ClaimedSwitchNotice[]) : null;
+  const answer = exactly(data, ANSWER_KEYS);
+  if (!answer || !isCount(answer.backstop_queued) || !isCount(answer.changes_without_notices)) return null;
+  const rows = answer.notices;
+  if (!Array.isArray(rows) || rows.length > CLAIM_LIMIT) return null;
+  return rows.every(isClaimedSwitchNotice) ? (rows as ClaimedSwitchNotice[]) : null;
 }
 
 /** org_ai_connection_notice_gave_up_list's answer: an array (at most 500) of exactly {id, code}, grouped per code. */
@@ -99,6 +105,10 @@ export const SWITCH_NOTICE_CONFIG: NoticeSenderConfig<ClaimedSwitchNotice> = {
   claimLimit: CLAIM_LIMIT,
   gaveUp: { listFn: SWITCH_GAVE_UP_LIST_FN, ackFn: SWITCH_GAVE_UP_ACK_FN, parse: parseSwitchGaveUpList },
   parse: parseSwitchClaimAnswer,
+  gaps: (data) => {
+    const answer = data as { backstop_queued: number; changes_without_notices: number };
+    return { backstopQueued: answer.backstop_queued, changesWithoutNotices: answer.changes_without_notices };
+  },
   eventTime: (row) => row.changed_at,
   build: (row, { origin, late }) =>
     buildAiConnectionsSwitchedEmail({

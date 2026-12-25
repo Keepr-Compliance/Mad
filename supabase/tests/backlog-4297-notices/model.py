@@ -1,6 +1,7 @@
 """BACKLOG-4297 switch notices: the recipients statement and the claim's choice of rows, run offline as they are written. NOT PostgreSQL.
 
-SQLite runs the INSERT of _org_ai_connection_notice_queue and the CTEs r and c of the claim (schemas 'public' and 'auth' attached, so the names
+SQLite runs the INSERT of _org_ai_connection_notice_queue and, of the claim, the CTEs r and c, the count of changes without notices and the
+skipping of deleted accounts (schemas 'public' and 'auth' attached, so the names
 stay). Stood in for: IS DISTINCT FROM -> IS NOT, btrim, left, least, greatest, now() and intervals as seconds, FOR UPDATE dropped, and
 member_status_grants_access, which runs the body its migration wrote. Everything else of the migration (trigger, grants, leases, locks) is
 decided only on the database."""
@@ -104,4 +105,52 @@ def fair(stmt):
         got += now
         left = [r for r in left if r[0] not in now]
     skipped = claim_order(stmt, [('sent', 'A', 1, 'sent', None, 0), ('leased', 'A', 1, 'due', 1061, 0), ('free', 'A', 1, 'due', 1060, 0), ('later', 'A', 1, 'due', None, 1061), ('now', 'A', 2, 'due', None, 1060)], 20)
-    return {'C_fair': 'B' in first and len(first) == 20, 'C_fair_drops_none': sorted(got) == sorted(r[0] for r in rows), 'only due, free rows': skipped == ['free', 'now']}
+    return {'C_fair': 'B' in first and len(first) == 20, 'C_fair_drops_none': sorted(got) == sorted(r[0] for r in rows), 'C_sent_never_again': 'sent' not in skipped,
+            'only due, free rows': skipped == ['free', 'now']}
+
+
+def _claim_db():
+    c = sqlite3.connect(':memory:')
+    c.execute("ATTACH ':memory:' AS public")
+    c.execute("ATTACH ':memory:' AS auth")
+    c.create_function('public_grants', 1, lambda s: sqlite3.connect(':memory:').execute(GRANTS, {'s': s}).fetchone()[0])
+    c.executescript("""CREATE TABLE public.organization_members (organization_id TEXT, user_id TEXT, role TEXT, license_status TEXT);
+      CREATE TABLE public.org_ai_connection_settings_audit (id TEXT, organization_id TEXT, enabled_before INT, enabled_after INT, changed_at INT);
+      CREATE TABLE public.org_ai_connection_notices (id TEXT, audit_id TEXT, user_id TEXT, status TEXT, last_error TEXT, lease_until INT);
+      CREATE TABLE auth.users (id TEXT);""")
+    return c
+
+
+def _run(c, sql):
+    for a, b in ((r'--[^\n]*', ' '), (r'/\*.*?\*/', ' '), (r'INTO v_missing', ''), (r'FOR UPDATE SKIP LOCKED', ''), (r"interval '7 days'", '604800'), (r"interval '1 minute'", '60'), (r'\bnow\(\)', '1000000'),
+                 (r'\bIS DISTINCT FROM\b', 'IS NOT'), (r'\bpublic\.member_status_grants_access\(', 'public_grants('), (r'UPDATE (public\.\w+) n\b', r'UPDATE \1 AS n')):
+        sql = re.sub(a, b, sql)
+    return c.execute(sql)
+
+
+def gaps(stmt):
+    """the count of changes without notices, one row at a time; what happens to notices whose account is gone"""
+    body = M.prosrc(stmt)
+    out = {}
+    for name, before, after, at, noticed, role, status, want in [
+            ('missed', 1, 0, 999999, 0, 'admin', 'active', 1), ('first', None, 0, 999999, 0, 'it_admin', 'active', 1), ('noticed', 1, 0, 999999, 1, 'admin', 'active', 0),
+            ('same value', 0, 0, 999999, 0, 'admin', 'active', 0), ('never set, on', None, 1, 999999, 0, 'admin', 'active', 0), ('nobody to tell', 1, 0, 999999, 0, 'broker', 'active', 0),
+            ('only a suspended admin', 1, 0, 999999, 0, 'admin', 'suspended', 0), ('7 days old', 1, 0, 395200, 0, 'admin', 'active', 0), ('just under', 1, 0, 395201, 0, 'admin', 'active', 1)]:
+        c = _claim_db()
+        c.execute("INSERT INTO public.org_ai_connection_settings_audit VALUES ('a', 'O', ?, ?, ?)", (before, after, at))
+        c.execute("INSERT INTO public.organization_members VALUES ('O', 'u', ?, ?)", (role, status))
+        if noticed:
+            c.execute("INSERT INTO public.org_ai_connection_notices VALUES ('n', 'a', 'u', 'due', NULL, NULL)")
+        i = body.index('  SELECT count(*) INTO v_missing')
+        out[name] = _run(c, body[i:body.index(';', i)]).fetchone()[0] == want
+    c = _claim_db()
+    c.execute("INSERT INTO auth.users VALUES ('here')")
+    for row in [('gone', 'x', 'due', None, None), ('kept', 'here', 'due', None, None), ('sent', 'x', 'sent', None, None), ('leased', 'x', 'due', None, 1000061), ('free', 'x', 'due', None, 1000060)]:
+        c.execute("INSERT INTO public.org_ai_connection_notices VALUES (?, 'a', ?, ?, ?, ?)", row)
+    if '/*LEASE:deleted*/' in body:
+        i = body.rindex('  UPDATE ', 0, body.index('/*LEASE:deleted*/'))
+        _run(c, body[i:body.index(';', i)])
+    got = dict((i, (s, w)) for i, s, w in c.execute('SELECT id, status, last_error FROM public.org_ai_connection_notices'))
+    skip = ('skipped', 'account_deleted')
+    return {'C_gap_reported': out['missed'] and out['first'], 'C_gap_closed': all(v for k, v in out.items() if k not in ('missed', 'first')),
+            'C_deleted_skipped': got == {'gone': skip, 'kept': ('due', None), 'sent': ('sent', None), 'leased': ('due', None), 'free': skip}}

@@ -11,8 +11,8 @@ DECLARE bad text[] := '{}'; v text; r record; v_due bigint; v_ack text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._org_ai_connection_notice_queue(uuid)', '31f366c2136c6c94fac028f0ecc1b1bd'),
-      ('public._org_ai_connection_notice_on_change()', '9816fabf23b037a6e397599f772ff348'),
-      ('public.org_ai_connection_notice_claim(integer)', '90b1d9532998fb189dd507bfea69b9b7'),
+      ('public._org_ai_connection_notice_on_change()', 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
+      ('public.org_ai_connection_notice_claim(integer)', '899c7c40b0630f86bbf88ead6736bf4f'),
       ('public.org_ai_connection_notice_done(uuid,integer,text,text)', '00089a7a738275b2826979f6e023ec7c'),
       ('public.org_ai_connection_notice_gave_up_list()', '904e7a6bebaa53cde88ac0073a0d4876'),
       ('public.org_ai_connection_notice_gave_up_ack(uuid[])', '739ead95b99ecd52bd19c5c1d457c031')) x(fn, want) LOOP
