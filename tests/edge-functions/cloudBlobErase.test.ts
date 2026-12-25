@@ -328,7 +328,7 @@ describe('run row: finish carries the erase counts, note carries the scrub count
 // fails the claim answers trim_errors alone.
 describe('the trim of a lowered attachment limit (the claim runs it, the handler reports it)', () => {
   const live = { CLOUD_BLOB_ERASE_MODE: 'live' };
-  const TRIM = { trim_people: 1, trim_blobs: 1, trim_files: 2, trim_bytes: 1048576, trim_waiting: 0, trim_busy: 0, trim_errors: 0 };
+  const TRIM = { trim_people: 1, trim_blobs: 1, trim_files: 2, trim_bytes: 1048576, trim_waiting: 0, trim_busy: 0, trim_errors: 0, trim_out_of_time: 0 };
   const claim = (trim: Record<string, number>) => ({ ...CLAIM, counts: { ...CLAIM.counts, ...trim } });
 
   it('a trim without errors: ok, its blob count reported, no Sentry event', async () => {

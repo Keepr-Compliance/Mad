@@ -41,13 +41,17 @@ SKIP_AFTER_S = 20
 LIMITS = ("SET LOCAL statement_timeout = '25s';\n", "SET LOCAL transaction_timeout = '30s';\n", "SET LOCAL lock_timeout = '3s';\n")
 MB = 1048576
 ALL = 'F1,F2,F3a,F3b,F4,V1'
-CALLS = {  # call -> (units after clean, expected seconds, file); at most 4 units per call
+CALLS = {  # call -> (units after clean, expected seconds, file); at most 3 units per call
     's0': (['M_grant_trim'], '2 to 6', 'harness-4275trim-s0-structure.sql'),
-    'c1': (['M_limit_fallback', 'M_count_fenced', 'M_hash_kept', 'M_by_upload_time'], '4 to 12', 'harness-4275trim-controls-1.sql'),
-    'c2': (['M_one_row', 'M_no_wait', 'M_no_restart', 'M_no_owner'], '4 to 12', 'harness-4275trim-controls-2.sql'),
-    'c3': (['M_edge_strict', 'M_dry_writes', 'M_error_escapes', 'M_person_error_escapes'], '4 to 12', 'harness-4275trim-controls-3.sql'),
-    'c4': (['M_no_cap', 'M_row_scrubbed', 'M_no_fence', 'M_clock_kept'], '4 to 12', 'harness-4275trim-controls-4.sql'),
-    'c5': (['M_trim_no_caller', 'M_column_granted', 'M_rb_one_char'], '4 to 12', 'harness-4275trim-controls-5.sql'),
+    'c1': (['M_limit_fallback', 'M_count_fenced', 'M_hash_kept'], '4 to 12', 'harness-4275trim-controls-1.sql'),
+    'c2': (['M_no_gap', 'M_old_restart', 'M_no_restart'], '4 to 12', 'harness-4275trim-controls-2.sql'),
+    'c3': (['M_plan_null', 'M_override_fallback', 'M_second_licence'], '4 to 12', 'harness-4275trim-controls-3.sql'),
+    'c4': (['M_zero_counts', 'M_no_budget', 'M_by_upload_time'], '4 to 12', 'harness-4275trim-controls-4.sql'),
+    'c5': (['M_one_row', 'M_no_wait', 'M_no_owner'], '4 to 12', 'harness-4275trim-controls-5.sql'),
+    'c6': (['M_edge_strict', 'M_dry_writes', 'M_error_escapes'], '4 to 12', 'harness-4275trim-controls-6.sql'),
+    'c7': (['M_person_error_escapes', 'M_no_cap', 'M_row_scrubbed'], '4 to 12', 'harness-4275trim-controls-7.sql'),
+    'c8': (['M_no_fence', 'M_clock_kept', 'M_trim_no_caller'], '4 to 12', 'harness-4275trim-controls-8.sql'),
+    'c9': (['M_column_granted', 'M_rb_one_char'], '4 to 12', 'harness-4275trim-controls-9.sql'),
 }
 RACE = {'setup': 'race-4275trim-0-setup-COMMITS.sql', 'a1': 'race-4275trim-1a-upload-holds.sql', 'b1': 'race-4275trim-1b-trim-skips.sql',
         'a2': 'race-4275trim-2a-trim-holds.sql', 'b2': 'race-4275trim-2b-upload-waits.sql', 'teardown': 'race-4275trim-9-teardown-COMMITS.sql'}
@@ -68,7 +72,7 @@ def head(g, call):
             "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_start', extract(epoch FROM clock_timestamp()));\n")
 
 
-Q_HELPERS = r"""-- trim helpers (plpgsql; none sets session_replication_role)
+Q_HELPERS = r"""-- trim helpers (plpgsql; only q_suspend sets session_replication_role)
 CREATE TEMP TABLE t_q (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
 -- what makes a unit's mutation visible: every body of the migration, the trim's EXECUTE for service_role, the clock
 -- column's UPDATE for authenticated
@@ -99,7 +103,7 @@ BEGIN
                              OR has_column_privilege('service_role', a.attrelid, a.attnum, 'UPDATE') THEN ' writable' ELSE '' END)
             FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
            WHERE a.attrelid IN (pg_catalog.to_regclass('public.cloud_message_files'), pg_catalog.to_regclass('public.cloud_autosave_settings'))
-             AND a.attname IN ('trimmed_at', 'files_over_since', 'files_over_limit_mb') AND NOT a.attisdropped);
+             AND a.attname IN ('trimmed_at', 'files_over_since', 'files_over_limit_mb', 'files_over_seen_at') AND NOT a.attisdropped);
 END $h$;
 -- a content hash of this call (64 hex)
 CREATE FUNCTION pg_temp.q_sha(k text) RETURNS text LANGUAGE plpgsql STABLE AS $h$
@@ -178,10 +182,39 @@ CREATE FUNCTION pg_temp.q_limit(o text, mb text) RETURNS void LANGUAGE plpgsql A
 BEGIN
   PERFORM pg_temp.q_ovr(o, jsonb_build_object('value', mb));
 END $h$;
--- the clock of a person: over since this long ago, the limit last seen
-CREATE FUNCTION pg_temp.q_age(who text, ago interval, mb integer) RETURNS void LANGUAGE plpgsql AS $h$
+-- the plan's own value of the limit for organization o (the row the plan editor writes); NULL blanks it. Rows changed
+CREATE FUNCTION pg_temp.q_plan(o text, mb text) RETURNS integer LANGUAGE plpgsql AS $h$
+DECLARE n integer;
 BEGIN
-  UPDATE public.cloud_autosave_settings SET files_over_since = now() - ago, files_over_limit_mb = mb WHERE user_id = pg_temp.f(who);
+  UPDATE public.plan_features pf SET value = mb
+   WHERE pf.feature_id = (SELECT fd.id FROM public.feature_definitions fd WHERE fd.key = 'cloud_file_quota_mb')
+     AND pf.plan_id = (SELECT op.plan_id FROM public.organization_plans op WHERE op.organization_id = pg_temp.f(o));
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $h$;
+-- the clock of a person: over since this long ago, the limit it started at, last seen over an hour ago (or as given)
+CREATE FUNCTION pg_temp.q_age(who text, ago interval, mb integer, seen interval DEFAULT interval '1 hour') RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  UPDATE public.cloud_autosave_settings SET files_over_since = now() - ago, files_over_limit_mb = mb, files_over_seen_at = now() - seen WHERE user_id = pg_temp.f(who);
+END $h$;
+-- a blob's size (the shared blob made the largest, a blob over its owner's limit)
+CREATE FUNCTION pg_temp.q_size(k text, bytes bigint) RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  UPDATE public.cloud_blobs SET size_bytes = bytes WHERE id = pg_temp.f(k);
+END $h$;
+-- the trim's time budget made 0 in the body that is there now (a mutation unit keeps its mutation)
+CREATE FUNCTION pg_temp.q_no_time() RETURNS boolean LANGUAGE plpgsql AS $h$
+DECLARE d text := pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('public._cloud_files_trim(integer)'));
+BEGIN
+  EXECUTE replace(d, 'interval ''{{BUDGET}}''', 'interval ''0 seconds''');
+  RETURN strpos(d, 'interval ''{{BUDGET}}''') > 0;
+END $h$;
+-- U's membership in O suspended (triggers off: only the state the licence function reads is wanted)
+CREATE FUNCTION pg_temp.q_suspend() RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  SET LOCAL session_replication_role = replica;
+  UPDATE public.organization_members SET license_status = 'suspended' WHERE organization_id = pg_temp.f('O') AND user_id = pg_temp.f('U');
+  SET LOCAL session_replication_role = origin;
 END $h$;
 -- the erase job's claim as the job calls it (service_role); p_row_limit 1
 CREATE FUNCTION pg_temp.q_claim(dry boolean, lim integer) RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -209,7 +242,7 @@ END $h$;
 -- a person's clock: 'none', 'now <mb>' (started in this transaction) or 'old <mb>'
 CREATE FUNCTION pg_temp.q_clock(who text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
-  RETURN (SELECT CASE WHEN x.files_over_since IS NULL AND x.files_over_limit_mb IS NULL THEN 'none'
+  RETURN (SELECT CASE WHEN x.files_over_since IS NULL AND x.files_over_limit_mb IS NULL AND x.files_over_seen_at IS NULL THEN 'none'
                       WHEN x.files_over_since = now() THEN 'now ' || coalesce(x.files_over_limit_mb::text, '-')
                       ELSE 'old ' || coalesce(x.files_over_limit_mb::text, '-') END
             FROM public.cloud_autosave_settings x WHERE x.user_id = pg_temp.f(who));
@@ -225,7 +258,7 @@ END $h$;
 CREATE FUNCTION pg_temp.q_after(a jsonb) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
   RETURN jsonb_build_object('held', pg_temp.q_held(), 'clock', pg_temp.q_clock('U'), 'blobs', a -> 'counts' -> 'trim_blobs',
-                            'waiting', a -> 'counts' -> 'trim_waiting', 'errors', a -> 'counts' -> 'trim_errors',
+                            'waiting', a -> 'counts' -> 'trim_waiting', 'errors', a -> 'counts' -> 'trim_errors', 'late', a -> 'counts' -> 'trim_out_of_time',
                             'err', CASE WHEN a ->> 'run_id' IS NULL THEN left(a::text, 200) END);
 END $h$;
 """
@@ -244,19 +277,104 @@ BLOCKS = {
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('due', pg_temp.q_after(a));
 """,
-    # the limit drops again after 25 h: the clock restarts; raised but still over: the clock runs on; raised above: cleared
+    # the limit drops again after 25 h: the clock restarts; raised but still over after 25 h: it restarts too; above: cleared
     'q_restart': """
     PERFORM pg_temp.q_limit('O', '2');
     PERFORM pg_temp.q_age('U', interval '25 hours', 3);
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('dropped', pg_temp.q_after(a));
     PERFORM pg_temp.q_limit('O', '3');
-    PERFORM pg_temp.q_age('U', interval '2 hours', 2);
+    PERFORM pg_temp.q_age('U', interval '25 hours', 2);
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('raised', pg_temp.q_after(a));
     PERFORM pg_temp.q_limit('O', '10');
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('fits', pg_temp.q_after(a));
+""",
+    # marked at 3 MB, then no live run for 47 hours; meanwhile the limit was corrected upward and lowered to 3 MB again: the
+    # next live run starts the clock over. Last seen over 3 h 1 s ago: the same; exactly 3 h ago: still one wait, F1 goes
+    'q_pause': """
+    PERFORM pg_temp.q_limit('O', '3');
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('marked', pg_temp.q_after(a));
+    PERFORM pg_temp.q_age('U', interval '48 hours', 3, interval '47 hours');
+    PERFORM pg_temp.q_limit('O', '10');
+    PERFORM pg_temp.q_limit('O', '3');
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('paused', pg_temp.q_after(a));
+    PERFORM pg_temp.q_age('U', interval '25 hours', 3, interval '3 hours 1 second');
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('over_gap', pg_temp.q_after(a));
+    PERFORM pg_temp.q_age('U', interval '25 hours', 3, interval '3 hours');
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('at_gap', pg_temp.q_after(a));
+""",
+    # no override: the limit is the plan's own value, as the plan editor writes it. Marked, then due: F1 goes. Blank: nothing
+    'q_plan_value': """
+    PERFORM pg_temp.q_ovr('O', NULL);
+    r := r || jsonb_build_object('rows', pg_temp.q_plan('O', '3'));
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('first', pg_temp.q_after(a));
+    PERFORM pg_temp.q_age('U', interval '25 hours', 3);
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('due', pg_temp.q_after(a));
+    PERFORM pg_temp.q_plan('O', NULL);
+    PERFORM pg_temp.q_age('U', interval '25 hours', 3);
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('blank', pg_temp.q_after(a));
+""",
+    # an override that is past its paid_through, or whose paid_through is no date: the plan's 1 MB does not stand in for it.
+    # Last, no override: the plan's 1 MB does count
+    'q_override_ended': """
+    r := r || jsonb_build_object('rows', pg_temp.q_plan('O', '1'));
+    FOR c IN SELECT * FROM (VALUES ('ended', '{"value": "10", "paid_through": "2020-01-01T00:00:00Z"}'::jsonb), ('no_date', '{"value": "10", "paid_through": 5}'::jsonb)) x(k, v) LOOP
+      PERFORM pg_temp.q_ovr('O', c.v);
+      PERFORM pg_temp.q_age('U', interval '25 hours', 1);
+      a := pg_temp.q_claim(false, 500);
+      r := r || jsonb_build_object(c.k, pg_temp.q_after(a));
+    END LOOP;
+    PERFORM pg_temp.q_ovr('O', NULL);
+    PERFORM pg_temp.q_age('U', interval '25 hours', 1);
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('none', pg_temp.q_after(a));
+""",
+    # U also has a later licence in O2 (1 MB). O suspended: O2 is the licence, but its limit deletes nothing. O's assignment
+    # taken away: O2 is the only one, and its limit counts
+    'q_second_licence': """
+    PERFORM pg_temp.q_limit('O', '10');
+    PERFORM pg_temp.q_limit('O2', '1');
+    r := r || jsonb_build_object('second', pg_temp.q_assign('O2', true));
+    UPDATE public.member_addons SET assigned_at = now() - interval '1 day' WHERE organization_id = pg_temp.f('O') AND user_id = pg_temp.f('U');
+    PERFORM pg_temp.q_suspend();
+    r := r || jsonb_build_object('gate_mb', (SELECT public._cloud_file_quota_mb(pg_temp.f('U'))));
+    PERFORM pg_temp.q_age('U', interval '25 hours', 1);
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('suspended', pg_temp.q_after(a));
+    r := r || jsonb_build_object('off', pg_temp.q_assign('O', false));
+    PERFORM pg_temp.q_age('U', interval '25 hours', 1);
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('only_second', pg_temp.q_after(a));
+""",
+    # a limit of 0: nothing goes, no clock; an upload is refused as before
+    'q_zero': """
+    PERFORM pg_temp.q_limit('O', '0');
+    PERFORM pg_temp.q_age('U', interval '25 hours', 0);
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('zero', pg_temp.q_after(a));
+    r := r || jsonb_build_object('upload', pg_temp.q_file('U', 'IA', 'D1', 'M6', 'l5', 'c5', 1));
+""",
+    # no time left before the first person: nobody is trimmed, the clock stays, the answer says so, and the claim goes on (it
+    # lists a blob fenced before)
+    'q_budget': """
+    r := r || jsonb_build_object('add', pg_temp.q_file('U', 'IA', 'D1', 'M6', 'l5', 'c5', 1));
+    PERFORM pg_temp.q_keep('F5', 'B5', 'M6', 'l5');
+    r := r || jsonb_build_object('tomb', pg_temp.as_user('U', format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid])',
+           pg_temp.s('U'), pg_temp.s('IA'), 'file', pg_temp.s('F5'))) ->> 'ok');
+    PERFORM pg_temp.q_limit('O', '3');
+    PERFORM pg_temp.q_age('U', interval '25 hours', 3);
+    r := r || jsonb_build_object('budget_found', pg_temp.q_no_time());
+    a := pg_temp.q_claim(false, 500);
+    r := r || jsonb_build_object('after', pg_temp.q_after(a), 'run', a ->> 'run_id' IS NOT NULL, 'listed', pg_temp.q_listed(a));
 """,
     # 4 MB held, limit 3 MB, due: F1 goes; its row, its blob, the answer; the same again with no erase between
     'q_oldest': """
@@ -270,10 +388,11 @@ BLOCKS = {
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('two', pg_temp.q_after(a), 'fenced2', pg_temp.q_fenced());
 """,
-    # limit 0, due: everything of U goes, both rows of the shared blob with it
+    # limit 1 MB, due, the shared blob (the newest) made 2 MB: everything of U goes, both rows of the shared blob with it
     'q_shared': """
-    PERFORM pg_temp.q_limit('O', '0');
-    PERFORM pg_temp.q_age('U', interval '25 hours', 0);
+    PERFORM pg_temp.q_size('B3', 2 * {{MB}});
+    PERFORM pg_temp.q_limit('O', '1');
+    PERFORM pg_temp.q_age('U', interval '25 hours', 1);
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('zero', pg_temp.q_after(a), 'fenced', pg_temp.q_fenced(), 'files', a -> 'counts' -> 'trim_files');
 """,
@@ -295,8 +414,8 @@ BLOCKS = {
 """,
     # at most p_limit blobs a run, oldest first; the clock runs on until U fits
     'q_cap': """
-    PERFORM pg_temp.q_limit('O', '0');
-    PERFORM pg_temp.q_age('U', interval '25 hours', 0);
+    PERFORM pg_temp.q_limit('O', '1');
+    PERFORM pg_temp.q_age('U', interval '25 hours', 1);
     a := pg_temp.q_claim(false, 1);
     r := r || jsonb_build_object('one', pg_temp.q_after(a));
     a := pg_temp.q_claim(false, 1);
@@ -323,9 +442,10 @@ BLOCKS = {
     # the limit reader raises for U2 only: U is still trimmed, U2 untouched, one error counted
     'q_person_error': """
     PERFORM pg_temp.q_limit('O', '3');
-    PERFORM pg_temp.q_limit('O2', '0');
+    PERFORM pg_temp.q_size('BV', 2 * {{MB}});
+    PERFORM pg_temp.q_limit('O2', '1');
     PERFORM pg_temp.q_age('U', interval '25 hours', 3);
-    PERFORM pg_temp.q_age('U2', interval '26 hours', 0);
+    PERFORM pg_temp.q_age('U2', interval '26 hours', 1);
     r := r || jsonb_build_object('planted', pg_temp.q_run('reader_raises'));
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('after', pg_temp.q_after(a), 'clock2', pg_temp.q_clock('U2'));
@@ -342,11 +462,11 @@ BLOCKS = {
       r := r || jsonb_build_object(c.k, pg_temp.q_after(a));
     END LOOP;
     PERFORM pg_temp.q_limit('O', '1');
-    r := r || jsonb_build_object('off', pg_temp.q_assign(false));
+    r := r || jsonb_build_object('off', pg_temp.q_assign('O', false));
     PERFORM pg_temp.q_age('U', interval '25 hours', 1);
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('no_licence', pg_temp.q_after(a));
-    r := r || jsonb_build_object('on', pg_temp.q_assign(true));
+    r := r || jsonb_build_object('on', pg_temp.q_assign('O', true));
     PERFORM pg_temp.q_age('U', interval '25 hours', 1);
     a := pg_temp.q_claim(false, 500);
     r := r || jsonb_build_object('certain', pg_temp.q_after(a));
@@ -366,12 +486,12 @@ BLOCKS = {
                                                  JOIN public.cloud_blobs bb ON bb.id = x.blob_id WHERE x.id = pg_temp.f('F1')));
 """,
 }
-MISC = r"""-- Keepr Cloud assigned to U or taken away, through the product function
-CREATE FUNCTION pg_temp.q_assign(on_ boolean) RETURNS text LANGUAGE plpgsql AS $h$
+MISC = r"""-- Keepr Cloud of organization o assigned to U or taken away, through the product function
+CREATE FUNCTION pg_temp.q_assign(o text, on_ boolean) RETURNS text LANGUAGE plpgsql AS $h$
 DECLARE a jsonb;
 BEGIN
   a := pg_temp.j(pg_temp.call_as(NULL, format('SELECT to_jsonb(public.assign_member_addon(%L::uuid, %L::uuid, %L, %L::boolean, NULL::timestamptz))',
-         pg_temp.s('O'), pg_temp.s('U'), 'cloud_autosave', on_), 'service_role'));
+         pg_temp.s(o), pg_temp.s('U'), 'cloud_autosave', on_), 'service_role'));
   RETURN coalesce(a ->> 'state', left(a::text, 160));
 END $h$;
 -- the trim and the limit reader: refused to service_role directly (no EXECUTE), and to postgres with no claims
@@ -412,7 +532,7 @@ def helpers(g):
             + pick(H1.HELPERS, ['f', 's', 'put', 'j', 'pass', 'claims', 'api_claims', 'call_as', 'as_user', 'run', 'fx_check'])
             + pick(PF.FL_HELPERS, ['fl_ms', 'fl_h', 'fl_name', 'fl_files', 'fl_msgs', 'fl_link', 'fl_writes'])
             + pick(H2.F2_HELPERS, ['f2_fp', 'f2_inputs', 'f2_ledger'])
-            + Q_HELPERS.replace('{{LIVE_SIGS}}', ', '.join(f"'{s}'" for s in live_sigs(g))).replace('{{MB}}', str(MB))
+            + Q_HELPERS.replace('{{LIVE_SIGS}}', ', '.join(f"'{s}'" for s in live_sigs(g))).replace('{{MB}}', str(MB)).replace('{{BUDGET}}', g.BUDGET)
             + MISC + ''.join(block_fn(n, b) for n, b in BLOCKS.items()))
 
 
@@ -437,7 +557,8 @@ BEGIN
     FROM unnest(ARRAY['O', 'O2']) o;
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
   VALUES (gen_random_uuid(), pg_temp.f('O'), pg_temp.f('U'), 'agent', 'active'),
-         (gen_random_uuid(), pg_temp.f('O2'), pg_temp.f('U2'), 'agent', 'active');
+         (gen_random_uuid(), pg_temp.f('O2'), pg_temp.f('U2'), 'agent', 'active'),
+         (gen_random_uuid(), pg_temp.f('O2'), pg_temp.f('U'), 'agent', 'active');   -- no licence there until q_second_licence
   INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
   SELECT pg_temp.f(o), (SELECT p.id FROM public.plans p WHERE p.tier = 'team' ORDER BY p.sort_order, p.name LIMIT 1),
          '{"cloud_autosave_assignable":{"enabled":true}}'
@@ -522,7 +643,24 @@ def part(g):
             + ' AND ' + is_('due', 'F2,F3a,F3b,F4,V1', 'none', 1), 'x')
     s += "  x := pg_temp.q_restart();\n"
     s += P_('C_restart', is_('dropped', ALL, 'now 2', 0), 'x')
-    s += P_('C_clock', is_('raised', ALL, 'old 3', 0) + ' AND ' + is_('fits', ALL, 'none', 0), 'x')
+    s += P_('C_clock', is_('raised', ALL, 'now 3', 0) + ' AND ' + is_('fits', ALL, 'none', 0), 'x')
+    s += "  x := pg_temp.q_pause();\n"
+    s += P_('C_pause', is_('marked', ALL, 'now 3', 0) + ' AND ' + is_('paused', ALL, 'now 3', 0) + ' AND ' + is_('over_gap', ALL, 'now 3', 0)
+            + ' AND ' + is_('at_gap', 'F2,F3a,F3b,F4,V1', 'none', 1), 'x')
+    s += "  x := pg_temp.q_plan_value();\n"
+    s += P_('C_plan_value', "x ->> 'rows' = '1' AND " + is_('first', ALL, 'now 3', 0) + ' AND ' + is_('due', 'F2,F3a,F3b,F4,V1', 'none', 1)
+            + ' AND ' + is_('blank', 'F2,F3a,F3b,F4,V1', 'none', 0), 'x')
+    s += "  x := pg_temp.q_override_ended();\n"
+    s += P_('C_override_ended', "x ->> 'rows' = '1' AND " + is_('ended', ALL, 'none', 0) + ' AND ' + is_('no_date', ALL, 'none', 0)
+            + ' AND ' + is_('none', 'F3a,F3b,V1', 'none', 3), 'x')
+    s += "  x := pg_temp.q_second_licence();\n"
+    s += P_('C_second_licence', "x ->> 'second' = 'assigned' AND x ->> 'gate_mb' = '1' AND x ->> 'off' = 'revoked' AND " + is_('suspended', ALL, 'none', 0)
+            + ' AND ' + is_('only_second', 'F3a,F3b,V1', 'none', 3), 'x')
+    s += "  x := pg_temp.q_zero();\n"
+    s += P_('C_zero', is_('zero', ALL, 'none', 0) + " AND x ->> 'upload' = 'register:quota_exceeded'", 'x')
+    s += "  x := pg_temp.q_budget();\n"
+    s += P_('C_budget', "x ->> 'add' = 'applied' AND x ->> 'tomb' = 'true' AND " + is_('after', ALL, 'old 3', 0)
+            + " AND x -> 'after' ->> 'late' = '1' AND x -> 'after' ->> 'errors' = '0' AND x ->> 'run' = 'true' AND x ->> 'listed' = 'B5'", 'x')
     s += "  x := pg_temp.q_oldest();\n"
     s += P_('C_oldest', is_('one', 'F2,F3a,F3b,F4,V1', 'none', 1) + f" AND x -> 'counts' ->> 'trim_files' = '1' AND x -> 'counts' ->> 'trim_bytes' = '{MB}'"
             " AND x -> 'counts' ->> 'trim_people' = '1' AND x -> 'counts' ->> 'trim_errors' = '0'", "x - 'row0' - 'row1' - 'v1'")
@@ -542,14 +680,14 @@ def part(g):
     s += P_('C_edge', is_('equal', ALL, 'none', 0) + ' AND ' + is_('equal_due', ALL, 'none', 0) + " AND x ->> 'add' = 'applied' AND "
             + is_('plus_one', 'F2,F3a,F3b,F4,F5,V1', 'none', 1), 'x')
     s += "  x := pg_temp.q_cap();\n"
-    s += P_('C_cap', is_('one', 'F2,F3a,F3b,F4,V1', 'old 0', 1) + ' AND ' + is_('two', 'F3a,F3b,F4,V1', 'old 0', 1), 'x')
+    s += P_('C_cap', is_('one', 'F2,F3a,F3b,F4,V1', 'old 1', 1) + ' AND ' + is_('two', 'F3a,F3b,F4,V1', 'old 1', 1), 'x')
     s += "  x := pg_temp.q_dry();\n"
     s += P_('C_dry', is_('dry', ALL, 'old 3') + " AND x -> 'dry' -> 'blobs' = 'null'::jsonb AND x ->> 'run' = 'true' AND x ->> 'fenced' = ''", 'x')
     s += "  x := pg_temp.q_error();\n"
     s += P_('C_error', "x ->> 'add' = 'applied' AND x ->> 'tomb' = 'true' AND x ->> 'planted' = 'ok' AND " + is_('after', ALL, 'old 3')
             + " AND x -> 'after' ->> 'errors' = '1' AND x ->> 'run' = 'true' AND x ->> 'listed' = 'B5'", 'x')
     s += "  x := pg_temp.q_person_error();\n"
-    s += P_('C_person_error', "x ->> 'planted' = 'ok' AND " + is_('after', 'F2,F3a,F3b,F4,V1', 'none', 1) + " AND x -> 'after' ->> 'errors' = '1' AND x ->> 'clock2' = 'old 0'", 'x')
+    s += P_('C_person_error', "x ->> 'planted' = 'ok' AND " + is_('after', 'F2,F3a,F3b,F4,V1', 'none', 1) + " AND x -> 'after' ->> 'errors' = '1' AND x ->> 'clock2' = 'old 1'", 'x')
     s += "  x := pg_temp.q_strict();\n"
     s += P_('C_strict', ' AND '.join(is_(k, ALL, 'none', 0) for k in ('not_a_number', 'empty', 'negative', 'no_value', 'not_an_object', 'no_licence'))
             + " AND x ->> 'off' = 'revoked' AND x ->> 'on' = 'assigned' AND " + is_('certain', 'F3a,F3b,V1', 'none', 3), 'x')
@@ -574,7 +712,7 @@ def check_names(g):
 # ------------------------------------------------------------------------------------------------ mutations
 def mutations(g):
     """name -> (statements put on top of the committed migration, rollback text, checks that must go red, why). The first
-    ten are the plan's table; each is one likely wrong build."""
+    ten are the plan's table; each is one likely wrong build. M_old_restart and M_no_gap together are the clock before the SR review."""
     E = g.edit
     lim, sto, trim = (g.FN[n][1] for n in ('_cloud_file_trim_limit_mb', '_cloud_file_stored_bytes', '_cloud_files_trim'))
     cl, rb = g.NEW_CLAIM, g.ROLLBACK
@@ -595,7 +733,19 @@ def mutations(g):
                         "                       WHERE y.owner_user_id = v_p.uid AND y.blob_id = ANY (v_ids) AND y.removed_at IS NULL ORDER BY y.blob_id, y.id);   /*TRIM:detach*/\n", 'M_one_row'), rb,
                       ['C_shared'], 'one row of a shared blob detached: the blob is never fenced'),
         'M_no_wait': (E(trim, wait, '', 'M_no_wait'), rb, ['C_wait'], 'no 24-hour wait'),
-        'M_no_restart': (E(trim, line_of(trim, '/*TRIM:restart*/'), '', 'M_no_restart'), rb, ['C_restart'], 'the clock does not restart when the limit drops again'),
+        'M_no_restart': (E(trim, line_of(trim, '/*TRIM:restart*/'), '', 'M_no_restart'), rb, ['C_restart', 'C_clock'], 'the clock does not restart when the limit changes'),
+        'M_old_restart': (E(trim, 'OR v_was.files_over_limit_mb IS DISTINCT FROM v_mb ', 'OR v_was.files_over_limit_mb IS NULL OR v_mb < v_was.files_over_limit_mb ', 'M_old_restart'), rb,
+                          ['C_clock'], 'the clock restarts only when the limit drops: a raised limit keeps the old mark'),
+        'M_no_gap': (E(trim, line_of(trim, '/*TRIM:gap*/'), '', 'M_no_gap'), rb, ['C_pause'], 'a pause of the live runs counts as waiting'),
+        'M_plan_null': (E(lim, 'SELECT pf.value INTO v_txt FROM', 'SELECT NULL::text INTO v_txt FROM', 'M_plan_null'), rb,
+                        ['C_plan_value', 'C_override_ended'], "the plan's own value never counts"),
+        'M_override_fallback': (E(E(lim, block_of(lim, '/*LIMIT:override_ended*/', 2), '', 'M_override_fallback'),
+                                  'IF v_ovr IS NOT NULL THEN ', 'IF v_ovr IS NOT NULL AND public._override_effective(v_ovr) THEN ', 'M_override_fallback'), rb,
+                                ['C_override_ended'], 'an override that has ended falls back to the plan value'),
+        'M_second_licence': (E(lim, block_of(lim, '/*LIMIT:first_licence*/', 2), '', 'M_second_licence'), rb,
+                             ['C_second_licence'], 'the first licence suspended: the limit of the second one deletes'),
+        'M_zero_counts': (E(lim, block_of(lim, '/*LIMIT:zero*/', 2), '', 'M_zero_counts'), rb, ['C_zero'], 'a limit of 0 removes every online copy'),
+        'M_no_budget': (E(trim, block_of(trim, '/*TRIM:budget*/', 3), '', 'M_no_budget'), rb, ['C_budget'], 'no time budget'),
         'M_no_owner': (E(E(trim, "         WHERE b.owner_user_id = v_p.uid                                                         /*TRIM:owner*/\n",
                            "         WHERE true                                                                              /*TRIM:owner*/\n", 'M_no_owner'),
                          "       WHERE f.owner_user_id = v_p.uid AND f.blob_id = ANY (v_ids) AND f.removed_at IS NULL;     /*TRIM:detach*/\n",
@@ -617,7 +767,7 @@ def mutations(g):
         'M_row_scrubbed': (E(trim, "         SET blob_id = NULL, not_saved_reason = 'quota_exceeded',", "         SET blob_id = NULL, text_content = NULL, filename = 'removed', not_saved_reason = 'quota_exceeded',", 'M_row_scrubbed'), rb,
                            ['C_row_state'], 'the name and the text go with the file'),
         'M_no_fence': (E(trim, line_of(trim, '/*TRIM:fence*/'), '', 'M_no_fence'), rb, ['C_fenced_same_run', 'C_shared'], 'the blob is detached but not fenced'),
-        'M_clock_kept': (E(trim, "        UPDATE public.cloud_autosave_settings y SET files_over_since = NULL, files_over_limit_mb = NULL\n"
+        'M_clock_kept': (E(trim, "        UPDATE public.cloud_autosave_settings y SET files_over_since = NULL, files_over_limit_mb = NULL, files_over_seen_at = NULL\n"
                                  "         WHERE y.user_id = v_p.uid;                                                              /*TRIM:clear*/\n", '', 'M_clock_kept'), rb,
                          ['C_clock', 'C_strict'], 'the clock runs on after the person fits again'),
         'M_grant_trim': ('GRANT EXECUTE ON FUNCTION public._cloud_files_trim(integer) TO service_role;\n', rb, ['C_acl_exact', 'C_caller'], 'the trim callable by an API role'),
@@ -749,7 +899,7 @@ def race_text(g, side):
              f"  IF NOT EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = z AND s.files_over_since IS NOT NULL) THEN\n"
              f"    RAISE EXCEPTION 'RACE-{side.upper()}-ANSWER %', json_build_object('error', 'run the setup file first');\n  END IF;\n")
     if side in ('setup', 'teardown'):
-        sets = ("files_over_since = now() - interval '1 hour', files_over_limit_mb = 1" if side == 'setup' else 'files_over_since = NULL, files_over_limit_mb = NULL')
+        sets = ("files_over_since = now() - interval '1 hour', files_over_limit_mb = 1, files_over_seen_at = now()" if side == 'setup' else 'files_over_since = NULL, files_over_limit_mb = NULL, files_over_seen_at = NULL')
         cond = 'IS NULL' if side == 'setup' else 'IS NOT NULL'
         verb = 'marked' if side == 'setup' else 'cleared'
         return (top + f"DO $race$\nDECLARE n integer;\nBEGIN\n  UPDATE public.cloud_autosave_settings x SET {sets}\n"
@@ -778,7 +928,8 @@ def files(g):
 # ------------------------------------------------------------------------------------------------ static rules
 OWN_WRITES = {'auth.users', 'public.users', 'public.organizations', 'public.organization_members', 'public.organization_plans',
               'public.cloud_deals', 'public.cloud_messages', 'public.cloud_message_links', 'public.cloud_message_files', 'public.cloud_blobs',
-              'public.cloud_autosave_settings', 'public.cloud_release_switches', 'public.cloud_blob_erase_runs', 'public.feature_definitions'}
+              'public.cloud_autosave_settings', 'public.cloud_release_switches', 'public.cloud_blob_erase_runs', 'public.feature_definitions',
+              'public.plan_features', 'public.member_addons'}
 PRODUCT_WRITES = {
     'public.member_addons': 'assign_member_addon',
     'public.cloud_todo_feed_head': 'set_my_cloud_autosave on (fixture)',
@@ -843,8 +994,9 @@ def static_one(text, call, g):
             bad.append(f"{call}: a storage write other than q_file's INSERT INTO storage.objects: {m.group(0)!r}")
     if re.search(r'\b(CREATE|ALTER|DROP)\s+(OR\s+REPLACE\s+)?(FUNCTION|TABLE|POLICY|INDEX|TRIGGER)\s+(public|storage)\.', o, re.I):
         bad.append(f'{call}: DDL on a public or storage object in the call text (only the stored statements may)')
-    if 'session_replication_role' in o.split('$fx$;')[-1]:
-        bad.append(f'{call}: session_replication_role set outside the fixture')
+    qs = re.search(r'CREATE FUNCTION pg_temp\.q_suspend\(.*?\$h\$;', o, re.S)   # one row of the fixture, on and off again
+    if 'session_replication_role' in o.split('$fx$;')[-1] or o.count('session_replication_role =') != 6 or not qs or qs.group(0).count('session_replication_role =') != 2:
+        bad.append(f'{call}: session_replication_role set outside the fixture and q_suspend')
     # the erase job: only its claim, only in q_claim, as service_role with p_row_limit 1; no invoke, scrub or finish
     calls = [m.start() for m in re.finditer(r'cloud_blob_erase_(?:claim|scrub|finish|note|invoke|secret)\s*\((?!boolean,integer,integer\))', o)]
     qc = re.search(r'CREATE FUNCTION pg_temp\.q_claim\(.*?\$h\$;', o, re.S)
@@ -884,8 +1036,8 @@ def static_problems(files_, g):
     for c, (us, _, fname) in CALLS.items():
         t = files_.get(f'{g.REL}/{fname}')
         bad += static_one(t, c, g) if t is not None else [f'{c}: missing']
-        if len(us) > 4:
-            bad.append(f'{c}: more than 4 mutation units')
+        if len(us) > 3:
+            bad.append(f'{c}: more than 3 mutation units')
     for s, fname in RACE.items():
         t = files_.get(f'{g.REL}/{fname}')
         bad += race_static(t, s) if t is not None else [f'race {s}: missing']
@@ -921,8 +1073,8 @@ def footprint(g):
         'harness writes directly (UPDATE): ' + find(r'(?<!DO )\bUPDATE'),
         'harness writes directly (DELETE): ' + find(r'\bDELETE\s+FROM'),
         'through product functions: ' + '; '.join(f'{t} ({w})' for t, w in sorted(PRODUCT_WRITES.items())),
-        'shared rows written inside units (undone): the switch row (files_upload), the attachment-limit key of feature_definitions (default_value)',
-        'THE ERASE JOB: its claim is called live, as service_role, about 20 times per unit with p_row_limit 1; no byte is removed (the Storage step is the Edge Function\'s)',
+        'shared rows written inside units (undone): the switch row (files_upload), the attachment-limit key of feature_definitions (default_value), the attachment-limit row of the team plan (plan_features.value)',
+        'THE ERASE JOB: its claim is called live, as service_role, about 39 times per unit with p_row_limit 1; no byte is removed (the Storage step is the Edge Function\'s)',
         "TABLE LOCKS, unit after unit, back to back: ACCESS EXCLUSIVE on public.cloud_message_files and public.cloud_autosave_settings",
     ])
 
@@ -940,7 +1092,7 @@ def send_list(g):
         rows.append(f'{name}\n    md5   {g.md5(fs[f"{g.REL}/{name}"])}\n    lock  {lock}\n    hold  {hold}\n    want  {want}')
     for c, (us, sec, name) in CALLS.items():
         add(name, ALTER, f'per unit, back to back, about 0.5 to 2 s each, {len(us) + 1} units; call {sec} s (reasoned, not measured); hard stop 30 s',
-            f'ERROR P0001 {MARK}, HTTP 400; ' + ('judge ANSWERS s0 -> "s0: structure OK"' if c == 's0' else f'clean all PASS, {len(us)} mutants red; judge ANSWERS (all six saved) -> "TRIM controls: OK"'))
+            f'ERROR P0001 {MARK}, HTTP 400; ' + ('judge ANSWERS s0 -> "s0: structure OK"' if c == 's0' else f'clean all PASS, {len(us)} mutants red; judge ANSWERS (all ten saved) -> "TRIM controls: OK"'))
     add(f'apply-{g.V}.sql', ALTER + '. COMMITS', 'under 1 s (reasoned): no rewrite, no scan', 'HTTP 200, no error; one new ledger row')
     add(f'postcheck-{g.V}.sql', NONE + '. Read-only', '-', '{"all_ok": true, "checks": ' + str(len(g.state_rows()) + 1) + ', "failed": []}')
     add(f'rollback-{g.V}.sql', ALTER + '. COMMITS', 'under 1 s (reasoned)', 'HTTP 200, no error; the ledger row gone. Only to undo')
@@ -1031,6 +1183,8 @@ def static_plants(g):
         ('the trim reads the forgiving limit', 'never the forgiving one', sub(mk, '      v_limit := v_mb::bigint * 1048576;\n', '      v_mb := public._cloud_file_quota_mb(v_p.uid);\n      v_limit := v_mb::bigint * 1048576;\n')),
         ('the claim calls the trim in its dry branch', 'first in its live branch', sub(mk, '/*MODE:claim*/\n', '/*MODE:claim*/\n    PERFORM public._cloud_files_trim(1); /*TRIM:call*/\n')),
         ('the claim without the wrapper', 'first in its live branch', sub(mk, "    EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/\n      v_trim := jsonb_build_object('trim_errors', 1);\n", '')),
+        ('the trim without its time budget', 'not in order: budget', {**base, mk: base[mk].replace(block_of(base[mk], '/*TRIM:budget*/', 3), '')}),
+        ('the limit reader without the refusal of an ended override', 'every refusal once', {**base, mk: base[mk].replace(block_of(base[mk], '/*LIMIT:override_ended*/', 2), '')}),
         ('the trim removes rows', 'removes the row', sub(mk, "         SET blob_id = NULL, not_saved_reason", "         SET removed_at = now(), blob_id = NULL, not_saved_reason")),
         ('the trim granted', "a GRANT other than the claim's own", sub(mk, 'REVOKE ALL ON FUNCTION public._cloud_files_trim(integer) FROM PUBLIC, anon, authenticated, service_role;\n',
                                                                           'REVOKE ALL ON FUNCTION public._cloud_files_trim(integer) FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public._cloud_files_trim(integer) TO service_role;\n')),
@@ -1098,11 +1252,166 @@ def model_mismatches(g, trim, stored):
     return bad, n
 
 
+def to_sqlite(e):
+    """a plpgsql condition as a SQLite expression: the same words, other spellings; now() is :now, times are seconds"""
+    e = re.sub(r'/\*.*?\*/', '', e)
+    e = re.sub(r"now\(\) - interval '(\d+) hours'", lambda m: f'(:now - {int(m.group(1)) * 3600})', e)
+    for a, z in (('IS NOT DISTINCT FROM', 'IS'), ('IS DISTINCT FROM', 'IS NOT'), ('public.', ''), ('::integer', ''), ('now()', ':now')):
+        e = e.replace(a, z)
+    e = re.sub(r"\((\w+) ~ ('[^']*')\)", r'rx(\1, \2)', e)
+    e = e.replace('IS NOT TRUE', 'IS NOT 1').replace('IS TRUE', 'IS 1')
+    return re.sub(r'\b(v_\w+)(?:\.(\w+))?', lambda m: ':' + m.group(1) + ('_' + m.group(2) if m.group(2) else ''), e)
+
+
+def holds(db, cond, env):
+    e = to_sqlite(cond)
+    return bool(db.execute(f'SELECT ({e})', {k: v for k, v in env.items() if re.search(':' + k + r'\b', e)}).fetchone()[0])
+
+
+def clock_rules(trim):
+    """the trim's own clock text: the conditions edge, restart and wait, and what each UPDATE of the clock sets"""
+    cond = lambda a, b: trim[trim.rindex('      IF ', 0, trim.index(a)) + 9:trim.index(b, trim.index(a))]
+    start = trim.index('      IF v_was.files_over_since IS NULL\n') + 9
+    out = {'edge': trim[trim.rindex('      IF ', 0, trim.index('/*TRIM:edge*/')) + 9:trim.index('/*TRIM:edge*/')].rsplit('THEN', 1)[0],
+           'restart': trim[start:trim.index('\n      THEN\n', start)],
+           'wait': cond('/*TRIM:wait*/', '/*TRIM:wait*/').rsplit('THEN', 1)[0]}
+    for k in ('clear', 'start', 'seen', 'done'):
+        if f'/*TRIM:{k}*/' not in trim:   # a mutant without that write
+            out[k] = []
+            continue
+        at = trim.index(f'/*TRIM:{k}*/')
+        body = trim[trim.rindex(' SET ', 0, at) + 5:at].split(' WHERE ')[0]
+        out[k] = [tuple(x.strip() for x in part.split('=', 1)) for part in body.split(',')]
+    return out
+
+
+def clock_run(db, rules, z, now, mb, stored):
+    """one live run over one person's settings row z: 'clear', 'start', 'wait' or 'trim', as the trim's text decides"""
+    env = {'now': now, 'v_mb': mb, 'v_limit': None if mb is None else mb, 'v_stored': stored, **{'v_was_' + k: v for k, v in z.items()}}
+    put = lambda k: z.update({c: {'now()': now, 'NULL': None, 'v_mb': mb}[v] for c, v in rules[k]})
+    if holds(db, rules['edge'], env):
+        put('clear')
+        return 'clear'
+    if holds(db, rules['restart'], env):
+        put('start')
+        return 'start'
+    put('seen')
+    if holds(db, rules['wait'], env):
+        return 'wait'
+    put('done')
+    return 'trim'
+
+
+FRESH = lambda: {'files_over_since': None, 'files_over_limit_mb': None, 'files_over_seen_at': None}
+H = 3600
+
+
+def clock_model(g, trim):
+    """[problems] of the clock rule, on the trim's own text. Named stories first, then random histories against the rule
+    written out separately: a person is trimmed only when live runs at least 24 hours apart, none more than 3 hours after
+    the one before, all saw them over the same limit; and is trimmed at the first run where that holds."""
+    db, rules, bad = sqlite3.connect(':memory:'), clock_rules(trim), []
+
+    def story(name, steps, want):
+        z = FRESH()
+        got = [clock_run(db, rules, z, t, mb, 4) for t, mb in steps]
+        if got[-1] != want:
+            bad.append(f'{name}: {got[-1]}, not {want}')
+    day = [(t * H, 3) for t in range(24)]
+    story('24 hourly runs over 3 MB', day + [(24 * H, 3)], 'trim')
+    story('one second short', day + [(24 * H - 1, 3)], 'wait')
+    # the SR's story: marked, live runs stop, the limit is corrected and lowered again unseen, the next live run
+    story('marked, 47 h pause, lowered to the same limit', [(0, 3), (H, 3), (48 * H, 3)], 'start')
+    story('marked, 47 h pause, lowered to a higher limit', [(0, 2), (H, 2), (48 * H, 3)], 'start')
+    story('raised but still over', [(t * H, 2) for t in range(24)] + [(24 * H, 3)], 'start')
+    story('dropped again', day + [(24 * H, 2)], 'start')
+    story('seen under the limit once', day + [(24 * H, 9), (25 * H, 3)], 'start')
+    story('limit not certain once', day + [(24 * H, None), (25 * H, 3)], 'start')
+    rnd, n, trims = random.Random(4275), 0, 0
+    for _ in range(400):
+        z, t, mb, seen = FRESH(), 0, 3, []
+        for _ in range(80):
+            t += rnd.choice([H] * 150 + [2 * H, 3 * H, 3 * H + 1, 5 * H, 40 * H])
+            mb = rnd.choice([mb] * 300 + [1, 2, 3, 4, 9, None])
+            over = mb is not None and 4 > mb
+            seen = [x for x in seen if x[1] == mb] if over and seen and t - seen[-1][0] <= 3 * H else []
+            seen = seen + [(t, mb)] if over else []
+            due = over and t - seen[0][0] >= 24 * H
+            got = clock_run(db, rules, z, t, mb, 4)
+            n, trims = n + 1, trims + due
+            if (got == 'trim') != due:
+                bad.append(f'random history: {got} at {t}, due {due}')
+            if got == 'trim' or due:
+                z, seen = FRESH(), []
+    return bad, n, trims
+
+
+def reader_model(g, lim):
+    """[problems] of the strict limit reader on its own text: each IF ... RETURN NULL evaluated in the order written, the
+    first-assignment query run as it stands, the source chosen by the condition written. The licence answer is given
+    per case (the function that makes it is not this migration's)."""
+    db = sqlite3.connect(':memory:')
+    js = lambda x: None if x is None else json.loads(x)
+    db.create_function('rx', 2, lambda v, p: None if v is None else int(re.search(p, v) is not None))
+    db.create_function('jsonb_typeof', 1, lambda x: None if x is None else {dict: 'object', list: 'array', str: 'string', type(None): 'null', bool: 'boolean'}.get(type(js(x)), 'number'))
+    # as in 20261011230913: no paid_through is effective; a string must be a date in the future; anything else is not
+    db.create_function('_override_effective', 1, lambda x: None if x is None else int((lambda p: p is None or (isinstance(p, str) and p > '2027'))(js(x).get('paid_through') if isinstance(js(x), dict) else None)))
+    db.executescript('CREATE TABLE member_addons (user_id, organization_id, addon_key, revoked_at, ends_at, assigned_at);'
+                     'CREATE TABLE organizations (id, personal_owner_user_id);'
+                     "INSERT INTO organizations VALUES ('A', NULL), ('B', NULL), ('P', 'u');")
+    guards = re.findall(r'\n  IF ([^\n]+?) THEN +/\*LIMIT:(\w+)\*/\n    RETURN NULL;', lim)
+    source = re.search(r"\n  IF ([^\n]+?) THEN[^\n]*\n    v_txt := (v_ovr ->> 'value');\n  ELSE\n    SELECT (.+?) INTO v_txt FROM", lim)
+    first = re.search(r'\n  SELECT a\.organization_id INTO v_first\n(.*?);\n', lim, re.S)
+    forgiving = 'RETURN public._cloud_file_quota_mb(p_user_id);' in lim
+
+    def read(lic, overrides, plan, addons=(('A', 1, None, None),)):
+        db.execute('DELETE FROM member_addons')
+        db.executemany("INSERT INTO member_addons (user_id, addon_key, organization_id, assigned_at, revoked_at, ends_at) VALUES ('u', 'cloud_autosave', ?, ?, ?, ?)", addons)
+        ovr = js(overrides).get('cloud_file_quota_mb', Ellipsis) if isinstance(js(overrides), dict) else Ellipsis
+        env = {'v_lic_licensed': int(lic is not None), 'v_lic_organization_id': lic, 'v_feat': 1, 'v_plan_feature_overrides': overrides,
+               'v_ovr': None if ovr is Ellipsis else json.dumps(ovr)}
+        q = to_sqlite(first.group(1)).replace('p_user_id', "'u'")
+        env['v_first'] = (db.execute('SELECT a.organization_id ' + q, {'now': 100}).fetchone() or [None])[0]
+        gate = lambda x: int(x) if x is not None and re.fullmatch(r'[0-9]{1,9}', x) else 5120
+        o = ovr if isinstance(ovr, dict) else {}
+        ended = not db.execute('SELECT _override_effective(?)', (json.dumps(o),)).fetchone()[0]
+        env['v_gate'] = gate(o.get('value') if isinstance(ovr, dict) and not ended else plan)
+        if forgiving:
+            return env['v_gate']
+        picked = False
+        for cond, name in guards:
+            if name in ('parse', 'zero', 'same_as_gate') and not picked:
+                picked = True
+                env['v_txt'] = o.get('value') if holds(db, source.group(1), env) else (plan if source.group(3) == 'pf.value' else None)
+            cond = cond.replace('NOT FOUND OR ', '').replace('public._cloud_file_quota_mb(p_user_id)', 'v_gate')
+            if name in ('zero', 'same_as_gate'):   # v_txt::integer
+                env['v_txt'] = None if env['v_txt'] is None else int(env['v_txt'])
+            if holds(db, cond, env):
+                return None
+        return int(env['v_txt'])
+    q = lambda v: json.dumps({'cloud_file_quota_mb': v})
+    cases = [
+        ('plan value, no override', ('A', '{}', '3'), 3), ('plan value, overrides NULL', ('A', None, '3'), 3), ('override', ('A', q({'value': '2'}), '3'), 2),
+        ('override paid through a later day', ('A', q({'value': '2', 'paid_through': '2099-01-01T00:00:00Z'}), '3'), 2),
+        ('override ended', ('A', q({'value': '10', 'paid_through': '2020-01-01T00:00:00Z'}), '1'), None),
+        ('override with a paid_through that is no date', ('A', q({'value': '10', 'paid_through': 5}), '1'), None),
+        ('override not an object', ('A', q('1'), '1'), None), ('override JSON null', ('A', q(None), '1'), None), ('override without a value', ('A', q({}), '1'), None),
+        ('overrides not an object', ('A', '[]', '1'), None), ('plan value blank', ('A', '{}', None), None), ('plan value no number', ('A', '{}', '1.5'), None),
+        ('plan value 0', ('A', '{}', '0'), None), ('override 0', ('A', q({'value': '0'}), '3'), None), ('override 000', ('A', q({'value': '000'}), '3'), None),
+        ('override negative', ('A', q({'value': '-5'}), '3'), None), ('no licence', (None, '{}', '1'), None),
+        ('first licence suspended, second used', ('B', '{}', '1', (('A', 1, None, None), ('B', 2, None, None))), None),
+        ('brokerage licence suspended, personal used', ('P', '{}', '1', (('A', 1, None, None),)), None),
+        ('first assignment revoked, second used', ('B', '{}', '1', (('A', 1, 50, None), ('B', 2, None, None))), 1),
+        ('first assignment ended, second used', ('B', '{}', '1', (('A', 1, None, 50), ('B', 2, None, None))), 1),
+        ('first of two used', ('A', '{}', '1', (('A', 1, None, None), ('B', 2, None, None))), 1), ('personal only', ('P', '{}', '1', ()), 1)]
+    return [f'{n}: {got}, not {want}' for n, a, want in cases for got in [read(*a)] if got != want], len(cases)
+
+
 def selftest(g, green_ok=False):
     names, muts, good = check_names(g), mutations(g), planted(g)
     J = lambda text, want=None: judge(text, g, want, green_ok)[0]
     cases = [
-        ('six good answers', good, None, False),
+        ('ten good answers', good, None, False),
         ('only s0, judged as s0', {'s0': good['s0']}, 's0', False),
         ('s0 alone judged as all calls', {'s0': good['s0']}, None, True),
         ('another migration md5', mutate(good, ['c2', 'meta', 'migration_md5'], '0' * 32), None, True),
@@ -1112,9 +1421,9 @@ def selftest(g, green_ok=False):
         ('a clean check red', mutate(good, ['c1', 'units', 'clean', 'C_oldest'], 'FAIL: x'), None, True),
         ('a clean check missing', mutate(good, ['c2', 'units', 'clean', 'C_rb_restored'], KeyError), None, True),
         ('a mutation that stays green', mutate(good, ['c1', 'units', 'M_count_fenced', 'C_second_run'], 'PASS'), None, True),
-        ('a mutation not in place', mutate(good, ['c2', 'units', 'M_no_wait', 'T_live'], 'FAIL: md5'), None, True),
-        ('a unit errored', mutate(good, ['c4', 'units', 'M_no_fence'], 'ERROR 42601 x'), None, True),
-        ('a unit skipped for time', mutate(good, ['c5', 'units', 'M_rb_one_char'], 'SKIPPED: the call has run 20.4 s'), None, True),
+        ('a mutation not in place', mutate(good, ['c5', 'units', 'M_no_wait', 'T_live'], 'FAIL: md5'), None, True),
+        ('a unit errored', mutate(good, ['c8', 'units', 'M_no_fence'], 'ERROR 42601 x'), None, True),
+        ('a unit skipped for time', mutate(good, ['c9', 'units', 'M_rb_one_char'], 'SKIPPED: the call has run 20.4 s'), None, True),
         ('a main-block error', mutate(good, ['c1', 'main_err'], 'ERROR 42501 x'), None, True),
         ('a write outside the footprint', mutate(good, ['s0', 'meta', 'writes', 'public.org_deals'], {'ins': 1}), None, True),
         ('no write counts', mutate(good, ['s0', 'meta', 'writes'], KeyError), None, True),
@@ -1160,6 +1469,21 @@ def selftest(g, green_ok=False):
                         ('M_count_fenced', trim, muts['M_count_fenced'][0]), ('>= for > in the pick', edge, stored)):
         n_bad, n = model_mismatches(g, t, st)
         say(n_bad > 0, f'model: {what} differs ({n_bad} of {n})')
+    # the clock and the limit reader: the clean text holds, each wrong build of them differs
+    got, n, trims = clock_model(g, trim)
+    say(not got and trims > 200, f'clock model: 8 stories and {n} random runs, {trims} of them due' + ''.join(f'; {x}' for x in got[:2]))
+    for u in ('M_no_gap', 'M_old_restart', 'M_no_restart', 'M_no_wait', 'M_clock_kept'):
+        t = muts[u][0]
+        if u == 'M_no_wait':
+            t = g.edit(t, '      -- oldest first:', '      IF false THEN /*TRIM:wait*/ END IF;\n      -- oldest first:', 'model wait')
+        got, _, _ = clock_model(g, t)
+        say(bool(got), f'clock model: {u} red ({len(got)} problems; first: {got[0] if got else "none"})')
+    lim = g.FN['_cloud_file_trim_limit_mb'][1]
+    got, n = reader_model(g, lim)
+    say(not got, f'reader model: {n} cases' + ''.join(f'; {x}' for x in got))
+    for u in ('M_plan_null', 'M_override_fallback', 'M_second_licence', 'M_zero_counts', 'M_limit_fallback'):
+        got, _ = reader_model(g, muts[u][0])
+        say(bool(got), f'reader model: {u} red ({"; ".join(got)[:150]})')
     for what, rule, plant in static_plants(g):
         got = [p for p in g.static_problems(plant) if rule in p]
         wrong += 0 if got else 1

@@ -195,7 +195,7 @@
     },
     "20270103100000": {
       "file": "supabase/migrations/20270103100000_backlog_4275_quota_trim.sql",
-      "file_md5": "8a8c97e3b8dae708cde71ac061e1b354"
+      "file_md5": "afd84818ba93c9fec65aa8091e658f3f"
     }
   },
   "labels": {
@@ -41368,12 +41368,12 @@
         "functions_absent": 0,
         "tables_or_sequences": 0,
         "pre_lane_tables": 1,
-        "columns_added": 3,
+        "columns_added": 4,
         "constraints": 0,
         "indexes": 0,
         "cron_jobs": 0,
         "ledger_rows": 1,
-        "must_hold": 82,
+        "must_hold": 83,
         "report_only": 5
       },
       "pins": {
@@ -41385,7 +41385,7 @@
         "function _cloud_file_trim_limit_mb(uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "bf524741a17c3589500d1d6673b3e384"
+          "want": "f99135300f57af68dc944a7f84b91b36"
         },
         "function _cloud_file_trim_limit_mb(uuid) owner": {
           "label": "MUST HOLD",
@@ -41565,7 +41565,7 @@
         "function _cloud_files_trim(integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "47d742cd65e83279d628b2f051e4727a"
+          "want": "57ca6f214d83014a9478bbb31a6452a3"
         },
         "function _cloud_files_trim(integer) owner": {
           "label": "MUST HOLD",
@@ -41655,7 +41655,7 @@
         "function cloud_blob_erase_claim(boolean,integer,integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "2abe41576b619a7b833c4a446fa38077"
+          "want": "829744ad3c258c1b1694663b576d5a10"
         },
         "function cloud_blob_erase_claim(boolean,integer,integer) owner": {
           "label": "MUST HOLD",
@@ -41781,6 +41781,11 @@
           "label": "MUST HOLD",
           "kind": "column",
           "want": "integer"
+        },
+        "column cloud_autosave_settings.files_over_seen_at": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "timestamp with time zone"
         },
         "ledger row 20270103100000": {
           "label": "MUST HOLD",
@@ -467494,12 +467499,12 @@
         "functions_absent": 7,
         "tables_or_sequences": 26,
         "pre_lane_tables": 20,
-        "columns_added": 108,
+        "columns_added": 109,
         "constraints": 146,
         "indexes": 32,
         "cron_jobs": 4,
         "ledger_rows": 49,
-        "must_hold": 4108,
+        "must_hold": 4109,
         "report_only": 333
       },
       "pins": {
@@ -473971,7 +473976,7 @@
         "function cloud_blob_erase_claim(boolean,integer,integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "2abe41576b619a7b833c4a446fa38077"
+          "want": "829744ad3c258c1b1694663b576d5a10"
         },
         "function cloud_blob_erase_claim(boolean,integer,integer) owner": {
           "label": "MUST HOLD",
@@ -484436,7 +484441,7 @@
         "function _cloud_file_trim_limit_mb(uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "bf524741a17c3589500d1d6673b3e384"
+          "want": "f99135300f57af68dc944a7f84b91b36"
         },
         "function _cloud_file_trim_limit_mb(uuid) owner": {
           "label": "MUST HOLD",
@@ -484616,7 +484621,7 @@
         "function _cloud_files_trim(integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "47d742cd65e83279d628b2f051e4727a"
+          "want": "57ca6f214d83014a9478bbb31a6452a3"
         },
         "function _cloud_files_trim(integer) owner": {
           "label": "MUST HOLD",
@@ -487802,6 +487807,11 @@
           "label": "MUST HOLD",
           "kind": "column",
           "want": "integer"
+        },
+        "column cloud_autosave_settings.files_over_seen_at": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "timestamp with time zone"
         },
         "constraint mcp_call_log.mcp_call_log_tool_check": {
           "label": "MUST HOLD",

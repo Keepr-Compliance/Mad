@@ -24,7 +24,7 @@ $guard4271sw$;
 DO $race$
 DECLARE n integer;
 BEGIN
-  UPDATE public.cloud_autosave_settings x SET files_over_since = now() - interval '1 hour', files_over_limit_mb = 1
+  UPDATE public.cloud_autosave_settings x SET files_over_since = now() - interval '1 hour', files_over_limit_mb = 1, files_over_seen_at = now()
    WHERE x.files_over_since IS NULL AND x.user_id = (SELECT s.user_id FROM public.cloud_autosave_settings s JOIN auth.users u ON u.id = s.user_id
          WHERE u.email LIKE '%@example.test' ORDER BY s.user_id LIMIT 1);
   GET DIAGNOSTICS n = ROW_COUNT;

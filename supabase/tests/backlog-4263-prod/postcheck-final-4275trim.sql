@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-4275trim FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 4108 MUST HOLD, 333 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 4109 MUST HOLD, 333 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -82,7 +82,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.cloud_computer_move_notice_claim(integer)', 'e6761eca722ef24bf58a0b8e2ae0c479', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_computer_move_notice_done(uuid,integer,text,text)', 'b4b115cf7f04d19977baf0b5a622032a', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public.cloud_blob_erase_secret()', '5e1fc753469874c31f5a86a4f80655e6', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'text', 'false', 'false', 'u'),
-    ('public.cloud_blob_erase_claim(boolean,integer,integer)', '2abe41576b619a7b833c4a446fa38077', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.cloud_blob_erase_claim(boolean,integer,integer)', '829744ad3c258c1b1694663b576d5a10', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', '5d6b901cf17134e2a1ee0a84d9fe5d1d', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_blob_erase_note(uuid,jsonb,text)', '2145d36a0cbb3ecffdf6df394d44af42', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -200,9 +200,9 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.set_org_ai_connections(uuid,boolean)', 'c7af1bb3d6ec72f0c1963c6be603ae71', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.get_org_ai_connections(uuid)', 'bd7362197345ea0c9bf75b8b033e4800', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.group_review_scope_for(uuid,uuid)', '76e1aeb2d67ccfe2b48d4bb2073c764c', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public._cloud_file_trim_limit_mb(uuid)', 'bf524741a17c3589500d1d6673b3e384', 'postgres', 'false', 's', 'plpgsql', 'search_path=""', 'integer', 'false', 'false', 'u'),
+    ('public._cloud_file_trim_limit_mb(uuid)', 'f99135300f57af68dc944a7f84b91b36', 'postgres', 'false', 's', 'plpgsql', 'search_path=""', 'integer', 'false', 'false', 'u'),
     ('public._cloud_file_stored_bytes(uuid)', '8886314c45ba857eee745ca631bd258f', 'postgres', 'false', 's', 'sql', 'search_path=""', 'bigint', 'false', 'false', 'u'),
-    ('public._cloud_files_trim(integer)', '47d742cd65e83279d628b2f051e4727a', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u')),
+    ('public._cloud_files_trim(integer)', '57ca6f214d83014a9478bbb31a6452a3', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u')),
 fx(sig, role, want, kind) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'PUBLIC', 'false', 'function execute api role'),
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'anon', 'false', 'function execute api role'),
@@ -1800,7 +1800,8 @@ col(tbl, name, want) AS (VALUES
     ('cloud_message_files', 'text_state', 'text not null'),
     ('cloud_message_files', 'trimmed_at', 'timestamp with time zone'),
     ('cloud_autosave_settings', 'files_over_since', 'timestamp with time zone'),
-    ('cloud_autosave_settings', 'files_over_limit_mb', 'integer')),
+    ('cloud_autosave_settings', 'files_over_limit_mb', 'integer'),
+    ('cloud_autosave_settings', 'files_over_seen_at', 'timestamp with time zone')),
 con(tbl, name, want) AS (VALUES
     ('mcp_call_log', 'mcp_call_log_tool_check', 'c (tool) [add_todo,attach_template,find_people,get_deal,get_deal_checklists,get_message,get_status,get_team_submission,list_all_deals,list_checklist_templates,list_deal_messages,list_deals,list_missing_items,list_team_brokerages,list_team_submissions,list_todos,remove_todo,restore_todo,team_report,update_todo]'),
     ('cloud_deals', 'cloud_deals_removed_kind_ck', 'c (removed_kind) [deal,install]'),

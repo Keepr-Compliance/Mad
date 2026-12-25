@@ -13,11 +13,13 @@ Writes (python3 -I gen_trim.py):
 
 What the migration does:
   - _cloud_file_trim_limit_mb(person): the strict limit reader. A number only when the person is licensed and the value
-    is a well-formed plan or override value equal to the one the upload gate uses; else NULL, and NULL never deletes.
+    is a well-formed plan or override value above 0 from an unambiguous source, equal to the one the upload gate uses;
+    else NULL, and NULL never deletes.
   - _cloud_file_stored_bytes(person): uploaded, unfenced blobs that a live file row holds.
   - _cloud_files_trim(max blobs): people over their limit for 24 hours lose their oldest online copies until they fit.
   - cloud_blob_erase_claim: the trim is the first step of its live branch.
-  - Columns cloud_message_files.trimmed_at, cloud_autosave_settings.files_over_since and files_over_limit_mb.
+  - Columns cloud_message_files.trimmed_at, cloud_autosave_settings.files_over_since, files_over_limit_mb and
+    files_over_seen_at.
 
   python3 -I gen_trim.py                 write the files
   python3 -I gen_trim.py check           regenerate in memory; fail if any written file differs or a static rule is red
@@ -92,20 +94,34 @@ RELY_PIN = {n: md5(prosrc(stmt_of(f, n))) for n, (f, _) in RELY.items()}
 
 # ------------------------------------------------------------------------------------------------ the new functions
 WAIT = '24 hours'
+GAP = '3 hours'        # the clock restarts when the person was not seen over for longer than this (the job runs hourly)
+BUDGET = '3 seconds'   # the trim starts no further person after this; the API login role's statement_timeout is 8 s
 FN = {}  # name -> (signature as pg_proc prints it, statement)
 FN['_cloud_file_trim_limit_mb'] = ('public._cloud_file_trim_limit_mb(uuid)', """-- The attachment limit in MB that may delete online copies, or NULL: never delete. Strict where _cloud_file_quota_mb is
--- forgiving: no licence, no organization plan, no plan row, an override that is not an object, or a value that is not 1
--- to 9 digits gives NULL, never the default. The number must equal the one the upload gate uses (_cloud_file_quota_mb).
+-- forgiving. NULL, never a default or a fallback, when: no licence; the person's first assignment (not revoked, not ended)
+-- is not the one their licence comes from (its brokerage or membership is suspended and another licence took over); no
+-- organization plan; no plan row; an override that is there but malformed or past its paid_through (the plan value does
+-- not stand in for it); a value that is not 1 to 9 digits; a value of 0. The number must equal the one the upload gate
+-- uses (_cloud_file_quota_mb), which keeps its own rules: uploads are refused as before.
 -- An error is raised to the caller, not answered. Caller: the erase job (service_role); no API role may execute it.
 CREATE OR REPLACE FUNCTION public._cloud_file_trim_limit_mb(p_user_id uuid)
 RETURNS integer LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
-DECLARE v_lic record; v_feat uuid; v_plan record; v_ovr jsonb; v_txt text;
+DECLARE v_lic record; v_first uuid; v_feat uuid; v_plan record; v_ovr jsonb; v_txt text;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN                                             /*LIMIT:caller*/
     RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
   END IF;
   SELECT l.licensed, l.organization_id INTO v_lic FROM public._cloud_autosave_license(p_user_id) l;
   IF v_lic.licensed IS NOT TRUE OR v_lic.organization_id IS NULL THEN                             /*LIMIT:licence*/
+    RETURN NULL;
+  END IF;
+  SELECT a.organization_id INTO v_first
+    FROM public.member_addons a JOIN public.organizations o ON o.id = a.organization_id
+   WHERE a.user_id = p_user_id AND a.addon_key = 'cloud_autosave' AND a.revoked_at IS NULL
+     AND (a.ends_at IS NULL OR a.ends_at > now()) AND o.personal_owner_user_id IS NULL
+   ORDER BY a.assigned_at, a.organization_id
+   LIMIT 1;
+  IF v_first IS NOT NULL AND v_first IS DISTINCT FROM v_lic.organization_id THEN                  /*LIMIT:first_licence*/
     RETURN NULL;
   END IF;
   SELECT f.id INTO v_feat FROM public.feature_definitions f WHERE f.key = 'cloud_file_quota_mb';
@@ -115,16 +131,25 @@ BEGIN
   IF NOT FOUND OR v_feat IS NULL THEN                                                             /*LIMIT:plan*/
     RETURN NULL;
   END IF;
-  v_ovr := CASE WHEN jsonb_typeof(v_plan.feature_overrides) = 'object' THEN v_plan.feature_overrides -> 'cloud_file_quota_mb' END;
+  IF v_plan.feature_overrides IS NOT NULL AND jsonb_typeof(v_plan.feature_overrides) IS DISTINCT FROM 'object' THEN   /*LIMIT:overrides_shape*/
+    RETURN NULL;
+  END IF;
+  v_ovr := v_plan.feature_overrides -> 'cloud_file_quota_mb';
   IF v_ovr IS NOT NULL AND jsonb_typeof(v_ovr) IS DISTINCT FROM 'object' THEN                     /*LIMIT:override_shape*/
     RETURN NULL;
   END IF;
-  IF v_ovr IS NOT NULL AND public._override_effective(v_ovr) THEN
+  IF v_ovr IS NOT NULL AND public._override_effective(v_ovr) IS NOT TRUE THEN                     /*LIMIT:override_ended*/
+    RETURN NULL;
+  END IF;
+  IF v_ovr IS NOT NULL THEN                                                                       /*LIMIT:source*/
     v_txt := v_ovr ->> 'value';
   ELSE
     SELECT pf.value INTO v_txt FROM public.plan_features pf WHERE pf.plan_id = v_plan.plan_id AND pf.feature_id = v_feat;
   END IF;
   IF (v_txt ~ '^[0-9]{1,9}$') IS NOT TRUE THEN                                                    /*LIMIT:parse*/
+    RETURN NULL;
+  END IF;
+  IF v_txt::integer < 1 THEN                                                                      /*LIMIT:zero*/
     RETURN NULL;
   END IF;
   IF v_txt::integer IS DISTINCT FROM public._cloud_file_quota_mb(p_user_id) THEN                  /*LIMIT:same_as_gate*/
@@ -149,9 +174,13 @@ REVOKE ALL ON FUNCTION public._cloud_file_stored_bytes(uuid) FROM PUBLIC, anon, 
 """)
 FN['_cloud_files_trim'] = ('public._cloud_files_trim(integer)', f"""-- Deletes online file copies of people who are over a lowered attachment limit, oldest first, until they fit. At most
 -- p_max_blobs blobs per call. Called by cloud_blob_erase_claim (live runs only); no API role may execute it.
--- When: only after the person has been over the limit for {WAIT}. The clock (cloud_autosave_settings.files_over_since) starts
---   at the first run that finds them over, restarts when the limit drops again (files_over_limit_mb is the limit last
---   seen), and is cleared when they fit or the limit cannot be read for certain (_cloud_file_trim_limit_mb NULL).
+-- When: only after live runs have seen the person over the SAME limit for {WAIT}. The clock (files_over_since) starts at the
+--   first live run that finds them over; it restarts when the limit is not the one it started at (files_over_limit_mb),
+--   lower or higher, and when no live run saw them over in the last {GAP} (files_over_seen_at): what happened to the limit
+--   in a pause is not known, so a pause never counts as waiting. It is cleared when they fit or the limit cannot be read
+--   for certain (_cloud_file_trim_limit_mb NULL). A limit changed and changed back between two runs is not seen.
+-- Time: no further person is started {BUDGET} after the call began (trim_out_of_time 1); the rest wait for the next run.
+--   Marked people first, oldest mark first; the others in an order that differs from run to run, so none is always last.
 -- What: a blob, with every live file row that holds it. Age = the date of the newest message holding the blob (sent, else
 --   received, else created), not the upload time: a first upload does not go in date order.
 -- Row: stays live with its name, type, size and text; blob_id NULL, not_saved_reason quota_exceeded, trimmed_at, version
@@ -160,10 +189,12 @@ FN['_cloud_files_trim'] = ('public._cloud_files_trim(integer)', f"""-- Deletes o
 -- Locks: a person's settings row FOR UPDATE SKIP LOCKED (every file and blob writer takes that row first: a person who is
 --   writing now is left for the next run), and only when they are over the limit or marked; then the file rows (id
 --   order), then the blobs (id order).
--- An error for one person undoes that person only and is counted (trim_errors). The answer holds counts only.
+-- An error for one person undoes that person only and is counted (trim_errors); a statement timeout or a cancel is not such
+--   an error: it ends the whole claim. The answer holds counts only.
 CREATE OR REPLACE FUNCTION public._cloud_files_trim(p_max_blobs integer)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
 DECLARE
+  v_t0      timestamptz := clock_timestamp();
   v_p       record;
   v_was     record;
   v_mb      integer;
@@ -180,6 +211,7 @@ DECLARE
   v_waiting integer := 0;
   v_busy    integer := 0;
   v_errors  integer := 0;
+  v_late    integer := 0;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN                                             /*TRIM:caller*/
     RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
@@ -191,14 +223,18 @@ BEGIN
             UNION
             SELECT y.user_id FROM public.cloud_autosave_settings y WHERE y.files_over_since IS NOT NULL) x
       JOIN public.cloud_autosave_settings z ON z.user_id = x.uid
-     ORDER BY z.files_over_since NULLS LAST, x.uid
+     ORDER BY z.files_over_since NULLS LAST, md5(x.uid::text || now()::text)
   LOOP
+    IF clock_timestamp() - v_t0 >= interval '{BUDGET}' THEN                                       /*TRIM:budget*/
+      v_late := 1;
+      EXIT;
+    END IF;
     BEGIN
       v_mb := public._cloud_file_trim_limit_mb(v_p.uid);
       IF NOT v_p.marked AND (v_mb IS NULL OR public._cloud_file_stored_bytes(v_p.uid) <= v_mb::bigint * 1048576) THEN
         CONTINUE;                                                                                /*TRIM:fits*/
       END IF;
-      SELECT y.files_over_since, y.files_over_limit_mb INTO v_was
+      SELECT y.files_over_since, y.files_over_limit_mb, y.files_over_seen_at INTO v_was
         FROM public.cloud_autosave_settings y WHERE y.user_id = v_p.uid FOR UPDATE SKIP LOCKED;  /*TRIM:lock*/
       IF NOT FOUND THEN
         v_busy := v_busy + 1;
@@ -209,21 +245,20 @@ BEGIN
       v_limit := v_mb::bigint * 1048576;
       v_stored := public._cloud_file_stored_bytes(v_p.uid);
       IF v_mb IS NULL OR v_stored <= v_limit THEN                                                /*TRIM:edge*/
-        UPDATE public.cloud_autosave_settings y SET files_over_since = NULL, files_over_limit_mb = NULL
+        UPDATE public.cloud_autosave_settings y SET files_over_since = NULL, files_over_limit_mb = NULL, files_over_seen_at = NULL
          WHERE y.user_id = v_p.uid;                                                              /*TRIM:clear*/
         CONTINUE;
       END IF;
-      IF v_was.files_over_since IS NULL OR v_was.files_over_limit_mb IS NULL
-         OR v_mb < v_was.files_over_limit_mb                                                     /*TRIM:restart*/
+      IF v_was.files_over_since IS NULL
+         OR v_was.files_over_limit_mb IS DISTINCT FROM v_mb                                      /*TRIM:restart*/
+         OR (v_was.files_over_seen_at >= now() - interval '{GAP}') IS NOT TRUE                    /*TRIM:gap*/
       THEN
-        UPDATE public.cloud_autosave_settings y SET files_over_since = now(), files_over_limit_mb = v_mb
+        UPDATE public.cloud_autosave_settings y SET files_over_since = now(), files_over_limit_mb = v_mb, files_over_seen_at = now()
          WHERE y.user_id = v_p.uid;                                                              /*TRIM:start*/
         v_waiting := v_waiting + 1;
         CONTINUE;
       END IF;
-      IF v_mb > v_was.files_over_limit_mb THEN
-        UPDATE public.cloud_autosave_settings y SET files_over_limit_mb = v_mb WHERE y.user_id = v_p.uid;   /*TRIM:raised*/
-      END IF;
+      UPDATE public.cloud_autosave_settings y SET files_over_seen_at = now() WHERE y.user_id = v_p.uid;   /*TRIM:seen*/
       IF v_was.files_over_since > now() - interval '{WAIT}' THEN                                 /*TRIM:wait*/
         v_waiting := v_waiting + 1;
         CONTINUE;
@@ -258,7 +293,7 @@ BEGIN
       GET DIAGNOSTICS v_n = ROW_COUNT;
       PERFORM public._cloud_fence_unreferenced(v_p.uid, v_ids);                                  /*TRIM:fence*/
       IF v_stored - v_freed <= v_limit THEN
-        UPDATE public.cloud_autosave_settings y SET files_over_since = NULL, files_over_limit_mb = NULL
+        UPDATE public.cloud_autosave_settings y SET files_over_since = NULL, files_over_limit_mb = NULL, files_over_seen_at = NULL
          WHERE y.user_id = v_p.uid;                                                              /*TRIM:done*/
       END IF;
       v_people := v_people + 1;
@@ -272,7 +307,7 @@ BEGIN
     END;
   END LOOP;
   RETURN jsonb_build_object('trim_people', v_people, 'trim_blobs', v_blobs, 'trim_files', v_files, 'trim_bytes', v_bytes,
-                            'trim_waiting', v_waiting, 'trim_busy', v_busy, 'trim_errors', v_errors);
+                            'trim_waiting', v_waiting, 'trim_busy', v_busy, 'trim_errors', v_errors, 'trim_out_of_time', v_late);
 END
 $fn$;
 REVOKE ALL ON FUNCTION public._cloud_files_trim(integer) FROM PUBLIC, anon, authenticated, service_role;
@@ -282,7 +317,8 @@ FN_GSIG = {n: re.search(r'REVOKE ALL ON FUNCTION (public\.\w+\([^)]*\))', s).gro
 FN_VOL = {'_cloud_file_trim_limit_mb': 's', '_cloud_file_stored_bytes': 's', '_cloud_files_trim': 'v'}
 
 TRIM_CALL = """    -- first: people over a lowered attachment limit lose their oldest online copies (the blobs fenced here are listed
-    -- below, in this run). An error undoes the trim only and is counted; the erase goes on.
+    -- below, in this run). An error undoes the trim only and is counted, and the erase goes on; a statement timeout is
+    -- not caught here, so the trim keeps a time budget of its own.
     BEGIN
       v_trim := public._cloud_files_trim(p_limit);                                           /*TRIM:call*/
     EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/
@@ -309,6 +345,7 @@ COLUMNS = [  # table, column, type as format_type prints it
     ('cloud_message_files', 'trimmed_at', 'timestamp with time zone'),
     ('cloud_autosave_settings', 'files_over_since', 'timestamp with time zone'),
     ('cloud_autosave_settings', 'files_over_limit_mb', 'integer'),
+    ('cloud_autosave_settings', 'files_over_seen_at', 'timestamp with time zone'),
 ]
 DDL_TYPE = {'timestamp with time zone': 'timestamptz', 'integer': 'integer'}
 COLUMN_SQL = ''.join(f'ALTER TABLE public.{t} ADD COLUMN {c} {DDL_TYPE[ty]} NULL;\n' for t, c, ty in COLUMNS)
@@ -384,17 +421,21 @@ POST = (f"DO $post4275trim$\nDECLARE pre jsonb := nullif(current_setting('keepr.
 HEADER = f"""-- ============================================================================
 -- Migration {V}: online file copies over a lowered attachment limit (BACKLOG-4275)
 --
--- A person who has been over their attachment limit for {WAIT} loses their oldest online file copies until they fit. The
---   file rows stay, with name, type, size and text. An upload that does not fit is still refused.
+-- A person whom live runs have seen over the same attachment limit for {WAIT} loses their oldest online file copies until
+--   they fit. A limit whose source is not certain, or of 0, deletes nothing. The file rows stay, with name, type, size and
+--   text. An upload that does not fit is still refused.
 -- New: _cloud_file_trim_limit_mb(uuid) (the limit, or NULL when it is not certain: NULL never deletes),
 --   _cloud_file_stored_bytes(uuid), _cloud_files_trim(integer). No API role may execute any of them.
 -- Columns, nullable, no default: cloud_message_files.trimmed_at; cloud_autosave_settings.files_over_since,
---   files_over_limit_mb. Written by _cloud_files_trim only.
+--   files_over_limit_mb, files_over_seen_at. Written by _cloud_files_trim only.
 -- Replaced (same signature, owner, settings, grants): cloud_blob_erase_claim: the trim is the first step of a live run; its
 --   counts (trim_*) are in the run row. A dry run trims nothing.
 --
 -- ACID. Atomic: the claim is one transaction. The trim is a unit in it (an error undoes the trim, the erase goes on), and
---   each person is a unit in the trim. A person's rows, blobs and clock change together or not at all. Isolation: the
+--   each person is a unit in the trim. A statement timeout or a cancel is not caught by either unit: it undoes the whole
+--   claim, erase steps included, and the next run starts over. So the trim starts no further person after {BUDGET}; one
+--   person's work (at most p_limit blobs) and the first read of who holds files are not cut short. A person's
+--   rows, blobs and clock change together or not at all. Isolation: the
 --   settings row FOR UPDATE SKIP LOCKED, which every file and blob writer takes first; the limit and the bytes are read
 --   again under it. An upload that started first makes the trim skip that person; one that starts after waits for the
 --   claim to commit. Lock order: settings, file rows (id order), blobs (id order). Consistency: no live row keeps a blob
@@ -475,7 +516,7 @@ RB_POST = (f"DO $post4275trimrb$\nDECLARE pre jsonb := nullif(current_setting('k
 def rollback(claim=None):
     return (f"-- rollback-{V}.sql (generated by {REL}/gen_trim.py; do not hand-edit)\n"
             f"-- Undoes {MIG}: the claim's statement put back byte for byte; the three new functions and the\n"
-            "-- three new columns dropped; the ledger row deleted. Rows trimmed meanwhile stay as they are (no blob, reason\n"
+            "-- four new columns dropped; the ledger row deleted. Rows trimmed meanwhile stay as they are (no blob, reason\n"
             "-- quota_exceeded): the bytes cannot be brought back; their trimmed_at and the waiting clocks go with the columns.\n"
             "-- Pre-check: every body is the one this migration wrote; no later version of this item in the ledger.\n"
             "-- ORDER: run this BEFORE any rollback of 20261221115000, 20261221110000 or 20261221100000. Those files look only\n"
@@ -527,7 +568,7 @@ def static_problems(files):
     if re.search(r'\bCREATE TABLE\b|\bCREATE (UNIQUE )?INDEX\b|\bSET NOT NULL\b|\bNOT NULL DEFAULT\b', code):
         bad.append('migration: creates a table or index, or adds a column with a default (the lock note says neither)')
     if COLUMN_SQL not in mig or len(re.findall(r'^ALTER TABLE ', code, re.M)) != len(COLUMNS):
-        bad.append('migration: an ALTER TABLE other than the three nullable columns')
+        bad.append('migration: an ALTER TABLE other than the four nullable columns')
     grants = [l for l in mig.split('\n') if l.startswith('GRANT ')]
     if grants != [l for l in CLAIM_GRANTS.split('\n') if l.startswith('GRANT ')]:
         bad.append("migration: a GRANT other than the claim's own")
@@ -545,12 +586,15 @@ def static_problems(files):
         bad.append('migration: the claim does not call the trim once, wrapped, first in its live branch')
     # the trim: lock before the second read, the clock and every write; never a wait on the settings row
     tr = fn_in(mig, '_cloud_files_trim')
-    if not in_order(tr, '/*TRIM:lock*/', '/*TRIM:edge*/', '/*TRIM:restart*/', '/*TRIM:wait*/', '/*TRIM:until_fits*/', '/*TRIM:detach*/', '/*TRIM:fence*/', '/*TRIM:done*/'):
-        bad.append('migration: the trim steps are not in order: lock, edge, clock, wait, pick, detach, fence, done')
+    if not in_order(tr, '/*TRIM:budget*/', '/*TRIM:lock*/', '/*TRIM:edge*/', '/*TRIM:restart*/', '/*TRIM:gap*/', '/*TRIM:seen*/', '/*TRIM:wait*/', '/*TRIM:until_fits*/', '/*TRIM:detach*/', '/*TRIM:fence*/', '/*TRIM:done*/'):
+        bad.append('migration: the trim steps are not in order: budget, lock, edge, clock (limit, gap), seen, wait, pick, detach, fence, done')
     if 'FOR UPDATE SKIP LOCKED;  /*TRIM:lock*/' not in tr:
         bad.append('migration: the trim waits for a settings row (lock rule: FOR UPDATE SKIP LOCKED)')
     if tr.count('public._cloud_file_trim_limit_mb(v_p.uid)') != 2 or '_cloud_file_quota_mb' in tr:
         bad.append('migration: the trim must read the strict limit twice (before and under the lock) and never the forgiving one')
+    if not in_order(fn_in(mig, '_cloud_file_trim_limit_mb'), '/*LIMIT:licence*/', '/*LIMIT:first_licence*/', '/*LIMIT:plan*/', '/*LIMIT:overrides_shape*/', '/*LIMIT:override_shape*/',
+                    '/*LIMIT:override_ended*/', '/*LIMIT:source*/', '/*LIMIT:parse*/', '/*LIMIT:zero*/', '/*LIMIT:same_as_gate*/'):
+        bad.append('migration: the limit reader does not hold every refusal once and in order')
     if re.search(r'\bDELETE\b', prosrc(tr)):
         bad.append('migration: the trim deletes rows (it detaches and fences; the erase job deletes)')
     if re.search(r'filename\s*=|text_content\s*=|removed_at\s*=\s*now', prosrc(tr)):

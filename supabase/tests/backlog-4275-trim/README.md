@@ -8,7 +8,7 @@
 | `apply-20270103100000.sql` | the migration text unchanged, then its ledger row. Commits |
 | `rollback-20270103100000.sql` | the claim byte for byte, the new functions and columns dropped. Commits |
 | `postcheck-20270103100000.sql` | one read-only SELECT after the apply |
-| `harness-4275trim-s0-structure.sql`, `harness-4275trim-controls-1..5.sql` | the staged rolled-back calls |
+| `harness-4275trim-s0-structure.sql`, `harness-4275trim-controls-1..9.sql` | the staged rolled-back calls |
 | `race-4275trim-*.sql` | the two-session files. Not for the staged sitting |
 
 ```
@@ -30,21 +30,31 @@ migration's own pre-check and the harness fixture refuse while any version from 
 
 ## The rule
 
-- A person over their limit for 24 hours loses their oldest online copies until they fit. The clock starts at the first
-  hourly run that finds them over, restarts when the limit drops again, keeps running when it is raised but they are still
-  over, and is cleared when they fit.
+- A person loses their oldest online copies, until they fit, only after live runs have seen them over the SAME limit for 24
+  hours. The clock (`files_over_since`) starts at the first live run that finds them over the limit in force. It starts again
+  when the limit is not the one it started at (`files_over_limit_mb`), lower or higher, and when no live run saw them over in
+  the last 3 hours (`files_over_seen_at`). It is cleared when they fit.
+- So a pause of the live runs never counts as waiting: after one, the 24 hours start over. The 3 hours leave room for two
+  missed hourly runs. What the clock cannot see: a limit changed and changed back between two runs at most 3 hours apart.
 - Oldest = the date of the newest message that holds the file (sent, else received, else created). Not the upload time.
 - The unit is the blob. Every live row that holds it lets go of it; then it is fenced and the same run erases it.
 - The row stays live with its name, type, size and text: no blob, reason `quota_exceeded`, `trimmed_at`, version + 1, a new
   `content_hash`. With the old hash a file sent again would answer `unchanged` and never come back.
-- The limit is read strictly (`_cloud_file_trim_limit_mb`): no licence, no plan, or a malformed value deletes nothing.
-- Only a live run of the erase job trims, first in its transaction, at most `p_limit` (500) blobs a run.
+- The limit is read strictly (`_cloud_file_trim_limit_mb`). It deletes nothing when: there is no licence, no plan or no plan
+  value; the person's first assignment (not revoked, not ended) is suspended and another licence took over; an override is
+  there but malformed or past its `paid_through` (the plan value does not stand in); the value is not a whole number, or is 0.
+  Refusing an upload is not changed: it keeps `_cloud_file_quota_mb` with its fallbacks, and a limit of 0 refuses uploads.
+- Only a live run of the erase job trims, first in its transaction, at most `p_limit` (500) blobs a run, and starts no further
+  person after 3 seconds (`trim_out_of_time` 1 in the run's counts); the others wait for the next run.
 - A person who fills up at an unchanged limit gets new uploads refused, as before; nothing is deleted.
 
 ## ACID
 
 - **Atomic.** The claim is one transaction; the trim is a unit in it (an error undoes the trim only, `trim_errors`), and each
   person is a unit in the trim. A person's rows, blobs and clock change together or not at all.
+  **A statement timeout is not a trim error**: PostgreSQL does not let `WHEN OTHERS` catch it, so it undoes the whole claim, the
+  erase steps included, and the next run starts over. The API login role's limit is 8 s; hence the trim's own 3 s. Not cut
+  short by it: the first read of who holds files, and one person's work (at most `p_limit` blobs).
 - **Consistent.** A blob is fenced only when no row holds it. The limit and the bytes are read again under the lock.
 - **Isolated.** The settings row `FOR UPDATE SKIP LOCKED`; every file and blob writer takes that row first. An upload that
   started first makes the run skip the person (`trim_busy`); one that starts after waits for the claim to commit. A settings
@@ -67,7 +77,7 @@ SELECT (SELECT max(version) < '20270103100000' FROM supabase_migrations.schema_m
 The blob counts must be 0 because the calls run the erase job's claim: with blobs of other people present the fixture refuses.
 
 1. `s0`. Stop unless `judge ANSWERS s0` prints `s0: structure OK`.
-2. `c1` to `c5`, in order. Save every answer in one file; `judge ANSWERS` must print `TRIM controls: OK`.
+2. `c1` to `c9`, in order. Save every answer in one file; `judge ANSWERS` must print `TRIM controls: OK`.
 3. The apply, then the post-check, then the two-session files with their own before-note.
 
 Outside minutes 20 to 26 (the erase job runs at 23). Limits in every call: statement 25 s, transaction 30 s, lock 3 s; no new
@@ -77,7 +87,7 @@ unit after 20 s. If a call skips a unit for time, split it (a new file, a new md
 
 | File | Table-level lock |
 |---|---|
-| `harness-*` (all six), `apply-*`, `rollback-*` | **yes**: ACCESS EXCLUSIVE on `cloud_message_files` and `cloud_autosave_settings` (ALTER TABLE). In a harness call each unit holds both until it is undone, and the units run back to back |
+| `harness-*` (all ten), `apply-*`, `rollback-*` | **yes**: ACCESS EXCLUSIVE on `cloud_message_files` and `cloud_autosave_settings` (ALTER TABLE). In a harness call each unit holds both until it is undone, and the units run back to back |
 | `postcheck-*` | no |
 | `race-*` | no: one settings row, for up to 12 s in 1a and 2a |
 
@@ -88,17 +98,21 @@ Cost to watch as people are added: each live run resolves the limit of every per
 
 ## New mechanisms (for the before-note)
 
-1. **The erase job's claim called live**, as service_role, about 20 times a unit with `p_row_limit` 1, inside units only and
+1. **The erase job's claim called live**, as service_role, about 39 times a unit with `p_row_limit` 1, inside units only and
    undone. No byte is removed: the Storage step belongs to the Edge Function, which is never called.
 2. `storage.objects` rows inserted as authenticated through the INSERT policies (no bytes), as in the 4275 f3 calls.
 3. The default of the attachment-limit key (`feature_definitions.default_value`) set to 1 inside one check, undone: without it
    the forgiving reader's 5120 MB would hide a trim that uses it.
-4. Two product functions replaced by raising copies inside two checks, undone.
+4. Two product functions replaced by raising copies inside two checks, and the trim's time budget set to 0 inside one, undone.
+5. The attachment-limit row of the team plan (`plan_features.value`, a shared row) changed inside two checks, undone.
+6. A second assignment for the fixture person, and their first membership suspended with triggers off, inside one check, undone.
 
-## Checks (25 per unit) and mutants
+## Checks (31 per unit) and mutants
 
 `T_applied`, `T_live`, `C_acl_exact`, `C_columns`, `C_caller`, `C_seed`, `C_wait` (first run marks; 23:59:59 waits; 24:00:00
-trims), `C_restart`, `C_clock`, `C_oldest`, `C_row_state`, `C_fenced_same_run`, `C_owner`, `C_second_run`, `C_shared`, `C_edge`
+trims), `C_restart`, `C_clock`, `C_pause` (marked, 47 hours without a live run, the limit raised and lowered again: the clock
+starts over; last seen exactly 3 hours ago: it does not), `C_plan_value` (the plan's own value, as the plan editor writes it),
+`C_override_ended`, `C_second_licence`, `C_zero`, `C_budget`, `C_oldest`, `C_row_state`, `C_fenced_same_run`, `C_owner`, `C_second_run`, `C_shared`, `C_edge`
 (exactly at the limit; one byte over), `C_cap`, `C_dry`, `C_error`, `C_person_error`, `C_strict` (six uncertain limits, then a
 certain one that does trim), `C_resend`, `C_rerun_refused`, `C_rb_runs`, `C_rb_restored`.
 
@@ -109,7 +123,12 @@ certain one that does trim), `C_resend`, `C_rerun_refused`, `C_rb_runs`, `C_rb_r
 | M_hash_kept | C_resend, C_row_state |
 | M_by_upload_time | C_oldest |
 | M_one_row (one row of a shared blob) | C_shared |
-| M_no_wait / M_no_restart | C_wait / C_restart |
+| M_no_wait / M_no_restart | C_wait / C_restart, C_clock |
+| M_no_gap (a pause counts as waiting) | C_pause |
+| M_old_restart (only a lower limit restarts the clock) | C_clock |
+| M_plan_null (the plan's value never counts) | C_plan_value, C_override_ended |
+| M_override_fallback / M_second_licence / M_zero_counts | C_override_ended / C_second_licence / C_zero |
+| M_no_budget | C_budget |
 | M_no_owner | C_owner, C_oldest |
 | M_edge_strict (`<` for `<=`) | C_edge |
 | M_dry_writes | C_dry |
@@ -123,8 +142,9 @@ certain one that does trim), `C_resend`, `C_rerun_refused`, `C_rb_runs`, `C_rb_r
 | M_rb_one_char | C_rb_runs, C_rb_restored |
 
 Offline, `selftest` runs the pick query and the stored-bytes query, their own text, in SQLite against a brute-force "oldest
-until it fits", with the limit at every partial sum and one byte either side; five wrong queries must differ. It does not test
-PostgreSQL syntax, locks, the clock or the grants.
+until it fits", with the limit at every partial sum and one byte either side; five wrong queries must differ. It also runs
+the clock's own conditions over 8 stories and 32000 random runs against the rule written out separately, and the limit reader's
+own conditions over 23 cases; five mutants of each must differ. SQLite, not PostgreSQL: no syntax, locks, time budget or grants.
 
 ## Apply card notes
 
@@ -132,6 +152,9 @@ PostgreSQL syntax, locks, the clock or the grants.
   again after the limit is raised: that release goes first.
 - Rollback order: this one BEFORE any rollback of 20261221115000, 20261221110000 or 20261221100000. Those look only for later
   versions below 20261222000000 and do not notice this one.
+- The plan editor's note ("... lose their oldest online copies after 24 hours ...") is true on a database only when BOTH hold:
+  this migration is applied there, AND the erase job runs live there. In practice mode nothing is trimmed. The note goes to
+  production only then.
 - A rollback does not bring back bytes; rows trimmed meanwhile keep reason `quota_exceeded`.
 - After the apply and this folder's post-check: `../backlog-4263-prod/postcheck-20270103100000.sql`, then
   `../backlog-4263-prod/postcheck-final-4275trim.sql` (the state through this version). After a rollback of this version alone
