@@ -4,6 +4,7 @@
  * not approved yet. The BACKLOG-4276 PR-3 entries (TEAM-*: the team tools' texts, the approval page's team wording
  * (version 4) and the team connect e-mail line) are drafts, not approved yet. So are the BACKLOG-4276 PR-4 entries
  * (TEAM-S*: the brokerage switch card (TEAM-S4 is registered but not served); TEAM-N1: the agents' notice, not served yet).
+ * TEAM-S7 (the card's saving text) was approved by the owner on 2026-12-24.
  * The entries BOTH-*, APPS-* and REFUSED-* (BACKLOG-4276, one connection with personal and team access) were
  * approved by the owner on 2026-12-24 (pm_comments 9691adf8).
  *
@@ -83,6 +84,7 @@ export const PENDING_WORDING: {
   readonly ai_team_switch_plan_off: PendingText;
   readonly ai_team_switch_unconfirmed: PendingText;
   readonly ai_team_switch_failed: PendingText;
+  readonly ai_team_switch_saving: PendingText;
   readonly ai_team_agent_notice: PendingText;
   // BACKLOG-4276: one connection with personal and team access, and the corrected refusals. Approved by the owner on 2026-12-24
   readonly both_consent_lead: PendingText;
@@ -414,6 +416,12 @@ export const PENDING_WORDING: {
     id: 'TEAM-S6',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (the change was saved but the new state could not be read back)',
     text: 'Saved, but the new state could not be confirmed. Reload to check.',
+    approved: true,
+  },
+  ai_team_switch_saving: {
+    id: 'TEAM-S7',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx (next to the switch while a change is being saved)',
+    text: 'Saving…',
     approved: true,
   },
   ai_team_agent_notice: {
