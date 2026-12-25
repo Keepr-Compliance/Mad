@@ -109,6 +109,17 @@ describe('setAiConnectionsEnabled', () => {
     ]);
   });
 
+  // a server action can be called with any arguments: an organization id sent by the browser must have no effect
+  it.each(['admin', 'it_admin'])('%s: an organization id sent by the browser is ignored, in the change and in the read-back', async (role) => {
+    mockAccess.mockResolvedValue(as(role));
+    const fromBrowser = setAiConnectionsEnabled as unknown as (..._args: unknown[]) => Promise<unknown>;
+    expect(await fromBrowser(false, 'org-of-someone-else')).toEqual({ ok: true, state: STATE });
+    expect(mockRpc.mock.calls).toEqual([
+      ['set_org_ai_connections', { p_org: 'org-1', p_enabled: false }],
+      ['get_org_ai_connections', { p_org: 'org-1' }],
+    ]);
+  });
+
   it.each<[string, () => void, unknown, string]>([
     ['a support session', () => { mockImpersonation.mockResolvedValue({ target_user_id: 'u-2' }); mockAccess.mockResolvedValue(as('admin')); }, true, 'impersonating'],
     ['a broker', () => mockAccess.mockResolvedValue(as('broker')), true, 'not_allowed'],

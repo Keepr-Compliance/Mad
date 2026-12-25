@@ -443,7 +443,8 @@ describe('the pending-wording registry', () => {
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
     // BACKLOG-4297 CONN-P1: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 76adb553)
     ['ai_conn_apps_empty_off', 'You have no AI apps connected.'],
-    // BACKLOG-4297 CONN-S3..S5: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276)
+    // BACKLOG-4297 CONN-S3..S5: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments fa0131a1;
+    // the delegation: db50d65e on BACKLOG-4276)
     ['ai_conn_switch_off_title', 'Turn off AI app connections?'],
     ['ai_conn_switch_off_line', 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.'],
     ['ai_conn_switch_off_confirm', 'Turn off AI connections'],

@@ -10,8 +10,8 @@
  * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): all approved on 2026-12-25.
  * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and five BACKLOG-4297 entries (CONN-S1, CONN-S2, CONN-R1,
  * CONN-R2, CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
- * 3eea3b15). CONN-P1 (pm_comments 76adb553) and CONN-S3, CONN-S4, CONN-S5 were approved by the lane under the owner's
- * delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+ * 3eea3b15). CONN-P1 (pm_comments 76adb553) and CONN-S3, CONN-S4, CONN-S5 (pm_comments fa0131a1) were approved by the
+ * lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -171,8 +171,8 @@ export const PENDING_WORDING: {
   readonly deals_unknown_sender: PendingText;
   readonly deals_unknown_date: PendingText;
   // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, S2, R1, R2, D1 approved by the
-  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553) and CONN-S3, S4, S5 by the lane under the owner's
-  // delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553) and CONN-S3, S4, S5 (pm_comments fa0131a1) by the lane
+  // under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
   // Served today: CONN-R1 to the AI app, CONN-R2 on the approval page, CONN-D1 and CONN-P1 on the AI apps page and the
   // My Account card, CONN-S1 to CONN-S5 on the organization settings card.
   readonly ai_conn_switch_title: PendingText;
@@ -1091,8 +1091,8 @@ export const PENDING_WORDING: {
     text: 'You have no AI apps connected.',
     approved: true,
   },
-  // BACKLOG-4297: the question before turning the switch off. Approved on 2026-12-25 by the lane under the owner's
-  // delegation of wording (pm_comments db50d65e on BACKLOG-4276)
+  // BACKLOG-4297: the question before turning the switch off. Approved on 2026-12-25 by the lane (pm_comments
+  // fa0131a1) under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276)
   ai_conn_switch_off_title: {
     id: 'CONN-S3',
     servedAt: 'components/settings/AiConnectionsCard.tsx; title of the question before turning the switch off',
