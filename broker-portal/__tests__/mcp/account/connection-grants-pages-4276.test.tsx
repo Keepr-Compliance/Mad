@@ -177,6 +177,18 @@ describe('the note that an earlier connection is replaced', () => {
   });
 });
 
+describe('the warning about a request the person did not start', () => {
+  it.each([
+    ['personal', VIEW14(false)],
+    ['both', VIEW14(true)],
+    ['team only', VIEW14(true, { scope: 'mcp:team' })],
+  ])('%s page: the line, before the buttons', async (_l, view) => {
+    await consent(view);
+    const line = screen.getByText('Only continue if you just started connecting Keepr from Claude (Anthropic). Otherwise choose Deny.');
+    expect(line.compareDocumentPosition(screen.getByRole('button', { name: CONSENT.allow })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe('Allow refused as not_entitled: the text follows what the page showed', () => {
   async function allowOn(view: unknown, approve: unknown) {
     answers({ mcp_authorize_view: view, mcp_authorize_approve: approve });
