@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-4295w1 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 3629 MUST HOLD, 303 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 3947 MUST HOLD, 324 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -177,6 +177,21 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._cloud_files_quota(uuid,text,bigint)', '165d6ea61a34772b8aa2d7a8a2b8242b', 'postgres', 'false', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._cloud_files_upload_open(text)', '0afb3af56873c733163f19919d2514c8', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public.set_my_cloud_files(uuid,uuid,boolean)', '099762d1f0638ee6a6e2b3e2012d6422', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public._org_group_admin_ok(uuid,uuid)', 'a0531f1bf91e746bd974ba50c9837bfd', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
+    ('public._org_group_clause(uuid,uuid,uuid)', 'b3ff9eae1268c12cab15d0517412074c', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
+    ('public.can_review_submission_of(uuid,uuid)', 'f75e3afe6d74db2e67b4b930932755c3', 'postgres', 'true', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
+    ('public.my_reviewed_organization_groups()', 'cca4a2337d633657da2518768b10d5cb', 'postgres', 'true', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
+    ('public.create_organization_group(uuid,text)', '2fd6db6fd63c89138bedf503112ce3db', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.rename_organization_group(uuid,text)', 'ca9abb1a87afa5744ba9a2e9ac1db81b', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.archive_organization_group(uuid)', '004c48bc1dd1a3c405fe5812e05afa1a', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.set_organization_group_members(uuid,jsonb)', '0973101ef1e41281185cf432b4f785e6', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.my_fully_reviewed_organizations()', '4088ed7289327af4178c8f7c055a4a49', 'postgres', 'true', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
+    ('public.my_reviewable_submitters()', 'dfce9b20effa892e45af2d8679aa6960', 'postgres', 'true', 's', 'sql', 'search_path=""', 'record', 'false', 'false', 'u'),
+    ('public.guard_status_history_append_only()', 'd8c4564830ad36122a58f67ca4cb517d', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'trigger', 'false', 'false', 'u'),
+    ('public.set_submission_checklist_reviewer_check(uuid,boolean)', '211704741b4634ed0bb5491dc5391c88', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.add_submission_checklist_at_review(uuid,uuid)', '15e45be6480c3033d00216a7edc207dc', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.remove_submission_checklist_at_review(uuid)', '2b7e605251ba3cdacfa0fc99d15f30a0', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.restore_submission_checklist_at_review(uuid,uuid)', '35994674ce5182ba903d239b52dd490d', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.web_list_deals(text,text,integer,text)', 'abd932605e7c4377d37d754dc6304f53', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.web_get_deal(text,text)', 'bb2a87176996b31ca9399995f8b02a20', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.web_list_deal_messages(text,text,text,integer,text)', 'b335320c805d7bbbcce31b1d76cbfee6', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -1202,6 +1217,96 @@ fx(sig, role, want, kind) AS (VALUES
     ('public.set_my_cloud_files(uuid,uuid,boolean)', 'service_role', 'false', 'function execute api role'),
     ('public.set_my_cloud_files(uuid,uuid,boolean)', 'mcp_reader', 'false', 'function execute api role'),
     ('public.set_my_cloud_files(uuid,uuid,boolean)', '*', '', 'grants to other roles'),
+    ('public._org_group_admin_ok(uuid,uuid)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public._org_group_admin_ok(uuid,uuid)', 'anon', 'false', 'function execute api role'),
+    ('public._org_group_admin_ok(uuid,uuid)', 'authenticated', 'false', 'function execute api role'),
+    ('public._org_group_admin_ok(uuid,uuid)', 'service_role', 'false', 'function execute api role'),
+    ('public._org_group_admin_ok(uuid,uuid)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public._org_group_admin_ok(uuid,uuid)', '*', '', 'grants to other roles'),
+    ('public._org_group_clause(uuid,uuid,uuid)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public._org_group_clause(uuid,uuid,uuid)', 'anon', 'false', 'function execute api role'),
+    ('public._org_group_clause(uuid,uuid,uuid)', 'authenticated', 'false', 'function execute api role'),
+    ('public._org_group_clause(uuid,uuid,uuid)', 'service_role', 'false', 'function execute api role'),
+    ('public._org_group_clause(uuid,uuid,uuid)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public._org_group_clause(uuid,uuid,uuid)', '*', '', 'grants to other roles'),
+    ('public.can_review_submission_of(uuid,uuid)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.can_review_submission_of(uuid,uuid)', 'anon', 'false', 'function execute api role'),
+    ('public.can_review_submission_of(uuid,uuid)', 'authenticated', 'true', 'function execute api role'),
+    ('public.can_review_submission_of(uuid,uuid)', 'service_role', 'false', 'function execute api role'),
+    ('public.can_review_submission_of(uuid,uuid)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.can_review_submission_of(uuid,uuid)', '*', '', 'grants to other roles'),
+    ('public.my_reviewed_organization_groups()', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.my_reviewed_organization_groups()', 'anon', 'false', 'function execute api role'),
+    ('public.my_reviewed_organization_groups()', 'authenticated', 'true', 'function execute api role'),
+    ('public.my_reviewed_organization_groups()', 'service_role', 'false', 'function execute api role'),
+    ('public.my_reviewed_organization_groups()', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.my_reviewed_organization_groups()', '*', '', 'grants to other roles'),
+    ('public.create_organization_group(uuid,text)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.create_organization_group(uuid,text)', 'anon', 'false', 'function execute api role'),
+    ('public.create_organization_group(uuid,text)', 'authenticated', 'true', 'function execute api role'),
+    ('public.create_organization_group(uuid,text)', 'service_role', 'false', 'function execute api role'),
+    ('public.create_organization_group(uuid,text)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.create_organization_group(uuid,text)', '*', '', 'grants to other roles'),
+    ('public.rename_organization_group(uuid,text)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.rename_organization_group(uuid,text)', 'anon', 'false', 'function execute api role'),
+    ('public.rename_organization_group(uuid,text)', 'authenticated', 'true', 'function execute api role'),
+    ('public.rename_organization_group(uuid,text)', 'service_role', 'false', 'function execute api role'),
+    ('public.rename_organization_group(uuid,text)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.rename_organization_group(uuid,text)', '*', '', 'grants to other roles'),
+    ('public.archive_organization_group(uuid)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.archive_organization_group(uuid)', 'anon', 'false', 'function execute api role'),
+    ('public.archive_organization_group(uuid)', 'authenticated', 'true', 'function execute api role'),
+    ('public.archive_organization_group(uuid)', 'service_role', 'false', 'function execute api role'),
+    ('public.archive_organization_group(uuid)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.archive_organization_group(uuid)', '*', '', 'grants to other roles'),
+    ('public.set_organization_group_members(uuid,jsonb)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.set_organization_group_members(uuid,jsonb)', 'anon', 'false', 'function execute api role'),
+    ('public.set_organization_group_members(uuid,jsonb)', 'authenticated', 'true', 'function execute api role'),
+    ('public.set_organization_group_members(uuid,jsonb)', 'service_role', 'false', 'function execute api role'),
+    ('public.set_organization_group_members(uuid,jsonb)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.set_organization_group_members(uuid,jsonb)', '*', '', 'grants to other roles'),
+    ('public.my_fully_reviewed_organizations()', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.my_fully_reviewed_organizations()', 'anon', 'false', 'function execute api role'),
+    ('public.my_fully_reviewed_organizations()', 'authenticated', 'true', 'function execute api role'),
+    ('public.my_fully_reviewed_organizations()', 'service_role', 'false', 'function execute api role'),
+    ('public.my_fully_reviewed_organizations()', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.my_fully_reviewed_organizations()', '*', '', 'grants to other roles'),
+    ('public.my_reviewable_submitters()', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.my_reviewable_submitters()', 'anon', 'false', 'function execute api role'),
+    ('public.my_reviewable_submitters()', 'authenticated', 'true', 'function execute api role'),
+    ('public.my_reviewable_submitters()', 'service_role', 'false', 'function execute api role'),
+    ('public.my_reviewable_submitters()', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.my_reviewable_submitters()', '*', '', 'grants to other roles'),
+    ('public.guard_status_history_append_only()', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.guard_status_history_append_only()', 'anon', 'false', 'function execute api role'),
+    ('public.guard_status_history_append_only()', 'authenticated', 'false', 'function execute api role'),
+    ('public.guard_status_history_append_only()', 'service_role', 'true', 'function execute api role'),
+    ('public.guard_status_history_append_only()', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.guard_status_history_append_only()', '*', '', 'grants to other roles'),
+    ('public.set_submission_checklist_reviewer_check(uuid,boolean)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.set_submission_checklist_reviewer_check(uuid,boolean)', 'anon', 'false', 'function execute api role'),
+    ('public.set_submission_checklist_reviewer_check(uuid,boolean)', 'authenticated', 'true', 'function execute api role'),
+    ('public.set_submission_checklist_reviewer_check(uuid,boolean)', 'service_role', 'true', 'function execute api role'),
+    ('public.set_submission_checklist_reviewer_check(uuid,boolean)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.set_submission_checklist_reviewer_check(uuid,boolean)', '*', '', 'grants to other roles'),
+    ('public.add_submission_checklist_at_review(uuid,uuid)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.add_submission_checklist_at_review(uuid,uuid)', 'anon', 'false', 'function execute api role'),
+    ('public.add_submission_checklist_at_review(uuid,uuid)', 'authenticated', 'true', 'function execute api role'),
+    ('public.add_submission_checklist_at_review(uuid,uuid)', 'service_role', 'true', 'function execute api role'),
+    ('public.add_submission_checklist_at_review(uuid,uuid)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.add_submission_checklist_at_review(uuid,uuid)', '*', '', 'grants to other roles'),
+    ('public.remove_submission_checklist_at_review(uuid)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.remove_submission_checklist_at_review(uuid)', 'anon', 'false', 'function execute api role'),
+    ('public.remove_submission_checklist_at_review(uuid)', 'authenticated', 'true', 'function execute api role'),
+    ('public.remove_submission_checklist_at_review(uuid)', 'service_role', 'true', 'function execute api role'),
+    ('public.remove_submission_checklist_at_review(uuid)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.remove_submission_checklist_at_review(uuid)', '*', '', 'grants to other roles'),
+    ('public.restore_submission_checklist_at_review(uuid,uuid)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.restore_submission_checklist_at_review(uuid,uuid)', 'anon', 'false', 'function execute api role'),
+    ('public.restore_submission_checklist_at_review(uuid,uuid)', 'authenticated', 'true', 'function execute api role'),
+    ('public.restore_submission_checklist_at_review(uuid,uuid)', 'service_role', 'true', 'function execute api role'),
+    ('public.restore_submission_checklist_at_review(uuid,uuid)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.restore_submission_checklist_at_review(uuid,uuid)', '*', '', 'grants to other roles'),
     ('public.web_list_deals(text,text,integer,text)', 'PUBLIC', 'false', 'function execute api role'),
     ('public.web_list_deals(text,text,integer,text)', 'anon', 'false', 'function execute api role'),
     ('public.web_list_deals(text,text,integer,text)', 'authenticated', 'true', 'function execute api role'),
@@ -1256,7 +1361,9 @@ rel(name, kind, owner, rls, cols, seqtype, trgs, pols) AS (VALUES
     ('cloud_off_purges', 'r', 'postgres', 'true', 'owner_user_id uuid not null, requested_at timestamp with time zone not null, bytes bigint not null', '', '', ''),
     ('org_ai_settings', 'r', 'postgres', 'true', 'organization_id uuid not null, team_tools_enabled boolean not null, updated_by uuid, updated_at timestamp with time zone not null', '', '', ''),
     ('org_ai_settings_audit', 'r', 'postgres', 'true', 'id uuid not null, organization_id uuid not null, changed_by uuid, enabled_before boolean, enabled_after boolean not null, changed_at timestamp with time zone not null', '', '', ''),
-    ('cloud_file_purges', 'r', 'postgres', 'true', 'owner_user_id uuid not null, requested_at timestamp with time zone not null, bytes bigint not null', '', '', '')),
+    ('cloud_file_purges', 'r', 'postgres', 'true', 'owner_user_id uuid not null, requested_at timestamp with time zone not null, bytes bigint not null', '', '', ''),
+    ('organization_groups', 'r', 'postgres', 'true', 'id uuid not null, organization_id uuid not null, name text not null, archived_at timestamp with time zone, created_by uuid, created_at timestamp with time zone not null, updated_by uuid, updated_at timestamp with time zone not null', '', '', 'organization_groups_select'),
+    ('organization_group_members', 'r', 'postgres', 'true', 'organization_id uuid not null, group_id uuid not null, user_id uuid not null, group_role text not null, added_by uuid, added_at timestamp with time zone not null', '', '', 'organization_group_members_select')),
 rx(name, src, role, want, kind) AS (VALUES
     ('cloud_todo_seq', 'relation', 'PUBLIC', '', 'relation grants api role'),
     ('cloud_todo_seq', 'relation', 'anon', '', 'relation grants api role'),
@@ -1390,6 +1497,18 @@ rx(name, src, role, want, kind) AS (VALUES
     ('cloud_file_purges', 'relation', 'service_role', '', 'relation grants api role'),
     ('cloud_file_purges', 'relation', 'mcp_reader', '', 'relation grants api role'),
     ('cloud_file_purges', 'relation', '*', '', 'grants to other roles'),
+    ('organization_groups', 'relation', 'PUBLIC', '', 'relation grants api role'),
+    ('organization_groups', 'relation', 'anon', '', 'relation grants api role'),
+    ('organization_groups', 'relation', 'authenticated', 'SELECT', 'relation grants api role'),
+    ('organization_groups', 'relation', 'service_role', '', 'relation grants api role'),
+    ('organization_groups', 'relation', 'mcp_reader', '', 'relation grants api role'),
+    ('organization_groups', 'relation', '*', '', 'grants to other roles'),
+    ('organization_group_members', 'relation', 'PUBLIC', '', 'relation grants api role'),
+    ('organization_group_members', 'relation', 'anon', '', 'relation grants api role'),
+    ('organization_group_members', 'relation', 'authenticated', 'SELECT', 'relation grants api role'),
+    ('organization_group_members', 'relation', 'service_role', '', 'relation grants api role'),
+    ('organization_group_members', 'relation', 'mcp_reader', '', 'relation grants api role'),
+    ('organization_group_members', 'relation', '*', '', 'grants to other roles'),
     ('mcp_call_log', 'table', 'PUBLIC', '', 'pre-lane table grants api role'),
     ('mcp_call_log', 'table', 'anon', '', 'pre-lane table grants api role'),
     ('mcp_call_log', 'table', 'authenticated', '', 'pre-lane table grants api role'),
@@ -1748,7 +1867,15 @@ con(tbl, name, want) AS (VALUES
     ('cloud_message_files', 'cloud_message_files_removed_meta_ck', 'c (blob_id,filename,mime_type,removed_at,size_bytes) []'),
     ('cloud_file_purges', 'cloud_file_purges_pkey', 'p (owner_user_id)'),
     ('cloud_file_purges', 'cloud_file_purges_owner_user_id_fkey', 'f (owner_user_id) auth.users(id) on delete c'),
-    ('cloud_file_purges', 'cloud_file_purges_bytes_check', 'c (bytes) []')),
+    ('cloud_file_purges', 'cloud_file_purges_bytes_check', 'c (bytes) []'),
+    ('organization_groups', 'organization_groups_pkey', 'p (id)'),
+    ('organization_groups', 'organization_groups_organization_id_fkey', 'f (organization_id) public.organizations(id) on delete c'),
+    ('organization_groups', 'organization_groups_name_check', 'c (name) [[[:cntrl:]]]'),
+    ('organization_groups', 'organization_groups_org_id_key', 'u (organization_id,id)'),
+    ('organization_group_members', 'organization_group_members_pkey', 'p (group_id,user_id)'),
+    ('organization_group_members', 'organization_group_members_role_check', 'c (group_role) [admin,agent,broker]'),
+    ('organization_group_members', 'organization_group_members_group_fkey', 'f (organization_id,group_id) public.organization_groups(organization_id,id) on delete c'),
+    ('organization_group_members', 'organization_group_members_member_fkey', 'f (organization_id,user_id) public.organization_members(organization_id,user_id) on delete c')),
 cdef(tbl, name, want) AS (VALUES
     ('mcp_call_log', 'mcp_call_log_tool_check', 'CHECK (((tool IS NULL) OR (tool = ANY (ARRAY[''get_status''::text, ''list_deals''::text, ''get_deal''::text, ''get_deal_checklists''::text, ''list_all_deals''::text, ''update_todo''::text, ''add_todo''::text, ''remove_todo''::text, ''restore_todo''::text, ''find_people''::text, ''list_todos''::text, ''list_deal_messages''::text, ''get_message''::text, ''list_checklist_templates''::text, ''attach_template''::text, ''list_team_brokerages''::text, ''list_team_submissions''::text, ''get_team_submission''::text, ''list_missing_items''::text, ''team_report''::text]))))'),
     ('cloud_deals', 'cloud_deals_removed_kind_ck', 'CHECK (((removed_kind IS NULL) OR (removed_kind = ANY (ARRAY[''deal''::text, ''install''::text]))))'),
@@ -1827,7 +1954,9 @@ cdef(tbl, name, want) AS (VALUES
     ('cloud_message_files', 'cloud_message_files_text_state_ck', 'CHECK ((text_state = ANY (ARRAY[''none''::text, ''extracted''::text, ''empty''::text, ''not_extracted''::text])))'),
     ('cloud_message_files', 'cloud_message_files_removed_text_ck', 'CHECK (((removed_at IS NULL) OR (text_content IS NULL)))'),
     ('cloud_message_files', 'cloud_message_files_removed_meta_ck', 'CHECK (((removed_at IS NULL) OR ((filename IS NULL) AND (mime_type IS NULL) AND (size_bytes IS NULL) AND (blob_id IS NULL))))'),
-    ('cloud_file_purges', 'cloud_file_purges_bytes_check', 'CHECK ((bytes >= 0))')),
+    ('cloud_file_purges', 'cloud_file_purges_bytes_check', 'CHECK ((bytes >= 0))'),
+    ('organization_groups', 'organization_groups_name_check', 'CHECK (((name = btrim(name)) AND ((char_length(name) >= 1) AND (char_length(name) <= 80)) AND (name !~ ''[[:cntrl:]]''::text)))'),
+    ('organization_group_members', 'organization_group_members_role_check', 'CHECK ((group_role = ANY (ARRAY[''agent''::text, ''broker''::text, ''admin''::text])))')),
 idx(name, want) AS (VALUES
     ('cloud_deals_change_seq_uq', 'cloud_deals unique=true (owner_user_id,change_seq) partial=false'),
     ('cloud_deal_checklists_change_seq_uq', 'cloud_deal_checklists unique=true (owner_user_id,change_seq) partial=false'),
@@ -1862,7 +1991,9 @@ ipred(name, want) AS (VALUES
     ('cloud_message_links_removed_idx', '(removed_at IS NOT NULL)'),
     ('cloud_account_notices_due_idx', '(status = ''due''::text)'),
     ('cloud_messages_scope_owner_idx', '((scope_reason = ''all''::text) AND (removed_at IS NULL))'),
-    ('cloud_message_links_deal_sort_idx', '(removed_at IS NULL)')),
+    ('cloud_message_links_deal_sort_idx', '(removed_at IS NULL)'),
+    ('organization_groups_live_name_key', '(archived_at IS NULL)'),
+    ('organization_groups_org_live_idx', '(archived_at IS NULL)')),
 job(name, want) AS (VALUES
     ('cloud-todo-purge', '37 4 * * * | SELECT public._cloud_todo_purge() | postgres | active | this database'),
     ('mcp-unused-client-prune', '53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | active | this database'),
@@ -1912,6 +2043,8 @@ led(version) AS (VALUES
     ('20261221110000'),
     ('20261221115000'),
     ('20261229110000'),
+    ('20261230100000'),
+    ('20261230110000'),
     ('20261231100000')),
 anon_want(sig) AS (VALUES
     ('public.mcp_add_todo(text,bytea,text,text,text,text,text,text)'),
@@ -1975,8 +2108,16 @@ dat(name, want) AS (VALUES
     ('functions in public naming cloud_deal_messages or cloud_deal_files', '(none)'),
     ('turn-off byte threshold set', 'true'),
     ('turn-off row threshold set', 'true'),
-    ('feature ai_team_tools default and plan rows', 'false/false'),
-    ('storage policy Cloud deal files: owner uploads registered blob', 'helper')),
+    ('feature ai_team_tools default', 'false'),
+    ('storage policy Cloud deal files: owner uploads registered blob', 'helper'),
+    ('body md5 of can_review_submission(uuid)', 'f9af201be08e1509986b2f7e4d98c6bc'),
+    ('body md5 of broker_report_scope(uuid,uuid)', '86899bd79510d5c29d6f33374e1040ff'),
+    ('body md5 of org_report_scope(uuid)', '5da18d4f3b62daca6e28860897db04c2'),
+    ('body md5 of broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamp with time zone,timestamp with time zone,text,integer,integer)', 'c1dc3b9ccb70ddb66a75aa7bd92697ae'),
+    ('policies on submission_attempts', 'submission_attempts_select'),
+    ('row level security on submission_attempts', 'true'),
+    ('policies on transaction_submissions', 'agents_can_create_submissions,agents_can_delete_stale_uploads,service_role_full_access_submissions,transaction_submissions_select_public,transaction_submissions_update_public'),
+    ('row level security on transaction_submissions', 'true')),
 rule(kind, must) AS (VALUES
     ('anon-callable list', true),
     ('authenticated-callable list', true),
@@ -1987,6 +2128,7 @@ rule(kind, must) AS (VALUES
     ('cron job', true),
     ('data value', true),
     ('foreign key delete columns', true),
+    ('foreign key update action', true),
     ('function config', true),
     ('function execute api role', true),
     ('function exists', true),
@@ -2006,7 +2148,9 @@ rule(kind, must) AS (VALUES
     ('internal-prefix sweep', true),
     ('ledger row', true),
     ('policy', true),
+    ('policy qual md5', true),
     ('policy qual text', true),
+    ('policy with check md5', true),
     ('policy with check text', true),
     ('pre-lane table grants api role', true),
     ('pre-lane table grants to service_role', false),
@@ -2166,7 +2310,7 @@ checks(id, kind, want, got) AS (
     FROM trg g
   UNION ALL
   SELECT 'data ' || d.name, 'data value', d.want,
-         CASE d.name WHEN 'mcp_settings.notice_version' THEN (SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id) WHEN 'provider CHECK of ai_app_connect_notices = mcp_connections' THEN (SELECT CASE WHEN x.a IS NOT NULL AND x.a = x.b THEN 'equal' ELSE coalesce(x.a, '(none)') || ' <> ' || coalesce(x.b, '(none)') END FROM (SELECT (SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.ai_app_connect_notices'::regclass AND k.contype = 'c' AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[]) AS a, (SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.mcp_connections'::regclass AND k.contype = 'c' AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[]) AS b) x) WHEN 'policies on cloud_deals' THEN (SELECT coalesce(string_agg(y.polname::text, ',' ORDER BY y.polname::text COLLATE "C"), '') FROM pg_catalog.pg_policy y WHERE y.polrelid = 'public.cloud_deals'::regclass) WHEN 'column privileges of anon, authenticated, service_role on cloud_deal_messages, cloud_deal_files' THEN (SELECT coalesce(string_agg(z.x, ', ' ORDER BY z.x COLLATE "C"), '(none)') FROM (SELECT 'anon cloud_deal_messages' AS x WHERE pg_catalog.has_any_column_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'authenticated cloud_deal_messages' AS x WHERE pg_catalog.has_any_column_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'service_role cloud_deal_messages' AS x WHERE pg_catalog.has_any_column_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'anon cloud_deal_files' AS x WHERE pg_catalog.has_any_column_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'authenticated cloud_deal_files' AS x WHERE pg_catalog.has_any_column_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'service_role cloud_deal_files' AS x WHERE pg_catalog.has_any_column_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')) z) WHEN 'functions in public naming cloud_deal_messages or cloud_deal_files' THEN (SELECT coalesce(string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text COLLATE "C"), '(none)') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) WHEN 'turn-off byte threshold set' THEN (SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) WHEN 'turn-off row threshold set' THEN (SELECT (strpos(p.prosrc, 'SELECT 48685::bigint') > 0)::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) WHEN 'feature ai_team_tools default and plan rows' THEN (SELECT f.default_value || '/' || (EXISTS (SELECT 1 FROM public.plan_features pf WHERE pf.feature_id = f.id))::text FROM public.feature_definitions f WHERE f.key = 'ai_team_tools') WHEN 'storage policy Cloud deal files: owner uploads registered blob' THEN (SELECT CASE WHEN strpos(x.w, 'bucket_id = ''cloud-deal-files''') > 0 AND strpos(x.w, 'split_part(') > 0 AND strpos(x.w, 'cloud_autosave_entitled()') > 0 AND strpos(x.w, 'b.uploaded_at IS NULL') > 0 AND strpos(x.w, 'b.purge_requested_at IS NULL') > 0 AND strpos(x.w, '_cloud_files_upload_open(objects.name)') > 0 THEN 'helper' ELSE coalesce(x.w, '(none)') END FROM (SELECT (SELECT p.with_check FROM pg_catalog.pg_policies p WHERE p.schemaname = 'storage' AND p.tablename = 'objects' AND p.policyname = 'Cloud deal files: owner uploads registered blob' AND p.cmd = 'INSERT' AND p.roles = ARRAY['authenticated']::name[]) AS w) x) END
+         CASE d.name WHEN 'mcp_settings.notice_version' THEN (SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id) WHEN 'provider CHECK of ai_app_connect_notices = mcp_connections' THEN (SELECT CASE WHEN x.a IS NOT NULL AND x.a = x.b THEN 'equal' ELSE coalesce(x.a, '(none)') || ' <> ' || coalesce(x.b, '(none)') END FROM (SELECT (SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.ai_app_connect_notices'::regclass AND k.contype = 'c' AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[]) AS a, (SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.mcp_connections'::regclass AND k.contype = 'c' AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[]) AS b) x) WHEN 'policies on cloud_deals' THEN (SELECT coalesce(string_agg(y.polname::text, ',' ORDER BY y.polname::text COLLATE "C"), '') FROM pg_catalog.pg_policy y WHERE y.polrelid = 'public.cloud_deals'::regclass) WHEN 'column privileges of anon, authenticated, service_role on cloud_deal_messages, cloud_deal_files' THEN (SELECT coalesce(string_agg(z.x, ', ' ORDER BY z.x COLLATE "C"), '(none)') FROM (SELECT 'anon cloud_deal_messages' AS x WHERE pg_catalog.has_any_column_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'authenticated cloud_deal_messages' AS x WHERE pg_catalog.has_any_column_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'service_role cloud_deal_messages' AS x WHERE pg_catalog.has_any_column_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'anon cloud_deal_files' AS x WHERE pg_catalog.has_any_column_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'authenticated cloud_deal_files' AS x WHERE pg_catalog.has_any_column_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES') UNION ALL SELECT 'service_role cloud_deal_files' AS x WHERE pg_catalog.has_any_column_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')) z) WHEN 'functions in public naming cloud_deal_messages or cloud_deal_files' THEN (SELECT coalesce(string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text COLLATE "C"), '(none)') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) WHEN 'turn-off byte threshold set' THEN (SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) WHEN 'turn-off row threshold set' THEN (SELECT (strpos(p.prosrc, 'SELECT 48685::bigint') > 0)::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) WHEN 'feature ai_team_tools default' THEN coalesce((SELECT f.default_value FROM public.feature_definitions f WHERE f.key = 'ai_team_tools'), '(no such feature)') WHEN 'storage policy Cloud deal files: owner uploads registered blob' THEN (SELECT CASE WHEN strpos(x.w, 'bucket_id = ''cloud-deal-files''') > 0 AND strpos(x.w, 'split_part(') > 0 AND strpos(x.w, 'cloud_autosave_entitled()') > 0 AND strpos(x.w, 'b.uploaded_at IS NULL') > 0 AND strpos(x.w, 'b.purge_requested_at IS NULL') > 0 AND strpos(x.w, '_cloud_files_upload_open(objects.name)') > 0 THEN 'helper' ELSE coalesce(x.w, '(none)') END FROM (SELECT (SELECT p.with_check FROM pg_catalog.pg_policies p WHERE p.schemaname = 'storage' AND p.tablename = 'objects' AND p.policyname = 'Cloud deal files: owner uploads registered blob' AND p.cmd = 'INSERT' AND p.roles = ARRAY['authenticated']::name[]) AS w) x) WHEN 'body md5 of can_review_submission(uuid)' THEN (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission(uuid)')) WHEN 'body md5 of broker_report_scope(uuid,uuid)' THEN (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.broker_report_scope(uuid,uuid)')) WHEN 'body md5 of org_report_scope(uuid)' THEN (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_report_scope(uuid)')) WHEN 'body md5 of broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamp with time zone,timestamp with time zone,text,integer,integer)' THEN (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamp with time zone,timestamp with time zone,text,integer,integer)')) WHEN 'policies on submission_attempts' THEN (SELECT coalesce(string_agg(y.polname::text, ',' ORDER BY y.polname::text COLLATE "C"), '') FROM pg_catalog.pg_policy y WHERE y.polrelid = 'public.submission_attempts'::regclass) WHEN 'row level security on submission_attempts' THEN (SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.submission_attempts')) WHEN 'policies on transaction_submissions' THEN (SELECT coalesce(string_agg(y.polname::text, ',' ORDER BY y.polname::text COLLATE "C"), '') FROM pg_catalog.pg_policy y WHERE y.polrelid = 'public.transaction_submissions'::regclass) WHEN 'row level security on transaction_submissions' THEN (SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.transaction_submissions')) END
     FROM dat d
   UNION ALL
   SELECT 'trigger list ' || x.tbl, 'trigger list', x.want,
@@ -2206,7 +2350,12 @@ checks(id, kind, want, got) AS (
     FROM (VALUES ('cloud_messages', 'cloud_messages_select_own', 'select to mcp_reader permissive'),
             ('cloud_message_links', 'cloud_message_links_select_own', 'select to mcp_reader permissive'),
             ('cloud_message_files', 'cloud_message_files_select_own', 'select to mcp_reader permissive'),
-            ('cloud_deals', 'cloud_deals_select_own', 'select to authenticated permissive')) x(tbl, name, want)
+            ('organization_groups', 'organization_groups_select', 'select to authenticated permissive'),
+            ('organization_group_members', 'organization_group_members_select', 'select to authenticated permissive'),
+            ('cloud_deals', 'cloud_deals_select_own', 'select to authenticated permissive'),
+            ('transaction_submissions', 'transaction_submissions_select_public', 'select to authenticated permissive'),
+            ('transaction_submissions', 'transaction_submissions_update_public', 'update to public permissive'),
+            ('submission_attempts', 'submission_attempts_select', 'select to authenticated permissive')) x(tbl, name, want)
   UNION ALL
   SELECT 'policy ' || x.tbl || '.' || x.name || ' qual', 'policy qual text', x.want,
          (SELECT pg_catalog.pg_get_expr(y.polqual, y.polrelid) FROM pg_catalog.pg_policy y
@@ -2224,6 +2373,24 @@ checks(id, kind, want, got) AS (
             ('cloud_message_files', 'cloud_message_files_select_own', '(none)'),
             ('cloud_deals', 'cloud_deals_select_own', '(none)')) x(tbl, name, want)
   UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' qual md5', 'policy qual md5', x.want,
+         (SELECT coalesce(md5(regexp_replace(replace(pg_catalog.pg_get_expr(y.polqual, y.polrelid), 'public.', ''), '[[:space:]]+', ' ', 'g')), '(none)') FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES ('organization_groups', 'organization_groups_select', 'b679c045bd0aaccbe58f1f3bf66f3d31'),
+            ('organization_group_members', 'organization_group_members_select', '57f4947068edaf9b1d6d7ab1075ca273'),
+            ('transaction_submissions', 'transaction_submissions_select_public', 'bb8996a21717fccc45413d5fad8895dc'),
+            ('transaction_submissions', 'transaction_submissions_update_public', 'cb01c5d3ced95b6b7e715b3d0049f3af'),
+            ('submission_attempts', 'submission_attempts_select', '1210bb4a623113db2ca4c22d269b0b16')) x(tbl, name, want)
+  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' with check md5', 'policy with check md5', x.want,
+         (SELECT coalesce(md5(regexp_replace(replace(pg_catalog.pg_get_expr(y.polwithcheck, y.polrelid), 'public.', ''), '[[:space:]]+', ' ', 'g')), '(none)') FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES ('organization_groups', 'organization_groups_select', '(none)'),
+            ('organization_group_members', 'organization_group_members_select', '(none)'),
+            ('transaction_submissions', 'transaction_submissions_select_public', '(none)'),
+            ('transaction_submissions', 'transaction_submissions_update_public', '98088610992b3dd855c2bf593b3e2484'),
+            ('submission_attempts', 'submission_attempts_select', '(none)')) x(tbl, name, want)
+  UNION ALL
   SELECT 'constraint ' || x.tbl || '.' || x.name || ' definition', 'check definition text, must hold', x.want,
          (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
            WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name)
@@ -2238,6 +2405,11 @@ checks(id, kind, want, got) AS (
                      JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n
                     WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name), '')
     FROM (VALUES ('cloud_message_files', 'cloud_message_files_blob_fk', 'blob_id')) x(tbl, name, want)
+  UNION ALL
+  SELECT 'constraint ' || x.tbl || '.' || x.name || ' on update', 'foreign key update action', x.want,
+         coalesce((SELECT k.confupdtype::text FROM pg_catalog.pg_constraint k
+                    WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name), '(absent)')
+    FROM (VALUES ('organization_group_members', 'organization_group_members_member_fkey', 'c')) x(tbl, name, want)
   UNION ALL
   SELECT 'relation ' || x.tbl || ' column grants', 'relation column grants', x.want,
          coalesce((SELECT string_agg(z.s, ',' ORDER BY z.s COLLATE "C")
@@ -2265,7 +2437,9 @@ checks(id, kind, want, got) AS (
             ('cloud_off_purges', ''),
             ('org_ai_settings', ''),
             ('org_ai_settings_audit', ''),
-            ('cloud_file_purges', '')) x(tbl, want)
+            ('cloud_file_purges', ''),
+            ('organization_groups', ''),
+            ('organization_group_members', '')) x(tbl, want)
   UNION ALL
   SELECT 'index ' || x.name, 'index', x.want,
          (SELECT t.relname::text || ' unique=' || ix.indisunique::text || ' ('
@@ -2276,7 +2450,10 @@ checks(id, kind, want, got) AS (
            WHERE ix.indexrelid = pg_catalog.to_regclass('public.' || x.name) AND t.relnamespace = 'public'::regnamespace)
     FROM (VALUES ('cloud_messages_scope_owner_idx', 'cloud_messages unique=false (owner_user_id,COALESCE(sent_at, received_at)) partial=true'),
             ('cloud_message_links_deal_sort_idx', 'cloud_message_links unique=false (cloud_deal_id,sort_at,cloud_message_id) partial=true'),
-            ('org_ai_settings_audit_org_idx', 'org_ai_settings_audit unique=false (organization_id,changed_at) partial=false')) x(name, want)
+            ('org_ai_settings_audit_org_idx', 'org_ai_settings_audit unique=false (organization_id,changed_at) partial=false'),
+            ('organization_groups_live_name_key', 'organization_groups unique=true (organization_id,lower(name)) partial=true'),
+            ('organization_groups_org_live_idx', 'organization_groups unique=false (organization_id) partial=true'),
+            ('organization_group_members_org_user_idx', 'organization_group_members unique=false (organization_id,user_id) partial=false')) x(name, want)
   UNION ALL
   SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,
          (SELECT CASE WHEN q.proargmodes @> '{t}'::"char"[]
@@ -2365,6 +2542,21 @@ checks(id, kind, want, got) AS (
             ('public._cloud_files_quota(uuid,text,bigint)', 'jsonb'),
             ('public._cloud_files_upload_open(text)', 'boolean'),
             ('public.set_my_cloud_files(uuid,uuid,boolean)', 'jsonb'),
+            ('public._org_group_admin_ok(uuid,uuid)', 'boolean'),
+            ('public._org_group_clause(uuid,uuid,uuid)', 'boolean'),
+            ('public.can_review_submission_of(uuid,uuid)', 'boolean'),
+            ('public.my_reviewed_organization_groups()', 'SETOF uuid'),
+            ('public.create_organization_group(uuid,text)', 'jsonb'),
+            ('public.rename_organization_group(uuid,text)', 'jsonb'),
+            ('public.archive_organization_group(uuid)', 'jsonb'),
+            ('public.set_organization_group_members(uuid,jsonb)', 'jsonb'),
+            ('public.my_fully_reviewed_organizations()', 'SETOF uuid'),
+            ('public.my_reviewable_submitters()', 'TABLE(organization_id uuid, submitter_id uuid)'),
+            ('public.guard_status_history_append_only()', 'trigger'),
+            ('public.set_submission_checklist_reviewer_check(uuid,boolean)', 'jsonb'),
+            ('public.add_submission_checklist_at_review(uuid,uuid)', 'jsonb'),
+            ('public.remove_submission_checklist_at_review(uuid)', 'jsonb'),
+            ('public.restore_submission_checklist_at_review(uuid,uuid)', 'jsonb'),
             ('public.web_list_deals(text,text,integer,text)', 'jsonb'),
             ('public.web_get_deal(text,text)', 'jsonb'),
             ('public.web_list_deal_messages(text,text,text,integer,text)', 'jsonb'),
