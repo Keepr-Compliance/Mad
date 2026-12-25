@@ -1,0 +1,119 @@
+'use client';
+
+/**
+ * The brokerage switch for AI app connections (BACKLOG-4297), on organization settings: off means nobody in the
+ * brokerage can use an AI app with Keepr. The pattern of AiTeamToolsCard, with these differences:
+ *   - an admin and an IT admin both change it, so there is no read-only form; the page passes a state to no one else
+ *   - shown when the plan includes the switch OR the switch is off, so a brokerage that is off can always turn itself
+ *     back on. Decided when the card is mounted: turning it on without the plan does not make the card vanish under the
+ *     person's hand; it then shows on, and cannot be turned off again
+ *   - turning it off asks first, in the page; turning it on does not
+ *
+ * No optimistic flip: a change disables the switch until the action answers, and the card then shows the database's read
+ * (lib/actions/aiConnections.ts reads the switch back after writing it). A refused or failed change leaves the previous
+ * state and says so; a refusal because of the plan shows the state read after it. Never rendered in a support session.
+ */
+
+import { useState } from 'react';
+import { Card, CardContent, CardHeader } from '@keepr/design-system';
+import { ConfirmationDialog } from '@keepr/ui';
+import { useImpersonation } from '@/components/providers/ImpersonationProvider';
+import { setAiConnectionsEnabled } from '@/lib/actions/aiConnections';
+import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
+import { SWITCH_TEXT } from '@/lib/aiApps/switchTexts';
+import { SAVED_UNCONFIRMED } from '@/lib/aiApps/teamToolsSwitch';
+import { formatAuditDate } from '@/lib/checklists/audit';
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
+
+const TITLE = PENDING_WORDING.ai_conn_switch_title.text;
+const LINE = PENDING_WORDING.ai_conn_switch_line.text;
+const ASK_TITLE = PENDING_WORDING.ai_conn_switch_off_title.text;
+const ASK_LINE = PENDING_WORDING.ai_conn_switch_off_line.text;
+const ASK_CONFIRM = PENDING_WORDING.ai_conn_switch_off_confirm.text;
+const NOT_IN_PLAN = PENDING_WORDING.ai_conn_switch_not_in_plan.text;
+
+export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) {
+  const { isImpersonating } = useImpersonation();
+  const [state, setState] = useState<AiConnectionsState>(initial);
+  const [asking, setAsking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<null | 'failed' | 'unconfirmed' | 'plan'>(null);
+
+  if (isImpersonating) return null;
+  if (!initial.planAllows && initial.enabled) return null;
+
+  const disabled = saving || (state.enabled && !state.planAllows);
+
+  async function change(enabled: boolean) {
+    setAsking(false);
+    setSaving(true);
+    setFailed(null);
+    try {
+      const res = await setAiConnectionsEnabled(enabled);
+      if (res.state) setState(res.state);
+      if (!res.ok) setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : res.error === 'not_in_plan' ? 'plan' : 'failed');
+    } catch {
+      setFailed('failed');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card padding="none" data-testid="ai-connections-card">
+      <CardHeader>
+        <h2 className="text-lg font-semibold text-gray-900">{TITLE}</h2>
+        <p className="mt-1 text-sm text-gray-500">{LINE}</p>
+      </CardHeader>
+      <CardContent>
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            {state.changedBy && state.changedAt && (
+              <p className="text-sm text-gray-700" data-testid="ai-connections-last-change">
+                {SWITCH_TEXT.lastChange.replace('{who}', state.changedBy).replace('{when}', formatAuditDate(state.changedAt))}
+              </p>
+            )}
+            {failed && (
+              <p className="text-sm text-red-600" role="alert">
+                {failed === 'unconfirmed' ? SWITCH_TEXT.unconfirmed : failed === 'plan' ? NOT_IN_PLAN : SWITCH_TEXT.failed}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Always mounted, so screen readers announce the text when it appears. */}
+            <span className="text-sm text-gray-500" aria-live="polite" data-testid="ai-connections-saving">
+              {saving ? SWITCH_TEXT.saving : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => (state.enabled ? setAsking(true) : void change(true))}
+              disabled={disabled}
+              className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                state.enabled ? 'bg-primary-600' : 'bg-gray-200'
+              }`}
+              role="switch"
+              aria-checked={state.enabled}
+              aria-busy={saving}
+              aria-label={TITLE}
+              data-testid="ai-connections-switch"
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                  state.enabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </CardContent>
+      <ConfirmationDialog
+        open={asking}
+        title={ASK_TITLE}
+        description={ASK_LINE}
+        confirmLabel={ASK_CONFIRM}
+        onConfirm={() => void change(false)}
+        onCancel={() => setAsking(false)}
+      />
+    </Card>
+  );
+}

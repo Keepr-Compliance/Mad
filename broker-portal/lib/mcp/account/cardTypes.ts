@@ -10,6 +10,7 @@ export interface AiAppsCardApp {
 }
 
 export type AiAppsCardView =
-  | { kind: 'ok'; apps: AiAppsCardApp[] }
+  /** BACKLOG-4297: `off` is there only while the person's brokerage has turned AI app connections off. */
+  | { kind: 'ok'; apps: AiAppsCardApp[]; off?: true }
   | { kind: 'failed' }
   | { kind: 'support' };

@@ -87,6 +87,8 @@ export const KEEPR_CLOUD_COPY = {
   disconnectConfirm: (n: string) => n + " will no longer be able to read your deals. You can connect it again any time.",
   disconnectButton: "Disconnect",
   aiOff: "AI apps are not available yet.",
+  // BACKLOG-4297 (CONN-D1): approved by the owner on 2026-12-25 (pm_comments 3eea3b15 on BACKLOG-4295).
+  aiBrokerageOff: "Your brokerage has turned off AI app connections.",
   aiNeedsCloud: "Turn on Keepr Cloud to connect an AI app.",
   aiCloudNotReady: "Keepr Cloud needs attention above before you can connect an AI app.",
   aiUnreachable: "Could not check your AI apps. Try again later.",

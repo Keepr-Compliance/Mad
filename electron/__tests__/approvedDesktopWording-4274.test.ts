@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * BACKLOG-4274: pins every owner-approved desktop sentence (29), the three Troubleshooting headers and the line added
- * to the Keepr Cloud card on a second computer. The expected text is TYPED HERE, not imported, so a later edit of an
+ * to the Keepr Cloud card on a second computer; and BACKLOG-4297's line in the AI apps block (CONN-D1). The expected text is TYPED HERE, not imported, so a later edit of an
  * approved sentence must change this file too, on purpose. The four handler constants are read from source text so the
  * handler modules (and their imports) do not load.
  */
@@ -76,5 +76,9 @@ describe("approved desktop wording (BACKLOG-4274)", () => {
 
   it("Keepr Cloud card on a second computer: the added line", () => {
     expect(KEEPR_CLOUD_COPY.otherComputerTurnOn).toBe('To turn Keepr Cloud on here, click "Use this computer instead".');
+  });
+
+  it("AI apps block while the brokerage has AI app connections off (CONN-D1, approved 2026-12-25, pm_comments 3eea3b15)", () => {
+    expect(KEEPR_CLOUD_COPY.aiBrokerageOff).toBe("Your brokerage has turned off AI app connections.");
   });
 });
