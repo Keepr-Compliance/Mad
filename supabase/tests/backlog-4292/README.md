@@ -11,6 +11,13 @@ python3 -I gen.py judge-final S0 FINAL    # after the sitting: existing triggers
 python3 -I gen.py selftest [--control-green-ok]
 ```
 
+## Production list
+
+The four migrations are entries 466-476 of the production release list: `../backlog-4272-release/README.md`, the BACKLOG-4292 section (order,
+stop conditions, locks, rollback lists, rehearsal), made by `../backlog-4272-release/gen_4292.py`. The line-1 marker of the four apply files
+(`marker: pre4292d1` to `pre4292d4`) was added for that list; without it each file is the one sent on the hosted test database, and `gen_r.py`
+and `gen_v.py` compare the sent files that way. The `final-check-4292*.sql` files are not in that list: they return facts for a script to judge.
+
 ## Rolled-back calls (hosted test database, before the committed sitting)
 
 Every call: the three timeouts first (45 s, 3 s, 60 s), the test-database guard (refuses with more than 100

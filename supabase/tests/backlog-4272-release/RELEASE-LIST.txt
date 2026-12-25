@@ -482,3 +482,25 @@
 463|read|supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql|25734e56ee60f68c5c6b8f12f4f19130|29474
 464|read|supabase/tests/backlog-4272-release/postread-4275.sql|5830264503b3e721f2c88aaaec54e96c|5769
 465|read|supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql|6cd4a1863b1915a91ae19bcdbaa76a23|248319
+# Entries 466-476 (BACKLOG-4292 20261222100000, 110000, 120000, 130000): owner decisions, sitting 2, on a new arm. See README.md in this folder.
+# Made by supabase/tests/backlog-4272-release/gen_4292.py write-list; entries 001-465 are pinned by md5; its check recomputes md5 and bytes.
+466|read|supabase/tests/backlog-4272-release/preread-4292.sql|0c9a69c3b0ab4672896f2e950158ed9e|7224
+467|apply|supabase/tests/backlog-4292/apply-20261222100000.sql|dbbd3fac783dae7a2fdd99db1045515c|47328
+468|read|supabase/tests/backlog-4272-release/postcheck-4292d1.sql|d664eba6bd5e4ef254d7bb8c53900d30|21255
+469|apply|supabase/tests/backlog-4292/apply-20261222110000.sql|649f0ce29b1788c660b7184808020b13|25880
+470|read|supabase/tests/backlog-4272-release/postcheck-4292d2.sql|d5398ffaa565a1712aa3c5ecba1aef15|23321
+471|apply|supabase/tests/backlog-4292/apply-20261222120000.sql|3946f4452ef40eb60d6d774f801eeb14|26214
+472|read|supabase/tests/backlog-4272-release/postcheck-4292d3.sql|5bd5d674dae62814b6027d41f5d51d2d|24582
+473|apply|supabase/tests/backlog-4292/apply-20261222130000.sql|b0b402910357e5209cfbfff5accc1e30|3710
+474|read|supabase/tests/backlog-4272-release/postcheck-4292d4.sql|0799632445ba9a2b8d96057e16a21267|24722
+475|read|supabase/tests/backlog-4272-release/postread-4292.sql|caf7b6beb8d9e5ebe62bb09ab98d4cf4|8066
+476|read|supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql|6cd4a1863b1915a91ae19bcdbaa76a23|248319
+# Entries 477-483 (BACKLOG-4276 20261229100000, 20261229110000): sitting 3, on a new arm. See README.md in this folder.
+# Made by supabase/tests/backlog-4272-release/gen_4276s3.py write-list; the entries before are pinned by md5; its check recomputes md5 and bytes.
+477|read|supabase/tests/backlog-4272-release/preread-4276s3.sql|66e13343a7ba81ab4346150fafaa137b|12324
+478|apply|supabase/tests/backlog-4276-q30/apply-20261229100000.sql|4396d3dee24b64e0c26aad5e3dfefded|11911
+479|read|supabase/tests/backlog-4272-release/postcheck-q30-4276s3.sql|055cdeecb1661ae6b15692cacb4cf5b7|6485
+480|apply|supabase/tests/backlog-4276/apply-20261229110000.sql|ecfd61c361211ae70bd1cb1423c7c86b|8116
+481|read|supabase/tests/backlog-4263-prod/postcheck-20261229110000.sql|fb56995329f6de55601a9981ba7a1fa8|21000
+482|read|supabase/tests/backlog-4272-release/postread-4276s3.sql|15d025b800713519fff3ad457487fc81|4841
+483|read|supabase/tests/backlog-4263-prod/postcheck-final-4276t6.sql|a18cf43f75637f9196875ba089fa2339|248343
