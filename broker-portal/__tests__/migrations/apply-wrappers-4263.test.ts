@@ -185,6 +185,13 @@ const CASES: Array<{
     version: '20261231100000',
     name: 'backlog_4295_web_read_wrappers',
   },
+  {
+    // BACKLOG-4293 P2b: version 20270102100000, claimed on the tracker (pm_comments 3d2fb784)
+    migration: 'supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql',
+    apply: 'supabase/tests/backlog-4293-p2b/apply-20270102100000.sql',
+    version: '20270102100000',
+    name: 'backlog_4293_review_scope_for',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {

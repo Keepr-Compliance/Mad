@@ -6,7 +6,8 @@
  * Every action runs, in order:
  *   1. requireSubmissionReviewer()  impersonation refusal, signed-in user, the
  *                                   submission read under RLS, and
- *                                   can_review_submission(org) (fail-closed).
+ *                                   can_review_submission_of(org, submitter)
+ *                                   (fail-closed).
  *                                   lib/submissions/reviewAccess.ts is the one
  *                                   place this is decided.
  *   2. one RPC. The RPC is SECURITY DEFINER and re-checks the caller, the

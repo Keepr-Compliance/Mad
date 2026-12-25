@@ -38,7 +38,7 @@ const featuresWith = (f: { textView?: boolean; textAtt?: boolean; emailAtt?: boo
   ].reduce((acc, [k, v]) => withFeature(acc, k as string, v as boolean), ORG_WITHOUT_PLAN_FEATURES);
 const mockRpc = jest.fn(async (name: string, args?: Record<string, unknown>) => {
   if (name === 'broker_get_org_features') return { data: mockFeatures, error: null };
-  if (name === 'can_review_submission') {
+  if (name === 'can_review_submission_of') {
     const ok = (mockEmulator.state.rows.organization_members ?? []).some(
       (m) => m.organization_id === args?.p_org_id && m.user_id === FIXTURE_USER_ID && ['broker', 'admin'].includes(m.role as string)
     );
