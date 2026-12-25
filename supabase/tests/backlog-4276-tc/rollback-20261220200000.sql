@@ -2,8 +2,11 @@
 -- Undoes supabase/migrations/20261220200000_backlog_4276_team_connect.sql: the eight replaced functions back byte for byte, the two new
 -- functions, the trigger, the three columns and their checks dropped, the ledger row deleted. Requests shown since
 -- the migration are expired (a person connects again).
--- REFUSES, changing nothing: a body that is not this migration's; a later version it does not know; any connection
--- with team access; a due connect notice with team access. What to do then: README.md, section Rollback.
+-- REFUSES, changing nothing: a body that is not this migration's; no ledger row of its own; any later version applied
+-- AFTER this migration, or one this file does not know; any connection with team access; a due connect notice with
+-- team access. What to do then: README.md, section Rollback.
+-- Later versions that were in the ledger BEFORE this migration (the hosted test database, where it was applied below
+-- them) may stay. Told apart by the age of the ledger rows; where versions are applied in order there are none.
 -- ORDER: before any rollback of 20261220150000 to 20261220190000, and before the portal is rolled back.
 -- Locks until commit: ACCESS EXCLUSIVE on mcp_authorization_requests, mcp_connections, ai_app_connect_notices.
 SET LOCAL lock_timeout = '3s';
@@ -29,10 +32,16 @@ BEGIN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
     END IF;
   END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220200000') THEN   /*RB:own_row*/
+    bad := bad || 'ledger 20261220200000 missing'::text;
+  END IF;
   SELECT string_agg(m.version, ', ' ORDER BY m.version) INTO v FROM supabase_migrations.schema_migrations m
-   WHERE m.version > '20261220200000' AND m.version <> ALL (ARRAY['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000']);
+   WHERE m.version > '20261220200000'
+     AND NOT (m.version = ANY (ARRAY['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000', '20270102100000'])
+                  AND pg_catalog.age(m.xmin) > (SELECT pg_catalog.age(f.xmin) FROM supabase_migrations.schema_migrations f WHERE f.version = '20261220200000')   /*RB:order*/
+             );
   IF v IS NOT NULL THEN                                                                          /*RB:later*/
-    bad := bad || ('later version(s) in the ledger this file does not know: ' || v);
+    bad := bad || ('later version(s) in the ledger, applied after this migration or not known to this file: ' || v);
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261220200000 REFUSED, nothing changed: %', bad;
