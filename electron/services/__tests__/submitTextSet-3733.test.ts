@@ -135,6 +135,8 @@ import {
   createThreadCommunicationReference,
 } from "../db/communicationDbService";
 import { hideTextFromExport } from "../db/hiddenTextDbService";
+import { linkEmailToTransaction } from "../autoLinkService";
+import { approveReviewItems, getReviewState, queueEmailForReview } from "../reviewStateService";
 import { submissionService } from "../submissionService";
 import databaseService from "../databaseService";
 import { setPreflightStatForTests } from "../submissionPreflight";
@@ -308,7 +310,7 @@ for (const foreignUser of [false, true]) {
 
       const { auditStartDate, auditEndDate } = auditPeriodFromRow({ started_at: DAY, closed_at: DAY });
       const selected = await selectSubmissionTextIds(TXN);
-      const rows = databaseService.getTransactionAttachments(TXN, auditStartDate, auditEndDate, selected);
+      const rows = databaseService.getTransactionAttachments(TXN, auditStartDate, auditEndDate, selected, new Set());
       expect(sorted(rows.map((a) => a.id))).toEqual(EXPECTED_ATTACHMENTS);
     });
 
@@ -343,3 +345,58 @@ for (const foreignUser of [false, true]) {
     });
   });
 }
+
+/**
+ * BACKLOG-4301 — on the real schema: what is still in Needs Review is not sent.
+ * Link rows come from the real writer. "em-1" is linked by `seed` through
+ * `createCommunication` with no match_reason, so its row holds NULL: a linked
+ * email, sent.
+ */
+describe("BACKLOG-4301 — emails in review, real schema and real readers", () => {
+  const addEmail = (id: string, hhmm: string) => {
+    db.prepare(
+      `INSERT INTO emails (id, user_id, external_id, source, direction, subject, body_plain, sender, recipients, thread_id, sent_at)
+       VALUES (?, ?, ?, 'gmail', 'inbound', 'Fixture', 'Body', 'a@example.test', 'b@example.test', 'mail-thread-2', ?)`,
+    ).run(id, OWNER, `ext-${id}`, at(hhmm));
+    db.prepare(
+      `INSERT INTO attachments (id, email_id, filename, mime_type, storage_path, created_at)
+       VALUES (?, ?, 'doc.pdf', 'application/pdf', ?, ?)`,
+    ).run(`att-${id}`, id, `/local/bytes/att-${id}`, at(hhmm));
+  };
+  const sentEmails = async () => {
+    const got = (await gather()) as Gathered & { emails: Array<{ id: string }> };
+    return {
+      emails: sorted(got.emails.map((e) => e.id)),
+      files: sorted(got.preflight.sendable.map((a) => a.id).filter((id) => id.startsWith("att-em-"))),
+    };
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    await seed({ foreignUser: false });
+    db.exec("DELETE FROM pending_review_communications; DELETE FROM pending_review_match_reasons;");
+    addEmail("em-found", "11:01");
+    addEmail("em-review", "11:02");
+    addEmail("em-queued", "11:03");
+    expect(await linkEmailToTransaction("em-found", TXN, "auto", 0.85, "address_found")).toBe("linked");
+    expect(await linkEmailToTransaction("em-review", TXN, "auto", 0.5, "address_missing")).toBe("linked");
+    // Linked AND waiting in the queue.
+    expect(await linkEmailToTransaction("em-queued", TXN, "auto", 0.85, "address_found")).toBe("linked");
+    expect(await queueEmailForReview(TXN, "em-queued", OWNER)).toBe(true);
+  });
+
+  it("sends linked emails (NULL reason included) and holds back the ones in review with their files", async () => {
+    expect(
+      db.prepare("SELECT match_reason FROM communications WHERE email_id = 'em-1'").get(),
+    ).toEqual({ match_reason: null });
+    expect(await sentEmails()).toEqual({ emails: ["em-1", "em-found"], files: ["att-em-found"] });
+  });
+
+  it("sends them once the agent approves them", async () => {
+    await approveReviewItems(getReviewState(TXN).items.map((i) => i.id));
+    expect(await sentEmails()).toEqual({
+      emails: ["em-1", "em-found", "em-queued", "em-review"],
+      files: ["att-em-found", "att-em-queued", "att-em-review"],
+    });
+  });
+});

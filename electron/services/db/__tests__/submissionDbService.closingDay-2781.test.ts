@@ -85,6 +85,8 @@ import { ALL_TEXT_IDS } from "../../__tests__/helpers/selectedTextIds";
 // The audit window under test: a transaction closed on 2026-07-29.
 // ---------------------------------------------------------------------------
 const CLOSED_AT = "2026-07-29";
+/** BACKLOG-4301: nothing on this deal is in Needs Review. */
+const NONE_IN_REVIEW: ReadonlySet<string> = new Set();
 const STARTED_AT = "2026-01-01";
 
 /** What the submission actually passes down: `auditPeriodFromRow` (BACKLOG-3683/3734). */
@@ -261,7 +263,7 @@ describe("submissionDbService — closing-day audit window (BACKLOG-2781)", () =
   // Site 2 — getTransactionEmails (submissionDbService.ts:100)
   // -------------------------------------------------------------------------
   it("getTransactionEmails sweeps both edges of the closing-day bound", () => {
-    const rows = getTransactionEmails("T1", auditStart, auditEnd);
+    const rows = getTransactionEmails("T1", auditStart, auditEnd, NONE_IN_REVIEW);
     const ids = new Set(rows.map((r) => r.id as string));
 
     expect(ids).toEqual(new Set(IN_WINDOW.map((k) => `E_${k}`)));
@@ -280,7 +282,7 @@ describe("submissionDbService — closing-day audit window (BACKLOG-2781)", () =
   // closing-day bound through site 1. Reverting site 1 reds this test too.
   // -------------------------------------------------------------------------
   it("getTransactionAttachments sweeps the bound on the TEXT attachment filter", () => {
-    const rows = getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS);
+    const rows = getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS, NONE_IN_REVIEW);
     const textIds = new Set(
       rows.map((r) => r.id as string).filter((id) => id.startsWith("AT_")),
     );
@@ -296,7 +298,7 @@ describe("submissionDbService — closing-day audit window (BACKLOG-2781)", () =
   // Site 3 — getTransactionAttachments, EMAIL filter (submissionDbService.ts:139)
   // -------------------------------------------------------------------------
   it("getTransactionAttachments sweeps the bound on the EMAIL attachment filter", () => {
-    const rows = getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS);
+    const rows = getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS, NONE_IN_REVIEW);
     const emailIds = new Set(
       rows.map((r) => r.id as string).filter((id) => id.startsWith("AE_")),
     );
@@ -309,15 +311,43 @@ describe("submissionDbService — closing-day audit window (BACKLOG-2781)", () =
   });
 
   // -------------------------------------------------------------------------
+  // BACKLOG-4301 — an email in review stays out with its file, also when a
+  // checklist group would send it regardless of the dates.
+  // -------------------------------------------------------------------------
+  it("BACKLOG-4301: emails in review and their files stay out, flagged checklist evidence included", () => {
+    db.exec(`
+      INSERT INTO transaction_checklists VALUES ('cl', 'T1', 'tpl');
+      INSERT INTO transaction_checklist_items VALUES ('it', 'cl');
+      INSERT INTO transaction_checklist_links VALUES ('ln', 'it', 1);
+      INSERT INTO transaction_checklist_link_members VALUES ('m1', 'ln', NULL, 'E_early');
+      INSERT INTO transaction_checklist_link_members VALUES ('m2', 'ln', 'AE_firstout', NULL);
+    `);
+    const read = (inReview: ReadonlySet<string>) => ({
+      emails: getTransactionEmails("T1", auditStart, auditEnd, inReview).map((r) => r.id as string),
+      files: getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS, inReview)
+        .map((r) => r.id as string)
+        .filter((id) => id.startsWith("AE_")),
+    });
+    // The flags do pull the outside-the-dates evidence in when nothing is in review.
+    const open = read(NONE_IN_REVIEW);
+    expect(open.emails).toContain("E_early");
+    expect(open.files).toEqual(expect.arrayContaining(["AE_early", "AE_firstout"]));
+
+    const held = read(new Set(["E_early", "E_firstout", "E_mid"]));
+    expect(new Set(held.emails)).toEqual(new Set(["E_dawn", "E_evening", "E_lastin"]));
+    expect(new Set(held.files)).toEqual(new Set(["AE_dawn", "AE_evening", "AE_lastin"]));
+  });
+
+  // -------------------------------------------------------------------------
   // BACKLOG-3764 C5 — the question asked at link time ("outside the dates?")
   // and the submit's filter are the same test on every instant of the sweep:
   // a target is outside exactly when the submit would not send it. Literal
   // sets too, so a change that moved both together would still go red.
   // -------------------------------------------------------------------------
   it("BACKLOG-3764 C5: link-time 'outside the dates' is the exact complement of the submit, on every instant", () => {
-    const sentEmails = new Set(getTransactionEmails("T1", auditStart, auditEnd).map((r) => r.id as string));
+    const sentEmails = new Set(getTransactionEmails("T1", auditStart, auditEnd, NONE_IN_REVIEW).map((r) => r.id as string));
     const sentAtts = new Set(
-      getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS).map((r) => r.id as string),
+      getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS, NONE_IN_REVIEW).map((r) => r.id as string),
     );
     const emailIds = SWEEP.map(([k]) => `E_${k}`);
     const attIds = SWEEP.flatMap(([k]) => [`AE_${k}`, `AT_${k}`]);

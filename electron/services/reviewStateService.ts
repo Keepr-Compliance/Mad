@@ -608,6 +608,20 @@ export function countReviewItems(transactionId: string): number {
   return getReviewState(transactionId).count;
 }
 
+/**
+ * BACKLOG-4301: the emails still in Needs Review on this deal, by `emails.id`.
+ * The submit holds them (and their files) back. Derived from getReviewState so
+ * it can never disagree with the queue the agent sees. Throws when the state
+ * cannot be read; "unreadable" is never "nothing in review".
+ */
+export function emailIdsInReview(transactionId: string): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const item of getReviewState(transactionId).items) {
+    if (item.email_id) ids.add(item.email_id);
+  }
+  return ids;
+}
+
 /* ------------------------------------------------------------------ *
  * Discovery
  * ------------------------------------------------------------------ */

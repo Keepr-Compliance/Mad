@@ -3488,17 +3488,23 @@ class DatabaseService implements IDatabaseService {
     return submissionDb.getTransactionMessages(transactionId, auditStartDate, auditEndDate, selected);
   }
 
-  getTransactionEmails(transactionId: string, auditStartDate?: Date | null, auditEndDate?: Date | null) {
-    return submissionDb.getTransactionEmails(transactionId, auditStartDate, auditEndDate);
+  getTransactionEmails(
+    transactionId: string,
+    auditStartDate: Date | null | undefined,
+    auditEndDate: Date | null | undefined,
+    inReview: ReadonlySet<string>
+  ) {
+    return submissionDb.getTransactionEmails(transactionId, auditStartDate, auditEndDate, inReview);
   }
 
   getTransactionAttachments(
     transactionId: string,
     auditStartDate: Date | null | undefined,
     auditEndDate: Date | null | undefined,
-    selected: SelectedTextIds
+    selected: SelectedTextIds,
+    inReview: ReadonlySet<string>
   ) {
-    return submissionDb.getTransactionAttachments(transactionId, auditStartDate, auditEndDate, selected);
+    return submissionDb.getTransactionAttachments(transactionId, auditStartDate, auditEndDate, selected, inReview);
   }
 
   /** BACKLOG-3403: email attachment rows the on-demand download could not fill. */

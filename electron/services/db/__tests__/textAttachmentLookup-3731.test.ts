@@ -166,7 +166,7 @@ describe("BACKLOG-3731 — one text-attachment lookup (real sqlite)", () => {
   });
 
   it("C-apple-id: the submit's lookup returns the stale row, resolved to the deal text, and writes nothing", () => {
-    const rows = getTransactionAttachments("T1", null, null, ALL_TEXT_IDS);
+    const rows = getTransactionAttachments("T1", null, null, ALL_TEXT_IDS, new Set());
     const byId = new Map(rows.map((r) => [r.id, r]));
 
     expect(byId.get("a-stale")?.resolved_message_id).toBe("m-deal");
@@ -181,7 +181,7 @@ describe("BACKLOG-3731 — one text-attachment lookup (real sqlite)", () => {
   it("C-apple-id: the pre-flight sends it and does not flag the deal text", async () => {
     setPreflightStatForTests(async () => ({ size: 4096 }));
     const messages = getTransactionMessages("T1", null, null, ALL_TEXT_IDS);
-    const attachments = getTransactionAttachments("T1", null, null, ALL_TEXT_IDS);
+    const attachments = getTransactionAttachments("T1", null, null, ALL_TEXT_IDS, new Set());
 
     const result = await runSubmissionPreflight({
       messages,

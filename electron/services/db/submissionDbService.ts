@@ -129,11 +129,16 @@ export function getTransactionMessages(
  *
  * BACKLOG-3764: plus the emails of checklist groups the agent chose to send
  * regardless of the dates (they are still emails linked to this transaction).
+ *
+ * BACKLOG-4301: never an email in `inReview` (`emailIdsInReview`), whatever arm
+ * selected it. Required, so a caller that has not read the review state does
+ * not compile.
  */
 export function getTransactionEmails(
   transactionId: string,
-  auditStartDate?: Date | null,
-  auditEndDate?: Date | null
+  auditStartDate: Date | null | undefined,
+  auditEndDate: Date | null | undefined,
+  inReview: ReadonlySet<string>
 ): Record<string, unknown>[] {
   const db = ensureDb();
 
@@ -161,7 +166,8 @@ export function getTransactionEmails(
   }
 
   sql += ` ORDER BY e.sent_at ASC`;
-  return db.prepare(sql).all(...params) as Record<string, unknown>[];
+  const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
+  return rows.filter((e) => !inReview.has(e.id as string));
 }
 
 /**
@@ -170,12 +176,16 @@ export function getTransactionEmails(
  *
  * BACKLOG-3733: text attachments belong to the texts in `selected` only, the
  * same set {@link getTransactionMessages} sends.
+ *
+ * BACKLOG-4301: never a file of an email in `inReview`, including one a
+ * checklist group would send regardless of the dates.
  */
 export function getTransactionAttachments(
   transactionId: string,
   auditStartDate: Date | null | undefined,
   auditEndDate: Date | null | undefined,
-  selected: SelectedTextIds
+  selected: SelectedTextIds,
+  inReview: ReadonlySet<string>
 ): SubmissionAttachment[] {
   const db = ensureDb();
 
@@ -242,9 +252,9 @@ export function getTransactionAttachments(
     AND a.storage_path IS NOT NULL
     ${emailDateFilter}
   `;
-  const emailAttachments = db
-    .prepare(emailAttachmentsSql)
-    .all(transactionId, ...emailDateParams) as Attachment[];
+  const emailAttachments = (
+    db.prepare(emailAttachmentsSql).all(transactionId, ...emailDateParams) as SubmissionAttachment[]
+  ).filter((a) => !a.email_id || !inReview.has(a.email_id));
 
   // Combine, deduplicate by id, and sort by created_at
   const allAttachments = [...textAttachments, ...emailAttachments];

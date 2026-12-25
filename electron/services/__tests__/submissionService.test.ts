@@ -12,6 +12,8 @@
 jest.mock("../supabaseService");
 jest.mock("../supabaseStorageService");
 jest.mock("../databaseService");
+// BACKLOG-4301: the submit reads review state; this suite's deals have nothing in review.
+jest.mock("../reviewStateService", () => ({ emailIdsInReview: () => new Set<string>() }));
 jest.mock("../logService");
 jest.mock("../contactsService");
 jest.mock("electron", () => ({
@@ -26,6 +28,7 @@ import { textIdsForTests } from "./helpers/selectedTextIds";
 
 // BACKLOG-3733: the text set the submit passes down; the loader forwards it.
 const SELECTED = textIdsForTests(["msg-1"]);
+const NONE_IN_REVIEW: ReadonlySet<string> = new Set();
 
 describe("SubmissionService", () => {
   beforeEach(() => {
@@ -40,7 +43,10 @@ describe("SubmissionService", () => {
   describe("loadTransactionAttachments (internal)", () => {
     // Access the private method through reflection for testing
     const loadAttachments = async (transactionId: string, startDate?: Date, endDate?: Date) => {
-      return (submissionService as any).loadTransactionAttachments(transactionId, startDate, endDate, SELECTED);
+      const loaded = await (submissionService as any).loadTransactionAttachments(
+        transactionId, startDate, endDate, SELECTED, NONE_IN_REVIEW,
+      );
+      return loaded.attachments;
     };
 
     it("should return combined text message and email attachments", async () => {
@@ -68,7 +74,7 @@ describe("SubmissionService", () => {
       const result = await loadAttachments("txn-123");
 
       // Verify databaseService was called with the correct transaction ID
-      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", undefined, undefined, SELECTED);
+      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", undefined, undefined, SELECTED, NONE_IN_REVIEW);
 
       // Verify both attachments are returned
       expect(result).toHaveLength(2);
@@ -141,7 +147,7 @@ describe("SubmissionService", () => {
       await loadAttachments("txn-123", startDate, endDate);
 
       // Verify date filters are passed through to databaseService
-      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", startDate, endDate, SELECTED);
+      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", startDate, endDate, SELECTED, NONE_IN_REVIEW);
     });
   });
 });

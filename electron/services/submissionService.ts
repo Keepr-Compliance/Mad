@@ -51,6 +51,7 @@ import { abandonSubmission, readSubmissionStatus } from "./submissionAbandon";
 import { auditPeriodFromRow, type AuditPeriodSource } from "./submissionAuditPeriod";
 import { selectSubmissionTextIds } from "./transactionCommunicationSet";
 import type { SelectedTextIds } from "./exportPlan";
+import { emailIdsInReview } from "./reviewStateService";
 import {
   flatAttemptCounts,
   pickRefusalCounts,
@@ -694,12 +695,15 @@ class SubmissionService {
       // BACKLOG-3733: the texts the export would include, as the submit sends.
       const selected = await selectSubmissionTextIds(transactionId);
       const texts = databaseService.getTransactionMessages(transactionId, auditStartDate, auditEndDate, selected);
-      const emails = databaseService.getTransactionEmails(transactionId, auditStartDate, auditEndDate);
+      // BACKLOG-4301: emails still in Needs Review are not counted, as the submit leaves them out.
+      const inReview = this.readEmailIdsInReview(transactionId);
+      const emails = databaseService.getTransactionEmails(transactionId, auditStartDate, auditEndDate, inReview);
       const attachments = databaseService.getTransactionAttachments(
         transactionId,
         auditStartDate,
         auditEndDate,
-        selected
+        selected,
+        inReview
       );
 
       const inWindow = {
@@ -793,18 +797,26 @@ class SubmissionService {
       auditEndDate,
       selected
     );
-    const emails = await this.loadTransactionEmails(
-      transactionId,
-      auditStartDate,
-      auditEndDate
-    );
-    // Downloads missing email attachment bytes FIRST (BACKLOG-1369), then reads.
-    const attachments = await this.loadTransactionAttachments(
+    // BACKLOG-4301: an email still in Needs Review is never sent, nor are its
+    // files. Complete already refuses while the queue has items, but only at
+    // the click; a background sync can link one after that.
+    const inReviewBefore = this.readEmailIdsInReview(transactionId);
+    const loadedEmails = await this.loadTransactionEmails(
       transactionId,
       auditStartDate,
       auditEndDate,
-      selected
+      inReviewBefore
     );
+    // Downloads missing email attachment bytes FIRST (BACKLOG-1369), then reads.
+    const { attachments, inReview } = await this.loadTransactionAttachments(
+      transactionId,
+      auditStartDate,
+      auditEndDate,
+      selected,
+      inReviewBefore
+    );
+    // The download took time, so both lists hold back the same union.
+    const emails = loadedEmails.filter((e) => !inReview.has(e.id as string));
     const emailIds = emails
       .map((e) => e.id)
       .filter((id): id is string => typeof id === "string");
@@ -2065,10 +2077,11 @@ class SubmissionService {
    */
   private async loadTransactionEmails(
     transactionId: string,
-    auditStartDate?: Date | null,
-    auditEndDate?: Date | null
+    auditStartDate: Date | null | undefined,
+    auditEndDate: Date | null | undefined,
+    inReview: ReadonlySet<string>
   ): Promise<Record<string, unknown>[]> {
-    const rows = databaseService.getTransactionEmails(transactionId, auditStartDate, auditEndDate);
+    const rows = databaseService.getTransactionEmails(transactionId, auditStartDate, auditEndDate, inReview);
 
     logService.info(
       `[Submission] Loaded ${rows.length} emails for audit period`,
@@ -2094,17 +2107,46 @@ class SubmissionService {
    * BACKLOG-3389: "whose bytes are not stored" is the corrected test. It used
    * to read "with no attachment records", which is what the SQL asked and what
    * silently dropped a metadata-only attachment from a submission.
+   *
+   * BACKLOG-4301: the review state is read again AFTER the download. Returns
+   * the union of that read and `inReviewBefore`, which the files are held to.
    */
   private async loadTransactionAttachments(
     transactionId: string,
     auditStartDate: Date | null | undefined,
     auditEndDate: Date | null | undefined,
-    selected: SelectedTextIds
-  ): Promise<Attachment[]> {
+    selected: SelectedTextIds,
+    inReviewBefore: ReadonlySet<string>
+  ): Promise<{ attachments: Attachment[]; inReview: ReadonlySet<string> }> {
     // Download missing email attachments before returning
     await this.downloadMissingEmailAttachments(transactionId);
 
-    return databaseService.getTransactionAttachments(transactionId, auditStartDate, auditEndDate, selected);
+    const inReview = new Set([...inReviewBefore, ...this.readEmailIdsInReview(transactionId)]);
+    const attachments = databaseService.getTransactionAttachments(
+      transactionId,
+      auditStartDate,
+      auditEndDate,
+      selected,
+      inReview
+    );
+    return { attachments, inReview };
+  }
+
+  /**
+   * BACKLOG-4301: the emails still in Needs Review. If that cannot be read,
+   * nothing is sent: unreadable is not "nothing in review".
+   */
+  private readEmailIdsInReview(transactionId: string): ReadonlySet<string> {
+    try {
+      return emailIdsInReview(transactionId);
+    } catch (error) {
+      logService.warn(
+        `[Submission] Review state could not be read: ${error instanceof Error ? error.message : "Unknown error"}`,
+        "SubmissionService",
+        { transactionId }
+      );
+      throw new Error(SUBMISSION_NOT_SENT_ERROR);
+    }
   }
 
   private async downloadMissingEmailAttachments(transactionId: string): Promise<void> {
