@@ -197,11 +197,11 @@ describe('the pending-wording registry', () => {
       ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
       ['deals_unknown_sender', 'DEALS-97'], // BACKLOG-4295
       ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
-      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297 (draft, not served yet)
-      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297 (draft, not served yet)
-      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297 (draft, not served yet)
-      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297 (draft, not served yet)
-      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297 (draft, not served yet)
+      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297 (not served yet)
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -478,11 +478,11 @@ describe('the pending-wording registry', () => {
   });
 
   it.each(ENTRIES.filter(([k]) => k.startsWith('deals_')).map(([k]) => [k]))(
-    '%s (BACKLOG-4295 PR-2) is read from the registry in exactly one place: lib/deals/text.ts, and is not approved yet',
+    '%s (BACKLOG-4295 PR-2) is read from the registry in exactly one place: lib/deals/text.ts, and is approved',
     (key) => {
       expect(filesWith(`W.${key}.text`)).toEqual(['lib/deals/text.ts']);
       expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([]);
-      expect((PENDING_WORDING as Record<string, PendingText>)[key].approved).toBe(false);
+      expect((PENDING_WORDING as Record<string, PendingText>)[key].approved).toBe(true);
     }
   );
 
@@ -528,12 +528,12 @@ describe('the pending-wording registry', () => {
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
   });
 
-  it('the BACKLOG-4297 drafts (CONN-*) are unapproved and not served anywhere yet', () => {
+  it('the BACKLOG-4297 texts (CONN-*) are approved and not served anywhere yet', () => {
     const keys = Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'));
     expect(keys).toEqual(['ai_conn_switch_title', 'ai_conn_switch_line', 'ai_conn_refused_tool', 'ai_conn_refused_connect', 'ai_conn_desktop_off']);
     for (const k of keys) {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
-      expect([k, e.approved, e.servedAt.startsWith('NOT SERVED YET'), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, false, true, []]);
+      expect([k, e.approved, e.servedAt.startsWith('NOT SERVED YET'), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, []]);
     }
   });
 
