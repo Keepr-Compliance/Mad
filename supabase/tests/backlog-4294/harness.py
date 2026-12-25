@@ -382,15 +382,15 @@ CHECK_BODY = (
     + step("pg_temp.rmp('AG', 'pt-4294-1')")
     + P('C_removed_repeat_none', "a #>> '{results,0,status}' = 'unchanged' AND w = '[]'::jsonb", DET)
     + "  -- the purge, while pt-4294-1 is removed\n"
-    + "  k := (SELECT count(*) FROM jsonb_array_elements(pg_temp.hist('AG')) e WHERE e ->> 'who' <> 'pt-4294-1');\n"
+    + "  kept := (SELECT count(*) FROM jsonb_array_elements(pg_temp.hist('AG')) e WHERE e ->> 'who' <> 'pt-4294-1');\n"
     + "  b := pg_temp.purged('AG', 'none');\n"
-    + P('C_purge_keeps_fresh', "b ->> 't' = 'ok' AND (b ->> 'copies')::int = 1 AND (b ->> 'one')::int = pg_temp.hn('AG') - k AND (b ->> 'rest')::int = k AND k > 0", "b || jsonb_build_object('k', k)")
+    + P('C_purge_keeps_fresh', "b ->> 't' = 'ok' AND (b ->> 'copies')::int = 1 AND (b ->> 'one')::int = pg_temp.hn('AG') - kept AND (b ->> 'rest')::int = kept AND kept > 0", "b || jsonb_build_object('k', kept)")
     + "  b := pg_temp.purged('AG', 'copy');\n"
-    + P('C_purge_copy', "b ->> 't' = 'ok' AND (b ->> 'copies')::int = 0 AND (b ->> 'one')::int = pg_temp.hn('AG') - k - 1 AND (b ->> 'rest')::int = k", "b || jsonb_build_object('k', k)")
+    + P('C_purge_copy', "b ->> 't' = 'ok' AND (b ->> 'copies')::int = 0 AND (b ->> 'one')::int = pg_temp.hn('AG') - kept - 1 AND (b ->> 'rest')::int = kept", "b || jsonb_build_object('k', kept)")
     + "  b := pg_temp.purged('AG', 'gone');\n"
-    + P('C_purge_removed_person', "b ->> 't' = 'ok' AND (b ->> 'one')::int = 0 AND (b ->> 'rest')::int = k", "b || jsonb_build_object('k', k)")
+    + P('C_purge_removed_person', "b ->> 't' = 'ok' AND (b ->> 'one')::int = 0 AND (b ->> 'rest')::int = kept", "b || jsonb_build_object('k', kept)")
     + "  b := pg_temp.purged('AG', 'old');\n"
-    + P('C_purge_old_keeps_50', "b ->> 't' = 'ok' AND (b ->> 'old')::int = 50 AND (b ->> 'rest')::int = k", "b || jsonb_build_object('k', k)")
+    + P('C_purge_old_keeps_50', "b ->> 't' = 'ok' AND (b ->> 'old')::int = 50 AND (b ->> 'rest')::int = kept", "b || jsonb_build_object('k', kept)")
     + "  -- the person comes back: one row says so, and no earlier value is lost\n"
     + step("pg_temp.ppl('AG', 'people_identity', 'pt-4294-1')")
     + P('C_restored_one_row', APPLIED + " AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'removed' AND w #>> '{0,outcome}' = 'restored' AND w #>> '{0,rev}' = '3'", DET)
@@ -417,13 +417,13 @@ CHECK_BODY = (
     + "  -- a second run refuses; the rollback refuses while on, then while rows are not acknowledged, then runs\n"
     + "  t := pg_temp.run(@COMMITTED@);\n"
     + P('C_rerun_refused', f"t LIKE 'ERR P0001 MIGRATION {V} REFUSED%'", "t")
-    + "  k := (SELECT count(*) FROM public.cloud_deal_history);\n"
-    + "  t := pg_temp.rollback_with(@RB@, k::text, true);\n"
+    + "  kept := (SELECT count(*) FROM public.cloud_deal_history);\n"
+    + "  t := pg_temp.rollback_with(@RB@, kept::text, true);\n"
     + P('C_rb_refuses_on', f"t LIKE 'ERR P0001 ROLLBACK {V} REFUSED%switch deal_history is on%'", "t")
     + "  PERFORM pg_temp.hsw(false);\n"
     + "  t := pg_temp.rollback_with(@RB@, NULL, true);\n"
-    + P('C_rb_refuses_rows', f"k > 0 AND t LIKE 'ERR P0001 ROLLBACK {V} REFUSED%would be lost, acknowledged: none%'", "t")
-    + "  t := pg_temp.rollback_with(@RB@, k::text, false);\n"
+    + P('C_rb_refuses_rows', f"kept > 0 AND t LIKE 'ERR P0001 ROLLBACK {V} REFUSED%would be lost, acknowledged: none%'", "t")
+    + "  t := pg_temp.rollback_with(@RB@, kept::text, false);\n"
     + P('C_rb_runs', "t = 'ok' AND pg_catalog.to_regclass('public.cloud_deal_history') IS NULL AND NOT EXISTS (SELECT 1 FROM cron.job j WHERE j.jobname = '" + M.JOB + "')", "t")
     + "  RETURN res;\n"
 )
@@ -522,14 +522,14 @@ def arr(stmts, tag):
     return 'ARRAY[' + ', '.join(f'{tag}{s}{tag}' for s in stmts) + ']::text[]'
 
 
-STORED = lambda k: f"(SELECT v FROM pg_temp.t_sql WHERE k = '{k}')"
+STORED = lambda k: f"(SELECT q.v FROM pg_temp.t_sql q WHERE q.k = '{k}')"
 
 
 def unit_fn(name, rbkey, extra=''):
     mig = STORED('mig') + (' || ' + arr(M.statements(extra), '$m$') if extra else '')
     body = CHECK_BODY.replace('@MIG@', mig).replace('@COMMITTED@', STORED('mig')).replace('@RB@', STORED(rbkey))
     return (f"CREATE FUNCTION pg_temp.u_{name.lower()}() RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
-            "DECLARE res jsonb := '{}'; s0 jsonb; s1 jsonb; a jsonb; b jsonb; w jsonb; applied text; t text; n int; k bigint;\n"
+            "DECLARE res jsonb := '{}'; s0 jsonb; s1 jsonb; a jsonb; b jsonb; w jsonb; applied text; t text; n int; kept bigint;\n"
             "BEGIN\n" + body + "END $h$;\n")
 
 

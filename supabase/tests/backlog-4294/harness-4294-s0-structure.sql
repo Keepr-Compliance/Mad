@@ -1383,12 +1383,12 @@ BEGIN
 END
 $fx4294b$;
 CREATE FUNCTION pg_temp.u_clean() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; s0 jsonb; s1 jsonb; a jsonb; b jsonb; w jsonb; applied text; t text; n int; k bigint;
+DECLARE res jsonb := '{}'; s0 jsonb; s1 jsonb; a jsonb; b jsonb; w jsonb; applied text; t text; n int; kept bigint;
 BEGIN
   -- the functions as they are before the migration
   s0 := pg_temp.script('AG', false);
   -- the migration (as committed, or with this unit's statements on top)
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
@@ -1458,15 +1458,15 @@ BEGIN
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_removed_repeat_none', pg_temp.pass(a #>> '{results,0,status}' = 'unchanged' AND w = '[]'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   -- the purge, while pt-4294-1 is removed
-  k := (SELECT count(*) FROM jsonb_array_elements(pg_temp.hist('AG')) e WHERE e ->> 'who' <> 'pt-4294-1');
+  kept := (SELECT count(*) FROM jsonb_array_elements(pg_temp.hist('AG')) e WHERE e ->> 'who' <> 'pt-4294-1');
   b := pg_temp.purged('AG', 'none');
-  res := res || jsonb_build_object('C_purge_keeps_fresh', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 1 AND (b ->> 'one')::int = pg_temp.hn('AG') - k AND (b ->> 'rest')::int = k AND k > 0, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_keeps_fresh', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 1 AND (b ->> 'one')::int = pg_temp.hn('AG') - kept AND (b ->> 'rest')::int = kept AND kept > 0, left((b || jsonb_build_object('k', kept))::text, 900)));
   b := pg_temp.purged('AG', 'copy');
-  res := res || jsonb_build_object('C_purge_copy', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 0 AND (b ->> 'one')::int = pg_temp.hn('AG') - k - 1 AND (b ->> 'rest')::int = k, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_copy', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 0 AND (b ->> 'one')::int = pg_temp.hn('AG') - kept - 1 AND (b ->> 'rest')::int = kept, left((b || jsonb_build_object('k', kept))::text, 900)));
   b := pg_temp.purged('AG', 'gone');
-  res := res || jsonb_build_object('C_purge_removed_person', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'one')::int = 0 AND (b ->> 'rest')::int = k, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_removed_person', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'one')::int = 0 AND (b ->> 'rest')::int = kept, left((b || jsonb_build_object('k', kept))::text, 900)));
   b := pg_temp.purged('AG', 'old');
-  res := res || jsonb_build_object('C_purge_old_keeps_50', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'old')::int = 50 AND (b ->> 'rest')::int = k, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_old_keeps_50', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'old')::int = 50 AND (b ->> 'rest')::int = kept, left((b || jsonb_build_object('k', kept))::text, 900)));
   -- the person comes back: one row says so, and no earlier value is lost
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', 'pt-4294-1');
@@ -1492,25 +1492,25 @@ BEGIN
   b := pg_temp.erased('AG', 'purge');
   res := res || jsonb_build_object('C_delete_for_good_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
   -- a second run refuses; the rollback refuses while on, then while rows are not acknowledged, then runs
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  t := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig'));
   res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270106100000 REFUSED%', left((t)::text, 900)));
-  k := (SELECT count(*) FROM public.cloud_deal_history);
-  t := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), k::text, true);
+  kept := (SELECT count(*) FROM public.cloud_deal_history);
+  t := pg_temp.rollback_with((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb'), kept::text, true);
   res := res || jsonb_build_object('C_rb_refuses_on', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270106100000 REFUSED%switch deal_history is on%', left((t)::text, 900)));
   PERFORM pg_temp.hsw(false);
-  t := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), NULL, true);
-  res := res || jsonb_build_object('C_rb_refuses_rows', pg_temp.pass(k > 0 AND t LIKE 'ERR P0001 ROLLBACK 20270106100000 REFUSED%would be lost, acknowledged: none%', left((t)::text, 900)));
-  t := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), k::text, false);
+  t := pg_temp.rollback_with((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb'), NULL, true);
+  res := res || jsonb_build_object('C_rb_refuses_rows', pg_temp.pass(kept > 0 AND t LIKE 'ERR P0001 ROLLBACK 20270106100000 REFUSED%would be lost, acknowledged: none%', left((t)::text, 900)));
+  t := pg_temp.rollback_with((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb'), kept::text, false);
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.cloud_deal_history') IS NULL AND NOT EXISTS (SELECT 1 FROM cron.job j WHERE j.jobname = 'cloud-deal-history-purge'), left((t)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_switch_ignored_deal() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; s0 jsonb; s1 jsonb; a jsonb; b jsonb; w jsonb; applied text; t text; n int; k bigint;
+DECLARE res jsonb := '{}'; s0 jsonb; s1 jsonb; a jsonb; b jsonb; w jsonb; applied text; t text; n int; kept bigint;
 BEGIN
   -- the functions as they are before the migration
   s0 := pg_temp.script('AG', false);
   -- the migration (as committed, or with this unit's statements on top)
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_upsert_deal(p_expected_user_id uuid, p_deal jsonb) RETURNS jsonb
+  applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_upsert_deal(p_expected_user_id uuid, p_deal jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 /*BODY:4294*/
 DECLARE v_uid uuid := auth.uid(); v_local text; v_hash text; v_base bigint; v_inst uuid; v_org uuid;
@@ -1679,15 +1679,15 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_deal(uuid, jsonb) FRO
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_removed_repeat_none', pg_temp.pass(a #>> '{results,0,status}' = 'unchanged' AND w = '[]'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   -- the purge, while pt-4294-1 is removed
-  k := (SELECT count(*) FROM jsonb_array_elements(pg_temp.hist('AG')) e WHERE e ->> 'who' <> 'pt-4294-1');
+  kept := (SELECT count(*) FROM jsonb_array_elements(pg_temp.hist('AG')) e WHERE e ->> 'who' <> 'pt-4294-1');
   b := pg_temp.purged('AG', 'none');
-  res := res || jsonb_build_object('C_purge_keeps_fresh', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 1 AND (b ->> 'one')::int = pg_temp.hn('AG') - k AND (b ->> 'rest')::int = k AND k > 0, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_keeps_fresh', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 1 AND (b ->> 'one')::int = pg_temp.hn('AG') - kept AND (b ->> 'rest')::int = kept AND kept > 0, left((b || jsonb_build_object('k', kept))::text, 900)));
   b := pg_temp.purged('AG', 'copy');
-  res := res || jsonb_build_object('C_purge_copy', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 0 AND (b ->> 'one')::int = pg_temp.hn('AG') - k - 1 AND (b ->> 'rest')::int = k, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_copy', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'copies')::int = 0 AND (b ->> 'one')::int = pg_temp.hn('AG') - kept - 1 AND (b ->> 'rest')::int = kept, left((b || jsonb_build_object('k', kept))::text, 900)));
   b := pg_temp.purged('AG', 'gone');
-  res := res || jsonb_build_object('C_purge_removed_person', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'one')::int = 0 AND (b ->> 'rest')::int = k, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_removed_person', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'one')::int = 0 AND (b ->> 'rest')::int = kept, left((b || jsonb_build_object('k', kept))::text, 900)));
   b := pg_temp.purged('AG', 'old');
-  res := res || jsonb_build_object('C_purge_old_keeps_50', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'old')::int = 50 AND (b ->> 'rest')::int = k, left((b || jsonb_build_object('k', k))::text, 900)));
+  res := res || jsonb_build_object('C_purge_old_keeps_50', pg_temp.pass(b ->> 't' = 'ok' AND (b ->> 'old')::int = 50 AND (b ->> 'rest')::int = kept, left((b || jsonb_build_object('k', kept))::text, 900)));
   -- the person comes back: one row says so, and no earlier value is lost
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', 'pt-4294-1');
@@ -1713,15 +1713,15 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_deal(uuid, jsonb) FRO
   b := pg_temp.erased('AG', 'purge');
   res := res || jsonb_build_object('C_delete_for_good_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
   -- a second run refuses; the rollback refuses while on, then while rows are not acknowledged, then runs
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  t := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig'));
   res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270106100000 REFUSED%', left((t)::text, 900)));
-  k := (SELECT count(*) FROM public.cloud_deal_history);
-  t := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), k::text, true);
+  kept := (SELECT count(*) FROM public.cloud_deal_history);
+  t := pg_temp.rollback_with((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb'), kept::text, true);
   res := res || jsonb_build_object('C_rb_refuses_on', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20270106100000 REFUSED%switch deal_history is on%', left((t)::text, 900)));
   PERFORM pg_temp.hsw(false);
-  t := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), NULL, true);
-  res := res || jsonb_build_object('C_rb_refuses_rows', pg_temp.pass(k > 0 AND t LIKE 'ERR P0001 ROLLBACK 20270106100000 REFUSED%would be lost, acknowledged: none%', left((t)::text, 900)));
-  t := pg_temp.rollback_with((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), k::text, false);
+  t := pg_temp.rollback_with((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb'), NULL, true);
+  res := res || jsonb_build_object('C_rb_refuses_rows', pg_temp.pass(kept > 0 AND t LIKE 'ERR P0001 ROLLBACK 20270106100000 REFUSED%would be lost, acknowledged: none%', left((t)::text, 900)));
+  t := pg_temp.rollback_with((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb'), kept::text, false);
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.cloud_deal_history') IS NULL AND NOT EXISTS (SELECT 1 FROM cron.job j WHERE j.jobname = 'cloud-deal-history-purge'), left((t)::text, 900)));
   RETURN res;
 END $h$;

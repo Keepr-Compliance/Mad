@@ -4,6 +4,7 @@ by default), its apply file, rollback, read-only post-check, the rolled-back con
 
   migration.py   the texts of the migration, rollback and post-check
   harness.py     the hosted-test calls and the mutations
+  scope.py       variables that collide with a table alias or a column (read by check)
   payloads.json  what the desktop's projection sends (written by cloudSyncDealParts-4294.test.ts)
 
   python3 -I gen.py                         write the files
@@ -36,6 +37,7 @@ def _load(name, path):
 
 H = _load('harness_4294', os.path.join(HERE, 'harness.py'))
 M, H1 = H.M, H.H1
+S = _load('scope_4294', os.path.join(HERE, 'scope.py'))
 G97 = _load('gen_4297_for_4294', os.path.join(HERE, '..', 'backlog-4297', 'gen.py'))   # pg_temp_problems, unwrap
 V, REL, MARK = M.V, M.REL, H.MARK
 README = f'{REL}/README.md'
@@ -353,8 +355,18 @@ def written_tables(files):
     return out
 
 
+# pg_temp.tool (T1's helper, pinned by H1_PINS, has run on the test database): k is read outside the subquery that reads t_fx
+SCOPE_OK = ('pg_temp.tool: k is a variable and an unqualified column of t_fx',)
+BASE_COLUMNS = S.migration_columns(os.path.join(M.REPO, 'supabase', 'migrations'))
+
+
 def static_problems(files, readme=None):
     bad = []
+    for p, t in files.items():
+        if p.endswith('.sql'):
+            got, n = S.problems(p, t, BASE_COLUMNS)
+            got = [g for g in got if not any(x in g for x in SCOPE_OK)]
+            bad += got + ([f'{p}: the collision scan read no body'] if n == 0 and '/postcheck-' not in p else [])
     mig, rb = files[M.MIG], files[f'{REL}/rollback-{V}.sql']
     readme = M.rd(README) if readme is None else readme
     for fn, s in M.NEW.items():
@@ -470,6 +482,15 @@ def judge(text, only=None):
     return bad
 
 
+def collision_plants():
+    """(name, file, old, new, words): the faults as a real PostgreSQL meets them, put into the generated text"""
+    s0 = f"{REL}/{H.CALLS['s0'][1]}"
+    dec = 'v_hist boolean; v_before jsonb; v_meta jsonb;'
+    return [('M_scope_column: the variable k beside the column k of t_sql', s0, [('SELECT q.v FROM pg_temp.t_sql q WHERE q.k =', 'SELECT v FROM pg_temp.t_sql WHERE k ='), ('kept bigint;', 'k bigint;')], 'k is a variable and an unqualified column of t_sql'),
+            ('M_scope_alias: a record w beside the alias w', M.MIG, [('        ' + dec, '        w record; ' + dec)], 'public.cloud_upsert_deal: w is a variable and a table alias'),
+            ('M_scope_nested: the same inside the quoted statements of a call', s0, [('        ' + dec, '        w record; ' + dec)], 'public.cloud_upsert_deal: w is a variable and a table alias')]
+
+
 def static_plants():
     base = all_files()
     rk = f'{REL}/rollback-{V}.sql'
@@ -527,6 +548,15 @@ def selftest(green_ok=False):
     for what, files, readme, words in static_plants():
         got = static_problems(files, readme)
         say(any(words in g for g in got), f'static: {what}: {got[:1]}'[:190])
+    for what, p, subs, words in collision_plants():
+        t = files0 = all_files()[p]
+        for old, new in subs:
+            if old not in t:
+                raise SystemExit(f'{what}: the mutation did not apply')
+            t = t.replace(old, new)
+        line = next(l for l, o in zip(t.split('\n'), files0.split('\n')) if l != o)
+        got = static_problems({**all_files(), p: t})
+        say(any(words in g for g in got), f'MUTATION APPLIED {what}: + {line.strip()[:80]}; red: ' + next((g.split("/")[-1] for g in got if words in g), 'NOTHING'))
     print(f'checks per unit: {len(names)}; mutations: {len(muts)}; calls: {len(H.CALLS)}')
     print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
     return 1 if wrong else 0

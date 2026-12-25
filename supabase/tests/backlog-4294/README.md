@@ -122,6 +122,9 @@ model. It is not PostgreSQL. `selftest` fails unless the committed text is green
 | `C_outcomes`, `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** |
 | the lock order | the text rule in `check` was run (red); the deadlock itself is decided only by the two-session files |
 
+`check` also reads every PL/pgSQL body (`scope.py`): no variable or parameter may carry the name of a table alias, or of an
+unqualified column of a table that its statement reads. Only a real run shows such a fault otherwise.
+
 Two things the runs showed:
 - A repeated save is kept quiet twice: by the `unchanged` branch and by the comparison. Removing either one alone leaves
   `C_deal_repeat_none` green, so `M_repeat_writes` removes both.
