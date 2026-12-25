@@ -1,0 +1,40 @@
+{
+  "dashboard": [
+    "GET organization_members?select=role,organization_id,license_status,organizations(*)&user_id=eq.person:groupBroker&order=created_at.asc,id.asc",
+    "GET transaction_submissions?select=*&organization_id=eq.org&status=neq.uploading&order=created_at.desc&limit=5&organization_id=eq.org",
+    "GET transaction_submissions?select=id,parent_submission_id,status,created_at&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&order=id.asc&offset=0&limit=1000"
+  ],
+  "list": [
+    "GET organization_members?select=role,organization_id,license_status,organizations(*)&user_id=eq.person:groupBroker&order=created_at.asc,id.asc",
+    "GET transaction_submissions?select=*&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&id=in.(deal:agentIn,deal:agentOther,deal:agentNone,deal:agentBoth,deal:groupBroker,deal:looseBroker,deal:handedOver)",
+    "GET transaction_submissions?select=id,parent_submission_id,status,created_at,submitted_by,property_address,property_city,property_state,sale_price,listing_price&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&order=id.asc&offset=0&limit=1000"
+  ],
+  "list, filtered": [
+    "GET organization_members?select=role,organization_id,license_status,organizations(*)&user_id=eq.person:groupBroker&order=created_at.asc,id.asc",
+    "GET transaction_submissions?select=*&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&id=in.(deal:agentOther)",
+    "GET transaction_submissions?select=id,parent_submission_id,status,created_at,submitted_by,property_address,property_city,property_state,sale_price,listing_price&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&order=id.asc&offset=0&limit=1000"
+  ],
+  "board": [
+    "GET organization_members?select=role,organization_id,license_status,organizations(*)&user_id=eq.person:groupBroker&order=created_at.asc,id.asc",
+    "GET transaction_submissions?select=*&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&id=in.(deal:agentIn,deal:agentOther,deal:agentNone,deal:agentBoth,deal:groupBroker,deal:looseBroker,deal:handedOver)",
+    "GET transaction_submissions?select=*&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&id=in.(deal:agentIn,deal:agentOther,deal:agentNone,deal:agentBoth,deal:groupBroker,deal:looseBroker,deal:handedOver)",
+    "GET transaction_submissions?select=id,parent_submission_id,status,created_at,submitted_by,property_address,property_city,property_state,sale_price,listing_price&organization_id=eq.org&status=neq.uploading&organization_id=eq.org&organization_id=in.(org)&order=id.asc&offset=0&limit=1000"
+  ],
+  "detail with an earlier version": [
+    "GET organization_members?select=role,organization_id,license_status,organizations(*)&user_id=eq.person:groupBroker&order=created_at.asc,id.asc",
+    "GET submission_attachments?select=*&submission_id=eq.deal:handedOver&order=id.asc&offset=0&limit=1000",
+    "GET submission_messages?select=*&submission_id=eq.deal:handedOver&order=sent_at.desc,id.asc&offset=0&limit=1000",
+    "GET transaction_submissions?select=*&organization_id=eq.org&id=eq.deal:handedOver",
+    "GET transaction_submissions?select=id,status_history,parent_submission_id,created_at&organization_id=eq.org&id=eq.deal:handedOverV1",
+    "GET transaction_submissions?select=id,version,status,created_at,parent_submission_id&organization_id=eq.org&id=eq.deal:handedOverV1",
+    "GET transaction_submissions?select=id,version,status,created_at,parent_submission_id&organization_id=eq.org&parent_submission_id=eq.deal:handedOver&status=neq.uploading&order=created_at.desc&limit=1"
+  ],
+  "detail with a newer version": [
+    "GET organization_members?select=role,organization_id,license_status,organizations(*)&user_id=eq.person:groupBroker&order=created_at.asc,id.asc",
+    "GET submission_attachments?select=*&submission_id=eq.deal:handedOverV1&order=id.asc&offset=0&limit=1000",
+    "GET submission_messages?select=*&submission_id=eq.deal:handedOverV1&order=sent_at.desc,id.asc&offset=0&limit=1000",
+    "GET transaction_submissions?select=*&organization_id=eq.org&id=eq.deal:handedOverV1",
+    "GET transaction_submissions?select=id,version,status,created_at,parent_submission_id&organization_id=eq.org&parent_submission_id=eq.deal:handedOver&status=neq.uploading&order=created_at.desc&limit=1",
+    "GET transaction_submissions?select=id,version,status,created_at,parent_submission_id&organization_id=eq.org&parent_submission_id=eq.deal:handedOverV1&status=neq.uploading&order=created_at.desc&limit=1"
+  ]
+}

@@ -308,7 +308,7 @@ export default async function SubmissionsPage({ searchParams }: PageProps) {
       : STATUSES;
   const currentStatusLabel = statusOptions.find((s) => s.value === currentStatus)?.label ?? formatStatus(currentStatus);
 
-  const { client, impersonation, organizationId } = await getDataClient();
+  const { client, impersonation, organizationId, submissionsUnavailable } = await getDataClient();
 
   // BACKLOG-3080: brokerage submissions are for the full portal only. Refused
   // before any submission is read. A support session keeps its read-only view.
@@ -321,6 +321,8 @@ export default async function SubmissionsPage({ searchParams }: PageProps) {
 
   // TASK-2158: Resolve which orgs have broker_portal_access enabled
   const allowed = await getAllowedOrgIds(client, orgId);
+  // BACKLOG-4293: an unread support scope says so instead of looking empty.
+  const allowedOrgIds = allowed.ok && !submissionsUnavailable ? allowed.orgIds : null;
 
   // A requested page past the end shows the last page (clamped in getSubmissions).
   const {
@@ -333,7 +335,7 @@ export default async function SubmissionsPage({ searchParams }: PageProps) {
     facets,
     board,
     loadError,
-  } = await getSubmissions(client, filters, currentPage, orgId, allowed.ok ? allowed.orgIds : null, !!impersonation);
+  } = await getSubmissions(client, filters, currentPage, orgId, allowedOrgIds, !!impersonation);
 
   const agentLabels = new Map(agents.map((a) => [a.id, a.label]));
 

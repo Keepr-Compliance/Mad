@@ -17,6 +17,7 @@ import { createScopedClient } from './scoped-client';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { PORTAL_MEMBERSHIP_SELECT, type PortalMembershipRow } from './auth/membership';
 import { routedMembership } from './auth/routedMembership';
+import { readSupportScope } from './submissions/supportScope';
 
 /**
  * Returns the appropriate Supabase client for data loading.
@@ -24,6 +25,8 @@ import { routedMembership } from './auth/routedMembership';
  * During impersonation: returns a scoped client that automatically restricts
  * all queries to the target user's organization. Write operations are blocked.
  * The underlying service-role client is never exposed directly.
+ * Submissions are narrowed further to what the target user reviews when the
+ * organization has groups (BACKLOG-4293, lib/submissions/supportScope.ts).
  *
  * Normal session: returns the standard server client with no target override.
  *
@@ -35,6 +38,8 @@ export async function getDataClient(): Promise<{
   impersonation: ImpersonationSession | null;
   targetUserId: string | null;
   organizationId: string | null;
+  /** True when a support session's submission scope could not be read; every submission read is then empty. */
+  submissionsUnavailable: boolean;
 }> {
   const impersonation = await getImpersonationSession();
 
@@ -62,11 +67,14 @@ export async function getDataClient(): Promise<{
       );
     }
 
+    const scope = await readSupportScope(serviceClient, targetUserId, organizationId);
+
     return {
-      client: createScopedClient(serviceClient, targetUserId, organizationId),
+      client: createScopedClient(serviceClient, targetUserId, organizationId, scope),
       impersonation,
       targetUserId,
       organizationId,
+      submissionsUnavailable: scope.kind === 'unavailable',
     };
   }
 
@@ -75,6 +83,7 @@ export async function getDataClient(): Promise<{
     impersonation: null,
     targetUserId: null,
     organizationId: null,
+    submissionsUnavailable: false,
   };
 }
 

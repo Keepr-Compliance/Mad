@@ -15,10 +15,12 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupportScope } from './submissions/supportScope';
 
 /**
  * Tables that are scoped by organization_id during impersonation.
- * Queries to these tables will automatically include .eq('organization_id', orgId).
+ * Queries to these tables will automatically include .eq('organization_id', orgId),
+ * and the submitters of the support scope when it names them (BACKLOG-4293).
  */
 const ORG_SCOPED_TABLES = new Set([
   'transaction_submissions',
@@ -65,8 +67,9 @@ const ORG_ID_SCOPED_TABLES = new Set([
  * All known tables that may be queried during impersonation.
  *
  * Note: submission_messages and submission_attachments are "submission child" tables.
- * They don't need auto-scoping because they're queried by submission_id,
- * and the parent submission is already org-scoped.
+ * They are NOT auto-scoped: they carry no organization or submitter. Read the
+ * submission through this client first, and its children only when it came back
+ * (app/dashboard/submissions/[id]/page.tsx does).
  */
 const ALLOWED_TABLES = new Set([
   'transaction_submissions',
@@ -97,12 +100,14 @@ const WRITE_METHODS = new Set(['insert', 'update', 'delete', 'upsert']);
  * @param serviceClient - The service-role client (bypasses RLS)
  * @param targetUserId - The impersonated user's ID
  * @param organizationId - The impersonated user's organization ID
+ * @param submissionScope - Which of the organization's submissions may be read
  * @returns A Proxy-wrapped client that enforces data scoping
  */
 export function createScopedClient(
   serviceClient: SupabaseClient,
   targetUserId: string,
   organizationId: string,
+  submissionScope: SupportScope,
 ): SupabaseClient {
   return new Proxy(serviceClient, {
     get(target, prop, receiver) {
@@ -120,6 +125,7 @@ export function createScopedClient(
             table,
             targetUserId,
             organizationId,
+            submissionScope,
           );
         };
       }
@@ -144,6 +150,7 @@ function createScopedQueryBuilder(
   table: string,
   targetUserId: string,
   organizationId: string,
+  submissionScope: SupportScope,
 ) {
   return new Proxy(queryBuilder, {
     get(target, prop) {
@@ -164,6 +171,11 @@ function createScopedQueryBuilder(
           // Auto-inject organization scoping
           if (ORG_SCOPED_TABLES.has(table)) {
             result = result.eq('organization_id', organizationId);
+            if (submissionScope.kind !== 'organization') {
+              // An empty list matches no row.
+              const submitterIds = submissionScope.kind === 'submitters' ? submissionScope.submitterIds : [];
+              result = result.in('submitted_by', submitterIds);
+            }
           }
 
           // Auto-inject user_id scoping
@@ -182,7 +194,7 @@ function createScopedQueryBuilder(
           }
 
           // Submission child tables (submission_messages, submission_attachments):
-          // no auto-filter needed -- scoped by submission_id which belongs to the user's org
+          // no auto-filter -- the caller reads the submission through this client first
 
           return result;
         };
