@@ -1,0 +1,127 @@
+# BACKLOG-4294 phase 2 kit: a move keeps the messages
+
+`gen.py` writes the migration `supabase/migrations/20270108100000_backlog_4294_move_keeps_messages.sql` and every `.sql` file
+here, from `migration.py` (the texts) and `harness.py` (the calls and mutations). Do not hand-edit them.
+
+**No PostgreSQL has parsed any of these files yet.** What has run is offline (see "What was run offline"). The first send of s0
+is the first time a database reads them.
+
+## What the migration does
+
+After "Use this computer instead", the emails and texts saved from the earlier computer stay online and stay readable. A move
+changes which computer saves, and nothing else.
+
+| Function | Before | After |
+|---|---|---|
+| `_mcp_r_list_deal_messages` | leaves out messages of a computer that is not the active one, `messages_hidden` true | answers them; `messages_hidden` stays in the answer and is always false |
+| `_mcp_r_get_message` | answers not_found for them | answers them |
+| `cloud_blob_erase_scrub` | clears and removes them, one batch per call | reads and writes nothing; always answers `not_applicable` |
+
+Same signatures, owners, settings and grants (the two readers: owner `mcp_reader`, EXECUTE `postgres`; the erase step: owner
+`postgres`, EXECUTE `service_role`). No table, column, switch or data change, and no switch to turn this off: for the erase
+step, "off" would mean "removes messages".
+
+Not changed: which computer may save; `cloud_blob_erase_claim` (it still lists people, and each listed person is now one call
+that does nothing; BACKLOG-4275's migration 20270103100000 replaces that function, and neither depends on the other); the removal
+of rows removed for another reason; turning Keepr Cloud off. No edge function is deployed: the job already ends a person's
+round on `not_applicable` (`supabase/functions/cloud-blob-erase/handler.ts:255-262`, checked by `gen.py check`).
+
+## If this version is no longer the newest
+
+The version comes from the block 20270108 reserved for this item. The pre-check needs 20270102100000 in the ledger and refuses
+when 20270108100000 **or any later version** is there. If a later block reaches the test database first, renumber this one above
+every applied version before it is applied anywhere: change `V` in `migration.py` and the path in
+`broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send the calls again.
+
+The post-check holds the exact list of functions that name the active computer (`NAMES_ACTIVE`). A migration that lands earlier
+and adds one more stops this one there: read the new function, then add its name.
+
+## Controls
+
+| Order | File | Units |
+|---|---|---|
+| 1 | `harness-4294p2-s0-structure.sql` | clean, 1 mutation |
+| 2 | `harness-4294p2-controls-1.sql` | clean, 9 mutations (the filters, the flag, the web pages) |
+| 3 | `harness-4294p2-controls-2.sql` | clean, 9 mutations (the other person, removed rows, no licence) |
+| 4 | `harness-4294p2-controls-4.sql` | clean, 12 mutations (the erase step, grants, who may save, refusals) |
+| 5 | `harness-4294p2-controls-3-job.sql` | clean, 3 mutations (whole live runs of the erase job, rolled back) |
+
+For the hosted test database only: every file refuses elsewhere. Each is one call ending in `RAISE EXCEPTION 'CONTROLS-ANSWER
+<json>'`, so nothing persists. Limits: statement_timeout 25 s, transaction_timeout 30 s, lock_timeout 3 s; no new unit starts
+after 20 s (it is recorded as skipped, and the judge fails it).
+
+1. `python3 -I supabase/tests/backlog-4294-p2/gen.py check`, then `gen.py sends` for md5, size and lock class of every file.
+2. Send s0 and save the answer as received. `gen.py judge answers.txt s0` must print `s0: structure OK`. Otherwise stop.
+3. s0 prints `unit_ms`. If 13 times its slowest unit is over 18 s, do not send the others as they are: split the calls.
+4. s0 also prints how many live erase runs are on record there. If any has scrubbed rows, the apply will refuse; if there is any
+   at all, the rollback will refuse. The calls themselves set those rows aside (rolled back).
+5. Send the other four, one at a time, outside minutes 20 to 26 of the hour (the erase job starts at minute 23), all answers in
+   one file. `gen.py judge answers.txt` must exit 0.
+
+Every call is expected to answer with an error (HTTP 400). HTTP 200 means something was committed: stop and report.
+
+### The fixture
+
+Two invented people, each with Keepr Cloud, built with the real writers: claim a computer, save deals and messages, move with
+`cloud_claim_install(..., true)`. Both first computers have the same id, as two accounts on one machine do. Written directly,
+because nothing can write them today: two file rows with their stored-file rows (uploads are closed), and "a day passes" for rows
+that are already removed. In checks only: Keepr Cloud off with rows still there (the state of a large turn-off in progress),
+and no computer chosen.
+
+### What was run offline
+
+`gen.py model` cuts the lookups and row picks out of the functions' own text, committed or mutated, and runs them in SQLite on a
+copy of the fixture. The steps around them are a port in Python by the author of the SQL, and can share a misunderstanding.
+`selftest` fails unless the committed text is green and each mutation turns every check it names red.
+
+| Checks | Mutation run offline |
+|---|---|
+| all `C_list_*`, `C_get_*`, `C_web_*`, `C_ai_*`, `C_owner_*`, `C_removed_*`, `C_off`, `C_no_licence`, `C_no_computer`, `C_rule_off`, `C_scrub_*`, `C_freeze_*`, `C_new_computer_other_deal`, `C_names_active`, `C_grants`, `C_job_keeps`, `C_job_erases_*`, `C_pre_refuses_scrubbed`, `C_rb_refuses_live` | yes, red |
+| `T_applied`, `C_rerun_refused`, `C_rb_runs`, `C_job_ran`, `C_delete_copy` | no: decided only on the database |
+
+`C_ai_*` and `C_web_get` offline are the reader's result only; the tool and page functions around it run only on the database.
+
+**One owner condition dropped alone does not go red, except the deal lookup of the list.** The keys of the tables make the owner
+of a message, its link and its deal the same person, so the conditions back each other up. No row that a control could use breaks
+that. Two things cover it: the mutations drop all owner conditions of a reader together (red), and a static rule compares every
+marked condition of both readers with the body they replace, so losing any single one fails `gen.py check` (planted for each).
+
+### Checks without their own mutation
+
+`T_applied` and `C_job_ran` prove that the unit ran at all. `C_rerun_refused` and `C_rb_runs` go through the pre-checks and
+post-checks written into the migration and the rollback. `C_delete_copy` states what still deletes messages after this change
+("Delete them", then "delete for good"); none of the functions it runs is replaced here.
+
+## Locks and tables written
+
+- **The apply:** no table-level lock. It writes the `pg_proc` rows of three functions and the `pg_namespace` row of `public`.
+- **The rollback:** SHARE on `cloud_blob_erase_runs` until commit, so that no run starts between its check and its commit.
+- **The calls s0, c1, c2, c4** (rolled back): the same SHARE lock, from the rollback under test, for the rest of each unit: a run
+  of the erase job that starts meanwhile waits. No other table-level lock.
+- **The call c3** (rolled back): no table-level lock, but it runs the erase job's live claim, which is not limited to the fixture:
+  it locks and deletes up to 20,000 removed message, link and file rows of every person, and leases up to 500 stored files, until
+  the call ends. Rows somebody else holds are skipped. No stored object is touched: the job's file step is not part of the call.
+- Row locks for the whole call: the one row each of `cloud_release_switches`, `mcp_settings` and `mcp_write_settings`; live rows of
+  `cloud_blob_erase_runs`; the shared `mcp_rate_counters` row of app registrations.
+- Written by the calls themselves: `auth.users`, `users`, `organizations`, `organization_plans`, `organization_members`,
+  `cloud_autosave_settings`, `cloud_blobs`, `cloud_messages`, `cloud_message_links`, `cloud_message_files`.
+- Named in embedded function texts: `cloud_deals`, `cloud_blob_erase_leases`.
+- Through other product functions: `member_addons`, `mcp_oauth_clients`, `mcp_authorization_requests`,
+  `mcp_authorization_codes`, `mcp_connections`, `mcp_tokens`, `mcp_call_log`, `mcp_message_reads`, `cloud_computer_moves`,
+  `cloud_computer_move_notices`, `cloud_removed_installs`, `cloud_todo_feed_head`, `cloud_todo_history`, `cloud_file_purges`.
+- `supabase_migrations.schema_migrations`: a DELETE of 0 rows by the rollback.
+
+## Rollback
+
+`rollback-20270108100000.sql` puts the three functions back byte for byte. It refuses, and changes nothing, when any live run of
+the erase job is on record: the earlier body would remove messages at the job's next run. Such rows are kept for 30 days, and
+setting the job to a dry run does not remove them, so after the job has been live this rollback stays closed for that time. A
+later version in the ledger, or a changed body, refuses too. After a rollback the job must stay a dry run.
+
+## Not in this kit
+
+The texts that describe a move (desktop confirm text, move e-mail, AI tool description), and the production stage in
+`../backlog-4263-prod/`. Until that stage knows this version, its `gen.py check`, the kit that loads it
+(`../backlog-4272-rehearsal/`) and `broker-portal/__tests__/migrations/mcp-prod-postchecks-4263.test.ts` are red. It needs at
+least: the DO tags `$pre4294p2$` and `$post4294p2$`; the version in `apply-order.txt`; a new per-version post-check; and a new named
+final with the new bodies of the three functions, the present last final frozen.

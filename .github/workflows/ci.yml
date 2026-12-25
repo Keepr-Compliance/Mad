@@ -1584,6 +1584,11 @@ jobs:
               gate "$T/backlog-4293-p4/gen_p4.py" check
               gate "$T/backlog-4293-p4/gen_p4.py" selftest
               negative "$T/backlog-4293-p4/gen_p4.py" selftest --control-green-ok
+              # BACKLOG-4294 phase 2 (migration 20270108100000): files match gen.py; every mutation through the offline model;
+              # judge on planted answers; negative control
+              gate "$T/backlog-4294-p2/gen.py" check
+              gate "$T/backlog-4294-p2/gen.py" selftest
+              negative "$T/backlog-4294-p2/gen.py" selftest --control-green-ok
               # BACKLOG-4284 committed sitting kit: the three apply files (migration bytes + one ledger INSERT, pinned md5s)
               # and the G2 call match build_sitting.py; pre-send and keyed rules on the G2 call; the G2 judge on planted answers
               gate "$T/backlog-4284/build_sitting.py" check

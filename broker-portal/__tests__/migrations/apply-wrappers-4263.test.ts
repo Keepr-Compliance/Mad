@@ -206,6 +206,13 @@ const CASES: Array<{
     version: '20270102100000',
     name: 'backlog_4293_review_scope_for',
   },
+  {
+    // BACKLOG-4294 phase 2: version 20270108100000 (block 20270108 reserved on the tracker)
+    migration: 'supabase/migrations/20270108100000_backlog_4294_move_keeps_messages.sql',
+    apply: 'supabase/tests/backlog-4294-p2/apply-20270108100000.sql',
+    version: '20270108100000',
+    name: 'backlog_4294_move_keeps_messages',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {
