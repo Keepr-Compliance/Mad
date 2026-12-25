@@ -12,6 +12,8 @@ function fill(entry: PendingText, values: Record<string, string>, one = false): 
   return text;
 }
 
+const LOAD_FAILED = PENDING_WORDING.groups_load_failed.text;
+
 export const GROUP_TEXT = {
   title: PENDING_WORDING.groups_title.text,
   line: PENDING_WORDING.groups_line.text,
@@ -35,7 +37,7 @@ export const GROUP_TEXT = {
   personChoose: PENDING_WORDING.groups_person_choose.text,
   agentUngrouped: PENDING_WORDING.groups_agent_ungrouped.text,
   brokerUngrouped: PENDING_WORDING.groups_broker_ungrouped.text,
-  loadFailed: PENDING_WORDING.groups_load_failed.text,
+  loadFailed: LOAD_FAILED,
   filterLabel: PENDING_WORDING.groups_filter_label.text,
 } as const;
 
@@ -68,6 +70,7 @@ const ERRORS: Record<string, string> = {
   not_found: PENDING_WORDING.groups_err_not_allowed.text,
   too_many: PENDING_WORDING.groups_err_too_many.text,
   changed: PENDING_WORDING.groups_err_changed.text,
+  not_read: LOAD_FAILED,
   // The sentences the portal already uses.
   not_signed_in: 'Not authenticated',
   impersonating: 'Write operations are not allowed during impersonation sessions',

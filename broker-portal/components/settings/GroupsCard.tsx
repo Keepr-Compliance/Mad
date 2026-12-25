@@ -95,6 +95,7 @@ export function GroupsCard({ data }: { data: Exclude<GroupsWithPeople, { status:
           group={editing === 'new' ? null : editing}
           people={people}
           liveCount={live.length}
+          groupIds={groups.map((g) => g.id)}
           onClose={() => setEditing(null)}
         />
       ) : null}

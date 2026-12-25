@@ -22,7 +22,23 @@ jest.mock('@/lib/actions/scim', () => ({ getConsentStatus: async () => null, get
 jest.mock('@/components/settings/PeopleCard', () => ({ PeopleCard: () => <div data-testid="people-card" /> }));
 jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mockRefresh }), redirect: jest.fn() }));
 
+/** Set to lose the browser's answer to the next createGroup, after the server did all of it. */
+const mockLost = { create: false };
+jest.mock('@/lib/actions/organizationGroups', () => {
+  const actual = jest.requireActual('@/lib/actions/organizationGroups');
+  return {
+    ...actual,
+    createGroup: async (...a: unknown[]) => {
+      const answer = await actual.createGroup(...a);
+      if (!mockLost.create) return answer;
+      mockLost.create = false;
+      throw new TypeError('Failed to fetch');
+    },
+  };
+});
+
 import SettingsPage from '@/app/dashboard/settings/page';
+import { CHECK_AGAIN_MS } from '@/components/settings/GroupDialog';
 
 const NOTICE =
   'When you save this group, brokers will see only the deals of people in their own groups. A broker in no group sees only their own deals. Agents in no group are seen only by admins.';
@@ -237,6 +253,148 @@ describe('adding a group', () => {
     await save();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(world.groups.map((g) => g.name)).toEqual(['North office 2']);
+  });
+});
+
+describe("a create whose answer never came", () => {
+  const creates = () => world.calls.filter((c) => c.name === 'create_organization_group').length;
+  const live = () => world.groups.map((g) => g.name);
+  const fillIn = async () => {
+    await user.click(button('Add group'));
+    await user.type(screen.getByLabelText('Group name'), 'North office');
+    await addPerson('Alex Agent');
+  };
+
+  it('the group was made: it is looked up, finished and shown, in one Save', async () => {
+    world.loseAnswer = ['create_organization_group'];
+    await openSettings();
+    await fillIn();
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual(['North office']);
+    expect(rosterOf(world.groups[0].id as string)).toEqual({ alex: 'agent' });
+    expect(rowOf('North office')).toBeInTheDocument();
+    expect(screen.queryByText(/There are no active groups/)).toBeNull();
+  });
+
+  it("the browser lost it after the server stored the people too: taken as saved", async () => {
+    mockLost.create = true;
+    await openSettings();
+    await fillIn();
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual(['North office']);
+    expect(world.calls.map((c) => c.name)).toEqual(['create_organization_group', 'set_organization_group_members']);
+  });
+
+  it.each([
+    ['Save again', ''],
+    ['another name', ' 2'],
+  ])('its people fail as well, then %s: still one group', async (_l, more) => {
+    world.loseAnswer = ['create_organization_group'];
+    world.fail = { set_organization_group_members: { message: 'timeout' } };
+    await openSettings();
+    await fillIn();
+    await save();
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent('The group was created, but its people were not saved. Try again.');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(screen.queryByText(/There are no active groups/)).toBeNull();
+    world.fail = {};
+    if (more) await user.type(screen.getByLabelText('Group name'), more);
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual([`North office${more}`]);
+    expect(creates()).toBe(1);
+    expect(rosterOf(world.groups[0].id as string)).toEqual({ alex: 'agent' });
+  });
+
+  it('nothing was made: says it failed, and Save creates it once', async () => {
+    world.fail = { create_organization_group: { message: 'TypeError: fetch failed' } };
+    await openSettings();
+    await fillIn();
+    await save();
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
+    world.fail = {};
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual(['North office']);
+  });
+
+  it('it landed only after the look-up, and the next Save has another name: that Save finds it and makes no second group', async () => {
+    world.fail = { create_organization_group: { message: 'TypeError: fetch failed' } };
+    await openSettings();
+    await fillIn();
+    await save();
+    await within(dialog()).findByRole('alert');
+    world.fail = {};
+    world.groups.push(groupRow(GROUP.north, 'North office', null, PEOPLE.drew.id));
+    await user.type(screen.getByLabelText('Group name'), ' 2');
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual(['North office 2']);
+    expect(creates()).toBe(1);
+  });
+
+  it('it lands between that look-up and the next create: "taken" is then this group, not a refusal', async () => {
+    world.fail = { create_organization_group: { message: 'TypeError: fetch failed' } };
+    await openSettings();
+    await fillIn();
+    await save();
+    await within(dialog()).findByRole('alert');
+    world.fail = {};
+    world.beforeRpc = (name) => {
+      if (name === 'create_organization_group') world.groups.push(groupRow(GROUP.north, 'North office', null, PEOPLE.drew.id));
+      world.beforeRpc = null;
+    };
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual(['North office']);
+    expect(rosterOf(GROUP.north)).toEqual({ alex: 'agent' });
+  });
+
+  it('the groups cannot be read either: says so, Save stays off, no second create; once readable the group is taken over', async () => {
+    world.loseAnswer = ['create_organization_group'];
+    await openSettings();
+    await fillIn();
+    world.fail = { organization_groups: { code: '57014', message: 'timeout' } };
+    jest.useFakeTimers();
+    const click = (name: string) => act(async () => button(name).click());
+    const wait = () => act(async () => jest.advanceTimersByTimeAsync(CHECK_AGAIN_MS));
+    try {
+      await click('Save');
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent('Groups could not be loaded.');
+      expect(button('Save')).toBeDisabled();
+      // The failed refresh behind the window did not empty it.
+      expect(personRow('Alex Agent')).toBeInTheDocument();
+      await click('Save');
+      await wait();
+      expect(button('Save')).toBeDisabled();
+      expect(creates()).toBe(1);
+      world.fail = {};
+      await wait();
+      expect(within(dialog()).getByRole('alert')).toHaveTextContent('The group was created, but its people were not saved. Try again.');
+      expect(button('Save')).toBeEnabled();
+      await click('Save');
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+    } finally {
+      jest.useRealTimers();
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual(['North office']);
+    expect(creates()).toBe(1);
+    expect(rosterOf(world.groups[0].id as string)).toEqual({ alex: 'agent' });
+  });
+
+  it('someone else made a group of that name: not taken over, the name is refused', async () => {
+    await openSettings();
+    await fillIn();
+    world.groups.push(groupRow(GROUP.north, 'North office', null, PEOPLE.ivy.id));
+    await save();
+    expect(await screen.findByText('A group with this name already exists.')).toBeInTheDocument();
+    expect(rosterOf(GROUP.north)).toEqual({});
+    // The card behind was refreshed and shows it.
+    expect(screen.queryByText(/There are no active groups/)).toBeNull();
   });
 });
 

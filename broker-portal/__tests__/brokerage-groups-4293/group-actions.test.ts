@@ -4,7 +4,7 @@
  * BACKLOG-4293 phase 5: the server actions behind the groups screens, against
  * the write functions transcribed in helpers/groupScreensWorld.ts.
  */
-import { GROUP, MISSING_TABLE, ORG, PEOPLE, client, groupRow, inGroup, portalAccess, resetWorld, rosterOf, setRole, withGroups, world, type PersonKey } from '../helpers/groupScreensWorld';
+import { GROUP, MISSING_TABLE, ORG, OTHER_GROUP, PEOPLE, client, groupRow, inGroup, portalAccess, resetWorld, rosterOf, setRole, withGroups, world, type PersonKey } from '../helpers/groupScreensWorld';
 
 const mockImpersonating = jest.fn(async (): Promise<unknown> => null);
 jest.mock('@/lib/supabase/server', () => ({ createClient: async () => client() }));
@@ -12,7 +12,7 @@ jest.mock('@/lib/auth/portalAccess', () => ({ getPortalAccess: () => mockPortalA
 jest.mock('@/lib/impersonation-guards', () => ({ blockWriteDuringImpersonation: () => mockImpersonating() }));
 const mockPortalAccess = jest.fn(async (): Promise<unknown> => portalAccess());
 
-import { archiveGroup, createGroup, saveGroup, savePersonGroups, type GroupSnapshot } from '@/lib/actions/organizationGroups';
+import { archiveGroup, createGroup, findCreatedGroup, saveGroup, savePersonGroups, type GroupSnapshot } from '@/lib/actions/organizationGroups';
 import { groupsOfMember, isUngrouped } from '@/lib/groups/model';
 import { readGroups, readGroupsWithPeople, type GroupsReader } from '@/lib/groups/read';
 
@@ -123,6 +123,58 @@ describe('createGroup', () => {
     const many = Array.from({ length: 501 }, (_, i) => ({ userId: `u${i}`, part: 'agent' as const }));
     expect(await createGroup('Big', many)).toEqual({ ok: false, error: 'too_many' });
     expect(world.calls).toEqual([]);
+  });
+});
+
+describe('findCreatedGroup', () => {
+  const known = () => world.groups.map((g) => g.id as string);
+
+  it('a create whose answer was lost: finds the group it made, with its people list, and writes nothing', async () => {
+    const before = known();
+    world.loseAnswer = ['create_organization_group'];
+    expect(await createGroup('Midtown', [agent('alex')])).toEqual({ ok: false, error: 'failed' });
+    world.calls = [];
+    const made = world.groups.find((g) => g.name === 'Midtown')!;
+    expect(await findCreatedGroup(['other', ' MIDTOWN '], before)).toEqual({ ok: true, group: { id: made.id, name: 'Midtown', members: [] } });
+    expect(world.calls).toEqual([]);
+  });
+
+  it.each<[string, () => string[]]>([
+    ['made by someone else', () => (world.groups.push(groupRow(GROUP.east, 'Midtown', null, id('ivy'))), [])],
+    ['already there when the window opened', () => (world.groups.push(groupRow(GROUP.east, 'Midtown', null, id('drew'))), [GROUP.east])],
+    ['archived', () => (world.groups.push(groupRow(GROUP.east, 'Midtown', '2026-12-02T00:00:00Z', id('drew'))), [])],
+    ['of another name', () => (world.groups.push(groupRow(GROUP.east, 'Uptown', null, id('drew'))), [])],
+  ])('a group %s is not taken for it', async (_l, arrange) => {
+    expect(await findCreatedGroup(['Midtown'], arrange())).toEqual({ ok: true, group: null });
+  });
+
+  it("the caller's group of that name in another brokerage is not taken for it", async () => {
+    expect(await findCreatedGroup(['Harbor'], [])).toEqual({ ok: true, group: null });
+  });
+
+  it('the groups cannot be read: says so, never "none"', async () => {
+    world.fail = { organization_groups: { code: '57014', message: 'timeout' } };
+    expect(await findCreatedGroup(['Midtown'], [])).toEqual({ ok: false, error: 'not_read' });
+  });
+
+  it.each(['blake', 'alex'] as const)('a broker or an agent (%s) is refused', async (who) => {
+    world.caller = who;
+    expect(await findCreatedGroup(['Midtown'], [])).toEqual({ ok: false, error: 'not_allowed' });
+  });
+});
+
+describe("another brokerage's group, which the caller could read", () => {
+  it('is not found, and no write is even tried', async () => {
+    expect(await saveGroup(OTHER_GROUP, { name: 'Mine now', people: [] }, { name: 'Harbor', members: [] })).toEqual({ ok: false, error: 'not_found' });
+    expect(await savePersonGroups(id('drew'), [{ groupId: OTHER_GROUP, part: null, expected: 'agent' }])).toMatchObject({ ok: false, error: 'not_found' });
+    expect(world.calls).toEqual([]);
+  });
+
+  it('is in no list, nor are its people', async () => {
+    const r = await readGroupsWithPeople(reader(), ORG);
+    if (r.status !== 'ok') throw new Error(r.status);
+    expect(r.groups.map((g) => g.name)).not.toContain('Harbor');
+    expect(r.people.filter((p) => p.userId === id('drew')).map((p) => p.role)).toEqual(['admin']);
   });
 });
 

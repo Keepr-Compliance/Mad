@@ -28,7 +28,7 @@ import {
   type GroupPart,
   type GroupRole,
 } from '@/lib/groups/model';
-import { readOneGroup, readRoles } from '@/lib/groups/read';
+import { readGroupMadeBy, readOneGroup, readRoles } from '@/lib/groups/read';
 
 export interface GroupChoice {
   userId: string;
@@ -61,14 +61,14 @@ export type GroupResult =
     };
 
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
-type Caller = { ok: true; supabase: ServerClient; organizationId: string } | { ok: false; error: string };
+type Caller = { ok: true; supabase: ServerClient; organizationId: string; userId: string } | { ok: false; error: string };
 
 async function groupAdmin(): Promise<Caller> {
   if (await blockWriteDuringImpersonation()) return { ok: false, error: 'impersonating' };
   const access = await checkOrgSettingsAccess();
   if (!access.allowed) return { ok: false, error: access.reason === 'unauthenticated' ? 'not_signed_in' : 'not_allowed' };
   if (!seesOrgPolicy(access.role)) return { ok: false, error: 'not_allowed' };
-  return { ok: true, supabase: await createClient(), organizationId: access.organizationId };
+  return { ok: true, supabase: await createClient(), organizationId: access.organizationId, userId: access.userId };
 }
 
 const isPart = (v: unknown): v is GroupPart => v === 'agent' || v === 'reviewer';
@@ -113,6 +113,27 @@ export async function createGroup(name: string, people: GroupChoice[]): Promise<
     return saved.error ? { ok: false, error: 'people_not_saved', groupId: made.groupId } : { ok: true };
   } catch {
     return { ok: false, error: 'failed' };
+  }
+}
+
+/**
+ * After a create that got no clear answer: the group it made, if it made one.
+ * That is an active group with a name this window sent, made by this caller,
+ * and not among the groups the window opened with. Writes nothing.
+ */
+export async function findCreatedGroup(
+  names: string[],
+  knownIds: string[]
+): Promise<{ ok: true; group: ({ id: string } & GroupSnapshot) | null } | { ok: false; error: string }> {
+  const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  if (!strings(names) || !strings(knownIds)) return { ok: false, error: 'invalid_input' };
+  const caller = await groupAdmin();
+  if (!caller.ok) return caller;
+  try {
+    const g = await readGroupMadeBy(caller.supabase, caller.organizationId, caller.userId, names, knownIds);
+    return { ok: true, group: g && { id: g.id, name: g.name, members: g.members } };
+  } catch {
+    return { ok: false, error: 'not_read' };
   }
 }
 

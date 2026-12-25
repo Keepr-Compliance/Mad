@@ -82,6 +82,8 @@ export interface World {
   maxRows: number;
   /** Errors by table or function name; a function entry may be an answer. */
   fail: Record<string, unknown>;
+  /** Functions whose next call does its work but whose answer is lost on the way (used up by that call). */
+  loseAnswer: string[];
   /** Runs before a function changes anything: another admin's save landing in between. */
   beforeRpc: ((name: string) => void) | null;
   calls: { name: string; args: Row }[];
@@ -89,16 +91,31 @@ export interface World {
 export const world = {} as World;
 let made = 0;
 
-export const groupRow = (id: string, name: string, archived_at: string | null = null): Row => ({ organization_id: ORG, id, name, archived_at });
-export const inGroup = (group: string, who: PersonKey, group_role: string): Row => ({
-  organization_id: ORG, group_id: group, user_id: PEOPLE[who].id, group_role,
+/** created_by: Avery's id by default, so nobody who can call the functions. */
+export const groupRow = (id: string, name: string, archived_at: string | null = null, created_by: string = PEOPLE.avery.id): Row => ({
+  organization_id: ORG, id, name, archived_at, created_by, created_at: '2026-11-01T00:00:00Z', updated_by: created_by, updated_at: '2026-11-01T00:00:00Z',
 });
+export const inGroup = (group: string, who: PersonKey, group_role: string): Row => ({
+  organization_id: ORG, group_id: group, user_id: PEOPLE[who].id, group_role, added_by: null, added_at: '2026-11-01T00:00:00Z',
+});
+
+/**
+ * A second brokerage whose rows the caller can read too (an admin of both: row
+ * security would return them), so a read that forgets its organization shows.
+ */
+export const OTHER_ORG = uuid(0xf1);
+export const OTHER_GROUP = uuid(0xa9);
+const OTHER = {
+  members: [{ ...memberRow('drew'), id: 'member-other-drew', organization_id: OTHER_ORG, role: 'agent' }],
+  groups: [{ ...groupRow(OTHER_GROUP, 'Harbor'), organization_id: OTHER_ORG, created_by: PEOPLE.drew.id }],
+  groupMembers: [{ ...inGroup(OTHER_GROUP, 'drew', 'agent'), organization_id: OTHER_ORG }],
+};
 
 export function resetWorld(next: Partial<World> = {}): void {
   made = 0;
   Object.assign(world, {
     members: [...(Object.keys(PEOPLE) as PersonKey[]).map(memberRow), INVITED, BILLING_ONLY].map((r) => ({ ...r })),
-    groups: [], groupMembers: [], personalOwner: null, caller: 'drew', maxRows: 1000, fail: {}, beforeRpc: null, calls: [],
+    groups: [], groupMembers: [], personalOwner: null, caller: 'drew', maxRows: 1000, fail: {}, beforeRpc: null, calls: [], loseAnswer: [],
   }, next);
 }
 /** North (Blake reviews; Casey, Alex, Avery listed as agents), South (Blake and Casey review Alex), West archived. */
@@ -137,7 +154,7 @@ function callRpc(name: string, args: Row): unknown {
     if (badName(pName)) return no('invalid_name');
     if (live()) return no('name_taken');
     const id = uuid(0xc0 + made++);
-    world.groups.push(groupRow(id, pName));
+    world.groups.push(groupRow(id, pName, null, PEOPLE[world.caller].id));
     return { ok: true, group_id: id };
   }
   const g = world.groups.find((x) => x.id === args.p_group && adminOk(x.organization_id));
@@ -165,35 +182,68 @@ function callRpc(name: string, args: Row): unknown {
   if (list.some((m) => m.group_role !== 'agent' && !['broker', 'admin'].includes(orgRole(m.user_id) as string))) return no('role_not_allowed');
   world.groupMembers = world.groupMembers
     .filter((m) => m.group_id !== g.id)
-    .concat(list.map((m) => ({ organization_id: ORG, group_id: g.id, user_id: m.user_id, group_role: m.group_role })));
+    .concat(list.map((m) => ({ organization_id: ORG, group_id: g.id, user_id: m.user_id, group_role: m.group_role, added_by: PEOPLE[world.caller].id, added_at: '2026-12-25T00:00:00Z' })));
   return { ok: true, group_id: g.id, members: list.length };
 }
 
 function rowsOf(table: string): Row[] {
-  if (table === 'organization_members') return world.members;
-  if (table === 'organization_groups') return world.groups;
-  if (table === 'organization_group_members') return world.groupMembers;
+  if (table === 'organization_members') return [...world.members, ...OTHER.members];
+  if (table === 'organization_groups') return [...world.groups, ...OTHER.groups];
+  if (table === 'organization_group_members') return [...world.groupMembers, ...OTHER.groupMembers];
   if (table === 'organizations') return [{ id: ORG, name: 'Example Realty', max_seats: null, personal_owner_user_id: world.personalOwner }];
   throw new Error(`groupScreensWorld: table ${table} not modelled`);
 }
 
+/**
+ * The columns each table has: the group tables from the migration, the rest from
+ * what app/dashboard/users/page.tsx and lib/users/seatAvailability.ts select.
+ * PostgREST refuses any other name with Postgres's 42703.
+ */
+const COLUMNS: Record<string, string> = {
+  organization_groups: 'id organization_id name archived_at created_by created_at updated_by updated_at',
+  organization_group_members: 'organization_id group_id user_id group_role added_by added_at',
+  organizations: 'id name max_seats personal_owner_user_id',
+  organization_members:
+    'id organization_id user_id role license_status invited_email invited_first_name invited_last_name invitation_token invitation_expires_at invited_by invited_at joined_at last_invited_at created_at updated_at provisioned_by provisioned_at scim_synced_at provisioning_metadata idp_groups group_sync_enabled',
+  users:
+    'id email first_name last_name display_name avatar_url oauth_provider oauth_id last_login_at created_at updated_at last_sso_login_at last_sso_provider is_managed scim_external_id sso_only jit_provisioned jit_provisioned_at provisioning_source suspended_at suspension_reason idp_claims',
+};
+const unknownColumn = (table: string, names: string[]) => names.find((n) => !COLUMNS[table].split(' ').includes(n));
+const listOf = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+
 function from(table: string) {
+  let missing: string | null = null;
+  const uses = (t: string, names: string[]) => {
+    const bad = unknownColumn(t, names);
+    if (bad) missing ??= `column ${t}.${bad} does not exist`;
+  };
+  let columns: string[] = [];
   let counted = false;
   let single = false;
   let window: [number, number] | null = null;
   const filters: ((r: Row) => boolean)[] = [];
   const run = (): Answer => {
+    if (missing) return { data: null, error: { code: '42703', details: null, hint: null, message: missing }, count: null };
+    const cut = (r: Row) => Object.fromEntries(columns.map((c) => [c, r[c]]));
     if (world.fail[table]) return { data: null, error: world.fail[table], count: null };
     const all = rowsOf(table).filter((r) => filters.every((f) => f(r)));
-    if (single) return { data: all[0] ? { ...all[0] } : null, error: null };
+    if (single) return { data: all[0] ? cut(all[0]) : null, error: null };
     const [a, b] = window ?? [0, Infinity];
-    return { data: all.slice(a, Math.min(b + 1, a + world.maxRows)).map((r) => ({ ...r })), error: null, count: counted ? all.length : null };
+    return { data: all.slice(a, Math.min(b + 1, a + world.maxRows)).map(cut), error: null, count: counted ? all.length : null };
   };
   const q = {
-    select: (_c: string, o?: { count?: string }) => ((counted = o?.count === 'exact'), q),
-    eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), q),
-    in: (c: string, v: unknown[]) => (filters.push((r) => v.includes(r[c])), q),
-    order: () => q,
+    select: (list: string, o?: { count?: string }) => {
+      counted = o?.count === 'exact';
+      const embed = /user:users!organization_members_user_id_public_users_fkey\s*\(([^)]*)\)/.exec(list);
+      const own = listOf(embed ? list.replace(embed[0], '') : list);
+      uses(table, own);
+      if (embed) uses('users', listOf(embed[1]));
+      columns = embed ? [...own, 'user'] : own;
+      return q;
+    },
+    eq: (c: string, v: unknown) => (uses(table, [c]), filters.push((r) => r[c] === v), q),
+    in: (c: string, v: unknown[]) => (uses(table, [c]), filters.push((r) => v.includes(r[c])), q),
+    order: (c: string) => (uses(table, [c]), q),
     range: (a: number, b: number) => ((window = [a, b]), q),
     maybeSingle: () => ((single = true), q),
     then: (ok: (a: Answer) => unknown, bad?: (e: unknown) => unknown) => Promise.resolve().then(run).then(ok, bad),
@@ -209,7 +259,12 @@ export const client = () => ({
     world.beforeRpc?.(name);
     const f = world.fail[name];
     if (f !== undefined) return f && typeof f === 'object' && 'ok' in f ? { data: f, error: null } : { data: null, error: f };
-    return { data: callRpc(name, args), error: null };
+    const data = callRpc(name, args);
+    if (world.loseAnswer.includes(name)) {
+      world.loseAnswer = world.loseAnswer.filter((n) => n !== name);
+      return { data: null, error: { message: 'TypeError: fetch failed', details: '', hint: '', code: '' } };
+    }
+    return { data, error: null };
   },
 });
 

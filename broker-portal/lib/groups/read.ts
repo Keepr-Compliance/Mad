@@ -191,6 +191,33 @@ export async function readOneGroup(client: GroupsReader, organizationId: string,
   return { id: g.id, name: g.name, archived: g.archived_at !== null, members: members.map(toMember) };
 }
 
+/**
+ * The active group this person made under one of `names`, not counting the ones
+ * in `knownIds`; null when there is none. For a create whose answer never came:
+ * it may have worked. Throws when a read fails.
+ */
+export async function readGroupMadeBy(
+  client: GroupsReader,
+  organizationId: string,
+  userId: string,
+  names: readonly string[],
+  knownIds: readonly string[]
+): Promise<BrokerageGroup | null> {
+  const rows = await readAll<GroupRow>((from, to) =>
+    client
+      .from('organization_groups')
+      .select('id, name, archived_at', { count: 'exact' })
+      .eq('organization_id', organizationId)
+      .eq('created_by', userId)
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
+  // Active names are unique without regard to case (organization_groups_live_name_key).
+  const sent = new Set(names.map((n) => n.trim().toLowerCase()));
+  const made = rows.find((g) => g.archived_at === null && sent.has(g.name.toLowerCase()) && !knownIds.includes(g.id));
+  return made ? readOneGroup(client, organizationId, made.id) : null;
+}
+
 /** Each member's brokerage role, by user id. Throws when the read fails. */
 export async function readRoles(client: GroupsReader, organizationId: string): Promise<Map<string, string>> {
   const rows = await readAll<{ user_id: string | null; role: string }>((from, to) =>
