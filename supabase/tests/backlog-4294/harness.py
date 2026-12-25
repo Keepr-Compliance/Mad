@@ -1,4 +1,4 @@
-"""BACKLOG-4294 phase 1: the rolled-back hosted-test calls (s0, c1, c2, c3) and the two-session files. Imported by gen.py.
+"""BACKLOG-4294 phase 1: the rolled-back hosted-test calls (s0, c1, c2, c3, c4) and the two-session files. Imported by gen.py.
 
 Each call is one transaction that ends in RAISE EXCEPTION, so nothing it does persists. It makes BACKLOG-4276 T1's fixtures
 (invented '@example.test' people; AG and BC have Keepr Cloud), claims one computer for AG and for BC, and then, per unit, in a
@@ -103,6 +103,18 @@ BEGIN
            'people', (SELECT jsonb_object_agg(p.local_party_id, p.part_meta) FROM public.cloud_deal_parties p WHERE p.cloud_deal_id = pg_temp.did(u))) INTO r;
   RETURN r;
 END $h$;
+-- the current revision of every part of the deal (who 'deal') or of a person, by the rule in the migration's header: NULL while
+-- the revisions were not counted up to the row's version
+CREATE FUNCTION pg_temp.revs(u text, who text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE m jsonb; v bigint;
+BEGIN
+  IF who = 'deal' THEN SELECT d.part_meta, d.version INTO m, v FROM public.cloud_deals d WHERE d.id = pg_temp.did(u);
+  ELSE SELECT p.part_meta, p.version INTO m, v FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid(u, who); END IF;
+  RETURN (SELECT jsonb_object_agg(x, CASE WHEN (m #>> '{_row,version}')::bigint = v THEN greatest(coalesce((m -> x ->> 'rev')::bigint, 1), (m #>> '{_row,floor}')::bigint) END)
+            FROM unnest(CASE WHEN who = 'deal' THEN @DEALPARTS@ ELSE @PARTYPARTS@ END) x);
+END $h$;
+CREATE FUNCTION pg_temp.top(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT max(e.value::text::bigint) FROM jsonb_each(r) e WHERE jsonb_typeof(e.value) = 'number' $h$;
+CREATE FUNCTION pg_temp.low(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT min(CASE WHEN jsonb_typeof(e.value) = 'number' THEN e.value::text::bigint ELSE 0 END) FROM jsonb_each(r) e $h$;
 CREATE FUNCTION pg_temp.hsw(on_ boolean) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN UPDATE public.cloud_release_switches SET deal_history = on_ WHERE id; END $h$;
 -- one fixed run of desktop calls for u: every answer (cloud ids blanked) and the stored rows after each step; undone.
@@ -133,6 +145,39 @@ BEGIN
     IF SQLERRM <> 'undo-script' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
   END;
   RETURN jsonb_build_object('a', regexp_replace(a::text, '"cloud_id": "[0-9a-f-]{36}"', '"cloud_id": "x"', 'g'), 'x', x);
+END $h$;
+-- the deal and pt-4294-1 are saved while the switch is off (removed: the person is removed instead), then it is turned on, then
+-- both are saved again: the current revisions before, right after turning on, and after that save; undone
+CREATE FUNCTION pg_temp.gap(u text, removed boolean) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE r jsonb; d0 jsonb; p0 jsonb; d1 jsonb; p1 jsonb; n int; a jsonb;
+BEGIN
+  BEGIN
+    d0 := pg_temp.revs(u, 'deal'); p0 := pg_temp.revs(u, 'pt-4294-1'); n := pg_temp.hn(u);
+    PERFORM pg_temp.hsw(false);
+    a := jsonb_build_array(pg_temp.up(u, 'deal_first', NULL), CASE WHEN removed THEN pg_temp.rmp(u, 'pt-4294-1') ELSE pg_temp.ppl(u, 'people_first', 'pt-4294-1') END);
+    n := pg_temp.hn(u) - n;
+    PERFORM pg_temp.hsw(true);
+    d1 := pg_temp.revs(u, 'deal'); p1 := pg_temp.revs(u, 'pt-4294-1');
+    a := a || jsonb_build_array(pg_temp.up(u, 'deal_first', repeat('c', 64)), pg_temp.ppl(u, 'people_notes_role', 'pt-4294-1'));
+    r := jsonb_build_object('d0', d0, 'p0', p0, 'd1', d1, 'p1', p1, 'd2', pg_temp.revs(u, 'deal'), 'p2', pg_temp.revs(u, 'pt-4294-1'), 'rows_off', n,
+           'saved', (SELECT jsonb_agg(e #>> '{results,0,status}') FROM jsonb_array_elements(a) e));
+    RAISE EXCEPTION 'undo-gap';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-gap' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
+  END;
+  RETURN r;
+END $h$;
+-- one history row with an operation id and the given outcome: 'ok' or the error; undone
+CREATE FUNCTION pg_temp.outcome(u text, o text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  BEGIN
+    INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, outcome, changed_by, op_id)
+    VALUES (pg_temp.f(u), pg_temp.did(u), 'deal', pg_temp.did(u), 'stage', 2, o, 'desktop:x', gen_random_uuid());
+    RAISE EXCEPTION 'undo-outcome';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-outcome' THEN RETURN SQLSTATE; END IF;
+  END;
+  RETURN 'ok';
 END $h$;
 -- every step of a script run was answered with rows saved
 CREATE FUNCTION pg_temp.script_ran(r jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $h$
@@ -225,7 +270,7 @@ BEGIN
   PERFORM set_config('@ACK@', '', true);
   RETURN t;
 END $h$;
-""".replace('@ACK@', M.ACK)
+""".replace('@ACK@', M.ACK).replace('@DEALPARTS@', "ARRAY['" + "', '".join(M.PARTS['deal']) + "']").replace('@PARTYPARTS@', "ARRAY['" + "', '".join([*M.PARTS['party'], 'removed']) + "']")
 
 _FX_LAST = "  PERFORM pg_temp.fx_check('20261220150000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220150000'), NULL);\n"
 FIXTURES = (edit(H1.FIXTURES, _FX_LAST, f"  PERFORM pg_temp.fx_check('nothing from {V} on in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '{V}'), NULL);\n", 'T1 fixture last line')
@@ -270,6 +315,9 @@ D1, D2, D3 = PAY['deal_first'], PAY['deal_price'], PAY['deal_address']
 P1, P2 = PAY['people_first']
 N1 = PAY['people_notes_role'][0]
 I1, I2 = PAY['people_identity']
+F1 = PAY['people_phone'][0]
+BY = "'desktop:' || pg_temp.s('I_AG')"
+revs_are = lambda e, **up: js({**{p: 1 for p in M.PARTS[e]}, **({'removed': 1} if e == 'party' else {}), **up})
 # (part, old, new) as the desktop's own rows say; started_at is compared by the server as an instant, so it is not used here
 CHECK_BODY = (
     "  -- the functions as they are before the migration\n"
@@ -293,8 +341,8 @@ CHECK_BODY = (
     + step("pg_temp.up('AG', 'deal_price', NULL)")
     + P('C_deal_price_one_row', APPLIED + " AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', "
         + js(part_value('deal', 'sale_price', D1)) + ", 'new', " + js(part_value('deal', 'sale_price', D2)) + ", 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')))", DET)
-    + P('C_deal_meta', "pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG')"
-        " AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1", "pg_temp.metas('AG')")
+    + P('C_deal_meta', "(pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', " + BY + ") AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at'"
+        " AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{\"_row\": {\"floor\": 1, \"version\": 2}}'::jsonb", "pg_temp.metas('AG')")
     + step("pg_temp.up('AG', 'deal_price', NULL)")
     + P('C_deal_repeat_none', "a #>> '{results,0,status}' = 'unchanged' AND w = '[]'::jsonb", DET)
     + step("pg_temp.up('AG', 'deal_price', repeat('b', 64))")
@@ -302,6 +350,7 @@ CHECK_BODY = (
     + step("pg_temp.up('AG', 'deal_address', NULL)")
     + P('C_deal_address_one_part', APPLIED + " AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = "
         + js(part_value('deal', 'address', D1)) + " AND w #> '{0,new}' = " + js(part_value('deal', 'address', D3)), DET)
+    + P('C_no_false_gap', "pg_temp.revs('AG', 'deal') = " + revs_are('deal', sale_price=2, address=2), "pg_temp.revs('AG', 'deal')")
     + "  -- people\n"
     + step("pg_temp.ppl('AG', 'people_first', NULL)")
     + P('C_people_first_none', APPLIED + " AND w = '[]'::jsonb", DET)
@@ -310,12 +359,24 @@ CHECK_BODY = (
         " AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'role', 'old', " + js(part_value('party', 'role', P1)) + ", 'new', " + js(part_value('party', 'role', N1)) + "),"
         " jsonb_build_object('who', 'pt-4294-1', 'part', 'notes', 'old', " + js(part_value('party', 'notes', P1)) + ", 'new', " + js(part_value('party', 'notes', N1)) + "))", DET)
     + step("pg_temp.ppl('AG', 'people_identity', NULL)")
-    + P('C_people_identity', "jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', "
-        + js(part_value('party', 'identity', P2)) + ", 'new', " + js(part_value('party', 'identity', I2)) + "))", DET)
+    + P('C_people_company', "jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', "
+        + js(part_value('party', 'company', P2)) + ", 'new', " + js(part_value('party', 'company', I2)) + "))", DET)
+    + "  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions\n"
+    + step("pg_temp.ppl('AG', 'people_phone', 'pt-4294-1')")
+    + P('C_phone_alone', APPLIED + " AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', "
+        + js(part_value('party', 'phones', I1)) + ", 'new', " + js(part_value('party', 'phones', F1)) + ", 'rev', 2, 'by', " + BY + "))"
+        " AND pg_temp.revs('AG', 'pt-4294-1') = " + revs_are('party', role=2, notes=2, company=2, phones=2), DET + " || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1'))")
+    + "  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all\n"
+    + "  b := pg_temp.gap('AG', false);\n"
+    + P('C_gap_unknown', "b -> 'saved' = '[\"applied\", \"applied\", \"applied\", \"applied\"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2"
+        " AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL", "b")
+    + P('C_gap_rebased', "pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0')", "b")
+    + "  b := pg_temp.gap('AG', true);\n"
+    + P('C_gap_removed', "b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0')", "b")
     + "  -- REMOVED-PERSON: the copy, once, and the row cleared as before\n"
     + step("pg_temp.rmp('AG', 'pt-4294-1')")
     + P('C_removed_copy', "a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = "
-        + js({p: part_value('party', p, I1) for p in M.PARTS['party']}), DET)
+        + js({p: part_value('party', p, F1) for p in M.PARTS['party']}), DET)
     + P('C_removed_row_cleared', "(SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL"
         " FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1'))", "pg_temp.stored('AG') -> 'people'")
     + step("pg_temp.rmp('AG', 'pt-4294-1')")
@@ -345,6 +406,9 @@ CHECK_BODY = (
     + P('C_owner_guard', "pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501'", "jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC'))")
     + P('C_no_api_role', "NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, '" + M.ALL_PRIVS + "')"
         " OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_add'] + "'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_purge'] + "'::regprocedure, 'EXECUTE'))", "'privileges'")
+    + "  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused\n"
+    + P('C_outcomes', "pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost')",
+        "jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other'))")
     + "  -- the erasers\n"
     + "  b := pg_temp.erased('AG', 'off');\n"
     + P('C_turn_off_erases', "b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb", "b")
@@ -381,6 +445,10 @@ def mutations():
     copy_after = M.or_replace(edit(M.NEW['cloud_tombstone'], M.REMOVED_BLOCK, '', 'copy after a'))
     _clear = "       WHERE id = v_row_id RETURNING version INTO v_row_version;\n    ELSIF p_kind = 'message' THEN\n"
     copy_after = edit(copy_after, _clear, _clear.replace("    ELSIF", M.REMOVED_BLOCK + "    ELSIF"), 'copy after b')
+    five = ',\n'.join('      ' + M.part_row('party', p) for p in M.IDENTITY)
+    one = "      ('party', 'identity', ARRAY[" + ', '.join(f"'{f}'" for p in M.IDENTITY for f in M.PARTS['party'][p]) + '])'
+    hidden = "    ELSE\n      UPDATE public.cloud_deals SET part_meta = jsonb_set(part_meta, '{_row,version}', to_jsonb(d.version)) WHERE id = d.id AND part_meta ? '_row';\n    END IF;\n"
+    outcome = "ALTER TABLE public.cloud_deal_history DROP CONSTRAINT cloud_deal_history_outcome_check;\n"
     whole = A(M.part_row('deal', 'sale_price'), "('deal', 'sale_price', ARRAY['details'])")
     out = {
         'M_switch_ignored_deal': (D(M.DEAL_ON, "    v_hist := d.version > 0;\n"), ['C_off_no_history']),
@@ -392,7 +460,7 @@ def mutations():
         'M_whole_details': (whole, ['C_deal_price_one_row']),
         'M_address_split': (A(M.part_row('deal', 'address'), ', '.join(f"('deal', '{f}', ARRAY['{f}'])" for f in M.PARTS['deal']['address'])), ['C_deal_address_one_part']),
         # the comparison dropped: a row is written for every part of every save (the likely build that compares hashes)
-        'M_no_compare': (A(M.ADD_COMPARE, "    v_diff := true;\n"), ['C_deal_price_one_row', 'C_deal_meta', 'C_deal_same_values_none', 'C_people_parts', 'C_people_identity']),
+        'M_no_compare': (A(M.ADD_COMPARE, "    v_diff := true;\n"), ['C_deal_price_one_row', 'C_deal_meta', 'C_deal_same_values_none', 'C_people_parts', 'C_people_company', 'C_phone_alone']),
         # a repeated save is stopped twice (the 'unchanged' branch, then the comparison): one of the two alone keeps it quiet
         'M_repeat_writes': (D("  IF v_status = 'applied' THEN\n    v_now", "  IF true THEN\n    v_now") + A(M.ADD_COMPARE, "    v_diff := true;\n"), ['C_deal_repeat_none']),
         'M_restored_as_changes': (A(M.ADD_ROW, "    IF v_diff AND p_outcome <> 'removed' THEN\n"), ['C_restored_one_row']),
@@ -416,6 +484,17 @@ def mutations():
                          "ALTER TABLE public.cloud_deal_history ADD CONSTRAINT cloud_deal_history_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES public.cloud_deals(id, owner_user_id);\n",
                          ['C_turn_off_erases', 'C_delete_for_good_erases']),
         'M_no_link_to_deal': ("ALTER TABLE public.cloud_deal_history DROP CONSTRAINT cloud_deal_history_deal_fk;\n", ['C_turn_off_erases', 'C_delete_for_good_erases']),
+        # the parts of a person: one part for all of name, company, emails and phones (the build this replaced)
+        'M_identity_one_part': (A(five, one), ['C_people_company', 'C_phone_alone']),
+        'M_meta_at': (A("jsonb_build_object(r.part, " + M.PART_META + ')', "jsonb_build_object(r.part, " + M.PART_META.replace('received_at', 'at') + ')'), ['C_deal_meta']),
+        'M_withheld_company_kept': (Y("h.part = ANY (ARRAY['name', 'company', ", "h.part = ANY (ARRAY['name', "), ['C_withheld_on', 'C_withheld_off']),
+        # the revisions and the switch
+        'M_gap_ignored': (A(M.ADD_GAP, ''), ['C_gap_rebased', 'C_gap_removed']),
+        'M_gap_hidden': (D(M.DEAL_ADD, M.DEAL_ADD[:-len("    END IF;\n")] + hidden), ['C_gap_unknown', 'C_gap_rebased']),
+        'M_row_version_stale': (A(M.ADD_ROWMETA, "  IF v_meta IS DISTINCT FROM p_old -> 'part_meta' THEN\n" + M.ADD_ROWMETA + "  END IF;\n"), ['C_no_false_gap']),
+        'M_removal_not_counted': (A(M.ADD_PLUS, ''), ['C_restored_one_row']),
+        'M_lost_refused': (outcome + "ALTER TABLE public.cloud_deal_history ADD CONSTRAINT cloud_deal_history_outcome_check CHECK (outcome IN ('changed', 'removed', 'restored'));\n", ['C_outcomes']),
+        'M_outcome_free': (outcome, ['C_outcomes']),
         'M_rb_on_ignored': ('rollback', ['C_rb_refuses_on']),
         'M_rb_rows_ignored': ('rollback', ['C_rb_refuses_rows']),
     }
@@ -423,7 +502,7 @@ def mutations():
     return {u: ('', rb[u], red) if s == 'rollback' else (s, M.ROLLBACK, red) for u, (s, red) in out.items()}
 
 
-# send order: s0 (the clean unit and one mutation), then c1 (deals), c2 (people), c3 (erasure, purge, access, rollback)
+# send order: s0 (the clean unit and one mutation), then c1 (deals), c2 (people), c3 (erasure, purge, access, rollback), c4 (parts, revisions)
 CALLS = {
     's0': (['M_switch_ignored_deal'], 'harness-4294-s0-structure.sql'),
     'c1': (['M_switch_ignored_people', 'M_switch_ignored_removed', 'M_answer_key', 'M_first_save_kept', 'M_first_person_kept', 'M_whole_details', 'M_address_split',
@@ -432,6 +511,8 @@ CALLS = {
             'M_withheld_old_stored', 'M_no_owner_guard'], 'harness-4294-controls-2.sql'),
     'c3': (['M_purge_no_copy_rule', 'M_purge_no_gone_rule', 'M_purge_no_50', 'M_purge_no_age', 'M_table_readable', 'M_add_callable', 'M_no_cascade', 'M_no_link_to_deal',
             'M_rb_on_ignored', 'M_rb_rows_ignored'], 'harness-4294-controls-3.sql'),
+    'c4': (['M_identity_one_part', 'M_meta_at', 'M_withheld_company_kept', 'M_gap_ignored', 'M_gap_hidden', 'M_row_version_stale', 'M_removal_not_counted',
+            'M_lost_refused', 'M_outcome_free'], 'harness-4294-controls-4.sql'),
 }
 TIMEOUT_S = 25
 
@@ -483,7 +564,7 @@ def harness_files():
             fns += unit_fn(u, key, extra)
         rows = [f"('mig', {arr(M.statements(M.MIGRATION), '$m$')})"] + [f"('{k}', {arr(M.statements(v), '$r$')})" for k, v in rbs.items()]
         out[f'{REL}/{fname}'] = (
-            HEAD + f"-- BACKLOG-4294 phase 1 controls, call {call} (send order s0, c1, c2, c3; stop unless s0 is OK). Per unit: migration {V}\n"
+            HEAD + f"-- BACKLOG-4294 phase 1 controls, call {call} (send order s0, c1, c2, c3, c4; stop unless s0 is OK). Per unit: migration {V}\n"
             f"-- (md5 {M.MIG_MD5}) as committed or with one named mutation on top, and its rollback.\n"
             f"-- Units: {', '.join(['clean'] + grp)}.\n"
             f"-- Answer: ERROR P0001 {MARK} <json>; read it with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n"

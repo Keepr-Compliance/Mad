@@ -78,6 +78,10 @@ for _fn in REPLACED:
 
 SWITCH = "coalesce((SELECT w.deal_history FROM public.cloud_release_switches w WHERE w.id), false)"
 
+# the parts of a person that are never stored once the person's details are withheld
+IDENTITY = ['name', 'company', 'emails', 'phones', 'contact']
+IDENTITY_SQL = "ARRAY['" + "', '".join(IDENTITY) + "']::text[]"
+
 # cloud_upsert_deal: the row before and after the write go to the history function, only for a row saved before
 DEAL_ON = f"    v_hist := d.version > 0 AND {SWITCH};   /*HIST:deal*/\n"
 DEAL_ADD = ("    IF v_hist THEN\n"
@@ -97,8 +101,8 @@ PARTY_ON = f"  v_on := {SWITCH};                /*HIST:party*/\n"
 PARTY_BEFORE = "      v_hist := v_on AND cur.version > 0;\n      v_before := to_jsonb(cur);\n"
 PARTY_ERASE = ("      IF v_withheld THEN                                                                         /*ERASE:withheld*/\n"
                "        DELETE FROM public.cloud_deal_history h\n"
-               "         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'identity';\n"
-               "        UPDATE public.cloud_deal_history h SET old_value = h.old_value - 'identity'\n"
+               f"         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = ANY ({IDENTITY_SQL});\n"
+               f"        UPDATE public.cloud_deal_history h SET old_value = h.old_value - {IDENTITY_SQL}\n"
                "         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'removed';   /*ERASE:copy*/\n"
                "      END IF;\n")
 PARTY_ADD = ("      IF v_hist THEN\n"
@@ -136,14 +140,26 @@ assert NEW_TOMB.replace(REMOVED_BLOCK, '').replace('/*BODY:4294*/', '/*BODY:4275
 _c = json.loads(rd(CONTRACT))
 PARTS = {e: _c[e]['parts'] for e in ('deal', 'party')}
 part_row = lambda e, p: f"('{e}', '{p}', ARRAY[{', '.join(lit(f) for f in PARTS[e][p])}])"
+assert all(re.fullmatch(r'[a-z][a-z_]*', p) and p != 'removed' for e in PARTS for p in PARTS[e]), 'a reserved part name'
+assert set(IDENTITY) < set(PARTS['party'])
 PART_ROWS = [part_row(e, p) for e in ('deal', 'party') for p in PARTS[e]]
 
 ADD_OWNER = ("  IF p_owner IS NULL OR p_owner IS DISTINCT FROM auth.uid() THEN                               /*ADD:owner*/\n"
              "    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';\n  END IF;\n")
 ADD_COMPARE = "    v_diff := o IS DISTINCT FROM n;                                                            /*ADD:compare*/\n"
-ADD_WITHHELD = ("    IF r.part = 'identity' AND p_new -> 'details_withheld' = 'true'::jsonb THEN                 /*ADD:withheld*/\n"
+ADD_WITHHELD = (f"    IF r.part = ANY ({IDENTITY_SQL}) AND p_new -> 'details_withheld' = 'true'::jsonb THEN   /*ADD:withheld*/\n"
                 "      o := '{\"details_withheld\": true}'::jsonb;\n      n := o;\n    END IF;\n")
 ADD_ROW = "    IF v_diff AND p_outcome = 'changed' THEN                                                   /*ADD:changed*/\n"
+# the revisions across a time with the switch off: '_row' holds the row's version up to which they were counted. The version
+# rises on every save, switch on or off; a difference means saves were not counted, so every part rises above every revision given
+ADD_GAP = ("  IF v_row IS NOT NULL AND (v_row ->> 'version')::bigint IS DISTINCT FROM (p_old ->> 'version')::bigint THEN   /*ADD:gap*/\n"
+           "    v_floor := 1 + greatest(v_floor, (SELECT max((e.value ->> 'rev')::bigint) FROM jsonb_each(v_meta) e));\n"
+           "  END IF;\n")
+# a removal is recorded before cloud_tombstone writes the row, which then takes the next version
+ADD_PLUS = " + CASE WHEN p_outcome = 'removed' THEN 1 ELSE 0 END"
+ADD_ROWMETA = ("  v_meta := v_meta || jsonb_build_object('_row', jsonb_build_object('floor', v_floor,\n"
+               "              'version', (p_new ->> 'version')::bigint" + ADD_PLUS + "));   /*ADD:counted*/\n")
+PART_META = "jsonb_build_object('rev', v_rev, 'received_at', v_at, 'by', p_by)"
 ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid, p_entity text, p_entity_id uuid, p_old jsonb, p_new jsonb,\n"
        "  p_outcome text, p_by text)\n"
        "RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$\n"
@@ -151,6 +167,8 @@ ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid
        "  v_at   timestamptz := clock_timestamp();\n"
        "  v_src  timestamptz := (p_new ->> 'source_updated_at')::timestamptz;\n"
        "  v_meta jsonb := coalesce(p_old -> 'part_meta', '{}'::jsonb);\n"
+       "  v_row  jsonb := v_meta -> '_row';\n"
+       "  v_floor bigint := coalesce((v_row ->> 'floor')::bigint, 1);\n"
        "  v_all  jsonb := '{}'::jsonb;\n"
        "  v_diff boolean;\n"
        "  v_rev  bigint;\n"
@@ -163,6 +181,7 @@ ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid
        "      AND ((p_entity = 'deal' AND p_outcome = 'changed') OR (p_entity = 'party' AND p_outcome IN ('changed', 'removed', 'restored')))) IS NOT TRUE THEN\n"
        "    RAISE EXCEPTION '_cloud_deal_history_add: invalid input' USING ERRCODE = '22023';\n"
        "  END IF;\n"
+       + ADD_GAP +
        "  FOR r IN SELECT m.part, m.fields FROM (VALUES\n"
        + ',\n'.join('      ' + x for x in PART_ROWS) + ") m(entity, part, fields)\n"
        "            WHERE m.entity = p_entity LOOP\n"
@@ -171,8 +190,8 @@ ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid
        + ADD_COMPARE + ADD_WITHHELD +
        "    v_all := v_all || jsonb_build_object(r.part, o);\n"
        "    IF v_diff THEN\n"
-       "      v_rev := coalesce((v_meta -> r.part ->> 'rev')::bigint, 1) + 1;\n"
-       "      v_meta := v_meta || jsonb_build_object(r.part, jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));\n"
+       "      v_rev := greatest(coalesce((v_meta -> r.part ->> 'rev')::bigint, 1), v_floor) + 1;\n"
+       f"      v_meta := v_meta || jsonb_build_object(r.part, {PART_META});\n"
        "    END IF;\n"
        + ADD_ROW +
        "      INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,\n"
@@ -181,13 +200,14 @@ ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid
        "    END IF;\n"
        "  END LOOP;\n"
        "  IF p_outcome <> 'changed' THEN\n"
-       "    v_rev := coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1) + 1;\n"
-       "    v_meta := v_meta || jsonb_build_object('removed', jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));\n"
+       "    v_rev := greatest(coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1), v_floor) + 1;\n"
+       f"    v_meta := v_meta || jsonb_build_object('removed', {PART_META});\n"
        "    INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,\n"
        "        outcome, changed_by, received_at, source_updated_at)\n"
        "    VALUES (p_owner, p_deal, p_entity, p_entity_id, 'removed', v_rev, CASE WHEN p_outcome = 'removed' THEN v_all END, NULL,\n"
        "            p_outcome, p_by, v_at, v_src);\n"
        "  END IF;\n"
+       + ADD_ROWMETA +
        "  RETURN v_meta;\n"
        "END\n$fn$;\n"
        "REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) FROM PUBLIC, anon, authenticated, service_role;\n")
@@ -240,10 +260,11 @@ TABLES = ("ALTER TABLE public.cloud_release_switches ADD COLUMN deal_history boo
           "  rev               bigint NOT NULL,\n"
           "  old_value         jsonb NULL,\n"
           "  new_value         jsonb NULL,\n"
-          "  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored')),\n"
+          "  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost')),\n"
           "  changed_by        text NOT NULL,\n"
           "  received_at       timestamptz NOT NULL DEFAULT now(),\n"
           "  source_updated_at timestamptz NULL,\n"
+          "  op_id             uuid NULL,\n"
           + FK + ");\n"
           "CREATE INDEX cloud_deal_history_entity_idx ON public.cloud_deal_history (owner_user_id, entity_id, id DESC);\n"
           "CREATE INDEX cloud_deal_history_deal_idx ON public.cloud_deal_history (cloud_deal_id, owner_user_id);\n"
@@ -281,14 +302,25 @@ HEADER = f"""-- ================================================================
 --   exactly what they did, and no history row is written.
 -- While it is true, a deal or person that is saved again keeps the earlier value of every part that changed (a part: the
 --   fields that change together, supabase/contracts/cloud-deal-parts-v1.json) in cloud_deal_history, and part_meta on the
---   row counts the revisions of each part ({{part: {{rev, at, by}}}}; an absent part is at revision 1). The answers the desktop
---   reads stay the same. No value is merged or refused here.
+--   row counts the revisions of each part ({{part: {{rev, received_at, by}}}}). The answers the desktop reads stay the same.
+-- THIS PHASE RECORDS, IT DOES NOT ARBITRATE: no value is merged or refused and nothing is decided by time (only the collecting
+--   computer writes). received_at (part_meta and history) is the SERVER'S clock when the save arrived. source_updated_at
+--   (history) is the computer's clock for the last change of the WHOLE row, of any field, and is NULL when it was not sent.
+--   Neither is the time a field was edited; neither may decide which of two edits is the latest.
+-- REVISIONS AND THE SWITCH: part_meta._row = {{version, floor}}. version: the row's own version up to which the revisions were
+--   counted (the row's version rises on every save, switch on or off). A part's current revision is the greater of its rev
+--   (absent: 1) and floor, AND ONLY WHILE _row.version equals the row's version; otherwise it is unknown and no base revision
+--   may be accepted as current. While the switch is off nothing is counted. The first save after it is on again finds the
+--   difference and raises floor above every revision given before, for every part, so an earlier base is never current again.
+-- RULE FOR LATER: a switch that lets deals or people be edited elsewhere (deal_edits) must require deal_history: revisions are
+--   counted only while deal_history is on.
+-- Allowed now, written by nothing yet: outcome 'lost' and the column op_id (a later version would have to replace the CHECK).
 -- New columns: cloud_deals.part_meta, cloud_deal_parties.part_meta (jsonb, default an empty object).
 -- New table cloud_deal_history: RLS on, no policy, no privilege for PUBLIC, anon, authenticated or service_role. Its rows go
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
 -- New functions (no API role may execute them):
 --   _cloud_deal_history_add: compares a row before and after by part, writes the history rows, returns the new part_meta.
---     Never stores the identity values of a person whose details are withheld.
+--     Never stores the identity values (name, company, emails, phones, contact) of a person whose details are withheld.
 --   _cloud_deal_history_purge: daily job '{JOB}' ({JOB_AT} UTC).
 -- Replaced (same signature, owner, settings, grants):
 --   cloud_upsert_deal, cloud_upsert_parties: as above. cloud_upsert_parties also erases the stored identity values of a
@@ -340,6 +372,7 @@ API = ('public', 'anon', 'authenticated', 'service_role')
 cls = lambda t: f"pg_catalog.to_regclass('public.{t}')"
 proc = lambda fn: f"pg_catalog.to_regprocedure({lit(SIG[fn])})"
 FK_DEF = 'FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES cloud_deals(id, owner_user_id) ON DELETE CASCADE'
+OUTCOME_DEF = "CHECK ((outcome = ANY (ARRAY['changed'::text, 'removed'::text, 'restored'::text, 'lost'::text])))"
 ALL_PRIVS = 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
 
 
@@ -363,6 +396,10 @@ def state_rows():
     rows.append(('cloud_deal_history goes with its deal', "(SELECT count(*) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_deal_fk'"
                  f" AND k.conrelid = {cls('cloud_deal_history')} AND k.confrelid = {cls('cloud_deals')} AND k.confdeltype = 'c' AND k.convalidated"
                  " AND cardinality(k.conkey) = 2) = 1"))
+    rows.append(('cloud_deal_history outcomes', "(SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_outcome_check'"
+                 f" AND k.conrelid = {cls('cloud_deal_history')} AND k.convalidated) = {lit(OUTCOME_DEF)}"))
+    rows.append(('cloud_deal_history.op_id', "(SELECT NOT a.attnotnull AND NOT a.atthasdef AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'uuid'"
+                 f" FROM pg_catalog.pg_attribute a WHERE a.attrelid = {cls('cloud_deal_history')} AND a.attname = 'op_id' AND NOT a.attisdropped) IS TRUE"))
     for t in ('cloud_deals', 'cloud_deal_parties'):
         rows.append((f'{t}.part_meta', "(SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb'"
                      " FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum"

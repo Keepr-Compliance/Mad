@@ -21,9 +21,9 @@ BEGIN
   END IF;
   meta := meta || jsonb_build_object('cloud_upsert_deal', f);
   f := (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)'));
-  IF (f ->> 'md5' = '7609997459009c60953ec3fe78f0b077' AND f ->> 'owner' = 'postgres' AND f -> 'secdef' = 'true'::jsonb AND f ->> 'vol' = 'v'
+  IF (f ->> 'md5' = '1b67d028c3b507c996a93f1f0030a557' AND f ->> 'owner' = 'postgres' AND f -> 'secdef' = 'true'::jsonb AND f ->> 'vol' = 'v'
       AND f -> 'config' = to_jsonb(ARRAY['search_path=""'])) IS NOT TRUE THEN
-    bad := bad || ('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb) is ' || coalesce(f::text, 'missing') || ', expected body 7609997459009c60953ec3fe78f0b077, owner postgres');
+    bad := bad || ('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb) is ' || coalesce(f::text, 'missing') || ', expected body 1b67d028c3b507c996a93f1f0030a557, owner postgres');
   END IF;
   meta := meta || jsonb_build_object('cloud_upsert_parties', f);
   f := (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'));

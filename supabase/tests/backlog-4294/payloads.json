@@ -343,5 +343,56 @@
    "local_id": "pt-4294-2",
    "content_hash": "f9fe885c2ebe2e5c674aee6079428769ad6d772819e4747907c5893dacc2eea7"
   }
+ ],
+ "people_phone": [
+  {
+   "local_contact_id": "ct-4294-1",
+   "role": "co_buyer",
+   "role_category": "client",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": "Prefers texts",
+   "display_name": "Robin Marsh",
+   "company": "OtherCo",
+   "emails": [
+    {
+     "email": "robin@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [
+    {
+     "e164": "+15555550102",
+     "display": "+15555550102",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-1",
+   "content_hash": "f844042786555595345262c3d4c458671f1c360dc33755c647ab66e0d534488d"
+  },
+  {
+   "local_contact_id": "ct-4294-2",
+   "role": "seller_agent",
+   "role_category": "agent",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": null,
+   "display_name": null,
+   "company": null,
+   "emails": [],
+   "phones": [],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": true,
+   "local_id": "pt-4294-2",
+   "content_hash": "f9fe885c2ebe2e5c674aee6079428769ad6d772819e4747907c5893dacc2eea7"
+  }
  ]
 }

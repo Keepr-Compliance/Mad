@@ -3,8 +3,8 @@
 SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
--- BACKLOG-4294 phase 1 controls, call c2 (send order s0, c1, c2, c3; stop unless s0 is OK). Per unit: migration 20270106100000
--- (md5 9926a3a82419529fbbdc83d07044c7d2) as committed or with one named mutation on top, and its rollback.
+-- BACKLOG-4294 phase 1 controls, call c2 (send order s0, c1, c2, c3, c4; stop unless s0 is OK). Per unit: migration 20270106100000
+-- (md5 06c540b8d210a2d5f27d2ba90486cec2) as committed or with one named mutation on top, and its rollback.
 -- Units: clean, M_copy_after_clear, M_no_copy, M_copy_on_repeat, M_removed_not_cleared, M_withheld_kept, M_withheld_only_on, M_withheld_copy_kept, M_withheld_old_stored, M_no_owner_guard.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4294/gen.py judge <saved answers> [s0]
 DO $guard4294$
@@ -178,7 +178,8 @@ INSERT INTO pg_temp.t_pay (k, v) VALUES
   ('deal_address', '{"organization_id":null,"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000","transaction_type":"purchase","status":"active","started_at":"2026-12-01T00:00:00.000Z","closed_at":null,"detection_status":"confirmed","detection_source":"manual","detection_confidence":null,"detection_method":null,"reviewed_at":null,"local_created_at":"2026-12-01T09:00:00.000Z","lock_reason":null,"texts_outside_window_count":null,"details":{"v":1,"listing_price":510000,"sale_price":495000,"earnest_money_amount":null,"commission_offered_rate":null,"commission_actual_rate":null,"commission_gross_amount":null,"mutual_acceptance_date":null,"inspection_deadline":null,"financing_deadline":null,"closing_deadline":"2027-02-01","representation_start_date":null,"stage":null,"submission_status":"not_submitted","export_status":"not_exported"},"local_id":"deal-4294","source_install_id":"00000000-0000-0000-0000-000000000000","content_hash":"4a46cb60a4deca35d4e14a97391a38eb8b21b164371707dffcf6b271940ceddf","source_updated_at":"2027-01-05T10:00:00.000Z"}'::jsonb),
   ('people_notes_role', '[{"local_contact_id":"ct-4294-1","role":"co_buyer","role_category":"client","specific_role":null,"is_primary":false,"notes":"Prefers texts","display_name":"Robin Marsh","company":"ExampleCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false,"local_id":"pt-4294-1","content_hash":"ba472cdeb1a75a18f503f03eab695e55ebb14189355c6069c8b36018deda2f97"},{"local_contact_id":"ct-4294-2","role":"seller_agent","role_category":"agent","specific_role":null,"is_primary":false,"notes":null,"display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false,"local_id":"pt-4294-2","content_hash":"613d6425e1882ec0f59698cb716ef893436993ff980f1d17b69a585f042b1a5c"}]'::jsonb),
   ('people_identity', '[{"local_contact_id":"ct-4294-1","role":"co_buyer","role_category":"client","specific_role":null,"is_primary":false,"notes":"Prefers texts","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false,"local_id":"pt-4294-1","content_hash":"fe553dcfe6af1416ae759947a1c15387cebab026599c71117a1909af4f70b86d"},{"local_contact_id":"ct-4294-2","role":"seller_agent","role_category":"agent","specific_role":null,"is_primary":false,"notes":null,"display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false,"local_id":"pt-4294-2","content_hash":"96c36ddd3ba3d023af582a334750e70c07aa7b745dd59468645d903f0b39530d"}]'::jsonb),
-  ('people_withheld', '[{"local_contact_id":"ct-4294-1","role":"co_buyer","role_category":"client","specific_role":null,"is_primary":false,"notes":"Prefers texts","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false,"local_id":"pt-4294-1","content_hash":"fe553dcfe6af1416ae759947a1c15387cebab026599c71117a1909af4f70b86d"},{"local_contact_id":"ct-4294-2","role":"seller_agent","role_category":"agent","specific_role":null,"is_primary":false,"notes":null,"display_name":null,"company":null,"emails":[],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":true,"local_id":"pt-4294-2","content_hash":"f9fe885c2ebe2e5c674aee6079428769ad6d772819e4747907c5893dacc2eea7"}]'::jsonb);
+  ('people_withheld', '[{"local_contact_id":"ct-4294-1","role":"co_buyer","role_category":"client","specific_role":null,"is_primary":false,"notes":"Prefers texts","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false,"local_id":"pt-4294-1","content_hash":"fe553dcfe6af1416ae759947a1c15387cebab026599c71117a1909af4f70b86d"},{"local_contact_id":"ct-4294-2","role":"seller_agent","role_category":"agent","specific_role":null,"is_primary":false,"notes":null,"display_name":null,"company":null,"emails":[],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":true,"local_id":"pt-4294-2","content_hash":"f9fe885c2ebe2e5c674aee6079428769ad6d772819e4747907c5893dacc2eea7"}]'::jsonb),
+  ('people_phone', '[{"local_contact_id":"ct-4294-1","role":"co_buyer","role_category":"client","specific_role":null,"is_primary":false,"notes":"Prefers texts","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false,"local_id":"pt-4294-1","content_hash":"f844042786555595345262c3d4c458671f1c360dc33755c647ab66e0d534488d"},{"local_contact_id":"ct-4294-2","role":"seller_agent","role_category":"agent","specific_role":null,"is_primary":false,"notes":null,"display_name":null,"company":null,"emails":[],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":true,"local_id":"pt-4294-2","content_hash":"f9fe885c2ebe2e5c674aee6079428769ad6d772819e4747907c5893dacc2eea7"}]'::jsonb);
 -- milliseconds from a to b
 CREATE FUNCTION pg_temp.ms(a timestamptz, b timestamptz) RETURNS numeric LANGUAGE sql IMMUTABLE AS $h$
   SELECT round((extract(epoch FROM (b - a)) * 1000)::numeric, 1)
@@ -235,6 +236,18 @@ BEGIN
            'people', (SELECT jsonb_object_agg(p.local_party_id, p.part_meta) FROM public.cloud_deal_parties p WHERE p.cloud_deal_id = pg_temp.did(u))) INTO r;
   RETURN r;
 END $h$;
+-- the current revision of every part of the deal (who 'deal') or of a person, by the rule in the migration's header: NULL while
+-- the revisions were not counted up to the row's version
+CREATE FUNCTION pg_temp.revs(u text, who text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE m jsonb; v bigint;
+BEGIN
+  IF who = 'deal' THEN SELECT d.part_meta, d.version INTO m, v FROM public.cloud_deals d WHERE d.id = pg_temp.did(u);
+  ELSE SELECT p.part_meta, p.version INTO m, v FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid(u, who); END IF;
+  RETURN (SELECT jsonb_object_agg(x, CASE WHEN (m #>> '{_row,version}')::bigint = v THEN greatest(coalesce((m -> x ->> 'rev')::bigint, 1), (m #>> '{_row,floor}')::bigint) END)
+            FROM unnest(CASE WHEN who = 'deal' THEN ARRAY['address', 'transaction_type', 'status', 'started_at', 'closed_at', 'listing_price', 'sale_price', 'earnest_money_amount', 'commission_offered_rate', 'commission_actual_rate', 'commission_gross_amount', 'mutual_acceptance_date', 'inspection_deadline', 'financing_deadline', 'closing_deadline', 'representation_start_date', 'stage', 'detection', 'submission', 'export'] ELSE ARRAY['role', 'is_primary', 'notes', 'name', 'company', 'emails', 'phones', 'contact', 'removed'] END) x);
+END $h$;
+CREATE FUNCTION pg_temp.top(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT max(e.value::text::bigint) FROM jsonb_each(r) e WHERE jsonb_typeof(e.value) = 'number' $h$;
+CREATE FUNCTION pg_temp.low(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT min(CASE WHEN jsonb_typeof(e.value) = 'number' THEN e.value::text::bigint ELSE 0 END) FROM jsonb_each(r) e $h$;
 CREATE FUNCTION pg_temp.hsw(on_ boolean) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN UPDATE public.cloud_release_switches SET deal_history = on_ WHERE id; END $h$;
 -- one fixed run of desktop calls for u: every answer (cloud ids blanked) and the stored rows after each step; undone.
@@ -265,6 +278,39 @@ BEGIN
     IF SQLERRM <> 'undo-script' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
   END;
   RETURN jsonb_build_object('a', regexp_replace(a::text, '"cloud_id": "[0-9a-f-]{36}"', '"cloud_id": "x"', 'g'), 'x', x);
+END $h$;
+-- the deal and pt-4294-1 are saved while the switch is off (removed: the person is removed instead), then it is turned on, then
+-- both are saved again: the current revisions before, right after turning on, and after that save; undone
+CREATE FUNCTION pg_temp.gap(u text, removed boolean) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE r jsonb; d0 jsonb; p0 jsonb; d1 jsonb; p1 jsonb; n int; a jsonb;
+BEGIN
+  BEGIN
+    d0 := pg_temp.revs(u, 'deal'); p0 := pg_temp.revs(u, 'pt-4294-1'); n := pg_temp.hn(u);
+    PERFORM pg_temp.hsw(false);
+    a := jsonb_build_array(pg_temp.up(u, 'deal_first', NULL), CASE WHEN removed THEN pg_temp.rmp(u, 'pt-4294-1') ELSE pg_temp.ppl(u, 'people_first', 'pt-4294-1') END);
+    n := pg_temp.hn(u) - n;
+    PERFORM pg_temp.hsw(true);
+    d1 := pg_temp.revs(u, 'deal'); p1 := pg_temp.revs(u, 'pt-4294-1');
+    a := a || jsonb_build_array(pg_temp.up(u, 'deal_first', repeat('c', 64)), pg_temp.ppl(u, 'people_notes_role', 'pt-4294-1'));
+    r := jsonb_build_object('d0', d0, 'p0', p0, 'd1', d1, 'p1', p1, 'd2', pg_temp.revs(u, 'deal'), 'p2', pg_temp.revs(u, 'pt-4294-1'), 'rows_off', n,
+           'saved', (SELECT jsonb_agg(e #>> '{results,0,status}') FROM jsonb_array_elements(a) e));
+    RAISE EXCEPTION 'undo-gap';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-gap' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
+  END;
+  RETURN r;
+END $h$;
+-- one history row with an operation id and the given outcome: 'ok' or the error; undone
+CREATE FUNCTION pg_temp.outcome(u text, o text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  BEGIN
+    INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, outcome, changed_by, op_id)
+    VALUES (pg_temp.f(u), pg_temp.did(u), 'deal', pg_temp.did(u), 'stage', 2, o, 'desktop:x', gen_random_uuid());
+    RAISE EXCEPTION 'undo-outcome';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-outcome' THEN RETURN SQLSTATE; END IF;
+  END;
+  RETURN 'ok';
 END $h$;
 -- every step of a script run was answered with rows saved
 CREATE FUNCTION pg_temp.script_ran(r jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $h$
@@ -412,10 +458,11 @@ $pre4294$;$m$, $m$ALTER TABLE public.cloud_release_switches ADD COLUMN deal_hist
   rev               bigint NOT NULL,
   old_value         jsonb NULL,
   new_value         jsonb NULL,
-  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored')),
+  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost')),
   changed_by        text NOT NULL,
   received_at       timestamptz NOT NULL DEFAULT now(),
   source_updated_at timestamptz NULL,
+  op_id             uuid NULL,
   CONSTRAINT cloud_deal_history_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id)
     REFERENCES public.cloud_deals(id, owner_user_id) ON DELETE CASCADE
 );$m$, $m$CREATE INDEX cloud_deal_history_entity_idx ON public.cloud_deal_history (owner_user_id, entity_id, id DESC);$m$, $m$CREATE INDEX cloud_deal_history_deal_idx ON public.cloud_deal_history (cloud_deal_id, owner_user_id);$m$, $m$ALTER TABLE public.cloud_deal_history ENABLE ROW LEVEL SECURITY;$m$, $m$REVOKE ALL ON TABLE public.cloud_deal_history FROM PUBLIC, anon, authenticated, service_role;$m$, $m$REVOKE TRUNCATE ON TABLE public.cloud_deal_history FROM anon, authenticated;$m$, $m$CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid, p_entity text, p_entity_id uuid, p_old jsonb, p_new jsonb,
@@ -425,6 +472,8 @@ DECLARE
   v_at   timestamptz := clock_timestamp();
   v_src  timestamptz := (p_new ->> 'source_updated_at')::timestamptz;
   v_meta jsonb := coalesce(p_old -> 'part_meta', '{}'::jsonb);
+  v_row  jsonb := v_meta -> '_row';
+  v_floor bigint := coalesce((v_row ->> 'floor')::bigint, 1);
   v_all  jsonb := '{}'::jsonb;
   v_diff boolean;
   v_rev  bigint;
@@ -438,6 +487,9 @@ BEGIN
   IF (p_deal IS NOT NULL AND p_entity_id IS NOT NULL AND jsonb_typeof(p_old) = 'object' AND jsonb_typeof(p_new) = 'object'
       AND ((p_entity = 'deal' AND p_outcome = 'changed') OR (p_entity = 'party' AND p_outcome IN ('changed', 'removed', 'restored')))) IS NOT TRUE THEN
     RAISE EXCEPTION '_cloud_deal_history_add: invalid input' USING ERRCODE = '22023';
+  END IF;
+  IF v_row IS NOT NULL AND (v_row ->> 'version')::bigint IS DISTINCT FROM (p_old ->> 'version')::bigint THEN   /*ADD:gap*/
+    v_floor := 1 + greatest(v_floor, (SELECT max((e.value ->> 'rev')::bigint) FROM jsonb_each(v_meta) e));
   END IF;
   FOR r IN SELECT m.part, m.fields FROM (VALUES
       ('deal', 'address', ARRAY['property_address', 'property_street', 'property_city', 'property_state', 'property_zip']),
@@ -463,19 +515,23 @@ BEGIN
       ('party', 'role', ARRAY['role', 'role_category', 'specific_role']),
       ('party', 'is_primary', ARRAY['is_primary']),
       ('party', 'notes', ARRAY['notes']),
-      ('party', 'identity', ARRAY['local_contact_id', 'display_name', 'company', 'emails', 'phones', 'contact_source', 'contact_deleted', 'removed_reason', 'details_withheld'])) m(entity, part, fields)
+      ('party', 'name', ARRAY['display_name']),
+      ('party', 'company', ARRAY['company']),
+      ('party', 'emails', ARRAY['emails']),
+      ('party', 'phones', ARRAY['phones']),
+      ('party', 'contact', ARRAY['local_contact_id', 'contact_source', 'contact_deleted', 'removed_reason', 'details_withheld'])) m(entity, part, fields)
             WHERE m.entity = p_entity LOOP
     SELECT jsonb_object_agg(x.f, p_old #> string_to_array(x.f, '.')), jsonb_object_agg(x.f, p_new #> string_to_array(x.f, '.'))
       INTO o, n FROM unnest(r.fields) x(f);
     v_diff := o IS DISTINCT FROM n;                                                            /*ADD:compare*/
-    IF r.part = 'identity' AND p_new -> 'details_withheld' = 'true'::jsonb THEN                 /*ADD:withheld*/
+    IF r.part = ANY (ARRAY['name', 'company', 'emails', 'phones', 'contact']::text[]) AND p_new -> 'details_withheld' = 'true'::jsonb THEN   /*ADD:withheld*/
       o := '{"details_withheld": true}'::jsonb;
       n := o;
     END IF;
     v_all := v_all || jsonb_build_object(r.part, o);
     IF v_diff THEN
-      v_rev := coalesce((v_meta -> r.part ->> 'rev')::bigint, 1) + 1;
-      v_meta := v_meta || jsonb_build_object(r.part, jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));
+      v_rev := greatest(coalesce((v_meta -> r.part ->> 'rev')::bigint, 1), v_floor) + 1;
+      v_meta := v_meta || jsonb_build_object(r.part, jsonb_build_object('rev', v_rev, 'received_at', v_at, 'by', p_by));
     END IF;
     IF v_diff AND p_outcome = 'changed' THEN                                                   /*ADD:changed*/
       INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,
@@ -484,13 +540,15 @@ BEGIN
     END IF;
   END LOOP;
   IF p_outcome <> 'changed' THEN
-    v_rev := coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1) + 1;
-    v_meta := v_meta || jsonb_build_object('removed', jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));
+    v_rev := greatest(coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1), v_floor) + 1;
+    v_meta := v_meta || jsonb_build_object('removed', jsonb_build_object('rev', v_rev, 'received_at', v_at, 'by', p_by));
     INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,
         outcome, changed_by, received_at, source_updated_at)
     VALUES (p_owner, p_deal, p_entity, p_entity_id, 'removed', v_rev, CASE WHEN p_outcome = 'removed' THEN v_all END, NULL,
             p_outcome, p_by, v_at, v_src);
   END IF;
+  v_meta := v_meta || jsonb_build_object('_row', jsonb_build_object('floor', v_floor,
+              'version', (p_new ->> 'version')::bigint + CASE WHEN p_outcome = 'removed' THEN 1 ELSE 0 END));   /*ADD:counted*/
   RETURN v_meta;
 END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE FUNCTION public._cloud_deal_history_purge()
@@ -691,8 +749,8 @@ BEGIN
        WHERE id = cur.id RETURNING * INTO cur;
       IF v_withheld THEN                                                                         /*ERASE:withheld*/
         DELETE FROM public.cloud_deal_history h
-         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'identity';
-        UPDATE public.cloud_deal_history h SET old_value = h.old_value - 'identity'
+         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = ANY (ARRAY['name', 'company', 'emails', 'phones', 'contact']::text[]);
+        UPDATE public.cloud_deal_history h SET old_value = h.old_value - ARRAY['name', 'company', 'emails', 'phones', 'contact']::text[]
          WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'removed';   /*ERASE:copy*/
       END IF;
       IF v_hist THEN
@@ -854,7 +912,7 @@ BEGIN
     ('cloud_upsert_deal execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')::oid, 'EXECUTE') = false),
     ('cloud_upsert_deal execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')::oid, 'EXECUTE') = true),
     ('cloud_upsert_deal execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')::oid, 'EXECUTE') = false),
-    ('cloud_upsert_parties body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)')) IS NOT DISTINCT FROM '7609997459009c60953ec3fe78f0b077'),
+    ('cloud_upsert_parties body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)')) IS NOT DISTINCT FROM '1b67d028c3b507c996a93f1f0030a557'),
     ('cloud_upsert_parties owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)')) IS TRUE),
     ('cloud_upsert_parties execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)')::oid, 'EXECUTE') = false),
     ('cloud_upsert_parties execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)')::oid, 'EXECUTE') = false),
@@ -866,7 +924,7 @@ BEGIN
     ('cloud_tombstone execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = false),
     ('cloud_tombstone execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = true),
     ('cloud_tombstone execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = false),
-    ('_cloud_deal_history_add body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS NOT DISTINCT FROM '068728045017259cca193cf1f442456e'),
+    ('_cloud_deal_history_add body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS NOT DISTINCT FROM '71b1bdb099ec13c29be4a9a559c444d6'),
     ('_cloud_deal_history_add owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS TRUE),
     ('_cloud_deal_history_add execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')::oid, 'EXECUTE') = false),
     ('_cloud_deal_history_add execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')::oid, 'EXECUTE') = false),
@@ -884,6 +942,8 @@ BEGIN
     ('cloud_deal_history no privilege public', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_history') AND a.grantee = 0)),
     ('cloud_deal_history owner, row security, no policy', (SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_history')) IS TRUE),
     ('cloud_deal_history goes with its deal', (SELECT count(*) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_deal_fk' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.confrelid = pg_catalog.to_regclass('public.cloud_deals') AND k.confdeltype = 'c' AND k.convalidated AND cardinality(k.conkey) = 2) = 1),
+    ('cloud_deal_history outcomes', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_outcome_check' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.convalidated) = 'CHECK ((outcome = ANY (ARRAY[''changed''::text, ''removed''::text, ''restored''::text, ''lost''::text])))'),
+    ('cloud_deal_history.op_id', (SELECT NOT a.attnotnull AND NOT a.atthasdef AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'uuid' FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND a.attname = 'op_id' AND NOT a.attisdropped) IS TRUE),
     ('cloud_deals.part_meta', (SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deals') AND a.attname = 'part_meta' AND NOT a.attisdropped) IS TRUE),
     ('cloud_deal_parties.part_meta', (SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deal_parties') AND a.attname = 'part_meta' AND NOT a.attisdropped) IS TRUE),
     ('switch column default false', (SELECT a.attnotnull AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = 'false' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches') AND a.attname = 'deal_history' AND NOT a.attisdropped) IS TRUE),
@@ -912,9 +972,9 @@ BEGIN
   END IF;
   meta := meta || jsonb_build_object('cloud_upsert_deal', f);
   f := (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)'));
-  IF (f ->> 'md5' = '7609997459009c60953ec3fe78f0b077' AND f ->> 'owner' = 'postgres' AND f -> 'secdef' = 'true'::jsonb AND f ->> 'vol' = 'v'
+  IF (f ->> 'md5' = '1b67d028c3b507c996a93f1f0030a557' AND f ->> 'owner' = 'postgres' AND f -> 'secdef' = 'true'::jsonb AND f ->> 'vol' = 'v'
       AND f -> 'config' = to_jsonb(ARRAY['search_path=""'])) IS NOT TRUE THEN
-    bad := bad || ('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb) is ' || coalesce(f::text, 'missing') || ', expected body 7609997459009c60953ec3fe78f0b077, owner postgres');
+    bad := bad || ('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb) is ' || coalesce(f::text, 'missing') || ', expected body 1b67d028c3b507c996a93f1f0030a557, owner postgres');
   END IF;
   meta := meta || jsonb_build_object('cloud_upsert_parties', f);
   f := (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'));
@@ -1351,7 +1411,7 @@ BEGIN
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -1364,6 +1424,7 @@ BEGIN
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -1376,12 +1437,23 @@ BEGIN
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -1414,6 +1486,8 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -1597,7 +1671,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -1610,6 +1684,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -1622,12 +1697,23 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -1660,6 +1746,8 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -1832,7 +1920,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -1845,6 +1933,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -1857,12 +1946,23 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -1895,6 +1995,8 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2089,7 +2191,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -2102,6 +2204,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -2114,12 +2217,23 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -2152,6 +2266,8 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2335,7 +2451,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -2348,6 +2464,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -2360,12 +2477,23 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -2398,6 +2526,8 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, 
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2524,7 +2654,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -2537,6 +2667,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -2549,12 +2680,23 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -2587,6 +2729,8 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2683,8 +2827,8 @@ BEGIN
        WHERE id = cur.id RETURNING * INTO cur;
       IF v_withheld AND v_on THEN                                                                         /*ERASE:withheld*/
         DELETE FROM public.cloud_deal_history h
-         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'identity';
-        UPDATE public.cloud_deal_history h SET old_value = h.old_value - 'identity'
+         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = ANY (ARRAY['name', 'company', 'emails', 'phones', 'contact']::text[]);
+        UPDATE public.cloud_deal_history h SET old_value = h.old_value - ARRAY['name', 'company', 'emails', 'phones', 'contact']::text[]
          WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'removed';   /*ERASE:copy*/
       END IF;
       IF v_hist THEN
@@ -2719,7 +2863,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -2732,6 +2876,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -2744,12 +2889,23 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -2782,6 +2938,8 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2878,7 +3036,7 @@ BEGIN
        WHERE id = cur.id RETURNING * INTO cur;
       IF v_withheld THEN                                                                         /*ERASE:withheld*/
         DELETE FROM public.cloud_deal_history h
-         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'identity';
+         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = ANY (ARRAY['name', 'company', 'emails', 'phones', 'contact']::text[]);
       END IF;
       IF v_hist THEN
         v_meta := public._cloud_deal_history_add(v_uid, v_deal, 'party', cur.id, v_before, to_jsonb(cur),
@@ -2912,7 +3070,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -2925,6 +3083,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -2937,12 +3096,23 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -2975,6 +3145,8 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -3006,6 +3178,8 @@ DECLARE
   v_at   timestamptz := clock_timestamp();
   v_src  timestamptz := (p_new ->> 'source_updated_at')::timestamptz;
   v_meta jsonb := coalesce(p_old -> 'part_meta', '{}'::jsonb);
+  v_row  jsonb := v_meta -> '_row';
+  v_floor bigint := coalesce((v_row ->> 'floor')::bigint, 1);
   v_all  jsonb := '{}'::jsonb;
   v_diff boolean;
   v_rev  bigint;
@@ -3019,6 +3193,9 @@ BEGIN
   IF (p_deal IS NOT NULL AND p_entity_id IS NOT NULL AND jsonb_typeof(p_old) = 'object' AND jsonb_typeof(p_new) = 'object'
       AND ((p_entity = 'deal' AND p_outcome = 'changed') OR (p_entity = 'party' AND p_outcome IN ('changed', 'removed', 'restored')))) IS NOT TRUE THEN
     RAISE EXCEPTION '_cloud_deal_history_add: invalid input' USING ERRCODE = '22023';
+  END IF;
+  IF v_row IS NOT NULL AND (v_row ->> 'version')::bigint IS DISTINCT FROM (p_old ->> 'version')::bigint THEN   /*ADD:gap*/
+    v_floor := 1 + greatest(v_floor, (SELECT max((e.value ->> 'rev')::bigint) FROM jsonb_each(v_meta) e));
   END IF;
   FOR r IN SELECT m.part, m.fields FROM (VALUES
       ('deal', 'address', ARRAY['property_address', 'property_street', 'property_city', 'property_state', 'property_zip']),
@@ -3044,15 +3221,19 @@ BEGIN
       ('party', 'role', ARRAY['role', 'role_category', 'specific_role']),
       ('party', 'is_primary', ARRAY['is_primary']),
       ('party', 'notes', ARRAY['notes']),
-      ('party', 'identity', ARRAY['local_contact_id', 'display_name', 'company', 'emails', 'phones', 'contact_source', 'contact_deleted', 'removed_reason', 'details_withheld'])) m(entity, part, fields)
+      ('party', 'name', ARRAY['display_name']),
+      ('party', 'company', ARRAY['company']),
+      ('party', 'emails', ARRAY['emails']),
+      ('party', 'phones', ARRAY['phones']),
+      ('party', 'contact', ARRAY['local_contact_id', 'contact_source', 'contact_deleted', 'removed_reason', 'details_withheld'])) m(entity, part, fields)
             WHERE m.entity = p_entity LOOP
     SELECT jsonb_object_agg(x.f, p_old #> string_to_array(x.f, '.')), jsonb_object_agg(x.f, p_new #> string_to_array(x.f, '.'))
       INTO o, n FROM unnest(r.fields) x(f);
     v_diff := o IS DISTINCT FROM n;                                                            /*ADD:compare*/
     v_all := v_all || jsonb_build_object(r.part, o);
     IF v_diff THEN
-      v_rev := coalesce((v_meta -> r.part ->> 'rev')::bigint, 1) + 1;
-      v_meta := v_meta || jsonb_build_object(r.part, jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));
+      v_rev := greatest(coalesce((v_meta -> r.part ->> 'rev')::bigint, 1), v_floor) + 1;
+      v_meta := v_meta || jsonb_build_object(r.part, jsonb_build_object('rev', v_rev, 'received_at', v_at, 'by', p_by));
     END IF;
     IF v_diff AND p_outcome = 'changed' THEN                                                   /*ADD:changed*/
       INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,
@@ -3061,13 +3242,15 @@ BEGIN
     END IF;
   END LOOP;
   IF p_outcome <> 'changed' THEN
-    v_rev := coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1) + 1;
-    v_meta := v_meta || jsonb_build_object('removed', jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));
+    v_rev := greatest(coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1), v_floor) + 1;
+    v_meta := v_meta || jsonb_build_object('removed', jsonb_build_object('rev', v_rev, 'received_at', v_at, 'by', p_by));
     INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,
         outcome, changed_by, received_at, source_updated_at)
     VALUES (p_owner, p_deal, p_entity, p_entity_id, 'removed', v_rev, CASE WHEN p_outcome = 'removed' THEN v_all END, NULL,
             p_outcome, p_by, v_at, v_src);
   END IF;
+  v_meta := v_meta || jsonb_build_object('_row', jsonb_build_object('floor', v_floor,
+              'version', (p_new ->> 'version')::bigint + CASE WHEN p_outcome = 'removed' THEN 1 ELSE 0 END));   /*ADD:counted*/
   RETURN v_meta;
 END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
@@ -3091,7 +3274,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -3104,6 +3287,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -3116,12 +3300,23 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -3154,6 +3349,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -3185,6 +3382,8 @@ DECLARE
   v_at   timestamptz := clock_timestamp();
   v_src  timestamptz := (p_new ->> 'source_updated_at')::timestamptz;
   v_meta jsonb := coalesce(p_old -> 'part_meta', '{}'::jsonb);
+  v_row  jsonb := v_meta -> '_row';
+  v_floor bigint := coalesce((v_row ->> 'floor')::bigint, 1);
   v_all  jsonb := '{}'::jsonb;
   v_diff boolean;
   v_rev  bigint;
@@ -3195,6 +3394,9 @@ BEGIN
   IF (p_deal IS NOT NULL AND p_entity_id IS NOT NULL AND jsonb_typeof(p_old) = 'object' AND jsonb_typeof(p_new) = 'object'
       AND ((p_entity = 'deal' AND p_outcome = 'changed') OR (p_entity = 'party' AND p_outcome IN ('changed', 'removed', 'restored')))) IS NOT TRUE THEN
     RAISE EXCEPTION '_cloud_deal_history_add: invalid input' USING ERRCODE = '22023';
+  END IF;
+  IF v_row IS NOT NULL AND (v_row ->> 'version')::bigint IS DISTINCT FROM (p_old ->> 'version')::bigint THEN   /*ADD:gap*/
+    v_floor := 1 + greatest(v_floor, (SELECT max((e.value ->> 'rev')::bigint) FROM jsonb_each(v_meta) e));
   END IF;
   FOR r IN SELECT m.part, m.fields FROM (VALUES
       ('deal', 'address', ARRAY['property_address', 'property_street', 'property_city', 'property_state', 'property_zip']),
@@ -3220,19 +3422,23 @@ BEGIN
       ('party', 'role', ARRAY['role', 'role_category', 'specific_role']),
       ('party', 'is_primary', ARRAY['is_primary']),
       ('party', 'notes', ARRAY['notes']),
-      ('party', 'identity', ARRAY['local_contact_id', 'display_name', 'company', 'emails', 'phones', 'contact_source', 'contact_deleted', 'removed_reason', 'details_withheld'])) m(entity, part, fields)
+      ('party', 'name', ARRAY['display_name']),
+      ('party', 'company', ARRAY['company']),
+      ('party', 'emails', ARRAY['emails']),
+      ('party', 'phones', ARRAY['phones']),
+      ('party', 'contact', ARRAY['local_contact_id', 'contact_source', 'contact_deleted', 'removed_reason', 'details_withheld'])) m(entity, part, fields)
             WHERE m.entity = p_entity LOOP
     SELECT jsonb_object_agg(x.f, p_old #> string_to_array(x.f, '.')), jsonb_object_agg(x.f, p_new #> string_to_array(x.f, '.'))
       INTO o, n FROM unnest(r.fields) x(f);
     v_diff := o IS DISTINCT FROM n;                                                            /*ADD:compare*/
-    IF r.part = 'identity' AND p_new -> 'details_withheld' = 'true'::jsonb THEN                 /*ADD:withheld*/
+    IF r.part = ANY (ARRAY['name', 'company', 'emails', 'phones', 'contact']::text[]) AND p_new -> 'details_withheld' = 'true'::jsonb THEN   /*ADD:withheld*/
       o := '{"details_withheld": true}'::jsonb;
       n := o;
     END IF;
     v_all := v_all || jsonb_build_object(r.part, o);
     IF v_diff THEN
-      v_rev := coalesce((v_meta -> r.part ->> 'rev')::bigint, 1) + 1;
-      v_meta := v_meta || jsonb_build_object(r.part, jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));
+      v_rev := greatest(coalesce((v_meta -> r.part ->> 'rev')::bigint, 1), v_floor) + 1;
+      v_meta := v_meta || jsonb_build_object(r.part, jsonb_build_object('rev', v_rev, 'received_at', v_at, 'by', p_by));
     END IF;
     IF v_diff AND p_outcome = 'changed' THEN                                                   /*ADD:changed*/
       INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,
@@ -3241,13 +3447,15 @@ BEGIN
     END IF;
   END LOOP;
   IF p_outcome <> 'changed' THEN
-    v_rev := coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1) + 1;
-    v_meta := v_meta || jsonb_build_object('removed', jsonb_build_object('rev', v_rev, 'at', v_at, 'by', p_by));
+    v_rev := greatest(coalesce((v_meta -> 'removed' ->> 'rev')::bigint, 1), v_floor) + 1;
+    v_meta := v_meta || jsonb_build_object('removed', jsonb_build_object('rev', v_rev, 'received_at', v_at, 'by', p_by));
     INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, old_value, new_value,
         outcome, changed_by, received_at, source_updated_at)
     VALUES (p_owner, p_deal, p_entity, p_entity_id, 'removed', v_rev, CASE WHEN p_outcome = 'removed' THEN v_all END, NULL,
             p_outcome, p_by, v_at, v_src);
   END IF;
+  v_meta := v_meta || jsonb_build_object('_row', jsonb_build_object('floor', v_floor,
+              'version', (p_new ->> 'version')::bigint + CASE WHEN p_outcome = 'removed' THEN 1 ELSE 0 END));   /*ADD:counted*/
   RETURN v_meta;
 END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
@@ -3271,7 +3479,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_price_one_row', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'deal', 'part', 'sale_price', 'outcome', 'changed', 'old', '{"details.sale_price":500000}'::jsonb, 'new', '{"details.sale_price":495000}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
-  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass(pg_temp.metas('AG') #>> '{deal,sale_price,rev}' = '2' AND pg_temp.metas('AG') #>> '{deal,sale_price,by}' = 'desktop:' || pg_temp.s('I_AG') AND (SELECT count(*) FROM jsonb_object_keys(pg_temp.metas('AG') -> 'deal')) = 1, left((pg_temp.metas('AG'))::text, 900)));
+  res := res || jsonb_build_object('C_deal_meta', pg_temp.pass((pg_temp.metas('AG') #> '{deal,sale_price}') - 'received_at' = jsonb_build_object('rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG')) AND (pg_temp.metas('AG') #> '{deal,sale_price}') ? 'received_at' AND (pg_temp.metas('AG') -> 'deal') - 'sale_price' = '{"_row": {"floor": 1, "version": 2}}'::jsonb, left((pg_temp.metas('AG'))::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.up('AG', 'deal_price', NULL);
   w := pg_temp.since('AG', n);
@@ -3284,6 +3492,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   a := pg_temp.up('AG', 'deal_address', NULL);
   w := pg_temp.since('AG', n);
   res := res || jsonb_build_object('C_deal_address_one_part', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND jsonb_array_length(w) = 1 AND w #>> '{0,part}' = 'address' AND w #> '{0,old}' = '{"property_address":"12 Main St, Springfield","property_street":"12 Main St","property_city":"Springfield","property_state":"IL","property_zip":"00000"}'::jsonb AND w #> '{0,new}' = '{"property_address":"14 Main St, Shelbyville","property_street":"14 Main St","property_city":"Shelbyville","property_state":"IL","property_zip":"00000"}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_no_false_gap', pg_temp.pass(pg_temp.revs('AG', 'deal') = '{"address":2,"transaction_type":1,"status":1,"started_at":1,"closed_at":1,"listing_price":1,"sale_price":2,"earnest_money_amount":1,"commission_offered_rate":1,"commission_actual_rate":1,"commission_gross_amount":1,"mutual_acceptance_date":1,"inspection_deadline":1,"financing_deadline":1,"closing_deadline":1,"representation_start_date":1,"stage":1,"detection":1,"submission":1,"export":1}'::jsonb, left((pg_temp.revs('AG', 'deal'))::text, 900)));
   -- people
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_first', NULL);
@@ -3296,12 +3505,23 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   n := pg_temp.hn('AG');
   a := pg_temp.ppl('AG', 'people_identity', NULL);
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_people_identity', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'identity', 'old', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":null,"emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb, 'new', '{"local_contact_id":"ct-4294-2","display_name":"Gina Example","company":"GinaCo","emails":[{"email":"gina@example.test","is_primary":true,"label":null}],"phones":[],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_people_company', pg_temp.pass(jsonb_array_length(w) = 2 AND w @> jsonb_build_array(jsonb_build_object('who', 'pt-4294-2', 'part', 'company', 'old', '{"company":null}'::jsonb, 'new', '{"company":"GinaCo"}'::jsonb)), left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  -- the phone alone: one row, for the phones; the name, the company and the emails keep their revisions
+  n := pg_temp.hn('AG');
+  a := pg_temp.ppl('AG', 'people_phone', 'pt-4294-1');
+  w := pg_temp.since('AG', n);
+  res := res || jsonb_build_object('C_phone_alone', pg_temp.pass(a #>> '{results,0,status}' = 'applied' AND w = jsonb_build_array(jsonb_build_object('who', 'pt-4294-1', 'part', 'phones', 'outcome', 'changed', 'old', '{"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}]}'::jsonb, 'new', '{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]}'::jsonb, 'rev', 2, 'by', 'desktop:' || pg_temp.s('I_AG'))) AND pg_temp.revs('AG', 'pt-4294-1') = '{"role":2,"is_primary":1,"notes":2,"name":1,"company":2,"emails":1,"phones":2,"contact":1,"removed":1}'::jsonb, left((jsonb_build_object('a', a, 'w', w) || jsonb_build_object('r', pg_temp.revs('AG', 'pt-4294-1')))::text, 900)));
+  -- saves while the switch is off are not counted: no revision is current until the next save, which raises them all
+  b := pg_temp.gap('AG', false);
+  res := res || jsonb_build_object('C_gap_unknown', pg_temp.pass(b -> 'saved' = '["applied", "applied", "applied", "applied"]'::jsonb AND b -> 'rows_off' = '0'::jsonb AND pg_temp.top(b -> 'd0') = 2 AND pg_temp.top(b -> 'p0') = 2 AND pg_temp.top(b -> 'd1') IS NULL AND pg_temp.top(b -> 'p1') IS NULL, left((b)::text, 900)));
+  res := res || jsonb_build_object('C_gap_rebased', pg_temp.pass(pg_temp.low(b -> 'd2') > pg_temp.top(b -> 'd0') AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
+  b := pg_temp.gap('AG', true);
+  res := res || jsonb_build_object('C_gap_removed', pg_temp.pass(b #>> '{saved,1}' = 'removed' AND pg_temp.top(b -> 'p1') IS NULL AND pg_temp.low(b -> 'p2') > pg_temp.top(b -> 'p0'), left((b)::text, 900)));
   -- REMOVED-PERSON: the copy, once, and the row cleared as before
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
   w := pg_temp.since('AG', n);
-  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"identity":{"local_contact_id":"ct-4294-1","display_name":"Robin Marsh","company":"OtherCo","emails":[{"email":"robin@example.test","is_primary":true,"label":null}],"phones":[{"e164":"+15555550101","display":"+15555550101","is_primary":true,"label":null}],"contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
+  res := res || jsonb_build_object('C_removed_copy', pg_temp.pass(a #>> '{results,0,status}' = 'removed' AND jsonb_array_length(w) = 1 AND w #>> '{0,outcome}' = 'removed' AND w #> '{0,old}' = '{"role":{"role":"co_buyer","role_category":"client","specific_role":null},"is_primary":{"is_primary":false},"notes":{"notes":"Prefers texts"},"name":{"display_name":"Robin Marsh"},"company":{"company":"OtherCo"},"emails":{"emails":[{"email":"robin@example.test","is_primary":true,"label":null}]},"phones":{"phones":[{"e164":"+15555550102","display":"+15555550102","is_primary":true,"label":null}]},"contact":{"local_contact_id":"ct-4294-1","contact_source":"manual","contact_deleted":false,"removed_reason":null,"details_withheld":false}}'::jsonb, left((jsonb_build_object('a', a, 'w', w))::text, 900)));
   res := res || jsonb_build_object('C_removed_row_cleared', pg_temp.pass((SELECT p.removed_at IS NOT NULL AND p.display_name IS NULL AND p.company IS NULL AND p.emails IS NULL AND p.phones IS NULL AND p.notes IS NULL FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid('AG', 'pt-4294-1')), left((pg_temp.stored('AG') -> 'people')::text, 900)));
   n := pg_temp.hn('AG');
   a := pg_temp.rmp('AG', 'pt-4294-1');
@@ -3334,6 +3554,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   a := pg_temp.up('BC', 'deal_price', NULL);
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
+  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -3355,7 +3577,7 @@ END $h$;
 DO $unitsc2$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c2', 'migration_md5', '9926a3a82419529fbbdc83d07044c7d2', 'rollback_md5', 'cae75aa8c1b862bce47eef2492e03f55');
+  meta := jsonb_build_object('call', 'c2', 'migration_md5', '06c540b8d210a2d5f27d2ba90486cec2', 'rollback_md5', '00521b77ed6f3e9b15ea329e14ded39b');
   r := NULL;
   t0 := clock_timestamp();
   BEGIN

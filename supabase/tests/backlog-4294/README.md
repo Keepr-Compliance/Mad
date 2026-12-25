@@ -10,7 +10,7 @@ jest suite below. The first send of s0 is the first time a database reads them.
 |---|---|
 | `payloads.json` | what the desktop's real projection sends; written with `UPDATE_4294_PAYLOADS=1` and checked by `electron/services/cloudSync/__tests__/cloudSyncDealParts-4294.test.ts` |
 | `../../contracts/cloud-deal-parts-v1.json` | which stored fields change together (a part) |
-| `harness-4294-*.sql` | the four rolled-back calls |
+| `harness-4294-*.sql` | the five rolled-back calls |
 | `race-4294-*.sql` | the two-session files (not part of the sitting) |
 | `apply-`, `postcheck-`, `rollback-20270106100000.sql` | apply, read-only check after it, undo |
 | `answers/` | the answers as the sender saves them |
@@ -26,15 +26,48 @@ jest suite below. The first send of s0 is the first time a database reads them.
 - Daily at 04:13 UTC (`cloud-deal-history-purge`): copies of removed people after 30 days; every row of a person removed more
   than 30 days ago; other rows after 30 days, except the last 50 of a deal or person (the todo history's rule).
 
-`received_at` is the server's clock. The desktop does not send when a field was edited, only when the row was last changed
-(`source_updated_at`, kept as sent). This phase records; it does not decide which change is the latest.
+## Parts of a person
+
+`name`, `company`, `emails` and `phones` are four parts, each with its own revision and history rows, because the latest change
+wins per field. `contact` is the fifth: what only the computer sets (contact id, source, deleted, reason, withheld). All five are
+hidden and erased together when a person's details become withheld.
+
+## This phase records, it does not arbitrate
+
+Nothing here decides by time: only the collecting computer writes. The two clocks kept are named for what they are:
+- `received_at` (in `part_meta` and in the history): the server's clock when the save arrived.
+- `source_updated_at` (history only): the computer's clock for the last change of the whole row, any field; NULL for people,
+  whose rows are sent without it.
+
+Neither is the time a field was edited. A later phase that has to pick the latest of two edits must store that time itself.
+
+## Revisions, and the switch turned off and on
+
+While `deal_history` is off nothing is counted and no row differs from today. So that a revision given out earlier can never
+pass as current afterwards, `part_meta._row` holds `version` (the row's own version up to which revisions were counted; it
+rises on every save, switch on or off) and `floor`.
+
+- Current revision of a part = the greater of its `rev` (absent: 1) and `floor`, **only while `_row.version` equals the row's
+  version**. Otherwise, and when `_row` is absent, it is unknown: no base revision may be accepted as current.
+- Saved while off: the versions differ, so every revision of that row is unknown. Not saved while off: the values did not
+  change, and the revisions stay valid.
+- The first save after it is on again raises `floor` above every revision that row ever had, for every part.
+
+A row has no `_row` until its first save after `deal_history` is on (a new row: its second save). A later phase that hands out
+revisions must write it first for such a row.
+
+**Rule for later:** a switch that lets deals or people be edited elsewhere (`deal_edits`) must require `deal_history`, because
+revisions are counted only while it is on.
+
+`outcome` also allows `lost`, and `op_id` (uuid, NULL) exists. Nothing writes either yet. They are here because the cumulative
+production post-check pins the text of every CHECK, so allowing `lost` later would mean replacing a pinned CHECK.
 
 ## If this version is no longer the newest
 
 The version comes from the block 20270106 reserved for this item. The pre-check refuses when 20270106100000 **or any later
 version** is in the ledger. If another block's migration reaches the test database first, renumber this one above every applied
 version before it is applied anywhere: change `V` and `RANGE_END` in `migration.py`, the path in the jest suite and in
-`broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send s0 to c3 again.
+`broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send s0 to c4 again.
 
 ## If the answer to question 3 is no
 
@@ -47,7 +80,8 @@ one piece marked `REMOVED-PERSON` in the migration. For a no, before the migrati
 3. `harness.py`: delete the checks `C_removed_copy`, `C_removed_row_cleared`, `C_removed_repeat_none` and `C_purge_copy`, and the
    mutations `M_switch_ignored_removed`, `M_copy_after_clear`, `M_no_copy`, `M_copy_on_repeat`, `M_removed_not_cleared`,
    `M_withheld_copy_kept` and `M_purge_no_copy_rule`. `C_purge_keeps_fresh` then expects 0 copies, and `C_restored_one_row`
-   revision 2.
+   revision 4 (the removal is then a save that was not counted, so the next one raises every revision of that person).
+   `C_gap_removed` stays as it is.
 4. `gen.py`: the static rule that counts the marks, and the model's `copy_*` fields.
 
 Earlier edits of that person (a changed phone number, say) are a separate thing: they stay until the person has been removed
@@ -61,14 +95,15 @@ for 30 days (`PURGE:gone`). A no may be meant to cover those too; ask.
 | 2 | `harness-4294-controls-1.sql` | clean, 10 mutations (deals, answers) |
 | 3 | `harness-4294-controls-2.sql` | clean, 9 mutations (people, erasure) |
 | 4 | `harness-4294-controls-3.sql` | clean, 10 mutations (purge, access, rollback) |
+| 5 | `harness-4294-controls-4.sql` | clean, 9 mutations (parts of a person, revisions, outcomes) |
 
 For the hosted test database only: every file refuses elsewhere. Each is one call ending in `RAISE EXCEPTION 'CONTROLS-ANSWER
 <json>'`, so nothing persists. Limits: 25 s per statement (all units of a call are one statement), lock_timeout 3 s.
 
 1. `python3 -I supabase/tests/backlog-4294/gen.py check`, then `gen.py sends` for the md5 of every file.
 2. Send s0 and save the answer as received. `gen.py judge answers.txt s0` must print `s0: structure OK`. Otherwise stop.
-3. s0 prints `unit_ms`. If 11 times its slowest unit is over 20 s, do not send c1 to c3 as they are.
-4. Send c1, c2, c3 one at a time, all answers in one file. `gen.py judge answers.txt` must exit 0.
+3. s0 prints `unit_ms`. If 11 times its slowest unit is over 20 s, do not send c1 to c4 as they are.
+4. Send c1, c2, c3, c4 one at a time, all answers in one file. `gen.py judge answers.txt` must exit 0.
 
 Every call is expected to answer with an error (HTTP 400). HTTP 200 means something was committed: stop and report.
 
@@ -79,8 +114,8 @@ model. It is not PostgreSQL. `selftest` fails unless the committed text is green
 
 | Checks | Mutation run offline |
 |---|---|
-| `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard` | yes, red |
-| `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** |
+| `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard`, `C_phone_alone`, `C_no_false_gap`, `C_gap_*` | yes, red |
+| `C_outcomes`, `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** |
 | the lock order | the text rule in `check` was run (red); the deadlock itself is decided only by the two-session files |
 
 Two things the runs showed:

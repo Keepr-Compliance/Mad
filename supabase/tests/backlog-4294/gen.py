@@ -50,7 +50,7 @@ def all_files():
 # A line-by-line port of the three replaced functions, _cloud_deal_history_add and _cloud_deal_history_purge that takes its
 # behaviour from the SQL TEXT it is given: a mutated statement gives a mutated model. It knows nothing of PostgreSQL itself:
 # privileges, foreign keys, exceptions, locks and the rollback are decided only on the database.
-DB_ONLY = {'T_applied', 'T_script_ran', 'C_no_api_role', 'C_turn_off_erases', 'C_delete_for_good_erases', 'C_rerun_refused',
+DB_ONLY = {'C_outcomes', 'T_applied', 'T_script_ran', 'C_no_api_role', 'C_turn_off_erases', 'C_delete_for_good_erases', 'C_rerun_refused',
            'C_rb_refuses_on', 'C_rb_refuses_rows', 'C_rb_runs'}
 NOW, DAY = 1000, 1
 
@@ -64,9 +64,11 @@ class Model:
         self.d_always = "IF v_status = 'applied' THEN" not in d
         self.p_switch = M.SWITCH in g('cloud_upsert_parties', r'v_on := ([^;]*);').group(1)
         self.p_first = 'cur.version > 0' not in g('cloud_upsert_parties', r'v_hist := ([^;]*);').group(1)
-        self.erase = 'IF v_withheld' in y and 'DELETE FROM public.cloud_deal_history' in y
+        names = lambda pat: set(re.findall(r"'(\w+)'", (re.search(pat, y) or [''])[0]))
+        self.erase = names(r"h\.part = ANY \(ARRAY\[[^\]]*\]") if 'IF v_withheld' in y and 'DELETE FROM public.cloud_deal_history' in y else set()
+        self.d_fresh = "SET part_meta = jsonb_set(part_meta, '{_row,version}'" in d
         self.erase_on = 'IF v_withheld AND v_on THEN' in y
-        self.erase_copy = "SET old_value = h.old_value - 'identity'" in y
+        self.erase_copy = names(r"SET old_value = h\.old_value - ARRAY\[[^\]]*\]")
         begin = '-- REMOVED-PERSON:begin'
         arm = t.index("UPDATE public.cloud_deal_parties SET removed_at = now()")
         spots = [m.start() for m in re.finditer(re.escape(begin), t)]
@@ -80,6 +82,10 @@ class Model:
         for e, part, fields in re.findall(r"\('(deal|party)', '(\w+)', ARRAY\[([^\]]*)\]\)", a):
             self.parts[e][part] = [f.strip()[1:-1] for f in fields.split(',')]
         self.guard, self.compare, self.hide = M.ADD_OWNER in a, 'v_diff := o IS DISTINCT FROM n;' in a, M.ADD_WITHHELD in a
+        self.hidden = set(M.IDENTITY) if self.hide else set()
+        self.gap, self.plus = M.ADD_GAP in a, M.ADD_PLUS in a
+        self.counted, self.counted_if = M.ADD_ROWMETA in a or "jsonb_build_object('_row'" in a, 'IF v_meta IS DISTINCT FROM' in a
+        self.clock = set(re.findall(r"'rev', v_rev, '(\w+)', v_at", a))
         self.row_if = g('_cloud_deal_history_add', r"IF v_diff AND p_outcome (= 'changed'|<> 'removed') THEN").group(1)
         rule = lambda pat: re.search(pat, p, re.S)
         self.r_copy, self.r_copy_age = bool(rule(r"WHERE h\.part = 'removed'")), bool(rule(r"WHERE h\.part = 'removed' AND h\.received_at < v_cut"))
@@ -97,12 +103,19 @@ class Model:
         if self.guard and owner != self.uid:
             raise PermissionError
         meta, snap = copy.deepcopy(old.get('part_meta') or {}), {}
-        bump = lambda k: meta.setdefault(k, {'rev': 1}).update(rev=meta[k]['rev'] + 1) or meta[k]['rev']
+        was, seen = copy.deepcopy(meta), meta.get('_row')
+        floor = (seen or {}).get('floor', 1)
+        if self.gap and seen is not None and seen['version'] != old.get('version'):
+            floor = 1 + max([floor] + [v['rev'] for v in meta.values() if 'rev' in v])
+
+        def bump(k):
+            meta[k] = {'rev': max(meta.get(k, {}).get('rev', 1), floor) + 1, **{c: NOW for c in (self.clock if k != 'removed' else ())}}
+            return meta[k]['rev']
         ins = lambda part, rev, o, n, how: self.hist.append(dict(owner=owner, who=who, part=part, rev=rev, old=copy.deepcopy(o), new=copy.deepcopy(n), outcome=how, at=NOW))
         for part, fields in self.parts['deal' if who == 'deal' else 'party'].items():
             o, n = {f: self.at(old, f) for f in fields}, {f: self.at(new, f) for f in fields}
             diff = o != n if self.compare else True
-            if part == 'identity' and self.hide and new.get('details_withheld') is True:
+            if part in self.hidden and new.get('details_withheld') is True:
                 o = n = {'details_withheld': True}
             snap[part] = o
             rev = bump(part) if diff else None
@@ -110,7 +123,16 @@ class Model:
                 ins(part, rev, o, n, 'changed')
         if outcome != 'changed':
             ins('removed', bump('removed'), snap if outcome == 'removed' else None, None, outcome)
+        if self.counted and not (self.counted_if and meta == was):
+            meta['_row'] = {'floor': floor, 'version': (new.get('version') or 0) + (1 if self.plus and outcome == 'removed' else 0)}
         return meta
+
+    def revs(self, u, who):
+        """the current revision of every part, by the rule in the migration's header"""
+        row = self.deals[u] if who == 'deal' else self.people[(u, who)]
+        meta, parts = row['part_meta'], [*M.PARTS['deal']] if who == 'deal' else [*M.PARTS['party'], 'removed']
+        ok = '_row' in meta and meta['_row']['version'] == row['version']
+        return {p: max(meta.get(p, {}).get('rev', 1), meta['_row']['floor']) if ok else None for p in parts}
 
     def save(self, table, key, payload, h, owner, who, first, switch):
         row = table.setdefault(key, {'version': 0, 'removed_at': None, 'part_meta': {}, 'content_hash': None})
@@ -121,12 +143,14 @@ class Model:
         row.update({k: copy.deepcopy(v) for k, v in payload.items() if k not in ('content_hash', 'local_id', 'source_install_id')})
         row.update(content_hash=h, version=row['version'] + 1, removed_at=None)
         if who != 'deal' and row.get('details_withheld') and self.erase and (self.on and self.p_switch or not self.erase_on):
-            self.hist = [x for x in self.hist if not (x['owner'] == owner and x['who'] == who and x['part'] == 'identity')]
+            self.hist = [x for x in self.hist if not (x['owner'] == owner and x['who'] == who and x['part'] in self.erase)]
             for x in self.hist:
-                if self.erase_copy and x['owner'] == owner and x['who'] == who and x['part'] == 'removed' and x['old']:
-                    x['old'].pop('identity', None)
+                if x['owner'] == owner and x['who'] == who and x['part'] == 'removed' and x['old']:
+                    x['old'] = {k: v for k, v in x['old'].items() if k not in self.erase_copy}
         if (self.on or not switch) and (before['version'] > 0 or first):
             row['part_meta'] = self.add(owner, who, before, row, 'restored' if before['removed_at'] is not None else 'changed')
+        elif who == 'deal' and self.d_fresh and '_row' in row['part_meta']:
+            row['part_meta']['_row']['version'] = row['version']
         return status
 
     def up(self, u, k, h=None):
@@ -209,22 +233,44 @@ def run_model(extra):
     res['C_deal_first_none'] = w == [] and m.deals['AG']['part_meta'] == {}
     a, w = step(m.up, 'AG', 'deal_price')
     res['C_deal_price_one_row'] = [(x['part'], x['old'], x['new'], x['rev'], x['outcome']) for x in w] == [('sale_price', val('deal', 'sale_price', H.D1), val('deal', 'sale_price', H.D2), 2, 'changed')]
-    res['C_deal_meta'] = m.deals['AG']['part_meta'] == {'sale_price': {'rev': 2}}
+    res['C_deal_meta'] = m.deals['AG']['part_meta'] == {'sale_price': {'rev': 2, 'received_at': NOW}, '_row': {'floor': 1, 'version': 2}}
     a, w = step(m.up, 'AG', 'deal_price')
     res['C_deal_repeat_none'] = a['status'] == 'unchanged' and w == []
     a, w = step(m.up, 'AG', 'deal_price', 'b' * 64)
     res['C_deal_same_values_none'] = a['status'] == 'applied' and w == []
     a, w = step(m.up, 'AG', 'deal_address')
     res['C_deal_address_one_part'] = [(x['part'], x['old'], x['new']) for x in w] == [('address', val('deal', 'address', H.D1), val('deal', 'address', H.D3))]
+    res['C_no_false_gap'] = m.revs('AG', 'deal') == {**{p: 1 for p in M.PARTS['deal']}, 'sale_price': 2, 'address': 2}
     a, w = step(m.ppl, 'AG', 'people_first')
     res['C_people_first_none'] = w == []
     a, w = step(m.ppl, 'AG', 'people_notes_role')
     res['C_people_parts'] = a == ['applied', 'unchanged'] and sorted((x['who'], x['part'], str(x['old']), str(x['new'])) for x in w) == sorted(
         ('pt-4294-1', p, str(val('party', p, H.P1)), str(val('party', p, H.N1))) for p in ('role', 'notes'))
     a, w = step(m.ppl, 'AG', 'people_identity')
-    res['C_people_identity'] = len(w) == 2 and any(x['who'] == 'pt-4294-2' and x['part'] == 'identity' and x['old'] == val('party', 'identity', H.P2) for x in w)
+    res['C_people_company'] = len(w) == 2 and any(x['who'] == 'pt-4294-2' and x['part'] == 'company' and x['old'] == val('party', 'company', H.P2) for x in w)
+    a, w = step(m.ppl, 'AG', 'people_phone', 'pt-4294-1')
+    res['C_phone_alone'] = [(x['who'], x['part'], x['old'], x['new'], x['rev']) for x in w] == [('pt-4294-1', 'phones', val('party', 'phones', H.I1), val('party', 'phones', H.F1), 2)] \
+        and m.revs('AG', 'pt-4294-1') == {**{p: 1 for p in [*M.PARTS['party'], 'removed']}, 'role': 2, 'notes': 2, 'company': 2, 'phones': 2}
+
+    def gap(removed):
+        x = copy.deepcopy(m)
+        both = lambda: (x.revs('AG', 'deal').values(), x.revs('AG', 'pt-4294-1').values())
+        r0, n, x.on = both(), len(x.hist), False
+        x.up('AG', 'deal_first')
+        x.rmp('AG', 'pt-4294-1') if removed else x.ppl('AG', 'people_first', 'pt-4294-1')
+        n, x.on = len(x.hist) - n, True
+        r1 = both()
+        x.up('AG', 'deal_first', 'c' * 64)
+        x.ppl('AG', 'people_notes_role', 'pt-4294-1')
+        r2 = both()
+        above = [min(v or 0 for v in b) > max(a) for a, b in zip(r0, r2)]
+        return n == 0 and all(v is None for r in r1 for v in r), above, all(v is None for v in r1[1])
+    unknown, above, _ = gap(False)
+    res['C_gap_unknown'], res['C_gap_rebased'] = unknown, all(above)
+    _, above, person = gap(True)
+    res['C_gap_removed'] = person and above[1]
     a, w = step(m.rmp, 'AG', 'pt-4294-1')
-    res['C_removed_copy'] = len(w) == 1 and w[0]['outcome'] == 'removed' and w[0]['old'] == {p: val('party', p, H.I1) for p in M.PARTS['party']}
+    res['C_removed_copy'] = len(w) == 1 and w[0]['outcome'] == 'removed' and w[0]['old'] == {p: val('party', p, H.F1) for p in M.PARTS['party']}
     r = m.people[('AG', 'pt-4294-1')]
     res['C_removed_row_cleared'] = r['removed_at'] is not None and all(r[c] is None for c in ('display_name', 'company', 'emails', 'phones', 'notes'))
     a, w = step(m.rmp, 'AG', 'pt-4294-1')
@@ -337,6 +383,13 @@ def static_problems(files, readme=None):
             bad.append(f'rollback: does not put {fn} back byte for byte')
     if mig.count('REMOVED-PERSON:begin') != 2 or mig.count('REMOVED-PERSON:end') != 2 or 'REMOVED-PERSON' not in readme:
         bad.append('the removed-person piece is not marked twice in the migration and named in the README')
+    # the parts of a person: every part but role, primary and notes is hidden when withheld; each identity field alone
+    if set(M.PARTS['party']) - set(M.IDENTITY) != {'role', 'is_primary', 'notes'} or any(M.PARTS['party'][p] != [f] for p, f in (('name', 'display_name'), ('company', 'company'), ('emails', 'emails'), ('phones', 'phones'))):
+        bad.append('parts: a part of a person is neither hidden when withheld nor known to be harmless, or an identity field is not alone in its part')
+    if mig.count(M.IDENTITY_SQL) != 3 or re.search(r"v_meta[^;]*'at', v_at", mig):
+        bad.append('migration: the withheld list is not used three times, or part_meta names a clock "at"')
+    if 'must require deal_history' not in mig or 'must require `deal_history`' not in readme or 'DOES NOT ARBITRATE' not in mig or 'does not arbitrate' not in readme:
+        bad.append('the two written rules (deal_edits requires deal_history; records, does not arbitrate) are not in the migration and the README')
     # one version
     disk = [f for f in os.listdir(os.path.join(M.REPO, 'supabase', 'migrations')) if f.endswith(f'_{M.NAME}.sql')]
     if disk not in ([], [f'{V}_{M.NAME}.sql']):
@@ -432,6 +485,9 @@ def static_plants():
             ('a call without the test-database guard', sub(s0, H.GUARD, ''), None, 'guard'),
             ('a pg_temp function called with too many arguments', sub(s0, "s0 := pg_temp.script('AG', false);\n  -- the migration", "s0 := pg_temp.script('AG', false, 1);\n  -- the migration")
              if base[s0].count("s0 := pg_temp.script('AG', false);\n  -- the migration") == 1 else {**base, s0: base[s0].replace("pg_temp.script('AG', false)", "pg_temp.script('AG', false, 1)", 1)}, None, 'pg_temp.script'),
+            ('part_meta names a clock "at"', sub(M.MIG, "jsonb_build_object(r.part, " + M.PART_META, "jsonb_build_object(r.part, " + M.PART_META.replace("'received_at', v_at", "'at', v_at")), None, 'names a clock'),
+            ('the withheld list used twice only', sub(M.MIG, f"    IF r.part = ANY ({M.IDENTITY_SQL})", "    IF r.part = 'name'"), None, 'not used three times'),
+            ('a README without the rule for deal_edits', base, M.rd(README).replace('must require `deal_history`', 'x'), 'two written rules'),
             ('a README that leaves out a table', base, M.rd(README).replace('cloud_removed_installs', 'x').replace('cloud_deal_parties', 'x'), 'does not name')]
 
 

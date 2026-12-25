@@ -104,6 +104,8 @@ function buildPayloads(): Record<string, unknown> {
   out.people_identity = people();
   insertSourceLink(db, "sl-4294-2", "ct-4294-2", "google_contacts");
   out.people_withheld = people();
+  run("UPDATE contact_phones SET phone_e164 = '+15555550102', phone_display = '+15555550102' WHERE id = 'ph-4294-1'");
+  out.people_phone = people();
   db.close();
   return out;
 }
@@ -117,6 +119,12 @@ describe(`cloud deal parts and payloads [${DRIVER}]`, () => {
   it("every person field the desktop sends is in exactly one part", () => {
     expect(partyFields().sort()).toEqual([...PARTY_HASHED_FIELDS].sort());
     expect(partProblems(partyFields(), contract.party)).toEqual([]);
+  });
+
+  it("name, company, emails and phones of a person are separate parts (latest change wins per field)", () => {
+    for (const [part, field] of [["name", "display_name"], ["company", "company"], ["emails", "emails"], ["phones", "phones"]]) {
+      expect(contract.party.parts[part]).toEqual([field]);
+    }
   });
 
   it("a field added to the projection is reported (the check can fail)", () => {
@@ -146,6 +154,9 @@ describe(`cloud deal parts and payloads [${DRIVER}]`, () => {
     expect((p.deal_price.details as Record<string, unknown>).sale_price).toBe(495000);
     expect(p.deal_first.source_updated_at).toBe(AT);
     expect(p.people_first.map((r) => r.details_withheld)).toEqual([false, false]);
+    // the phone edit of pt-4294-1 changes the phones and nothing else
+    const changed = Object.keys(p.people_phone[0]).filter((k) => JSON.stringify(p.people_phone[0][k]) !== JSON.stringify(p.people_identity[0][k]));
+    expect(changed.sort()).toEqual(["content_hash", "phones"]);
     expect(p.people_withheld.map((r) => [r.local_id, r.details_withheld, r.display_name])).toEqual([
       ["pt-4294-1", false, "Robin Marsh"],
       ["pt-4294-2", true, null],

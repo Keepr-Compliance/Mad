@@ -1,7 +1,7 @@
 {
   "contract": "cloud-deal-parts",
   "version": 1,
-  "about": "Which stored fields of a cloud deal and of a person on it change together (a part). The history of deals and people (migration 20270106100000) keeps one row per changed part. supabase/tests/backlog-4294/gen.py writes the table in _cloud_deal_history_add from this file; electron/services/cloudSync/__tests__/cloudSyncDealParts-4294.test.ts fails when a field the desktop sends is in no part and not listed under not_recorded. A field 'details.x' is the key x of the details column.",
+  "about": "Which stored fields of a cloud deal and of a person on it change together (a part). The history of deals and people (migration 20270106100000) keeps one row per changed part. supabase/tests/backlog-4294/gen.py writes the table in _cloud_deal_history_add from this file; electron/services/cloudSync/__tests__/cloudSyncDealParts-4294.test.ts fails when a field the desktop sends is in no part and not listed under not_recorded. A field 'details.x' is the key x of the details column. name, company, emails and phones of a person are separate parts (the latest change wins per field); contact is what only the computer sets. The part name 'removed' and names that start with '_' are reserved.",
   "deal": {
     "parts": {
       "address": ["property_address", "property_street", "property_city", "property_state", "property_zip"],
@@ -37,7 +37,11 @@
       "role": ["role", "role_category", "specific_role"],
       "is_primary": ["is_primary"],
       "notes": ["notes"],
-      "identity": ["local_contact_id", "display_name", "company", "emails", "phones", "contact_source", "contact_deleted", "removed_reason", "details_withheld"]
+      "name": ["display_name"],
+      "company": ["company"],
+      "emails": ["emails"],
+      "phones": ["phones"],
+      "contact": ["local_contact_id", "contact_source", "contact_deleted", "removed_reason", "details_withheld"]
     },
     "not_recorded": {}
   }
