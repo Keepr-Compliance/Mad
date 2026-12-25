@@ -184,6 +184,7 @@ export const PENDING_WORDING: {
   readonly ai_conn_switch_off_title: PendingText;
   readonly ai_conn_switch_off_line: PendingText;
   readonly ai_conn_switch_off_confirm: PendingText;
+  readonly ai_conn_switch_not_in_plan: PendingText;
   // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
   readonly groups_title: PendingText;
   readonly groups_line: PendingText;
@@ -1110,6 +1111,12 @@ export const PENDING_WORDING: {
     servedAt: 'components/settings/AiConnectionsCard.tsx; the confirm button of that question',
     text: 'Turn off AI connections',
     approved: true,
+  },
+  ai_conn_switch_not_in_plan: {
+    id: 'CONN-S6',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; turning the switch off was refused because the plan does not include it (database code not_in_plan)',
+    text: 'Your plan does not include turning AI app connections off.',
+    approved: false,
   },
   // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
   // Read through lib/groups/texts.ts. Seen by a brokerage's admins and IT admins only.

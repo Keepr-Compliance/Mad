@@ -30,13 +30,14 @@ const LINE = PENDING_WORDING.ai_conn_switch_line.text;
 const ASK_TITLE = PENDING_WORDING.ai_conn_switch_off_title.text;
 const ASK_LINE = PENDING_WORDING.ai_conn_switch_off_line.text;
 const ASK_CONFIRM = PENDING_WORDING.ai_conn_switch_off_confirm.text;
+const NOT_IN_PLAN = PENDING_WORDING.ai_conn_switch_not_in_plan.text;
 
 export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) {
   const { isImpersonating } = useImpersonation();
   const [state, setState] = useState<AiConnectionsState>(initial);
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState<null | 'failed' | 'unconfirmed'>(null);
+  const [failed, setFailed] = useState<null | 'failed' | 'unconfirmed' | 'plan'>(null);
 
   if (isImpersonating) return null;
   if (!initial.planAllows && initial.enabled) return null;
@@ -50,7 +51,7 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
     try {
       const res = await setAiConnectionsEnabled(enabled);
       if (res.ok) setState(res.state);
-      else setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : 'failed');
+      else setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : res.error === 'not_in_plan' ? 'plan' : 'failed');
     } catch {
       setFailed('failed');
     } finally {
@@ -74,7 +75,7 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
             )}
             {failed && (
               <p className="text-sm text-red-600" role="alert">
-                {failed === 'unconfirmed' ? SWITCH_TEXT.unconfirmed : SWITCH_TEXT.failed}
+                {failed === 'unconfirmed' ? SWITCH_TEXT.unconfirmed : failed === 'plan' ? NOT_IN_PLAN : SWITCH_TEXT.failed}
               </p>
             )}
           </div>

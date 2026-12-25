@@ -216,7 +216,6 @@ describe('a change', () => {
 
   it.each<[string, (c: ReturnType<typeof pendingChange>) => void, string]>([
     ['refused', (c) => c.resolve({ ok: false, error: 'not_allowed' }), NOT_SAVED],
-    ['refused by the plan', (c) => c.resolve({ ok: false, error: 'not_in_plan' }), NOT_SAVED],
     ['thrown', (c) => c.reject(new Error('boom')), NOT_SAVED],
     ['saved but not read back', (c) => c.resolve({ ok: false, error: SAVED_UNCONFIRMED }), 'Saved, but the new state could not be confirmed. Reload to check.'],
   ])('%s: the previous state stays and the card says so; the next change clears it', async (_w, finish, text) => {
@@ -229,6 +228,26 @@ describe('a change', () => {
     expect(theSwitch()).toHaveAttribute('aria-checked', 'false');
     expect(theSwitch()).toBeEnabled();
     await userEvent.click(theSwitch());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('turning it off, refused by the plan', () => {
+  // the setter refuses `not_in_plan` only when turning OFF; a fresh page disables that click, so this is a page that was
+  // loaded before the plan changed
+  it('the switch stays on and the card says the plan does not include it; the next change clears it', async () => {
+    mockSet.mockResolvedValue({ ok: false, error: 'not_in_plan' });
+    render(<AiConnectionsCard initial={ON} />);
+    await userEvent.click(theSwitch());
+    await userEvent.click(confirmButton());
+    expect(mockSet.mock.calls).toEqual([[false]]);
+    expect((await screen.findByRole('alert')).textContent).toBe('Your plan does not include turning AI app connections off.');
+    expect(theSwitch()).toHaveAttribute('aria-checked', 'true');
+    expect(theSwitch()).toBeEnabled();
+    mockSet.mockResolvedValue({ ok: true, state: OFF });
+    await userEvent.click(theSwitch());
+    await userEvent.click(confirmButton());
+    await waitFor(() => expect(theSwitch()).toHaveAttribute('aria-checked', 'false'));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });

@@ -206,6 +206,7 @@ describe('the pending-wording registry', () => {
       ['ai_conn_switch_off_title', 'CONN-S3'], // BACKLOG-4297
       ['ai_conn_switch_off_line', 'CONN-S4'], // BACKLOG-4297
       ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
+      ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297, not approved yet
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -612,7 +613,7 @@ describe('the pending-wording registry', () => {
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
   });
 
-  it('the BACKLOG-4297 texts (CONN-*) are approved; each is served from the one file its entry names', () => {
+  it('the BACKLOG-4297 texts (CONN-*) are approved except CONN-S6; each is served from the one file its entry names', () => {
     const files: Record<string, string[]> = {
       ai_conn_switch_title: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_line: ['components/settings/AiConnectionsCard.tsx'],
@@ -623,12 +624,13 @@ describe('the pending-wording registry', () => {
       ai_conn_switch_off_title: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_off_line: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_off_confirm: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_not_in_plan: ['components/settings/AiConnectionsCard.tsx'],
     };
     expect(Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'))).toEqual(Object.keys(files));
     for (const [k, places] of Object.entries(files)) {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
       const says = e.servedAt.startsWith(`${places[0]};`);
-      expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
+      expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, k !== 'ai_conn_switch_not_in_plan', true, places]);
     }
   });
 
