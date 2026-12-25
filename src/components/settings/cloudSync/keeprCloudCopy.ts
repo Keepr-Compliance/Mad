@@ -163,4 +163,23 @@ export const KEEPR_CLOUD_COPY = {
   moveConfirmButton: "Use this computer",
   moveBusy: "Keepr Cloud moved a moment ago. Try again in a minute.",
   turnOffDropped: "Keepr Cloud moved to another computer before this computer could turn it off. Nothing was deleted online.",
+
+  // ---- BACKLOG-4274: the "Sync now" button and the "last synced" label.
+  syncNow: "Sync now",
+  syncing: "Syncing…",
+  synced: (ago: string) => `Synced ${ago}`,
+  notSyncedYet: "Not synced yet",
+  syncFailed: "Sync did not finish. Keepr will try again soon.",
+  cannotSync: {
+    off: "Turn on Keepr Cloud to sync.",
+    needs_confirmation: 'Click "Save this computer\'s deals" first.',
+    signed_out: "Sign in to sync.",
+    offline: "No internet connection.",
+    other_computer: "Keepr Cloud is saving from another computer.",
+    install_removed: 'Click "Save this computer\'s deals again" first.',
+    other_project: "This profile saves to a different Keepr Cloud.",
+    turning_off: "Keepr Cloud is turning off.",
+    update_needed: "Update Keepr to sync.",
+    paused: "Keepr Cloud is paused.",
+  },
 } as const;

@@ -190,8 +190,24 @@ export interface PassSummary {
    * selected row of a marked deal was still unsent. The watcher asks for the next pass (after its 10 s floor).
    */
   budgetExhausted?: boolean;
+  /** BACKLOG-4274: deals whose last try failed and that wait for their retry time (skipped or failed this pass). */
+  retryWaiting?: number;
   /** BACKLOG-4275 PR-5: what the attachments step did; absent when it did not run this pass. */
   files?: FileStepSummary;
+}
+
+/**
+ * BACKLOG-4274: a pass that saved and read everything it tried to. A deal, todo send, todo pull or attachments step
+ * that failed is not a success, nor is a pass that skipped a deal still waiting for its retry. Work left for the next pass (budgets, a partial pull) and a switched-off or full
+ * attachments step are not failures.
+ */
+export function passSucceeded(s: PassSummary): boolean {
+  if (s.outcome !== "done" || s.failed > 0 || (s.retryWaiting ?? 0) > 0) return false;
+  for (const step of [s.todos, s.pull, s.todosAfterPull]) {
+    if (step && (step.outcome === "failed" || step.outcome === "install_removed")) return false;
+  }
+  const stopped = s.files?.stopped ?? null;
+  return stopped === null || (FILE_STEP_STOP_CODES as readonly string[]).includes(stopped);
 }
 
 class StopPass extends Error {
@@ -225,6 +241,10 @@ const freshMessagePass = (uploadOn: boolean): MessagePassState => ({ uploadOn, f
 export class CloudSyncRunner {
   private running: Promise<PassSummary> | null = null;
   private queued = false;
+  /** BACKLOG-4274: the running pass itself; null while only an exclusive action holds the lock. */
+  private pass: Promise<PassSummary> | null = null;
+  /** BACKLOG-4274: per user, when the last successful pass finished (ISO). In memory only. */
+  private readonly succeededAt = new Map<string, string>();
   /** BACKLOG-4273: set at the start of every pass iteration (scheduled, watcher, wake, requested, queued re-run). */
   private lastPassStartMs: number | null = null;
   private stopRequested = false;
@@ -270,6 +290,16 @@ export class CloudSyncRunner {
 
   isRunning(): boolean {
     return this.running !== null;
+  }
+
+  /** BACKLOG-4274: the running pass, to wait for its summary; null when none runs (an exclusive action is not a pass). */
+  currentPass(): Promise<PassSummary> | null {
+    return this.pass;
+  }
+
+  /** BACKLOG-4274: when this user's last successful pass finished in this launch, or null. */
+  lastSucceededAt(userId: string): string | null {
+    return this.succeededAt.get(userId) ?? null;
   }
 
   /** BACKLOG-4273: when the last pass iteration started (ms since epoch), of any kind; null before the first. */
@@ -551,7 +581,9 @@ export class CloudSyncRunner {
     };
     this.running = loop().finally(() => {
       this.running = null;
+      this.pass = null;
     });
+    this.pass = this.running;
     return this.running;
   }
 
@@ -733,6 +765,7 @@ export class CloudSyncRunner {
       pull: pullSummary,
       todosAfterPull: afterPull,
       budgetExhausted: this.msgPass.budgetExhausted,
+      retryWaiting: store.countDealsWaitingToRetry(db, pinned.userId),
       ...(filesSummary ? { files: filesSummary } : {}),
     });
   }
@@ -846,6 +879,7 @@ export class CloudSyncRunner {
 
   private finish(summary: PassSummary): PassSummary {
     this.lastSummary = summary;
+    if (summary.state?.userId && passSucceeded(summary)) this.succeededAt.set(summary.state.userId, this.now().toISOString());
     // "Last saved" moves only when the server accepted a write in this pass.
     if (this.sentThisPass > 0 || summary.failed > 0) {
       try {

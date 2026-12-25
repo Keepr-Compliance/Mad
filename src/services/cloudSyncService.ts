@@ -9,10 +9,12 @@ import type {
   AiAppId,
   AiAppsStatus,
   CloudSyncDeleteForGoodResult,
+  CloudSyncNowResult,
   CloudSyncPullNowResult,
   CloudSyncRemovedDeal,
   CloudSyncRestoreResult,
   CloudSyncResult,
+  CloudSyncSyncStatus,
   CloudSyncView,
 } from "../../electron/types/ipc/window-api-cloud-sync";
 import type { CloudSyncRemovedOnlineDeal } from "../../electron/types/ipc/window-api-cloud-todos";
@@ -55,6 +57,22 @@ export const cloudSyncService = {
       return await window.api.cloudSync.pullNow();
     } catch {
       return { accepted: false, reason: "off" };
+    }
+  },
+  /** BACKLOG-4274: "Sync now". Answers when the pass ended. */
+  async syncNow(): Promise<CloudSyncNowResult> {
+    try {
+      return await window.api.cloudSync.syncNow();
+    } catch {
+      return { state: "failed" };
+    }
+  },
+  /** BACKLOG-4274: when the last successful pass finished (local read); null when main cannot be reached. */
+  async syncStatus(): Promise<CloudSyncSyncStatus | null> {
+    try {
+      return await window.api.cloudSync.syncStatus();
+    } catch {
+      return null;
     }
   },
   openAiApps: () => call(() => window.api.cloudSync.openAiApps()),

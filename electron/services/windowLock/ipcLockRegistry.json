@@ -85,6 +85,8 @@
     "cloud-sync:restore-deal": "refuse",
     "cloud-sync:restore-online-deal": "refuse",
     "cloud-sync:retry": "refuse",
+    "cloud-sync:sync-now": "refuse",
+    "cloud-sync:sync-status": "refuse",
     "cloud-sync:turn-off": "refuse",
     "cloud-sync:turn-on": "refuse",
     "cloud-sync:use-this-computer": "refuse",

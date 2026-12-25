@@ -10,7 +10,7 @@
  * the plan feature map already in memory carries a Keepr Cloud key.
  */
 import type { CloudClient } from "./cloudClient";
-import { CloudSyncRunner, type PassSummary, type RunnerDeps, type RunnerLog, type TodoActivity } from "./runner";
+import { CloudSyncRunner, passSucceeded, type PassSummary, type RunnerDeps, type RunnerLog, type TodoActivity } from "./runner";
 import { isNoticeSupported } from "./notice";
 import { TodoOutboxWatcher } from "./todoOutboxWatcher";
 import { otherComputerActive, parseState, type ReasonClass, type ServerState } from "./stateReader";
@@ -26,11 +26,14 @@ import { aiAppsStatus, disconnectAiApp, openAiApp, probeService, type AiAppsFetc
 import type {
   AiAppId,
   AiAppsStatus,
+  CloudSyncCannotSyncReason,
   CloudSyncDeleteForGoodResult,
+  CloudSyncNowResult,
   CloudSyncPausedReason,
   CloudSyncRemovedDeal,
   CloudSyncRestoreResult,
   CloudSyncResult,
+  CloudSyncSyncStatus,
   CloudSyncView,
 } from "../../types/ipc/window-api-cloud-sync";
 
@@ -100,6 +103,42 @@ export const PULL_REQUEST_MIN_GAP_MS = 15_000;
 export type PullRequestResult =
   | { accepted: true }
   | { accepted: false; reason: "off" | "running" | "backoff" | "recent" };
+
+const cannotRun = (reason: CloudSyncCannotSyncReason): CloudSyncNowResult => ({ state: "cannot_run", reason });
+
+/** BACKLOG-4274: what "Sync now" answers for a pass that ended (its own, or the running one it joined). */
+export function syncNowAnswer(summary: PassSummary): CloudSyncNowResult {
+  const outcome = summary.outcome;
+  switch (outcome) {
+    case "done":
+      return { state: passSucceeded(summary) ? "synced" : "failed" };
+    case "stopped":
+      return { state: "stopped" };
+    case "unknown_state":
+    case "queued":
+      return { state: "failed" };
+    case "idle":
+    case "not_enabled":
+      return cannotRun("off");
+    case "signed_out":
+    case "identity_mismatch":
+    case "wrong_account":
+      return cannotRun("signed_out");
+    case "paused":
+    case "blocked":
+      return cannotRun("paused");
+    case "needs_confirmation":
+    case "offline":
+    case "other_project":
+    case "install_removed":
+    case "other_computer":
+      return cannotRun(outcome);
+    default: {
+      const never: never = outcome;
+      return never;
+    }
+  }
+}
 
 export class CloudSyncService {
   readonly runner: CloudSyncRunner | null;
@@ -364,6 +403,96 @@ export class CloudSyncService {
     if (last !== null && this.now().getTime() - last < PULL_REQUEST_MIN_GAP_MS) return { accepted: false, reason: "recent" };
     void this.kick();
     return { accepted: true };
+  }
+
+  /**
+   * BACKLOG-4274: the person pressed "Sync now": one pass now, and its result. A pass already running is joined: its
+   * result is this answer, and no other pass is queued. An action that holds the pass lock is waited for first. Where
+   * no pass can run, the answer names why and nothing starts. The start is kick(), the timer's own entry; between the
+   * last running check and it there is no await, so the timer cannot start one in between. The schedule and the
+   * back-off are not touched.
+   */
+  async syncNow(): Promise<CloudSyncNowResult> {
+    const runner = this.runner;
+    if (!runner) return { state: "failed" };
+    let checked = false;
+    for (;;) {
+      const running = runner.currentPass();
+      if (running) return running.then(syncNowAnswer, () => ({ state: "failed" }) as const);
+      if (runner.isRunning()) {
+        await runner.whenIdle();
+        continue;
+      }
+      if (checked) break;
+      const refused = await this.cannotSync();
+      if (refused) return refused;
+      checked = true;
+    }
+    if (this.timer === null) return cannotRun("off");
+    const summary = await this.kick();
+    return summary ? syncNowAnswer(summary) : { state: "failed" };
+  }
+
+  /** BACKLOG-4274: why no pass can run now, from the same view the screen shows; null when one can. */
+  private async cannotSync(): Promise<CloudSyncNowResult | null> {
+    let view: CloudSyncView;
+    try {
+      view = await this.getView();
+    } catch {
+      return { state: "failed" };
+    }
+    switch (view.status) {
+      case "on":
+      case "error":
+        return view.installRemoved ? cannotRun("install_removed") : null;
+      case "off":
+      case "needs_confirmation":
+      case "other_computer":
+      case "turning_off":
+      case "update_needed":
+        return cannotRun(view.status);
+      case "not_active":
+        return cannotRun("paused");
+      case "hidden":
+        return cannotRun((await this.deps.identity.current()) ? "off" : "signed_out");
+      case "paused":
+        switch (view.pausedReason) {
+          case "offline":
+          case "other_project":
+            return cannotRun(view.pausedReason);
+          case "identity":
+          case "signed_out":
+            return cannotRun("signed_out");
+          case "unknown":
+            // The server's state could not be read (or this build does not know it).
+            return { state: "failed" };
+          default:
+            return cannotRun("paused");
+        }
+    }
+  }
+
+  /**
+   * BACKLOG-4274: when this user's last successful pass finished. Local reads only, no server call. After a restart,
+   * until a pass succeeds: the last clean pass that saved something. Never a time from before Keepr Cloud was turned
+   * on here, and null while it is off here.
+   */
+  async syncStatus(): Promise<CloudSyncSyncStatus> {
+    const none: CloudSyncSyncStatus = { lastSyncedAt: null };
+    const ref = this.deps.projectRef;
+    if (!ref || !this.runner || !this.deps.dbReady()) return none;
+    const session = await this.deps.identity.current();
+    if (!session) return none;
+    try {
+      const settings = store.getSettings(this.deps.db(), ref, session.userId);
+      const since = settings?.enabled === 1 ? settings.local_confirmed_at : null;
+      if (!since) return none;
+      const here = this.runner.lastSucceededAt(session.userId);
+      if (here !== null && here >= since) return { lastSyncedAt: here };
+      return { lastSyncedAt: store.lastCleanRunAt(this.deps.db(), ref, since) };
+    } catch {
+      return none;
+    }
   }
 
   /** Runs a pass when Keepr Cloud is on here; otherwise nothing. */
