@@ -260,11 +260,10 @@ TABLES = ("ALTER TABLE public.cloud_release_switches ADD COLUMN deal_history boo
           "  rev               bigint NOT NULL,\n"
           "  old_value         jsonb NULL,\n"
           "  new_value         jsonb NULL,\n"
-          "  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost')),\n"
+          "  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost', 'held')),\n"
           "  changed_by        text NOT NULL,\n"
           "  received_at       timestamptz NOT NULL DEFAULT now(),\n"
           "  source_updated_at timestamptz NULL,\n"
-          "  op_id             uuid NULL,\n"
           + FK + ");\n"
           "CREATE INDEX cloud_deal_history_entity_idx ON public.cloud_deal_history (owner_user_id, entity_id, id DESC);\n"
           "CREATE INDEX cloud_deal_history_deal_idx ON public.cloud_deal_history (cloud_deal_id, owner_user_id);\n"
@@ -314,7 +313,7 @@ HEADER = f"""-- ================================================================
 --   difference and raises floor above every revision given before, for every part, so an earlier base is never current again.
 -- RULE FOR LATER: a switch that lets deals or people be edited elsewhere (deal_edits) must require deal_history: revisions are
 --   counted only while deal_history is on.
--- Allowed now, written by nothing yet: outcome 'lost' and the column op_id (a later version would have to replace the CHECK).
+-- Allowed now, written by nothing yet: the outcomes 'lost' and 'held' (a later version would have to replace the CHECK).
 -- New columns: cloud_deals.part_meta, cloud_deal_parties.part_meta (jsonb, default an empty object).
 -- New table cloud_deal_history: RLS on, no policy, no privilege for PUBLIC, anon, authenticated or service_role. Its rows go
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
@@ -372,7 +371,7 @@ API = ('public', 'anon', 'authenticated', 'service_role')
 cls = lambda t: f"pg_catalog.to_regclass('public.{t}')"
 proc = lambda fn: f"pg_catalog.to_regprocedure({lit(SIG[fn])})"
 FK_DEF = 'FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES cloud_deals(id, owner_user_id) ON DELETE CASCADE'
-OUTCOME_DEF = "CHECK ((outcome = ANY (ARRAY['changed'::text, 'removed'::text, 'restored'::text, 'lost'::text])))"
+OUTCOME_DEF = "CHECK ((outcome = ANY (ARRAY['changed'::text, 'removed'::text, 'restored'::text, 'lost'::text, 'held'::text])))"
 ALL_PRIVS = 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
 
 
@@ -398,8 +397,6 @@ def state_rows():
                  " AND cardinality(k.conkey) = 2) = 1"))
     rows.append(('cloud_deal_history outcomes', "(SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_outcome_check'"
                  f" AND k.conrelid = {cls('cloud_deal_history')} AND k.convalidated) = {lit(OUTCOME_DEF)}"))
-    rows.append(('cloud_deal_history.op_id', "(SELECT NOT a.attnotnull AND NOT a.atthasdef AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'uuid'"
-                 f" FROM pg_catalog.pg_attribute a WHERE a.attrelid = {cls('cloud_deal_history')} AND a.attname = 'op_id' AND NOT a.attisdropped) IS TRUE"))
     for t in ('cloud_deals', 'cloud_deal_parties'):
         rows.append((f'{t}.part_meta', "(SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb'"
                      " FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum"

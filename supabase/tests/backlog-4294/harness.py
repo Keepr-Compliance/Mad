@@ -167,12 +167,12 @@ BEGIN
   END;
   RETURN r;
 END $h$;
--- one history row with an operation id and the given outcome: 'ok' or the error; undone
+-- one history row with the given outcome: 'ok' or the error; undone
 CREATE FUNCTION pg_temp.outcome(u text, o text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
   BEGIN
-    INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, outcome, changed_by, op_id)
-    VALUES (pg_temp.f(u), pg_temp.did(u), 'deal', pg_temp.did(u), 'stage', 2, o, 'desktop:x', gen_random_uuid());
+    INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, outcome, changed_by)
+    VALUES (pg_temp.f(u), pg_temp.did(u), 'deal', pg_temp.did(u), 'stage', 2, o, 'desktop:x');
     RAISE EXCEPTION 'undo-outcome';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-outcome' THEN RETURN SQLSTATE; END IF;
@@ -407,8 +407,8 @@ CHECK_BODY = (
     + P('C_no_api_role', "NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, '" + M.ALL_PRIVS + "')"
         " OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_add'] + "'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_purge'] + "'::regprocedure, 'EXECUTE'))", "'privileges'")
     + "  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused\n"
-    + P('C_outcomes', "pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost')",
-        "jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other'))")
+    + P('C_outcomes', "pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held'))",
+        "jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other'))")
     + "  -- the erasers\n"
     + "  b := pg_temp.erased('AG', 'off');\n"
     + P('C_turn_off_erases', "b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb", "b")

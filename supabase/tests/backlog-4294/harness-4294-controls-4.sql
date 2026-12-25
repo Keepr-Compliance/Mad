@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- BACKLOG-4294 phase 1 controls, call c4 (send order s0, c1, c2, c3, c4; stop unless s0 is OK). Per unit: migration 20270106100000
--- (md5 06c540b8d210a2d5f27d2ba90486cec2) as committed or with one named mutation on top, and its rollback.
+-- (md5 c245776e61c0f986a419dc45f1426757) as committed or with one named mutation on top, and its rollback.
 -- Units: clean, M_identity_one_part, M_meta_at, M_withheld_company_kept, M_gap_ignored, M_gap_hidden, M_row_version_stale, M_removal_not_counted, M_lost_refused, M_outcome_free.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4294/gen.py judge <saved answers> [s0]
 DO $guard4294$
@@ -300,12 +300,12 @@ BEGIN
   END;
   RETURN r;
 END $h$;
--- one history row with an operation id and the given outcome: 'ok' or the error; undone
+-- one history row with the given outcome: 'ok' or the error; undone
 CREATE FUNCTION pg_temp.outcome(u text, o text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
   BEGIN
-    INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, outcome, changed_by, op_id)
-    VALUES (pg_temp.f(u), pg_temp.did(u), 'deal', pg_temp.did(u), 'stage', 2, o, 'desktop:x', gen_random_uuid());
+    INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, outcome, changed_by)
+    VALUES (pg_temp.f(u), pg_temp.did(u), 'deal', pg_temp.did(u), 'stage', 2, o, 'desktop:x');
     RAISE EXCEPTION 'undo-outcome';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-outcome' THEN RETURN SQLSTATE; END IF;
@@ -458,11 +458,10 @@ $pre4294$;$m$, $m$ALTER TABLE public.cloud_release_switches ADD COLUMN deal_hist
   rev               bigint NOT NULL,
   old_value         jsonb NULL,
   new_value         jsonb NULL,
-  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost')),
+  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost', 'held')),
   changed_by        text NOT NULL,
   received_at       timestamptz NOT NULL DEFAULT now(),
   source_updated_at timestamptz NULL,
-  op_id             uuid NULL,
   CONSTRAINT cloud_deal_history_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id)
     REFERENCES public.cloud_deals(id, owner_user_id) ON DELETE CASCADE
 );$m$, $m$CREATE INDEX cloud_deal_history_entity_idx ON public.cloud_deal_history (owner_user_id, entity_id, id DESC);$m$, $m$CREATE INDEX cloud_deal_history_deal_idx ON public.cloud_deal_history (cloud_deal_id, owner_user_id);$m$, $m$ALTER TABLE public.cloud_deal_history ENABLE ROW LEVEL SECURITY;$m$, $m$REVOKE ALL ON TABLE public.cloud_deal_history FROM PUBLIC, anon, authenticated, service_role;$m$, $m$REVOKE TRUNCATE ON TABLE public.cloud_deal_history FROM anon, authenticated;$m$, $m$CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid, p_entity text, p_entity_id uuid, p_old jsonb, p_new jsonb,
@@ -942,8 +941,7 @@ BEGIN
     ('cloud_deal_history no privilege public', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_history') AND a.grantee = 0)),
     ('cloud_deal_history owner, row security, no policy', (SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_history')) IS TRUE),
     ('cloud_deal_history goes with its deal', (SELECT count(*) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_deal_fk' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.confrelid = pg_catalog.to_regclass('public.cloud_deals') AND k.confdeltype = 'c' AND k.convalidated AND cardinality(k.conkey) = 2) = 1),
-    ('cloud_deal_history outcomes', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_outcome_check' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.convalidated) = 'CHECK ((outcome = ANY (ARRAY[''changed''::text, ''removed''::text, ''restored''::text, ''lost''::text])))'),
-    ('cloud_deal_history.op_id', (SELECT NOT a.attnotnull AND NOT a.atthasdef AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'uuid' FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND a.attname = 'op_id' AND NOT a.attisdropped) IS TRUE),
+    ('cloud_deal_history outcomes', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_outcome_check' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.convalidated) = 'CHECK ((outcome = ANY (ARRAY[''changed''::text, ''removed''::text, ''restored''::text, ''lost''::text, ''held''::text])))'),
     ('cloud_deals.part_meta', (SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deals') AND a.attname = 'part_meta' AND NOT a.attisdropped) IS TRUE),
     ('cloud_deal_parties.part_meta', (SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deal_parties') AND a.attname = 'part_meta' AND NOT a.attisdropped) IS TRUE),
     ('switch column default false', (SELECT a.attnotnull AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = 'false' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches') AND a.attname = 'deal_history' AND NOT a.attisdropped) IS TRUE),
@@ -1487,7 +1485,7 @@ BEGIN
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -1691,7 +1689,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -1899,7 +1897,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2108,7 +2106,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_parties(uuid, uuid, u
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2313,7 +2311,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2536,7 +2534,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_deal(uuid, jsonb) FRO
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2746,7 +2744,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -2954,7 +2952,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, t
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -3076,7 +3074,7 @@ BEGIN
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -3198,7 +3196,7 @@ BEGIN
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_no_api_role', pg_temp.pass(NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_function_privilege(x::name, 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, 'public._cloud_deal_history_purge()'::regprocedure, 'EXECUTE')), left(('privileges')::text, 900)));
   -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused
-  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.op_id IS NOT NULL OR h.outcome = 'lost'), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'other')))::text, 900)));
+  res := res || jsonb_build_object('C_outcomes', pg_temp.pass(pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held')), left((jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other')))::text, 900)));
   -- the erasers
   b := pg_temp.erased('AG', 'off');
   res := res || jsonb_build_object('C_turn_off_erases', pg_temp.pass(b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb, left((b)::text, 900)));
@@ -3220,7 +3218,7 @@ END $h$;
 DO $unitsc4$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c4', 'migration_md5', '06c540b8d210a2d5f27d2ba90486cec2', 'rollback_md5', '00521b77ed6f3e9b15ea329e14ded39b');
+  meta := jsonb_build_object('call', 'c4', 'migration_md5', 'c245776e61c0f986a419dc45f1426757', 'rollback_md5', '00521b77ed6f3e9b15ea329e14ded39b');
   r := NULL;
   t0 := clock_timestamp();
   BEGIN

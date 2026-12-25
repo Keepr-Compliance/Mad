@@ -18,7 +18,7 @@
 --   difference and raises floor above every revision given before, for every part, so an earlier base is never current again.
 -- RULE FOR LATER: a switch that lets deals or people be edited elsewhere (deal_edits) must require deal_history: revisions are
 --   counted only while deal_history is on.
--- Allowed now, written by nothing yet: outcome 'lost' and the column op_id (a later version would have to replace the CHECK).
+-- Allowed now, written by nothing yet: the outcomes 'lost' and 'held' (a later version would have to replace the CHECK).
 -- New columns: cloud_deals.part_meta, cloud_deal_parties.part_meta (jsonb, default an empty object).
 -- New table cloud_deal_history: RLS on, no policy, no privilege for PUBLIC, anon, authenticated or service_role. Its rows go
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
@@ -101,11 +101,10 @@ CREATE TABLE public.cloud_deal_history (
   rev               bigint NOT NULL,
   old_value         jsonb NULL,
   new_value         jsonb NULL,
-  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost')),
+  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost', 'held')),
   changed_by        text NOT NULL,
   received_at       timestamptz NOT NULL DEFAULT now(),
   source_updated_at timestamptz NULL,
-  op_id             uuid NULL,
   CONSTRAINT cloud_deal_history_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id)
     REFERENCES public.cloud_deals(id, owner_user_id) ON DELETE CASCADE
 );
@@ -618,8 +617,7 @@ BEGIN
     ('cloud_deal_history no privilege public', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_history') AND a.grantee = 0)),
     ('cloud_deal_history owner, row security, no policy', (SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_history')) IS TRUE),
     ('cloud_deal_history goes with its deal', (SELECT count(*) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_deal_fk' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.confrelid = pg_catalog.to_regclass('public.cloud_deals') AND k.confdeltype = 'c' AND k.convalidated AND cardinality(k.conkey) = 2) = 1),
-    ('cloud_deal_history outcomes', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_outcome_check' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.convalidated) = 'CHECK ((outcome = ANY (ARRAY[''changed''::text, ''removed''::text, ''restored''::text, ''lost''::text])))'),
-    ('cloud_deal_history.op_id', (SELECT NOT a.attnotnull AND NOT a.atthasdef AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'uuid' FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND a.attname = 'op_id' AND NOT a.attisdropped) IS TRUE),
+    ('cloud_deal_history outcomes', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_deal_history_outcome_check' AND k.conrelid = pg_catalog.to_regclass('public.cloud_deal_history') AND k.convalidated) = 'CHECK ((outcome = ANY (ARRAY[''changed''::text, ''removed''::text, ''restored''::text, ''lost''::text, ''held''::text])))'),
     ('cloud_deals.part_meta', (SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deals') AND a.attname = 'part_meta' AND NOT a.attisdropped) IS TRUE),
     ('cloud_deal_parties.part_meta', (SELECT a.attnotnull AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'jsonb' AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = '''{}''::jsonb' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_deal_parties') AND a.attname = 'part_meta' AND NOT a.attisdropped) IS TRUE),
     ('switch column default false', (SELECT a.attnotnull AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = 'false' FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches') AND a.attname = 'deal_history' AND NOT a.attisdropped) IS TRUE),

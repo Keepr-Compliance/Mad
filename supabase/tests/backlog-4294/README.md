@@ -59,8 +59,10 @@ revisions must write it first for such a row.
 **Rule for later:** a switch that lets deals or people be edited elsewhere (`deal_edits`) must require `deal_history`, because
 revisions are counted only while it is on.
 
-`outcome` also allows `lost`, and `op_id` (uuid, NULL) exists. Nothing writes either yet. They are here because the cumulative
-production post-check pins the text of every CHECK, so allowing `lost` later would mean replacing a pinned CHECK.
+`outcome` also allows `lost` (an edit that did not win) and `held` (a value sent back from a deal that may not change); nothing
+writes them yet. They are allowed now because adding one later means replacing the CHECK (the whole table is read again under an
+exclusive lock) whose value list the cumulative production post-check holds as a must. An operation id is NOT here: a nullable
+column can be added later without rewriting the table.
 
 ## If this version is no longer the newest
 
@@ -72,17 +74,19 @@ version before it is applied anywhere: change `V` and `RANGE_END` in `migration.
 ## If the answer to question 3 is no
 
 Question 3: may a removed person's details stay online for 30 days, so that a removal can be undone? This is built as yes, in
-one piece marked `REMOVED-PERSON` in the migration. For a no, before the migration is applied anywhere:
+one piece marked `REMOVED-PERSON` in the migration. For a no, before the migration is applied anywhere (these steps are written
+from reading; they have not been run as a whole):
 
 1. `migration.py`: delete `REMOVED_BLOCK` and the lines that build `NEW_TOMB`, and take `cloud_tombstone` out of `REPLACED`,
    `OLD_MD5` and `NEW`. The function then keeps the body it has today: the block is the only change to it.
 2. `migration.py`: delete `PURGE_COPY`, its use in `PURGE`, and `n_copies`.
 3. `harness.py`: delete the checks `C_removed_copy`, `C_removed_row_cleared`, `C_removed_repeat_none` and `C_purge_copy`, and the
    mutations `M_switch_ignored_removed`, `M_copy_after_clear`, `M_no_copy`, `M_copy_on_repeat`, `M_removed_not_cleared`,
-   `M_withheld_copy_kept` and `M_purge_no_copy_rule`. `C_purge_keeps_fresh` then expects 0 copies, and `C_restored_one_row`
-   revision 4 (the removal is then a save that was not counted, so the next one raises every revision of that person).
-   `C_gap_removed` stays as it is.
-4. `gen.py`: the static rule that counts the marks, and the model's `copy_*` fields.
+   `M_withheld_copy_kept`, `M_purge_no_copy_rule`, `M_purge_no_age` and `M_removal_not_counted`. `C_purge_keeps_fresh` then
+   expects 0 copies and needs a mutation of its own (no age in `PURGE:gone`). `C_restored_one_row` then expects revision 4: the
+   removal is a save that was not counted, so the next one raises every revision of that person. `C_gap_removed` stays.
+4. `migration.py`: `ADD_PLUS` (a removal counts one version more) has no use any more.
+5. `gen.py`: the static rule that counts the marks, and the model's `copy_*` fields.
 
 Earlier edits of that person (a changed phone number, say) are a separate thing: they stay until the person has been removed
 for 30 days (`PURGE:gone`). A no may be meant to cover those too; ask.
@@ -167,4 +171,4 @@ The release list, any desktop change, and the production stage in `../backlog-42
 branch can be green: until then its `gen.py check`, the two kits that load it (`../backlog-4272-rehearsal/`) and
 `broker-portal/__tests__/migrations/mcp-prod-postchecks-4263.test.ts` are red, because they list every cloud migration. It needs at
 least: the DO tags `$pre4294$`, `$cron4294$`, `$post4294$`; the version in `apply-order.txt`; a new named final, with
-`final-4297p1` frozen; and the CHECK texts of `cloud_deal_history`.
+`final-4293p2b` frozen; and the CHECK texts of `cloud_deal_history`.
