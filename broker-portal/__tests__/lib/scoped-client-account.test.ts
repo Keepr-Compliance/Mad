@@ -62,7 +62,7 @@ function scoped() {
   const rec = recordingServiceClient();
   return {
     ...rec,
-    client: createScopedClient(rec.client, TARGET_USER_ID, TARGET_ORG_ID),
+    client: createScopedClient(rec.client, TARGET_USER_ID, TARGET_ORG_ID, { kind: 'organization' }),
   };
 }
 

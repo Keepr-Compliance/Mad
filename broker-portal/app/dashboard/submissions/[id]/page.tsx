@@ -208,17 +208,20 @@ export default async function SubmissionDetailPage({ params }: PageProps) {
     redirect('/dashboard');
   }
 
-  const [submission, messages, attachments] = await Promise.all([
-    getSubmission(id, client),
-    getMessages(id, client),
-    getAttachments(id, client),
-  ]);
+  const submission = await getSubmission(id, client);
 
   // BACKLOG-3403: a submission still 'uploading' is not finished; it opens as
   // not found, before anything below reads it or marks it under review.
   if (!submission || submission.status === 'uploading') {
     notFound();
   }
+
+  // BACKLOG-4293: only after the submission itself was readable. In a support
+  // session these two tables carry no scope of their own (lib/scoped-client.ts).
+  const [messages, attachments] = await Promise.all([
+    getMessages(submission.id, client),
+    getAttachments(submission.id, client),
+  ]);
 
   // Build full status history by walking the parent submission chain
   const { history: rawHistory, rootCreatedAt } = await getFullStatusHistory(submission, client);
@@ -231,7 +234,7 @@ export default async function SubmissionDetailPage({ params }: PageProps) {
   // the one place). Support sessions are read-only and get nothing.
   const capabilities = isImpersonating
     ? NO_CAPABILITIES
-    : await getReviewCapabilities(submission.organization_id);
+    : await getReviewCapabilities(submission);
 
   // Mark as under_review when broker first opens (don't await - fire and forget)
   // This prevents agent from resubmitting while broker is reviewing
