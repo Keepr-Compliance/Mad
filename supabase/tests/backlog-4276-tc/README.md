@@ -10,7 +10,7 @@ Every `.sql` file here and `supabase/migrations/20261220200000_backlog_4276_team
 | `rollback-20261220200000.sql` | the eight replaced functions back byte for byte; the new objects dropped |
 | `postcheck-20261220200000.sql` | read-only, one row: `all_ok`, `checks`, `failed` |
 | `harness-4276tc-*.sql` | nine staged calls, each rolled back. WRITTEN, NOT SENT |
-| `later-pins.json` | every function body the thirteen later migrations pin, with file:line and the source commit |
+| `later-pins.json` | every function the thirteen later migrations pin: the md5 in force after all of them, its last writer, its pins with file:line, the source commit |
 
 Checks (CI, job "Harness Python Gates", part `rest`): `python3 -I gen.py check`, `python3 -I gen.py selftest`, and the
 negative control `python3 -I gen.py selftest --control-green-ok` (must exit 1). They read text only. Nothing here has run
@@ -95,7 +95,11 @@ modes, so mode b skips none of them. The call `r` is the rehearsal that must be 
 - the apply file's own statements, its ledger row included;
 - the eight bodies and the two new ones equal this kit's text (`R_eight_bodies`);
 - a before/after inventory of every function in `public`: exactly those ten differ (`R_inventory_exact`);
-- every body the later versions pin equals its pin (`R_later_pins`; the table in the file names file:line for each);
+- every function the later versions pin has the body it must have after all of them (`R_later_pins`; the table in the file
+  names file:line for each). `later-pins.json` is derived by rule: the last migration that writes a function decides its
+  body; a pin in a migration's pre-check describes the body before it, so it counts only when neither that migration nor a
+  later one writes the function; a function left without a pin that counts takes the md5 of its last writer's text
+  (`computed`). `gen.py check` refuses a list that breaks the rule. A failing list in this call's answer is never cut;
 - `list_deal_messages` and `get_message` answer as before for a personal connection, the same for a combined one, refuse a
   team-only one (`not_connected`), and answer `not_entitled` with Keepr Cloud off.
 

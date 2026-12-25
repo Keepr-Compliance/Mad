@@ -635,67 +635,151 @@ _HEX = re.compile(r"'([0-9a-f]{32})'")
 _SIGRE = re.compile(r"'(public\.[a-z_0-9]+\([^')]*\))'")
 
 
+_TYPES = {'int': 'integer', 'int4': 'integer', 'int8': 'bigint', 'bool': 'boolean', 'timestamp with time zone': 'timestamptz', 'varchar': 'character varying'}
+
+
+def _type(t):
+    t = re.sub(r'\s+', ' ', t.strip()).lower()
+    arr = '[]' if t.endswith('[]') else ''
+    t = t[:-2].strip() if arr else t
+    return _TYPES.get(t, t) + arr
+
+
+def _split(text):
+    out, depth, cur = [], 0, ''
+    for ch in text:
+        depth += (ch in '([') - (ch in ')]')
+        if ch == ',' and depth == 0:
+            out.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    return [x for x in out + [cur] if x.strip()]
+
+
 def norm_sig(s):
-    s = s.replace('timestamp with time zone', 'timestamptz')
-    return re.sub(r'\s*,\s*', ',', s)
+    m = re.fullmatch(r'(public\.\w+)\((.*)\)', s.strip(), re.S)
+    return f"{m.group(1)}({','.join(_type(x) for x in _split(m.group(2)))})"
+
+
+def definitions(text):
+    """(signature, line, body md5 or None for a DROP) of every top-level function statement of a migration, in order"""
+    out, i = [], 0
+    pat = re.compile(r'^(CREATE (?:OR REPLACE )?FUNCTION|DROP FUNCTION(?: IF EXISTS)?)\s+(?:public\.)?"?(\w+)"?\s*\(', re.M | re.I)
+    while True:
+        m = pat.search(text, i)
+        if not m:
+            return out
+        depth, k = 1, m.end()
+        while depth:
+            depth += (text[k] == '(') - (text[k] == ')')
+            k += 1
+        args = re.sub(r'--[^\n]*', '', text[m.end():k - 1])
+        line = text[:m.start()].count('\n') + 1
+        if m.group(1).upper().startswith('DROP'):
+            out.append((norm_sig(f'public.{m.group(2)}({args})'), line, None))
+            i = k
+            continue
+        types = []
+        for a in _split(args):
+            w = re.split(r'\s+DEFAULT\s+|\s*:?=\s*', a.strip(), maxsplit=1, flags=re.I)[0].split()
+            if w[0].upper() in ('OUT', 'TABLE'):
+                continue
+            if w[0].upper() in ('IN', 'INOUT', 'VARIADIC'):
+                w = w[1:]
+            types.append(_type(' '.join(w[1:])))   # every parameter of these migrations is named
+        d = re.compile(r'\bAS\s+(\$\w*\$)', re.I).search(text, k)
+        end = text.index(d.group(1), d.end())
+        out.append((f"public.{m.group(2)}({','.join(types)})", line, md5(text[d.end():end])))
+        i = end + len(d.group(1))
+
+
+def pin_holds(pin, writer_version):
+    """a pre-check pin: nobody from its own migration on writes the function; any other pin: nobody after it does"""
+    return pin['version'] > writer_version if pin['phase'] == 'pre' else pin['version'] >= writer_version
 
 
 def later_pins(ref):
-    """every (function, body md5) pair the thirteen later migrations, their per-kit post-checks and the per-version and
-    last named post-checks of backlog-4263-prod hold on `ref`, with file:line. The value in force after all thirteen is the
-    one its newest holder names in a post-check; every other value is listed with the reason it is not checked"""
+    """The body every function the later versions pin must have once ALL of them are applied. By rule:
+      - the last writer of a signature is the last migration in version order (of every migration on `ref`) that creates,
+        replaces or drops it; the body is read from that migration's text;
+      - a pin in a migration's PRE-check describes the body BEFORE that migration: it holds only when neither that
+        migration nor a later one writes the function. Any other pin (a post-check) holds only when no later migration
+        writes it;
+      - a pin that does not hold is never a source, even when its md5 happens to be the right one;
+      - a signature left without a pin that holds takes the md5 of its last writer's text, marked computed;
+      - every pin that holds must equal the md5 of the last writer's text, or this stops."""
     git = lambda *a: subprocess.run(['git', '-C', REPO, *a], capture_output=True, text=True, check=True).stdout
     sha = git('rev-parse', ref).strip()
     names = git('ls-tree', '-r', '--name-only', sha, 'supabase/migrations', 'supabase/tests').split('\n')
+    migs = sorted(n for n in names if re.fullmatch(r'supabase/migrations/\d+_.*\.sql', n) and os.path.basename(n)[:14] != V)
+    writer = {}
+    for n in migs:
+        for sig, line, h in definitions(git('show', f'{sha}:{n}')):
+            writer[sig] = {'version': re.match(r'\d+', os.path.basename(n)).group(0), 'src': f'{n}:{line}', 'md5': h}
     files = []
     for v in KNOWN_LATER:
         files += [n for n in names if n.startswith(f'supabase/migrations/{v}_')]
         files += [n for n in names if re.fullmatch(r'supabase/tests/backlog-[\w-]+/postcheck-' + v + r'\.sql', n)]
     files.append('supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql')
-    found, dropped = [], {}
+    by, odd = {}, []
     for n in files:
-        t = git('show', f'{sha}:{n}')
-        lines = t.split('\n')
+        lines = git('show', f'{sha}:{n}').split('\n')
         post_from = next((i for i, l in enumerate(lines) if re.match(r'DO \$post', l)), 0 if 'postcheck-' in n else len(lines))
-        if n.startswith('supabase/migrations/'):
-            for i, l in enumerate(lines):
-                m = re.match(r'DROP FUNCTION (?:IF EXISTS )?(public\.[a-z_0-9]+\(.*\));', l)
-                if m:
-                    dropped[norm_sig(m.group(1))] = f'{n}:{i + 1}'
+        version = KNOWN_LATER[-1] if 'final-' in n else re.search(r'\d{14}', n).group(0)
         for i, l in enumerate(lines):
             if l.startswith('--'):
                 continue
             for h in _HEX.finditer(l):
-                sigs = _SIGRE.findall(l)
-                back = i
+                sigs, back = _SIGRE.findall(l), i
                 while not sigs and back > 0 and i - back < 12:
                     back -= 1
                     sigs = _SIGRE.findall(lines[back])
-                found.append({'sig': norm_sig(sigs[-1]) if sigs else None, 'md5': h.group(1), 'src': f'{n}:{i + 1}', 'post': i >= post_from})
-    order = lambda f: (0 if 'final-' in f['src'] else 1, re.search(r'(\d{14})', f['src']).group(1) if re.search(r'(\d{14})', f['src']) else '', f['post'])
-    by = {}
-    for f in found:
-        by.setdefault(f['sig'], []).append(f)
-    checked, unchecked = [], []
-    ours = {norm_sig(s): f for f, s in SIG.items()}
-    for sig, fs in sorted(by.items(), key=lambda x: x[0] or ''):
-        if sig is None:
-            unchecked += [{'sig': None, 'md5': f['md5'], 'src': [f['src']], 'why': 'not a function body pin (no function named near it)'} for f in fs]
-            continue
+                pin = {'src': f'{n}:{i + 1}', 'phase': 'post' if i >= post_from else 'pre', 'version': version, 'md5': h.group(1)}
+                if sigs:
+                    by.setdefault(norm_sig(sigs[-1]), []).append(pin)
+                else:
+                    odd.append(pin)
+    assert not odd, ('a pin with no function named near it', odd)
+    ours = {norm_sig(s) for s in SIG.values()}
+    checked, unchecked, wrong = [], [], []
+    for sig, pins in sorted(by.items()):
+        w = writer.get(sig)
         if sig in ours:
-            unchecked.append({'sig': sig, 'md5': fs[0]['md5'], 'src': [f['src'] for f in fs], 'why': 'one of the eight: this migration replaces it; checked against the new body instead'})
-            continue
-        if sig in dropped:
-            unchecked.append({'sig': sig, 'md5': fs[0]['md5'], 'src': [f['src'] for f in fs], 'why': f'dropped by {dropped[sig]}'})
-            continue
-        best = max((f for f in fs), key=order)
-        final = [f for f in fs if 'final-4297p1' in f['src']]
-        same = [f for f in fs if f['md5'] == best['md5']]
-        assert not final or final[0]['md5'] == best['md5'], (sig, best, final, 'the newest pin is not the cumulative one')
-        checked.append({'sig': sig, 'md5': best['md5'], 'src': [f['src'] for f in same]})
-        for h in sorted({f['md5'] for f in fs} - {best['md5']}):
-            unchecked.append({'sig': sig, 'md5': h, 'src': [f['src'] for f in fs if f['md5'] == h], 'why': f"an earlier body; the one in force is pinned at {best['src']}"})
+            unchecked.append({'sig': sig, 'pins': pins, 'why': 'one of the eight: this migration replaces it; checked against the new body instead'})
+        elif w is None:
+            unchecked.append({'sig': sig, 'pins': pins, 'why': 'no migration on the ref writes it at top level, so its last writer is not known'})
+        elif w['md5'] is None:
+            unchecked.append({'sig': sig, 'pins': pins, 'why': f"dropped by {w['src']}"})
+        else:
+            holds = [p for p in pins if pin_holds(p, w['version'])]
+            wrong += [(sig, p, w) for p in holds if p['md5'] != w['md5']]
+            checked.append({'sig': sig, 'md5': w['md5'], 'writer': {'src': w['src'], 'version': w['version']}, 'computed': not holds, 'pins': holds})
+            gone = [p for p in pins if p not in holds]
+            if gone:
+                unchecked.append({'sig': sig, 'pins': gone, 'why': f"describe an earlier body: last written by {w['src']}"})
+    assert not wrong, ('a pin that should hold is not the md5 of its last writer', wrong)
     return {'source_commit': sha, 'files': files, 'checked': checked, 'unchecked': unchecked}
+
+
+def later_pin_problems(d):
+    """the committed list against the rule (the later files are not on every branch, so this reads the list alone)"""
+    bad = []
+    for e in d['checked']:
+        w = e['writer']
+        for p in e['pins']:
+            if not pin_holds(p, w['version']):
+                bad.append(f"later-pins.json: {e['sig']} cites {p['src']} ({p['phase']}-check of {p['version']}), but {w['src']} writes the function after that point")
+            if p['md5'] != e['md5']:
+                bad.append(f"later-pins.json: {e['sig']}: {p['src']} holds another md5 than the entry")
+        if e['computed'] != (not e['pins']):
+            bad.append(f"later-pins.json: {e['sig']} is {'marked' if e['computed'] else 'not marked'} computed, with {len(e['pins'])} pin(s)")
+        if re.match(r'\d+', os.path.basename(w['src'])).group(0) != w['version']:
+            bad.append(f"later-pins.json: {e['sig']}: the writer's version is not its file's")
+    sigs = [e['sig'] for e in d['checked']]
+    if len(set(sigs)) != len(sigs):
+        bad.append('later-pins.json: a signature twice')
+    return bad
 
 
 LATER = json.loads(rd(LATER_P)) if os.path.exists(os.path.join(REPO, LATER_P)) else {'source_commit': '-', 'files': [], 'checked': [], 'unchecked': []}
@@ -782,6 +866,7 @@ def static_problems(files):
         bad.append('later-pins.json does not cover every later version')
     if not LATER['checked']:
         bad.append('later-pins.json is missing or empty')
+    bad += later_pin_problems(LATER)
     return bad + H.static_problems(files)
 
 
@@ -793,6 +878,8 @@ def main(argv):
         d = later_pins(argv[2])
         with open(os.path.join(REPO, LATER_P), 'w', encoding='utf-8') as f:
             f.write(json.dumps(d, indent=1) + '\n')
+        pins = [p for e in d['checked'] + d['unchecked'] for p in e['pins']]
+        print(f"pins read: {len(pins)}, of them in a pre-check: {sum(p['phase'] == 'pre' for p in pins)}; computed from text: {[e['sig'] for e in d['checked'] if e['computed']]}")
         print(f"later-pins.json: {len(d['checked'])} checked, {len(d['unchecked'])} not checked, from {len(d['files'])} files at {d['source_commit']}")
         return 0
     if cmd in ('write', 'check'):

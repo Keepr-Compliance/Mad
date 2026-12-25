@@ -371,6 +371,11 @@ def P(name, cond, detail):
     return f"  res := res || jsonb_build_object('{name}', pg_temp.pass({cond}, left(({detail})::text, 900)));\n"
 
 
+def PL(name, cond, detail):
+    """a check whose failing answer is a list: never cut (pg_temp.pass keeps 300 characters)"""
+    return f"  res := res || jsonb_build_object('{name}', CASE WHEN coalesce({cond}, false) THEN 'PASS' ELSE 'FAIL: ' || coalesce(({detail})::text, '-') END);\n"
+
+
 V_KEYS = 'age_seconds,client_name,message_email_days,message_scope,message_text_days,nonce,notice_version,ok,provider,redirect_host,replaces_existing,request_id,scope,team'
 CLAIM_KEYS = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id'
 LIST_KEYS = 'email_days,id,message_scope_max,messages,team,team_reconnect,templates_reconnect,text_days'
@@ -533,13 +538,13 @@ CHECK_BODY = (
 R_BODY = (
     APPLY_STEP
     + "  d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());\n"
-    + P('R_eight_bodies', "NOT EXISTS (SELECT 1 FROM pg_temp.t_eight e WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(e.sig)) IS DISTINCT FROM e.want)",
+    + PL('R_eight_bodies', "NOT EXISTS (SELECT 1 FROM pg_temp.t_eight e WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(e.sig)) IS DISTINCT FROM e.want)",
         "(SELECT jsonb_agg(e.sig) FROM pg_temp.t_eight e WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(e.sig)) IS DISTINCT FROM e.want)")
-    + P('R_inventory_exact', "d -> 'removed' = '[]'::jsonb AND d -> 'facts' = '[]'::jsonb AND d -> 'added' = (SELECT jsonb_agg(to_regprocedure(e.sig)::text ORDER BY to_regprocedure(e.sig)::text COLLATE \"C\") FROM pg_temp.t_eight e WHERE e.added)"
+    + PL('R_inventory_exact', "d -> 'removed' = '[]'::jsonb AND d -> 'facts' = '[]'::jsonb AND d -> 'added' = (SELECT jsonb_agg(to_regprocedure(e.sig)::text ORDER BY to_regprocedure(e.sig)::text COLLATE \"C\") FROM pg_temp.t_eight e WHERE e.added)"
         " AND d -> 'body' = (SELECT jsonb_agg(to_regprocedure(e.sig)::text ORDER BY to_regprocedure(e.sig)::text COLLATE \"C\") FROM pg_temp.t_eight e WHERE NOT e.added)", 'd')
     + "  IF pg_temp.tx('mode') = 'b' THEN\n"
-    + "    b := (SELECT coalesce(jsonb_agg(jsonb_build_object('sig', x.sig, 'want', x.want, 'got', x.got, 'src', x.src)), '[]') FROM (SELECT q.*, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(q.sig)) AS got FROM pg_temp.t_pins q) x WHERE x.got IS DISTINCT FROM x.want);\n"
-    + P('R_later_pins', "b = '[]'::jsonb AND (SELECT count(*) FROM pg_temp.t_pins) = %(NPINS)s", 'b')
+    + "    b := (SELECT coalesce(jsonb_agg(jsonb_build_array(x.sig, left(x.want, 8), left(x.got, 8)) ORDER BY x.sig), '[]') FROM (SELECT q.*, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(q.sig)) AS got FROM pg_temp.t_pins q) x WHERE x.got IS DISTINCT FROM x.want);\n"
+    + PL('R_later_pins', "b = '[]'::jsonb AND (SELECT count(*) FROM pg_temp.t_pins) = %(NPINS)s", 'b')
     + "  ELSE\n    res := res || jsonb_build_object('R_later_pins', 'NOT RUN: mode a');\n  END IF;\n"
     + P('R_ledger', "EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V}') AND (pg_temp.tx('mode') = 'a' OR (SELECT max(m.version) FROM supabase_migrations.schema_migrations m) = '{LAST}')",
         "(SELECT max(m.version) FROM supabase_migrations.schema_migrations m)")
@@ -554,7 +559,7 @@ R_BODY = (
 
 
 def check_names(call):
-    return re.findall(r"jsonb_build_object\('([A-Z][A-Za-z0-9_]+)', pg_temp\.pass", R_BODY if call == 'r' else CHECK_BODY)
+    return re.findall(r"jsonb_build_object\('([A-Z][A-Za-z0-9_]+)', (?:pg_temp\.pass|CASE WHEN)", R_BODY if call == 'r' else CHECK_BODY)
 
 
 def mutations():
@@ -678,7 +683,7 @@ def units_block(call, names):
            "    'server_version_num', current_setting('server_version_num'), 'transaction_timeout', coalesce(current_setting('transaction_timeout', true), 'not on this server'), 'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));"]
     if call == 'r':
         out += ["  meta := meta || jsonb_build_object('pins_checked', CASE WHEN pg_temp.tx('mode') = 'b' THEN (SELECT count(*) FROM pg_temp.t_pins) ELSE 0 END,",
-                "    'pins_not_checked', (SELECT coalesce(jsonb_agg(jsonb_build_array(n.sig, left(n.want, 8), n.why)), '[]') FROM pg_temp.t_unchecked n)",
+                "    'pins_not_checked', (SELECT coalesce(jsonb_agg(jsonb_build_array(n.sig, n.want, n.why)), '[]') FROM pg_temp.t_unchecked n)",
                 "      || CASE WHEN pg_temp.tx('mode') = 'a' THEN jsonb_build_array(jsonb_build_array('every pin of the later versions', '-', 'mode a: the later versions are not in this database')) ELSE '[]'::jsonb END);"]
     for u in names:
         out += ["  r := NULL;",
@@ -701,8 +706,8 @@ def units_block(call, names):
 
 def pins_tables():
     eight = ',\n'.join(f"  ({lit(G.ALL_SIG[f])}, '{G.ALL_PINS[f]}', {str(f in G.ADDED).lower()})" for f in G.ALL_SIG)
-    pins = ',\n'.join(f"  ({lit(p['sig'])}, '{p['md5']}', {lit('; '.join(p['src']))})" for p in G.LATER['checked'])
-    unc = ',\n'.join(f"  ({lit(p['sig'] or '-')}, '{p['md5']}', {lit(p['why'])}, {lit('; '.join(p['src']))})" for p in G.LATER['unchecked'])
+    pins = ',\n'.join(f"  ({lit(p['sig'])}, '{p['md5']}', {lit('; '.join(x['src'] for x in p['pins']) or 'computed from ' + p['writer']['src'])})" for p in G.LATER['checked'])
+    unc = ',\n'.join(f"  ({lit(p['sig'] or '-')}, '{','.join(sorted({x['md5'][:8] for x in p['pins']}))}', {lit(p['why'])}, {lit('; '.join(x['src'] for x in p['pins']))})" for p in G.LATER['unchecked'])
     return ("CREATE TEMP TABLE t_eight (sig text, want text, added boolean) ON COMMIT DROP;\nINSERT INTO pg_temp.t_eight VALUES\n" + eight + ";\n"
             f"-- every body the later versions pin, from their files at {G.LATER['source_commit']} (later-pins.json): signature, md5, file:line\n"
             "CREATE TEMP TABLE t_pins (sig text, want text, src text) ON COMMIT DROP;\nINSERT INTO pg_temp.t_pins VALUES\n" + pins + ";\n"
@@ -991,7 +996,7 @@ def judge(text, only=None):
                 continue
             bad += [f'{call} {u}: {c} missing' for c in names if c not in got]
             if u == 'clean':
-                bad += [f'{call} clean: {c} {str(got[c])[:300]}' for c in names if c in got and got[c] != (NOT_RUN if c in na else 'PASS')]
+                bad += [f'{call} clean: {c} {got[c]}' for c in names if c in got and got[c] != (NOT_RUN if c in na else 'PASS')]
                 continue
             if got.get('T_applied') != 'PASS':
                 bad.append(f'{call} {u}: the variant did not apply ({str(got.get("T_applied"))[:160]})')
@@ -1126,6 +1131,26 @@ def selftest(green_ok=False):
     one = [(c, u, k) for c, (g, _) in CALLS.items() for u in g for k in muts_of(c)[u][2]]
     missed = [x for x in one if not judge(but(x[0], x[1], x[2], 'PASS'))]
     say(not missed, f'judge: each named check alone staying green is caught ({len(one)} plants)', str(missed) if missed else '')
+    every = 'FAIL: ' + json.dumps([[e['sig'], e['md5'][:8], '00000000'] for e in G.LATER['checked']])
+    shown = '\n'.join(report(but('r', 'clean', 'R_later_pins', every), 'r')[1])
+    say(all(e['sig'] in shown for e in G.LATER['checked']), f"judge: a failing list prints every name ({len(G.LATER['checked'])}; {len(every)} characters)")
+    # the pin rule: a pre-check pin of the migration that itself replaces the function (the shape that went wrong), a pin
+    # older than the last writer, a pin with another md5, an entry that hides that it was computed
+    pick = lambda want: next(i for i, e in enumerate(G.LATER['checked']) if want(e))
+    comp, pinned = pick(lambda e: e['computed']), pick(lambda e: e['pins'])
+
+    def pin_plant(i, change):
+        d = cp(G.LATER)
+        change(d['checked'][i])
+        return G.later_pin_problems(d)
+    before = lambda e: e.update(computed=False, md5='0' * 32, pins=[{'src': e['writer']['src'], 'phase': 'pre', 'version': e['writer']['version'], 'md5': '0' * 32}])
+    for what, i, change, words in (('a before pin of the migration that replaces the function', comp, before, 'pre-check of'),
+                                   ('a post pin older than the last writer', pinned, lambda e: e['pins'][0].update(phase='post', version='20200101000000'), 'writes the function after'),
+                                   ('a pin with another md5', pinned, lambda e: e['pins'][0].update(md5='0' * 32), 'holds another md5'),
+                                   ('a computed entry not marked', comp, lambda e: e.update(computed=False), 'not marked computed')):
+        got = pin_plant(i, change)
+        say(any(words in g for g in got), 'pin rule red: ' + what, got[0] if got else 'green')
+    say(G.later_pin_problems(G.LATER) == [], 'pin rule: the committed list is clean')
     # every mutation is applied to the committed text: at least one line differs, and it is printed
     for call in ('s0', 'r'):
         for u, mut in muts_of(call).items():
