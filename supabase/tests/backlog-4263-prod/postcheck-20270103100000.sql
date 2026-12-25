@@ -5,7 +5,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK 20270103100000 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 81 MUST HOLD, 5 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 82 MUST HOLD, 5 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._cloud_file_trim_limit_mb(uuid)', 'bf524741a17c3589500d1d6673b3e384', 'postgres', 'false', 's', 'plpgsql', 'search_path=""', 'integer', 'false', 'false', 'u'),
@@ -100,6 +100,7 @@ sweep_want(sig) AS (VALUES
     ('public._cloud_files_upload_open(text)')),
 trg(name, tbl, want) AS (SELECT NULL::text, NULL::text, NULL::text WHERE false),
 dat(name, want) AS (VALUES
+    ('body md5 of _cloud_autosave_license(uuid)', '4b5ec675a427f67e2eb93b659b0dc782'),
     ('body md5 of _override_effective(jsonb)', '26712da774939f12ce15b9c62b6ceeea')),
 rule(kind, must) AS (VALUES
     ('anon-callable list', true),
@@ -274,7 +275,7 @@ checks(id, kind, want, got) AS (
     FROM trg g
   UNION ALL
   SELECT 'data ' || d.name, 'data value', d.want,
-         CASE d.name WHEN 'body md5 of _override_effective(jsonb)' THEN (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._override_effective(jsonb)')) END
+         CASE d.name WHEN 'body md5 of _cloud_autosave_license(uuid)' THEN (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_autosave_license(uuid)')) WHEN 'body md5 of _override_effective(jsonb)' THEN (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._override_effective(jsonb)')) END
     FROM dat d
   UNION ALL
   SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,

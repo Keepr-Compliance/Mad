@@ -41373,7 +41373,7 @@
         "indexes": 0,
         "cron_jobs": 0,
         "ledger_rows": 1,
-        "must_hold": 81,
+        "must_hold": 82,
         "report_only": 5
       },
       "pins": {
@@ -41786,6 +41786,11 @@
           "label": "MUST HOLD",
           "kind": "ledger row",
           "want": "true"
+        },
+        "data body md5 of _cloud_autosave_license(uuid)": {
+          "label": "MUST HOLD",
+          "kind": "data value",
+          "want": "4b5ec675a427f67e2eb93b659b0dc782"
         },
         "data body md5 of _override_effective(jsonb)": {
           "label": "MUST HOLD",
@@ -467494,7 +467499,7 @@
         "indexes": 32,
         "cron_jobs": 4,
         "ledger_rows": 49,
-        "must_hold": 4107,
+        "must_hold": 4108,
         "report_only": 333
       },
       "pins": {
@@ -489677,6 +489682,11 @@
           "label": "MUST HOLD",
           "kind": "data value",
           "want": "true"
+        },
+        "data body md5 of _cloud_autosave_license(uuid)": {
+          "label": "MUST HOLD",
+          "kind": "data value",
+          "want": "4b5ec675a427f67e2eb93b659b0dc782"
         },
         "data body md5 of _override_effective(jsonb)": {
           "label": "MUST HOLD",

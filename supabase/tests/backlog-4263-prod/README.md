@@ -145,7 +145,7 @@ Not pinned: totals of functions or cron jobs, row counts, other versions in the 
 | `postcheck-20261231100000.sql` | 72 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 8 |
 | `postcheck-20270101100000.sql` | 88 | 5 | 3 | 0 | 2 | 0 | 0 | 6 | 1 | 0 | 29 | 8 |
 | `postcheck-20270102100000.sql` | 22 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 8 |
-| `postcheck-20270103100000.sql` | 81 | 5 | 4 | 0 | 0 | 1 | 3 | 0 | 0 | 0 | 29 | 8 |
+| `postcheck-20270103100000.sql` | 82 | 5 | 4 | 0 | 0 | 1 | 3 | 0 | 0 | 0 | 29 | 8 |
 | `postcheck-final-249.sql` | 1922 | 162 | 94 | 5 | 13 | 20 | 55 | 54 | 15 | 4 | 20 | 8 |
 | `postcheck-final-m1.sql` | 2116 | 186 | 98 | 5 | 17 | 20 | 56 | 87 | 23 | 4 | 20 | 8 |
 | `postcheck-final-m2.sql` | 2163 | 189 | 100 | 5 | 17 | 20 | 59 | 88 | 23 | 4 | 20 | 8 |
@@ -172,7 +172,7 @@ Not pinned: totals of functions or cron jobs, row counts, other versions in the 
 | `postcheck-final-4295w1.sql` | 3947 | 324 | 189 | 7 | 24 | 20 | 105 | 140 | 31 | 4 | 29 | 8 |
 | `postcheck-final-4297p1.sql` | 4032 | 329 | 192 | 7 | 26 | 20 | 105 | 146 | 32 | 4 | 29 | 8 |
 | `postcheck-final-4293p2b.sql` | 4050 | 330 | 193 | 7 | 26 | 20 | 105 | 146 | 32 | 4 | 29 | 8 |
-| `postcheck-final-4275trim.sql` | 4107 | 333 | 196 | 7 | 26 | 20 | 108 | 146 | 32 | 4 | 29 | 8 |
+| `postcheck-final-4275trim.sql` | 4108 | 333 | 196 | 7 | 26 | 20 | 108 | 146 | 32 | 4 | 29 | 8 |
 
 ## Callable `mcp_*` functions at each stage
 
@@ -315,8 +315,8 @@ five functions and three policies `20261230110000` replaces or alters, and the b
 texts are pinned as the md5 of the catalogue's text without `public.` and with white space collapsed (`gen.py`,
 `MEASURED_POLICY_MD5`). The kits' own post-checks in `../backlog-4293/` and `../backlog-4293-p2b/` stay as they are.
 Quota trim (`20270103100000`): it replaces `cloud_blob_erase_claim`, so its files pin the new body and the earlier finals stay as
-they are. They also pin the body of `_override_effective`, which the new functions call. The kit's own post-check is
-`../backlog-4275-trim/postcheck-20270103100000.sql`.
+they are. They also pin the bodies of `_cloud_autosave_license` and `_override_effective`, which the new functions call. The
+kit's own post-check is `../backlog-4275-trim/postcheck-20270103100000.sql`.
 
 ## Files
 

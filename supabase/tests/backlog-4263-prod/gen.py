@@ -726,7 +726,7 @@ _ROWS_MULTI = 'broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],time
 RELIED_BODIES = {'20261230100000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
                  '20261230110000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
                  '20270102100000': ('can_review_submission(uuid)',),
-                 '20270103100000': ('_override_effective(jsonb)',)}
+                 '20270103100000': ('_cloud_autosave_license(uuid)', '_override_effective(jsonb)')}
 KIT_POSTCHECKS = {'20261230100000': 'supabase/tests/backlog-4293/postcheck-20261230100000.sql',
                   '20261230110000': 'supabase/tests/backlog-4293/postcheck-20261230110000.sql',
                   '20270102100000': 'supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql',
@@ -2701,8 +2701,8 @@ five functions and three policies `20261230110000` replaces or alters, and the b
 texts are pinned as the md5 of the catalogue's text without `public.` and with white space collapsed (`gen.py`,
 `MEASURED_POLICY_MD5`). The kits' own post-checks in `../backlog-4293/` and `../backlog-4293-p2b/` stay as they are.
 Quota trim (`20270103100000`): it replaces `cloud_blob_erase_claim`, so its files pin the new body and the earlier finals stay as
-they are. They also pin the body of `_override_effective`, which the new functions call. The kit's own post-check is
-`../backlog-4275-trim/postcheck-20270103100000.sql`.
+they are. They also pin the bodies of `_cloud_autosave_license` and `_override_effective`, which the new functions call. The
+kit's own post-check is `../backlog-4275-trim/postcheck-20270103100000.sql`.
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 
