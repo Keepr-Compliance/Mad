@@ -9,7 +9,8 @@
  *
  * One run:
  *   1. rpc/cloud_blob_erase_claim  -> fenced blobs to erase, objects with no blob row, owners to scrub
- *      (live mode also hard-deletes rows removed more than 24 h ago and fences unreferenced blobs, in SQL)
+ *      (live mode first trims people over a lowered attachment limit, then hard-deletes rows removed more than 24 h
+ *      ago and fences unreferenced blobs, all in SQL; an error of the trim is counted, trim_errors, and the run goes on)
  *   2. live only: Storage API remove of the exact object names, chunks of 100
  *   3. rpc/cloud_blob_erase_finish -> deletes only blob rows whose object is gone
  *   4. rpc/cloud_blob_erase_scrub  -> one batch per owner per round, round-robin, oldest move first, until every
@@ -62,6 +63,9 @@ export interface EraseCounts {
   scrub_ms: number;
   note_errors?: number;
   listing_capped: number;
+  /** Blobs the claim fenced for people over a lowered attachment limit, and the people (or the whole trim) that failed. */
+  trim_blobs: number;
+  trim_errors: number;
 }
 
 interface ClaimResult {
@@ -221,6 +225,7 @@ export function emptyCounts(mode: "dry_run" | "live"): EraseCounts {
     mode, blobs_listed: 0, rowless_listed: 0, objects_removed: 0, rowless_removed: 0, remove_errors: 0,
     blob_rows_deleted: 0, blob_rows_kept: 0, scrub_owners: 0, scrub_rounds: 0, scrub_batches: 0,
     rows_scrubbed: 0, rows_would_scrub: 0, scrub_skipped: 0, scrub_errors: 0, scrub_owners_left: 0, scrub_ms: 0, listing_capped: 0,
+    trim_blobs: 0, trim_errors: 0,
   };
 }
 
@@ -301,7 +306,10 @@ export async function handleRequest(req: Request, deps: HandlerDeps): Promise<Re
     counts.rowless_listed = rowless.length;
     counts.scrub_owners = owners.length;
     // the claim hit its listing limit: more fenced blobs or rowless objects wait for the next run
-    counts.listing_capped = Number((claim as { counts?: { listing_capped?: unknown } })?.counts?.listing_capped) || 0;
+    const claimed = (claim as { counts?: Record<string, unknown> })?.counts;
+    counts.listing_capped = Number(claimed?.listing_capped) || 0;
+    counts.trim_blobs = Number(claimed?.trim_blobs) || 0;
+    counts.trim_errors = Number(claimed?.trim_errors) || 0;
 
     // ── Erase bytes first ─────────────────────────────────────────────────
     const finishIds: string[] = [];
@@ -344,7 +352,8 @@ export async function handleRequest(req: Request, deps: HandlerDeps): Promise<Re
 
     // A blob row kept after its remove succeeded means the object is still there: bytes not erased.
     const eraseShort = removeShort || counts.blob_rows_kept > 0;
-    const failed = eraseShort || counts.scrub_errors > 0;
+    // A failed trim leaves copies online that should have gone: the run is partial, its erase and scrub are not affected.
+    const failed = eraseShort || counts.scrub_errors > 0 || counts.trim_errors > 0;
     stage = "note";
     let noteFailed = false;
     try {
@@ -358,7 +367,7 @@ export async function handleRequest(req: Request, deps: HandlerDeps): Promise<Re
     }
     const degraded = failed || noteFailed;
     deps.log(JSON.stringify({ cloud_blob_erase: degraded ? "partial" : "ok", ...counts }));
-    if (degraded) await captureFailure(deps, eraseShort ? "remove" : counts.scrub_errors > 0 ? "scrub" : "note", 0, counts, runId);
+    if (degraded) await captureFailure(deps, eraseShort ? "remove" : counts.scrub_errors > 0 ? "scrub" : counts.trim_errors > 0 ? "trim" : "note", 0, counts, runId);
     await checkIn(deps, checkInId, degraded ? "error" : "ok", (deps.now() - started) / 1000);
     return json({ outcome: degraded ? "partial" : "ok", ...counts });
   } catch (err) {
