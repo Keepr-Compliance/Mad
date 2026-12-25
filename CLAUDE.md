@@ -661,6 +661,8 @@ gh pr merge <PR-NUMBER> --merge
 
 When making UI/CSS changes, match the existing reference implementation exactly. If the user says "make it look like X", study X pixel-by-pixel before writing code. Do not substitute icons, layouts, or spacing without asking.
 
+**Before designing or building any new portal interface** (page, toolbar, list, form, dialog in `admin-portal/` or `broker-portal/`), load `.claude/skills/interface-design/SKILL.md`. It lists the shared components in `packages/ui` and `packages/design-system` with a reference page for each, the phone kit to use below `md` (768px), the wide-width rules, and the pre-PR and review checklists.
+
 ## Code Standards
 
 ### TypeScript
