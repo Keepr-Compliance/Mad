@@ -1114,6 +1114,151 @@ describe("keepr-prod-apply.js", () => {
     expect(existsSync(s.armFile)).toBe(false);
     expect(s.calls.slice(2).map((c) => c.query)).toEqual(tc.map((e) => (e.kind === "apply" ? tool.APPLY_PREFIX : tool.READ_PREFIX) + blob(e.path).toString("utf8")));
   });
+  // accept (BACKLOG-4276, ruling 413fade7). Result shape as logged for a post-check that raises through a cast:
+  // {"time":…,"status":400,"cls":"refused","sqlstate":"22P02","elapsed_ms":…,"error":null}; the sender writes it here itself.
+  describe("accept", () => {
+    const READS = [LIST[0], LIST[1], LIST[3]];
+    const ERR_22P02 = pgError("22P02", 'invalid input syntax for type integer: "POSTCHECK FAILED: one term"');
+    const RESET = () => Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+    const NOTICE = "0123abcd";
+    const accepted = (s: ReturnType<typeof sitting>) => (existsSync(s.logDir) ? readdirSync(s.logDir) : []).filter((f) => f.endsWith(".accepted"));
+    const relist = (s: ReturnType<typeof sitting>, entries: Array<{ kind: string; path: string; bytes: Buffer }>) => {
+      for (const e of entries) { mkdirSync(path.dirname(path.join(s.repo, e.path)), { recursive: true }); writeFileSync(path.join(s.repo, e.path), e.bytes); }
+      const list = `# test list\n${entries.map((e, i) => `${String(i + 1).padStart(3, "0")}|${e.kind}|${e.path}|${md5(e.bytes)}|${e.bytes.length}`).join("\n")}\n`;
+      writeFileSync(path.join(s.repo, tool.LIST_REL), list);
+      s.listMd5 = md5(list);
+    };
+    const asIs = (e: Entry) => ({ kind: e.kind, path: e.path, bytes: blob(e.path) });
+    // Arms, then runs `next` once per reply.
+    const sendAll = async (s: ReturnType<typeof sitting>, ...replies: Reply[]) => {
+      await s.arm();
+      s.replies.push(...replies);
+      const codes: number[] = [];
+      for (let i = 0; i < replies.length; i++) codes.push(await s.go("next"));
+      return codes;
+    };
+    const expectRefused = async (s: ReturnType<typeof sitting>, seq: string, message: RegExp) => {
+      const calls = s.calls.length;
+      const code = await s.go("accept", seq, "--notice", NOTICE);
+      expect([code, accepted(s)]).toEqual([1, []]);
+      expect(s.out.pop()).toMatch(message);
+      expect(s.calls).toHaveLength(calls);
+    };
+
+    test("three reads, the second refused 22P02: accept 2, then next sends the third and the list completes", async () => {
+      expect(READS.map((e) => e.kind)).toEqual(["read", "read", "read"]);
+      const s = sitting(READS);
+      expect(await sendAll(s, OK, ERR_22P02)).toEqual([0, 2]);
+      const logged = JSON.parse(readFileSync(path.join(s.logDir, "002.1.result"), "utf8"));
+      expect(logged).toEqual({ time: expect.any(Number), status: 400, cls: "refused", sqlstate: "22P02", elapsed_ms: expect.any(Number), error: null });
+      expect(existsSync(s.armFile)).toBe(false);
+      expect(await s.go("accept", "2", "--notice", NOTICE)).toBe(0); // no arm needed, none written
+      expect(s.out.pop()).toBe(`PRODUCTION accepted entry 002 attempt 1 (refused 22P02), notice row ${NOTICE}`);
+      expect(existsSync(s.armFile)).toBe(false);
+      expect(s.calls).toHaveLength(2);
+      expect(accepted(s)).toEqual(["002.accepted"]);
+      expect(JSON.parse(readFileSync(path.join(s.logDir, "002.accepted"), "utf8"))).toEqual({ time: expect.any(Number), seq: 2,
+        path: READS[1].path, file_md5: READS[1].md5, notice: NOTICE, attempt: 1, sqlstate: "22P02", list_md5: s.listMd5 });
+      expect(await sendAll(s, OK)).toEqual([0]);
+      expect(s.calls[2].query).toBe(tool.READ_PREFIX + blob(READS[2].path).toString("utf8"));
+      expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent")).sort()).toEqual(["001.1.intent", "002.1.intent", "003.1.intent"]);
+      expect(existsSync(s.armFile)).toBe(false);
+    });
+
+    test("state names an accepted entry as accepted, not ok, with its notice row; resolve and a second accept still refuse it", async () => {
+      const s = sitting(READS);
+      await sendAll(s, OK, ERR_22P02);
+      const line = `PRODUCTION entry 002 accepted, not ok: attempt 1 refused 22P02, notice row ${NOTICE}`;
+      await s.arm();
+      s.replies.push(OK, OK);
+      expect(await s.go("state")).toBe(0);
+      expect(s.out).not.toContain(line);
+      expect(await s.go("accept", "2", "--notice", NOTICE)).toBe(0); // an arm in place is neither needed nor used up
+      expect(existsSync(s.armFile)).toBe(true);
+      expect(await s.go("state")).toBe(0);
+      expect(s.out.filter((l) => / accepted, not ok/.test(l))).toEqual([line]);
+      const stateAnswer = path.join(s.logDir, readdirSync(s.logDir).filter((f) => /^state-\d+\.answer$/.test(f)).sort().pop() as string);
+      for (const verdict of ["applied", "not-applied"]) expect(await s.go("resolve", "2", verdict, "--read", stateAnswer)).toBe(1);
+      expect(s.out.pop()).toMatch(/a refusal needs the owner/);
+      expect(await s.go("accept", "2", "--notice", "ffffffff")).toBe(1);
+      expect(s.out.pop()).toBe("refused: 002.accepted already exists");
+      expect(JSON.parse(readFileSync(path.join(s.logDir, "002.accepted"), "utf8")).notice).toBe(NOTICE);
+    });
+
+    test("accept on an apply entry is refused", async () => {
+      const s = sitting();
+      expect(await sendAll(s, OK, ERR_22012)).toEqual([0, 2]);
+      await expectRefused(s, "2", /entry 002 is an apply; only a read can be accepted/);
+    });
+
+    test("accept on an unknown result, or on an attempt with no result file, is refused", async () => {
+      const s = sitting(READS);
+      expect(await sendAll(s, OK, RESET())).toEqual([0, 3]);
+      await expectRefused(s, "2", /entry 002 has no known result/);
+      rmSync(path.join(s.logDir, "002.1.answer")); // what a killed run leaves: the intent only
+      rmSync(path.join(s.logDir, "002.1.result"));
+      await expectRefused(s, "2", /entry 002 has no known result/);
+    });
+
+    test.each(["55P03", "40P01"])("accept on a lock refusal (%s) is refused", async (code) => {
+      const s = sitting(READS);
+      expect(await sendAll(s, OK, pgError(code, "lock"))).toEqual([0, 2]);
+      await expectRefused(s, "2", /entry 002 was refused on a lock/);
+    });
+
+    test("accept on an entry with an ok result is refused", async () => {
+      const s = sitting(READS);
+      expect(await sendAll(s, OK)).toEqual([0]);
+      await expectRefused(s, "1", /entry 001 already has an ok result/);
+    });
+
+    test("accept on an entry with no attempt is refused, with and without a log directory", async () => {
+      const s = sitting(READS);
+      await expectRefused(s, "2", /entry 002 has no attempt to accept/);
+      expect(await sendAll(s, OK)).toEqual([0]);
+      await expectRefused(s, "2", /entry 002 has no attempt to accept/);
+    });
+
+    test("a missing or malformed notice, a bad seq and extra words are refused", async () => {
+      const s = sitting(READS);
+      await sendAll(s, OK, ERR_22P02);
+      for (const args of [[], ["2"], ["2", "--notice"], ["2", NOTICE], ["2", "--notice", ""], ["2", "--notice", "0123abc"], ["2", "--notice", "0123abcde"],
+        ["2", "--notice", "0123ABCD"], ["2", "--notice", "0123abcg"], ["2", "--notice", `${NOTICE}\n`], ["2", "--notice", NOTICE, "x"],
+        ["0", "--notice", NOTICE], ["4", "--notice", NOTICE], ["-1", "--notice", NOTICE], ["2.0", "--notice", NOTICE], ["x", "--notice", NOTICE]]) {
+        expect([args, await s.go("accept", ...args), s.out.pop()]).toEqual([args, 1, "refused: usage accept <seq> --notice <notice-row-8hex>"]);
+      }
+      expect(accepted(s)).toEqual([]);
+    });
+
+    test("a refusal of another file at that seq cannot be accepted: the listed read was never sent", async () => {
+      const s = sitting([LIST[0], LIST[2]]);
+      expect(await sendAll(s, OK, ERR_22012)).toEqual([0, 2]);
+      relist(s, [asIs(LIST[0]), asIs(LIST[3])]);
+      await expectRefused(s, "2", /the last attempt of entry 002 sent another file/);
+    });
+
+    test("accept with a different md5 is ignored: a list with new bytes at the same path re-sends the entry", async () => {
+      const s = sitting(READS);
+      await sendAll(s, OK, ERR_22P02);
+      expect(await s.go("accept", "2", "--notice", NOTICE)).toBe(0);
+      const bytes = Buffer.concat([blob(READS[1].path), ans("-- changed\n")]);
+      relist(s, [asIs(READS[0]), { kind: "read", path: READS[1].path, bytes }, asIs(READS[2])]);
+      expect(await sendAll(s, OK)).toEqual([0]);
+      expect(s.calls[2].query).toBe(tool.READ_PREFIX + bytes.toString("utf8"));
+      expect(existsSync(path.join(s.logDir, "002.2.intent"))).toBe(true);
+    });
+
+    test("accept with a different path is ignored: a list with the same bytes at another path re-sends the entry", async () => {
+      const s = sitting(READS);
+      await sendAll(s, OK, ERR_22P02);
+      expect(await s.go("accept", "2", "--notice", NOTICE)).toBe(0);
+      const moved = READS[1].path.replace(/\.sql$/, "-moved.sql");
+      relist(s, [asIs(READS[0]), { kind: "read", path: moved, bytes: blob(READS[1].path) }, asIs(READS[2])]);
+      expect(await sendAll(s, OK)).toEqual([0]);
+      expect(JSON.parse(readFileSync(path.join(s.logDir, "002.2.intent"), "utf8")).path).toBe(moved);
+    });
+  });
+
   test("spawned under jest or CI the tool refuses and prints nothing else (S8.1, K8)", () => {
     const ciEnv: Record<string, string | undefined> = { ...process.env, CI: "1" };
     for (const k of tool.REFUSE_ENV) if (k !== "CI") delete ciEnv[k];
