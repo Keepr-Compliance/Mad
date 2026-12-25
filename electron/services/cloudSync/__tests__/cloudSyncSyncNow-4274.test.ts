@@ -12,7 +12,7 @@
 import { DRIVER, type TestDb } from "./helpers/sqlite";
 import { dealId, enableUser, freshDb, insertDeal, PROJECT, USER_A, USER_B } from "./helpers/fixtures";
 import { makeEngine, startAndPass, type Engine } from "./helpers/engine";
-import { enableForUser } from "../../db/cloudSyncDbService";
+import * as store from "../../db/cloudSyncDbService";
 import { recordInstallRemoved } from "../../db/cloudSyncTodoDbService";
 import { syncNowAnswer } from "../cloudSyncService";
 import { passSucceeded, type PassOutcome, type PassSummary } from "../runner";
@@ -23,6 +23,7 @@ const countPasses = (e: Engine) => jest.spyOn(e.service.runner! as unknown as Ru
 const settle = async () => {
   for (let i = 0; i < 8; i++) await new Promise<void>((r) => setTimeout(r, 0));
 };
+const fid = (kind: number, n: number) => `00000000-0000-0000-${String(kind).padStart(4, "0")}-${String(n).padStart(12, "0")}`;
 const START = "2026-11-14T12:00:00.000Z";
 const at = (ms: number) => new Date(Date.parse(START) + ms);
 const DOWN = { data: null, error: { code: "PGRST000" }, status: 503 };
@@ -32,7 +33,7 @@ async function synced(): Promise<{ db: TestDb; e: Engine; deal: string }> {
   const db = freshDb();
   const deal = dealId();
   insertDeal(db, deal, USER_A);
-  enableForUser(db, PROJECT, USER_A, { noticeVersion: 1, acceptedAt: "2026-11-01T00:00:00.000Z" }, at(-60_000));
+  store.enableForUser(db, PROJECT, USER_A, { noticeVersion: 1, acceptedAt: "2026-11-01T00:00:00.000Z" }, at(-60_000));
   const e = makeEngine(db);
   expect((await startAndPass(e))?.outcome).toBe("done");
   return { db, e, deal };
@@ -118,7 +119,7 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
   });
 
   describe("R: running", () => {
-    it("R1: right after a pass and while backed off a click still runs one pass; timer and back-off untouched", async () => {
+    it("R1: right after a pass and while backed off a click still runs one pass; the click itself moves no timer and asks for no back-off reset", async () => {
       const { e } = await synced();
       const reset = jest.fn();
       e.service.onBackOffReset(reset);
@@ -177,6 +178,20 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: at(600_000).toISOString() });
     });
 
+    it("L2b: a failed count of waiting deals never fails the pass; it only is not a success", async () => {
+      const { e } = await synced();
+      e.clock.now = at(300_000);
+      const count = jest.spyOn(store, "countDealsWaitingToRetry").mockImplementation(() => {
+        throw new Error("read failed");
+      });
+      const outcomes: unknown[] = [];
+      e.service.onPassOutcome((o) => outcomes.push(o));
+      expect(await e.service.syncNow()).toEqual({ state: "failed" });
+      count.mockRestore();
+      expect(outcomes).toEqual([{ kind: "summary", outcome: "done" }]);
+      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: START });
+    });
+
     it("L3: the time read makes no server call", async () => {
       const { e } = await synced();
       const calls = e.server.calls.length;
@@ -216,7 +231,7 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       ["offline", ({ e }) => (e.online.value = false), { state: "cannot_run", reason: "offline" }],
       [
         "another computer is active",
-        ({ e }) => ((e.server.oneComputer = true), (e.server.activeInstall = "another-install")),
+        ({ e }) => ((e.server.oneComputer = true), (e.server.activeInstall = fid(98, 1))),
         { state: "cannot_run", reason: "other_computer" },
       ],
       ["licence not active", ({ e }) => (e.server.licensed = false), { state: "cannot_run", reason: "paused" }],

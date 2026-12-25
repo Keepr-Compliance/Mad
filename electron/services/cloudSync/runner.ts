@@ -765,7 +765,7 @@ export class CloudSyncRunner {
       pull: pullSummary,
       todosAfterPull: afterPull,
       budgetExhausted: this.msgPass.budgetExhausted,
-      retryWaiting: store.countDealsWaitingToRetry(db, pinned.userId),
+      retryWaiting: this.dealsWaitingToRetry(db, pinned.userId),
       ...(filesSummary ? { files: filesSummary } : {}),
     });
   }
@@ -807,6 +807,15 @@ export class CloudSyncRunner {
     }
     if (summary.recorded > 0) this.sentThisPass++;
     return summary;
+  }
+
+  /** BACKLOG-4274: for the "last synced" time only, so a failed read never fails the pass (it reads as not a success). */
+  private dealsWaitingToRetry(db: SqlDb, userId: string): number {
+    try {
+      return store.countDealsWaitingToRetry(db, userId);
+    } catch {
+      return 1;
+    }
   }
 
   private wrongAccount(state: ServerState, done = 0, failed = 0): PassSummary {

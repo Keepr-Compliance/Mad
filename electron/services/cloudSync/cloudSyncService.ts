@@ -409,8 +409,8 @@ export class CloudSyncService {
    * BACKLOG-4274: the person pressed "Sync now": one pass now, and its result. A pass already running is joined: its
    * result is this answer, and no other pass is queued. An action that holds the pass lock is waited for first. Where
    * no pass can run, the answer names why and nothing starts. The start is kick(), the timer's own entry; between the
-   * last running check and it there is no await, so the timer cannot start one in between. The schedule and the
-   * back-off are not touched.
+   * last running check and it there is no await, so the timer cannot start one in between. The click itself changes
+   * neither the timer nor the back-off; the pass's outcome reaches the background scheduler like any other pass's.
    */
   async syncNow(): Promise<CloudSyncNowResult> {
     const runner = this.runner;
