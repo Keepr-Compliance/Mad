@@ -607,11 +607,10 @@ Sitting 4, on a new arm. Production starts at ledger {PREV}, {ROWS_BEFORE} rows,
 - **P1.** Every entry before {at(PREREAD)} is done.
 - **P2.** Armed from a pushed commit; the before-note states its SHA and the list md5.
 - **P3.** Each apply file is the one sent on the hosted test database plus the marker at the end of line 1. Nothing else differs.
-- **P4.** The owner has answered questions-board card q51. It covers two things a brokerage admin or IT admin can call through the API
-  before any screen does: `set_org_ai_connections` from {a[P1]} on, and the four group functions from {a[G1]} on. A live group takes effect as soon as
-  {a[G2]} commits. **The sitting is not armed before his answer.**
+- **P4.** The owner has answered questions-board card q51 (pm_comments daa133c3 on BACKLOG-4297). **The sitting is not armed before his answer.**
 - **P5.** The pre-arm query (before-note) was read on production right before arming and shows nothing unexpected.
 - **P6.** `{G1}`, `{G2}` and `{G3}` are applied in one sitting.
+- **P7.** No send in minutes 20 to 30 of the hour. The clock is read again before the `next` of each apply.
 
 ### Locks
 
@@ -696,8 +695,8 @@ group reviewer is not measured: repeat both reads when the first real group exis
 
 ### After the last entry: the function over REST
 
-The portal reads PostgREST's PGRST202 as "this database has no such function" and then shows a support session the whole brokerage.
-So before a groups screen ships, `group_review_scope_for` must answer over REST. Three requests, by the operator, read-only, no person
+The portal reads PostgREST's PGRST202 as "this database has no such function" (`broker-portal/lib/submissions/supportScope.ts`). So before
+a groups screen ships, `group_review_scope_for` must answer over REST. Three requests, by the operator, read-only, no person
 and no brokerage named; done once after {at(FINAL)} and **again right before the groups screens ship**.
 
 Each: method POST, path `/rest/v1/rpc/group_review_scope_for` on the production project's API host, headers `apikey`, `Authorization` (Bearer, the
