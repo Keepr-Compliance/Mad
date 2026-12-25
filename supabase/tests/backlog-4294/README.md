@@ -106,7 +106,7 @@ For the hosted test database only: every file refuses elsewhere. Each is one cal
 
 1. `python3 -I supabase/tests/backlog-4294/gen.py check`, then `gen.py sends` for the md5 of every file.
 2. Send s0 and save the answer as received. `gen.py judge answers.txt s0` must print `s0: structure OK`. Otherwise stop.
-3. s0 prints `unit_ms`. If 11 times its slowest unit is over 20 s, do not send c1 to c4 as they are.
+3. s0 prints `unit_ms`. If 13 times its slowest unit (c4 has 13 units, the others at most 11) is over 20 s, do not send c1 to c4 as they are.
 4. Send c1, c2, c3, c4 one at a time, all answers in one file. `gen.py judge answers.txt` must exit 0.
 
 Every call is expected to answer with an error (HTTP 400). HTTP 200 means something was committed: stop and report.
@@ -142,7 +142,7 @@ Everything below is rolled back.
 
 - **Table locks, per unit:** the migration's ALTER TABLEs take ACCESS EXCLUSIVE on `cloud_release_switches`, `cloud_deals` and
   `cloud_deal_parties` until the unit is undone. During that time every Keepr Cloud save and every AI-app or web read of deals on
-  that database waits. Nothing is rewritten or scanned. Estimate, not measured: under 1 s per unit, so up to 11 s in one call with
+  that database waits. Nothing is rewritten or scanned. Estimate, not measured: under 1 s per unit, so up to 13 s in one call with
   short gaps between units. `unit_ms` in the answer is the upper bound.
 - `auth.users` gets only row writes (the fixture people). No table lock on it.
 - Row locks for the whole call: the row of `mcp_settings`, and the shared `mcp_rate_counters` row of app registrations.
