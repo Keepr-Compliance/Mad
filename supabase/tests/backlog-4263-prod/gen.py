@@ -772,6 +772,11 @@ for _t in ALTERED_POLICY_TABLES:
     DATA_EXPR[f'policies on {_t}'] = DATA_EXPR['policies on cloud_deals'].replace('public.cloud_deals', f'public.{_t}')
     DATA_SET['20261230110000'].append((f'row level security on {_t}', 'true'))
     DATA_EXPR[f'row level security on {_t}'] = f"(SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.{_t}'))"
+# the term of the plan key is what the migration inserts (its row: key, name, description, category, type, default, tier, ...)
+_m = re.search(r"\nVALUES \('ai_connections_switch', '(?:[^']|'')*', '(?:[^']|'')*', '\w+', 'boolean', '(\w+)', '(\w+)', \d+, (?:true|false)\)\n",
+               rd('supabase/migrations/20270105100000_backlog_4297_ai_connections_enforce.sql'))
+assert _m and f'{_m.group(1)}/{_m.group(2)}' == dict(DATA_SET['20270105100000'])['feature ai_connections_switch default and tier'], \
+    ('the plan key of the migration is not the one the post-checks pin', _m and _m.groups())
 per = {}          # version -> what the migration touched
 default_dep = {}  # assertion id -> why it rests on a default or on state from before the lane
 stmt_kinds = {}
