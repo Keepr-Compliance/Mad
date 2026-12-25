@@ -41,6 +41,7 @@ function problems(mig: string, rb: string): string[] {
   for (const w of ['can_review', 'member_status', 'license_status', 'group_role', 'it_admin', 'organization_group_members', '_org_group_clause', 'org_billing'])
     if (body.includes(w)) out.push(`the rule written again: ${w}`);
   for (const s of ['my_fully_reviewed_organizations()', 'my_reviewable_submitters()']) if (body.split(`public.${s}`).length !== 2) out.push(`${s} not read once`);
+  if (!/FROM public\.my_reviewable_submitters\(\) s\s+WHERE s\.organization_id = p_org ORDER BY s\.submitter_id\)/.test(body)) out.push('submitters not limited to the brokerage');
   const claims = body.lastIndexOf('set_config(');
   const undo = body.indexOf("RAISE EXCEPTION USING ERRCODE = 'GS000'");
   if (claims < 0 || undo < claims || body.slice(undo).split('\n')[1].trim() !== 'EXCEPTION') out.push('the claims are not always undone');
@@ -67,6 +68,7 @@ describe('BACKLOG-4293 P2b migration 20270102100000', () => {
     ['the role check not null-safe', 'mig', "auth.role() IS DISTINCT FROM 'service_role'", "auth.role() <> 'service_role'"],
     ['invoker', 'mig', 'VOLATILE SECURITY DEFINER', 'VOLATILE SECURITY INVOKER'],
     ['the whole brokerage from the group clause alone', 'mig', 'p_org IN (SELECT public.my_fully_reviewed_organizations())', 'public._org_group_clause(p_viewer, p_org, NULL)'],
+    ['submitters of every brokerage', 'mig', 'WHERE s.organization_id = p_org ORDER BY', 'ORDER BY'],
     ['the claims left behind', 'mig', "RAISE EXCEPTION USING ERRCODE = 'GS000', MESSAGE = 'scope read';", 'NULL;'],
     ['a claim set for the session', 'mig', "set_config('request.jwt.claim.sub', p_viewer::text, true)", "set_config('request.jwt.claim.sub', p_viewer::text, false)"],
     ['an unreadable state answered as empty', 'mig', "jsonb_build_object('ok', false, 'reason', 'unreadable')", "jsonb_build_object('ok', true)"],

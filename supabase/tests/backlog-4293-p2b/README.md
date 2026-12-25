@@ -37,7 +37,7 @@ have the opposite precondition and cannot run there any more.
 |---|---|---|
 | 1 | `harness-4293p2b-s0-structure.sql` | clean, M_whole_for_nonreviewer |
 | 2 | `harness-4293p2b-controls-1.sql` | clean and seven mutants |
-| 3 | `harness-4293p2b-controls-2.sql` | clean and six mutants |
+| 3 | `harness-4293p2b-controls-2.sql` | clean and eight mutants |
 
 One call at a time, hosted test database only, from the repo root:
 
@@ -67,15 +67,19 @@ hosted test database; the kit runs with or without them.
 ## What a unit does
 
 In a subtransaction that is always undone: the migration, its ledger row, the mutant (then proven in place by the body's md5 or
-the grant), and all 181 checks:
+the grant), and all 212 checks:
 
 - `Z_OG_*`: the brokerage OG before any group exists; `T_<org>_<person>`: with groups A and B live and C archived (OG), only
-  an archived group (OZ), never a group (OE), service off (OV), an unknown brokerage (XO). XX is an unknown person.
+  an archived group (OZ), never a group (OE), service off (OV), an unknown brokerage (XO). XX is an unknown person. OM and ON
+  are two brokerages with one live group each: BM reviews both, ZM is an agent in OM and reviews in ON. Asking for one must
+  never return a person who is only reviewable in the other.
 - `E_*`: the "one rule" proof, one per cell above. The same person is signed in and asks P2's two sets directly; `whole_org` and
   `submitters` must be the same, and where the function says `not_a_member` the sets must be empty.
 - `H_*`: `has_groups` against the no-groups term of P1's `_org_group_clause`.
 - `R_anon`, `R_authenticated`: permission denied. `R_inside_*`: run as the function owner, which is what a SECURITY DEFINER
   caller runs as, with claims other than service_role, or none: `not_service_role`. `R_no_viewer`, `R_no_org`.
+- `J_*`: only `request.jwt.claims` set, the two per-claim settings empty, as PostgREST calls. `J_ok`, `J_refused` (as database
+  role service_role): the same answer as with all three settings. `J_authenticated`: `not_service_role`.
 - `C_kept_*`: the caller's claims are the same afterwards. `U_unreadable`: one of the two sets raises: `unreadable`, claims kept.
 - `G_*`: body, mode, exact grants, pins of 14 helpers, the post-check file. `RB_*`: a second run refuses; the rollback drops the
   function and its ledger row and keeps every group row.
@@ -94,8 +98,14 @@ the grant), and all 181 checks:
 | M_claims_left | the block is not undone | C_kept_ok, C_kept_refused |
 | M_claims_not_set | the claims do not name the viewer | T_OG_AD, T_OG_BA, C_kept_ok |
 | M_own_lost | the viewer's own id lost | T_OG_BN, T_OG_BC, E_T_OG_BN |
+| M_submitters_any_org | `submitters` without the brokerage filter | T_OM_BM, T_ON_BM, T_OM_ZM, E_T_OM_BM, E_T_ON_BM, E_T_OM_ZM |
+| M_role_from_claim_only | the role read from the per-claim setting only | J_ok, J_refused |
 | M_archived_counts | an archived group counts | T_OZ_BZ, H_OZ |
 | M_rb_keeps_fn | the rollback keeps the function | RB_gone, RB_ran |
+
+Every mutant also has a model of its wrong answers in `gen_p2b.py` (`KNOBS`). `check` and `selftest` fail when a mutant changes no
+behaviour cell, when a check it names red would not change, or when one it names green would. The body and grant pins do not count
+as cells there: they go red on any edit. The model is written by hand beside the mutated SQL; only the calls show that the two agree.
 
 ## Locks and rows
 

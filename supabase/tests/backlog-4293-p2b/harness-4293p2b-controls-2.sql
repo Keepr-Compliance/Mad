@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- BACKLOG-4293 P2b, call c2 (send order s0, c1, c2; stop unless s0 is OK). Time unmeasured; limit 30 s.
 -- Needs: 20261230100000 and 20261230110000 APPLIED, 20270102100000 NOT applied. Test database only, never production.
--- Units: clean, M_error_is_empty, M_claims_left, M_claims_not_set, M_own_lost, M_archived_counts, M_rb_keeps_fn. Migration 20270102100000 md5 51c91656acbee8f614c2ec64ff17c1ff.
+-- Units: clean, M_error_is_empty, M_claims_left, M_claims_not_set, M_own_lost, M_submitters_any_org, M_role_from_claim_only, M_archived_counts, M_rb_keeps_fn. Migration 20270102100000 md5 51c91656acbee8f614c2ec64ff17c1ff.
 -- Answer: ERROR P0001 GROUPSCOPE-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4293-p2b/gen_p2b.py judge <saved answers> [call]
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '3s';
@@ -186,6 +186,29 @@ BEGIN
     EXECUTE q INTO j;
     a := concat_ws('|', current_setting('request.jwt.claims', true), current_setting('request.jwt.claim.sub', true), current_setting('request.jwt.claim.role', true));
     out := pg_temp.shape(coalesce(j::text, 'null')) || CASE WHEN a = b THEN ' / claims kept' ELSE ' / CLAIMS CHANGED' END;
+  EXCEPTION WHEN OTHERS THEN
+    out := 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  RETURN out;
+END $h$;
+-- json_only: query q with request.jwt.claims alone set, {"role": r}, the two per-claim settings empty: how PostgREST calls. as_role:
+-- also as database role service_role. (Set once in a session, a setting reads '' and not NULL when it is empty.)
+CREATE FUNCTION pg_temp.json_only(r text, q text, as_role boolean) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb; b text := json_build_object('role', r)::text; out text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', b, true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  BEGIN
+    IF as_role THEN SET LOCAL ROLE service_role; END IF;
+    EXECUTE q INTO j;
+    RESET ROLE;
+    out := pg_temp.shape(coalesce(j::text, 'null'))
+        || CASE WHEN current_setting('request.jwt.claims', true) = b AND coalesce(current_setting('request.jwt.claim.sub', true), '') = ''
+                 AND coalesce(current_setting('request.jwt.claim.role', true), '') = '' THEN ' / claims kept' ELSE ' / CLAIMS CHANGED' END;
   EXCEPTION WHEN OTHERS THEN
     out := 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
   END;
@@ -546,6 +569,104 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'has_groups', v_groups, 'whole_org', v_whole, 'submitters', to_jsonb(v_subs));
 END
 $fn$;$m$]::text[]),
+('x:M_submitters_any_org', ARRAY[$m$CREATE OR REPLACE FUNCTION public.group_review_scope_for(p_viewer uuid, p_org uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_member boolean;
+  v_groups boolean;
+  v_whole  boolean;
+  v_subs   uuid[];
+  v_read   boolean := false;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN                                              /*RS:caller*/
+    RETURN jsonb_build_object('ok', false, 'reason', 'not_service_role');
+  END IF;
+  IF p_viewer IS NULL OR p_org IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'missing_argument');
+  END IF;
+  -- The two sets answer for auth.uid(). Inside this block the request claims name the viewer; the block always ends in an
+  -- exception, so the claims of the caller are back on every path. One statement: one snapshot.
+  BEGIN
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', p_viewer, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', p_viewer::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF auth.uid() IS DISTINCT FROM p_viewer THEN                                                   /*RS:claims*/
+      RAISE EXCEPTION 'the request claims do not name the viewer';
+    END IF;
+    SELECT EXISTS (SELECT 1 FROM public.organization_members m
+                    WHERE m.organization_id = p_org AND m.user_id = p_viewer),                     /*RS:member*/
+           EXISTS (SELECT 1 FROM public.organization_groups g
+                    WHERE g.organization_id = p_org AND g.archived_at IS NULL),                    /*RS:groups*/
+           p_org IN (SELECT public.my_fully_reviewed_organizations()),                             /*RS:whole*/
+           ARRAY(SELECT DISTINCT s.submitter_id FROM public.my_reviewable_submitters() s
+                  ORDER BY s.submitter_id)                         /*RS:submitters*/
+      INTO v_member, v_groups, v_whole, v_subs;
+    v_read := true;
+    RAISE EXCEPTION USING ERRCODE = 'GS000', MESSAGE = 'scope read';                               /*RS:undo*/
+  EXCEPTION
+    WHEN SQLSTATE 'GS000' THEN NULL;
+    WHEN OTHERS THEN
+      v_read := false;                                                                             /*RS:error*/
+      RAISE WARNING 'group_review_scope_for: unreadable, SQLSTATE %', SQLSTATE;
+  END;
+  IF v_read IS NOT TRUE OR v_groups IS NULL OR v_whole IS NULL OR v_subs IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'unreadable');                                /*RS:unreadable*/
+  END IF;
+  IF v_member IS NOT TRUE THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'not_a_member');
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'has_groups', v_groups, 'whole_org', v_whole, 'submitters', to_jsonb(v_subs));
+END
+$fn$;$m$]::text[]),
+('x:M_role_from_claim_only', ARRAY[$m$CREATE OR REPLACE FUNCTION public.group_review_scope_for(p_viewer uuid, p_org uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_member boolean;
+  v_groups boolean;
+  v_whole  boolean;
+  v_subs   uuid[];
+  v_read   boolean := false;
+BEGIN
+  IF nullif(current_setting('request.jwt.claim.role', true), '') IS DISTINCT FROM 'service_role' THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'not_service_role');
+  END IF;
+  IF p_viewer IS NULL OR p_org IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'missing_argument');
+  END IF;
+  -- The two sets answer for auth.uid(). Inside this block the request claims name the viewer; the block always ends in an
+  -- exception, so the claims of the caller are back on every path. One statement: one snapshot.
+  BEGIN
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', p_viewer, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', p_viewer::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF auth.uid() IS DISTINCT FROM p_viewer THEN                                                   /*RS:claims*/
+      RAISE EXCEPTION 'the request claims do not name the viewer';
+    END IF;
+    SELECT EXISTS (SELECT 1 FROM public.organization_members m
+                    WHERE m.organization_id = p_org AND m.user_id = p_viewer),                     /*RS:member*/
+           EXISTS (SELECT 1 FROM public.organization_groups g
+                    WHERE g.organization_id = p_org AND g.archived_at IS NULL),                    /*RS:groups*/
+           p_org IN (SELECT public.my_fully_reviewed_organizations()),                             /*RS:whole*/
+           ARRAY(SELECT DISTINCT s.submitter_id FROM public.my_reviewable_submitters() s
+                  WHERE s.organization_id = p_org ORDER BY s.submitter_id)                         /*RS:submitters*/
+      INTO v_member, v_groups, v_whole, v_subs;
+    v_read := true;
+    RAISE EXCEPTION USING ERRCODE = 'GS000', MESSAGE = 'scope read';                               /*RS:undo*/
+  EXCEPTION
+    WHEN SQLSTATE 'GS000' THEN NULL;
+    WHEN OTHERS THEN
+      v_read := false;                                                                             /*RS:error*/
+      RAISE WARNING 'group_review_scope_for: unreadable, SQLSTATE %', SQLSTATE;
+  END;
+  IF v_read IS NOT TRUE OR v_groups IS NULL OR v_whole IS NULL OR v_subs IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'unreadable');                                /*RS:unreadable*/
+  END IF;
+  IF v_member IS NOT TRUE THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'not_a_member');
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'has_groups', v_groups, 'whole_org', v_whole, 'submitters', to_jsonb(v_subs));
+END
+$fn$;$m$]::text[]),
 ('x:M_archived_counts', ARRAY[$m$CREATE OR REPLACE FUNCTION public.group_review_scope_for(p_viewer uuid, p_org uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
@@ -629,7 +750,7 @@ DO $fx$
 BEGIN
   -- fixed fixture ids 00000000-0000-4293-8003-<n>, one per key
   PERFORM pg_temp.put(x.k, format('00000000-0000-4293-8003-%s', lpad(to_hex(x.n::int), 12, '0'))::uuid)
-     FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AV', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BS', 'BV', 'BXA', 'BXI', 'BXP', 'BZ', 'DV', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN', 'OE', 'OG', 'OP', 'OQ', 'OV', 'OX', 'OZ', 'XX', 'XO']::text[]) WITH ORDINALITY x(k, n);
+     FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AM', 'AN', 'AV', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BM', 'BN', 'BS', 'BV', 'BXA', 'BXI', 'BXP', 'BZ', 'DV', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SM', 'SN', 'SQ', 'ZM', 'OE', 'OG', 'OM', 'ON', 'OP', 'OQ', 'OV', 'OX', 'OZ', 'XX', 'XO']::text[]) WITH ORDINALITY x(k, n);
   PERFORM pg_temp.fx_check('precondition 20261230100000 and 20261230110000 in the ledger, 20270102100000 not, the helpers at their pinned bodies',
     EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230100000')
     AND EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230110000')
@@ -648,20 +769,20 @@ BEGIN
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   SELECT pg_temp.f(u), 'fx4293p2b-' || lower(u) || '@example.test', 'authenticated', 'authenticated',
          '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now()
-    FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AV', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BS', 'BV', 'BXA', 'BXI', 'BXP', 'BZ', 'DV', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN']::text[]) u;
+    FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AM', 'AN', 'AV', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BM', 'BN', 'BS', 'BV', 'BXA', 'BXI', 'BXP', 'BZ', 'DV', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SM', 'SN', 'SQ', 'ZM']::text[]) u;
   INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
   SELECT pg_temp.f(u), 'fx4293p2b-' || lower(u) || '@example.test', 'email', pg_temp.s(u), 'Fixture 4293 ' || u
-    FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AV', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BN', 'BS', 'BV', 'BXA', 'BXI', 'BXP', 'BZ', 'DV', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SN']::text[]) u ON CONFLICT (id) DO NOTHING;
+    FROM unnest(ARRAY['AD', 'ADS', 'ADZ', 'AE', 'AG', 'AGB', 'AM', 'AN', 'AV', 'AZ', 'BA', 'BAG', 'BB', 'BC', 'BE', 'BM', 'BN', 'BS', 'BV', 'BXA', 'BXI', 'BXP', 'BZ', 'DV', 'IT', 'PA', 'S2', 'SA', 'SB', 'SC', 'SL', 'SM', 'SN', 'SQ', 'ZM']::text[]) u ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.organizations (id, name, slug, personal_owner_user_id)
   SELECT pg_temp.f(o), 'Fixture 4293 ' || o, 'fx4293p2b-' || lower(o), CASE o WHEN 'OP' THEN pg_temp.f('PA') WHEN 'OQ' THEN pg_temp.f('BXP') END
-    FROM unnest(ARRAY['OE', 'OG', 'OP', 'OQ', 'OV', 'OX', 'OZ']::text[]) o;
+    FROM unnest(ARRAY['OE', 'OG', 'OM', 'ON', 'OP', 'OQ', 'OV', 'OX', 'OZ']::text[]) o;
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
   SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], m[4], now() - interval '10 days'
-    FROM (VALUES (ARRAY['OG', 'AD', 'admin', 'active']), (ARRAY['OG', 'IT', 'it_admin', 'active']), (ARRAY['OG', 'BA', 'broker', 'active']), (ARRAY['OG', 'BB', 'broker', 'active']), (ARRAY['OG', 'BN', 'broker', 'active']), (ARRAY['OG', 'BAG', 'broker', 'active']), (ARRAY['OG', 'BC', 'broker', 'active']), (ARRAY['OG', 'AGB', 'agent', 'active']), (ARRAY['OG', 'AG', 'agent', 'active']), (ARRAY['OG', 'SA', 'agent', 'active']), (ARRAY['OG', 'SB', 'agent', 'active']), (ARRAY['OG', 'SN', 'agent', 'active']), (ARRAY['OG', 'S2', 'agent', 'active']), (ARRAY['OG', 'SC', 'agent', 'active']), (ARRAY['OZ', 'ADZ', 'admin', 'active']), (ARRAY['OZ', 'BZ', 'broker', 'active']), (ARRAY['OZ', 'AZ', 'agent', 'active']), (ARRAY['OE', 'BE', 'broker', 'active']), (ARRAY['OE', 'AE', 'agent', 'active']), (ARRAY['OP', 'PA', 'admin', 'active']), (ARRAY['OG', 'BXA', 'broker', 'active']), (ARRAY['OX', 'BXA', 'admin', 'active']), (ARRAY['OG', 'BXI', 'broker', 'active']), (ARRAY['OX', 'BXI', 'it_admin', 'active']), (ARRAY['OG', 'BXP', 'broker', 'active']), (ARRAY['OQ', 'BXP', 'admin', 'active']), (ARRAY['OG', 'BS', 'broker', 'suspended']), (ARRAY['OG', 'ADS', 'admin', 'suspended']), (ARRAY['OV', 'DV', 'admin', 'active']), (ARRAY['OV', 'BV', 'broker', 'active']), (ARRAY['OV', 'AV', 'agent', 'active'])) x(m);
+    FROM (VALUES (ARRAY['OG', 'AD', 'admin', 'active']), (ARRAY['OG', 'IT', 'it_admin', 'active']), (ARRAY['OG', 'BA', 'broker', 'active']), (ARRAY['OG', 'BB', 'broker', 'active']), (ARRAY['OG', 'BN', 'broker', 'active']), (ARRAY['OG', 'BAG', 'broker', 'active']), (ARRAY['OG', 'BC', 'broker', 'active']), (ARRAY['OG', 'AGB', 'agent', 'active']), (ARRAY['OG', 'AG', 'agent', 'active']), (ARRAY['OG', 'SA', 'agent', 'active']), (ARRAY['OG', 'SB', 'agent', 'active']), (ARRAY['OG', 'SN', 'agent', 'active']), (ARRAY['OG', 'S2', 'agent', 'active']), (ARRAY['OG', 'SC', 'agent', 'active']), (ARRAY['OZ', 'ADZ', 'admin', 'active']), (ARRAY['OZ', 'BZ', 'broker', 'active']), (ARRAY['OZ', 'AZ', 'agent', 'active']), (ARRAY['OE', 'BE', 'broker', 'active']), (ARRAY['OE', 'AE', 'agent', 'active']), (ARRAY['OP', 'PA', 'admin', 'active']), (ARRAY['OG', 'BXA', 'broker', 'active']), (ARRAY['OX', 'BXA', 'admin', 'active']), (ARRAY['OG', 'BXI', 'broker', 'active']), (ARRAY['OX', 'BXI', 'it_admin', 'active']), (ARRAY['OG', 'BXP', 'broker', 'active']), (ARRAY['OQ', 'BXP', 'admin', 'active']), (ARRAY['OG', 'BS', 'broker', 'suspended']), (ARRAY['OG', 'ADS', 'admin', 'suspended']), (ARRAY['OV', 'DV', 'admin', 'active']), (ARRAY['OV', 'BV', 'broker', 'active']), (ARRAY['OV', 'AV', 'agent', 'active']), (ARRAY['OM', 'AM', 'admin', 'active']), (ARRAY['OM', 'BM', 'broker', 'active']), (ARRAY['OM', 'SM', 'agent', 'active']), (ARRAY['OM', 'ZM', 'agent', 'active']), (ARRAY['ON', 'AN', 'admin', 'active']), (ARRAY['ON', 'BM', 'broker', 'active']), (ARRAY['ON', 'SQ', 'agent', 'active']), (ARRAY['ON', 'ZM', 'broker', 'active'])) x(m);
   INSERT INTO public.org_deals (organization_id, stripe_mode, seats, status) VALUES (pg_temp.f('OV'), 'test', 3, 'canceled');
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('members', (SELECT count(*) FROM public.organization_members m
-                                        WHERE m.organization_id IN (SELECT v FROM pg_temp.t_fx)) = 31, NULL);
+                                        WHERE m.organization_id IN (SELECT v FROM pg_temp.t_fx)) = 39, NULL);
   PERFORM pg_temp.fx_check('nobody is a reviewer of OV: its service is off; BN is one of OG',
     pg_temp.crs('DV', 'OV') = 'false' AND pg_temp.crs('BV', 'OV') = 'false' AND pg_temp.crs('BN', 'OG') = 'true', NULL);
 END
@@ -724,6 +845,17 @@ BEGIN
   PERFORM pg_temp.rec('W_archive_GC', r ->> 'ok' = 'true' AND r ->> 'already_archived' = 'false', r::text);
   r := pg_temp.w('ADZ', format('public.archive_organization_group(%L::uuid)', pg_temp.s('GZ')));
   PERFORM pg_temp.rec('W_archive_GZ', r ->> 'ok' = 'true' AND r ->> 'already_archived' = 'false', r::text);
+  -- OM and ON: one live group each
+  r := pg_temp.w('AM', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('OM'), 'Group M'));
+  PERFORM pg_temp.rec('W_create_GM', r ->> 'ok' = 'true', r::text);
+  PERFORM pg_temp.put('GM', CASE WHEN r ->> 'group_id' ~ '^[0-9a-f-]{36}$' THEN (r ->> 'group_id')::uuid END);
+  r := pg_temp.w('AM', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GM'), pg_temp.mem('BM:broker,SM:agent')));
+  PERFORM pg_temp.rec('W_set_GM', r ->> 'ok' = 'true' AND (r ->> 'members')::int = 2, r::text);
+  r := pg_temp.w('AN', format('public.create_organization_group(%L::uuid, %L)', pg_temp.s('ON'), 'Group N'));
+  PERFORM pg_temp.rec('W_create_GN', r ->> 'ok' = 'true', r::text);
+  PERFORM pg_temp.put('GN', CASE WHEN r ->> 'group_id' ~ '^[0-9a-f-]{36}$' THEN (r ->> 'group_id')::uuid END);
+  r := pg_temp.w('AN', format('public.set_organization_group_members(%L::uuid, %s)', pg_temp.s('GN'), pg_temp.mem('BM:broker,ZM:broker,SQ:agent')));
+  PERFORM pg_temp.rec('W_set_GN', r ->> 'ok' = 'true' AND (r ->> 'members')::int = 3, r::text);
   -- groups A and B live, C archived (OG); Z archived (OZ); OE never had one; OV's service is off
   PERFORM pg_temp.cell('T_OG_AD', 'AD', 'OG', 'groups=true whole=true [AD]');
   PERFORM pg_temp.cell('T_OG_ADS', 'ADS', 'OG', 'groups=true whole=false []');
@@ -765,6 +897,18 @@ BEGIN
   PERFORM pg_temp.cell('T_OV_DV', 'DV', 'OV', 'groups=false whole=false []');
   PERFORM pg_temp.cell('T_OV_AD', 'AD', 'OV', 'refused not_a_member');
   PERFORM pg_temp.cell('T_OV_XX', 'XX', 'OV', 'refused not_a_member');
+  PERFORM pg_temp.cell('T_OM_AM', 'AM', 'OM', 'groups=true whole=true [AM]');
+  PERFORM pg_temp.cell('T_OM_BM', 'BM', 'OM', 'groups=true whole=false [BM,SM]');
+  PERFORM pg_temp.cell('T_OM_SM', 'SM', 'OM', 'groups=true whole=false []');
+  PERFORM pg_temp.cell('T_OM_ZM', 'ZM', 'OM', 'groups=true whole=false []');
+  PERFORM pg_temp.cell('T_OM_AN', 'AN', 'OM', 'refused not_a_member');
+  PERFORM pg_temp.cell('T_OM_SQ', 'SQ', 'OM', 'refused not_a_member');
+  PERFORM pg_temp.cell('T_ON_AN', 'AN', 'ON', 'groups=true whole=true [AN]');
+  PERFORM pg_temp.cell('T_ON_BM', 'BM', 'ON', 'groups=true whole=false [BM,SQ,ZM]');
+  PERFORM pg_temp.cell('T_ON_SQ', 'SQ', 'ON', 'groups=true whole=false []');
+  PERFORM pg_temp.cell('T_ON_ZM', 'ZM', 'ON', 'groups=true whole=false [BM,SQ,ZM]');
+  PERFORM pg_temp.cell('T_ON_AM', 'AM', 'ON', 'refused not_a_member');
+  PERFORM pg_temp.cell('T_ON_SM', 'SM', 'ON', 'refused not_a_member');
   PERFORM pg_temp.cell('T_XO_AD', 'AD', 'XO', 'refused not_a_member');
   -- has_groups against the rule's own no-groups term: P1's clause for a person who is nobody
   x := pg_temp.scope('AD', 'OG');
@@ -794,6 +938,13 @@ BEGIN
   PERFORM pg_temp.rec('R_no_viewer', x = 'refused missing_argument / claims kept', x);
   x := pg_temp.inside(NULL, 'service_role', format('SELECT public.group_review_scope_for(%L::uuid, NULL::uuid)', pg_temp.s('AD')));
   PERFORM pg_temp.rec('R_no_org', x = 'refused missing_argument / claims kept', x);
+  -- the JSON claims alone, as the portal's requests carry them: the same answer as with all three settings
+  x := pg_temp.json_only('service_role', pg_temp.qscope('BA', 'OG'), true);
+  PERFORM pg_temp.rec('J_ok', x = 'groups=true whole=false [AG,AGB,BA,BAG,BS,BXA,BXI,BXP,S2,SA] / claims kept' AND x = pg_temp.scope('BA', 'OG') || ' / claims kept', x);
+  x := pg_temp.json_only('service_role', pg_temp.qscope('XX', 'OG'), true);
+  PERFORM pg_temp.rec('J_refused', x = 'refused not_a_member / claims kept' AND x = pg_temp.scope('XX', 'OG') || ' / claims kept', x);
+  x := pg_temp.json_only('authenticated', pg_temp.qscope('AD', 'OG'), false);
+  PERFORM pg_temp.rec('J_authenticated', x = 'refused not_service_role / claims kept', x);
   -- the caller's claims afterwards (they carry a person here, so a loss shows), and a set that cannot be read
   x := pg_temp.inside('BN', 'service_role', pg_temp.qscope('AD', 'OG'));
   PERFORM pg_temp.rec('C_kept_ok', x = 'groups=true whole=true [AD] / claims kept', x);
@@ -917,6 +1068,40 @@ BEGIN
                        WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
     'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['T_OG_BN', 'T_OG_BC', 'E_T_OG_BN', 'T_OG_SA']::text[])), '{}'::jsonb));
 END $h$;
+CREATE FUNCTION pg_temp.u_m_submitters_any_org() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; applied text; ok boolean;
+BEGIN
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || (SELECT v FROM pg_temp.t_sql WHERE k = 'led') || (SELECT v FROM pg_temp.t_sql WHERE k = 'x:M_submitters_any_org'));
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', applied));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  EXECUTE 'SELECT (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(''public.group_review_scope_for(uuid,uuid)'')) = ''b3f4e067b78caae3ca6217e0ebff8ecb''' INTO ok;
+  res := res || jsonb_build_object('T_live', pg_temp.pass(ok, 'the mutation is not in place'));
+  IF ok IS NOT TRUE THEN RETURN res; END IF;
+  PERFORM pg_temp.checks('rb');
+  -- compact answer: the count, the failing checks (first 60), the named ones
+  RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res),
+    'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e
+                       WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
+    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['T_OM_BM', 'T_ON_BM', 'T_OM_ZM', 'E_T_OM_BM', 'E_T_ON_BM', 'E_T_OM_ZM', 'T_OM_SM', 'T_OM_SQ', 'T_OG_BA', 'T_OG_BXA']::text[])), '{}'::jsonb));
+END $h$;
+CREATE FUNCTION pg_temp.u_m_role_from_claim_only() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; applied text; ok boolean;
+BEGIN
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || (SELECT v FROM pg_temp.t_sql WHERE k = 'led') || (SELECT v FROM pg_temp.t_sql WHERE k = 'x:M_role_from_claim_only'));
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', applied));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  EXECUTE 'SELECT (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(''public.group_review_scope_for(uuid,uuid)'')) = ''ac5d407738360f509dc7a6d2ccddf697''' INTO ok;
+  res := res || jsonb_build_object('T_live', pg_temp.pass(ok, 'the mutation is not in place'));
+  IF ok IS NOT TRUE THEN RETURN res; END IF;
+  PERFORM pg_temp.checks('rb');
+  -- compact answer: the count, the failing checks (first 60), the named ones
+  RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res),
+    'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e
+                       WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
+    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['J_ok', 'J_refused', 'T_OG_BA', 'R_inside_authenticated', 'J_authenticated']::text[])), '{}'::jsonb));
+END $h$;
 CREATE FUNCTION pg_temp.u_m_archived_counts() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; applied text; ok boolean;
 BEGIN
@@ -1029,6 +1214,34 @@ BEGIN
       IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_own_lost', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
     um := um || jsonb_build_object('M_own_lost', round(extract(epoch FROM clock_timestamp() - t0) * 1000, 1));
+  END IF;
+  -- unit M_submitters_any_org
+  IF extract(epoch FROM clock_timestamp()) - started > 22 THEN
+    res := res || jsonb_build_object('M_submitters_any_org', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
+  ELSE
+    t0 := clock_timestamp();
+    BEGIN
+      RAISE NOTICE 'MUTATION APPLIED M_submitters_any_org';
+      res := res || jsonb_build_object('M_submitters_any_org', pg_temp.u_m_submitters_any_org());
+      RAISE EXCEPTION 'undo-unit';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_submitters_any_org', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+    END;
+    um := um || jsonb_build_object('M_submitters_any_org', round(extract(epoch FROM clock_timestamp() - t0) * 1000, 1));
+  END IF;
+  -- unit M_role_from_claim_only
+  IF extract(epoch FROM clock_timestamp()) - started > 22 THEN
+    res := res || jsonb_build_object('M_role_from_claim_only', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
+  ELSE
+    t0 := clock_timestamp();
+    BEGIN
+      RAISE NOTICE 'MUTATION APPLIED M_role_from_claim_only';
+      res := res || jsonb_build_object('M_role_from_claim_only', pg_temp.u_m_role_from_claim_only());
+      RAISE EXCEPTION 'undo-unit';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_role_from_claim_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+    END;
+    um := um || jsonb_build_object('M_role_from_claim_only', round(extract(epoch FROM clock_timestamp() - t0) * 1000, 1));
   END IF;
   -- unit M_archived_counts
   IF extract(epoch FROM clock_timestamp()) - started > 22 THEN
