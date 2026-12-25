@@ -191,10 +191,24 @@ All rolled back. `gen.py footprint` prints the derived list; `check` fails when 
   mcp_authorization_codes, mcp_connections, mcp_tokens, mcp_call_log, mcp_message_reads, ai_app_connect_notices, and what
   turning Keepr Cloud off writes for the fixture person.
 
-## Owed when later branches take this migration
+## Cumulative post-checks on the branch that holds the later versions
 
-The cumulative post-checks of the later versions pin the eight bodies as they were before this migration. They live on
-other branches and are not regenerated here. When those branches take 20261220200000, regenerate in
-`supabase/tests/backlog-4263-prod/`: `postcheck-final-4275f1.sql`, `-4275f2.sql`, `-4275f3.sql`, `-4276t6.sql`,
-`-4295w1.sql`, `-4297p1.sql` and `expected.json`. `backlog-4272-release/state-read-4276.sql` and `preread-4276.sql` count
-team connections by scope and do not see a combined one.
+`supabase/tests/backlog-4263-prod/gen.py`, run on a tree that holds every version through 20270102100000, writes the state
+after every lane migration in version order. No version after 20261220200000 writes a function, column, check or trigger that this
+migration writes, so the state after all of them is the same when this migration is applied last.
+
+| File there | Use |
+|---|---|
+| `postcheck-final-4297p1.sql` | the hosted test database after this migration is committed there (every version applied) |
+| `postcheck-20261220200000.sql`, `postcheck-final-4276tc.sql` | version order only: right after this migration, before 20261221100000 |
+| `postcheck-final-4275f1.sql`, `-4275f2.sql`, `-4275f3.sql`, `-4276t6.sql`, `-4295w1.sql` | version order only: each right after its version, with this migration applied before it |
+| `expected.json` | the facts of every file above, and which files fail after which later version |
+| `apply-order.txt` | version order. The other order on the hosted test database is not written there |
+
+The file texts of the six finals from `-4275f1` to `-4297p1` before this merge describe a database without this migration.
+
+20270102100000 is not in `KNOWN_LATER` (`gen.py`): `rollback-20261220200000.sql` refuses while it is in the ledger, and the
+harness calls stop on a ledger that holds it.
+
+`backlog-4272-release/state-read-4276.sql` and `preread-4276.sql` count team connections by scope and do not see a combined
+one.
