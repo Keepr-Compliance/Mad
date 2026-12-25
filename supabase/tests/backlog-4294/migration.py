@@ -269,7 +269,9 @@ TABLES = ("ALTER TABLE public.cloud_release_switches ADD COLUMN deal_history boo
           "CREATE INDEX cloud_deal_history_deal_idx ON public.cloud_deal_history (cloud_deal_id, owner_user_id);\n"
           "ALTER TABLE public.cloud_deal_history ENABLE ROW LEVEL SECURITY;\n"
           "REVOKE ALL ON TABLE public.cloud_deal_history FROM PUBLIC, anon, authenticated, service_role;\n"
-          "REVOKE TRUNCATE ON TABLE public.cloud_deal_history FROM anon, authenticated;\n")
+          "REVOKE TRUNCATE ON TABLE public.cloud_deal_history FROM anon, authenticated;\n"
+          "REVOKE ALL ON SEQUENCE public.cloud_deal_history_id_seq FROM PUBLIC, anon, authenticated;\n"
+          "REVOKE ALL ON SEQUENCE public.cloud_deal_history_id_seq FROM service_role;\n")
 
 CRON = ("DO $cron4294$\nBEGIN\n"
         f"  PERFORM cron.schedule('{JOB}', '{JOB_AT}', '{JOB_SQL}');\n"
@@ -315,7 +317,7 @@ HEADER = f"""-- ================================================================
 --   counted only while deal_history is on.
 -- Allowed now, written by nothing yet: the outcomes 'lost' and 'held' (a later version would have to replace the CHECK).
 -- New columns: cloud_deals.part_meta, cloud_deal_parties.part_meta (jsonb, default an empty object).
--- New table cloud_deal_history: RLS on, no policy, no privilege for PUBLIC, anon, authenticated or service_role. Its rows go
+-- New table cloud_deal_history: RLS on, no policy, no privilege for PUBLIC, anon, authenticated or service_role (nor on its id sequence). Its rows go
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
 -- New functions (no API role may execute them):
 --   _cloud_deal_history_add: compares a row before and after by part, writes the history rows, returns the new part_meta.
@@ -388,6 +390,8 @@ def state_rows():
             rows.append((f'{fn} execute {role}', f"has_function_privilege('{role}', {proc(fn)}::oid, 'EXECUTE') = {want}"))
     for role in API[1:]:
         rows.append((f'cloud_deal_history no privilege {role}', f"NOT has_table_privilege('{role}', {cls('cloud_deal_history')}::oid, '{ALL_PRIVS}')"))
+    for role in API[1:]:
+        rows.append((f'cloud_deal_history_id_seq no privilege {role}', f"NOT has_sequence_privilege('{role}', {cls('cloud_deal_history_id_seq')}::oid, 'USAGE, SELECT, UPDATE')"))
     rows.append(('cloud_deal_history no privilege public', "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a"
                  f" WHERE c.oid = {cls('cloud_deal_history')} AND a.grantee = 0)"))
     rows.append(('cloud_deal_history owner, row security, no policy', "(SELECT c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner) = 'postgres'"

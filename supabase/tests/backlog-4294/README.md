@@ -99,7 +99,7 @@ for 30 days (`PURGE:gone`). A no may be meant to cover those too; ask.
 | 2 | `harness-4294-controls-1.sql` | clean, 10 mutations (deals, answers) |
 | 3 | `harness-4294-controls-2.sql` | clean, 9 mutations (people, erasure) |
 | 4 | `harness-4294-controls-3.sql` | clean, 10 mutations (purge, access, rollback) |
-| 5 | `harness-4294-controls-4.sql` | clean, 9 mutations (parts of a person, revisions, outcomes) |
+| 5 | `harness-4294-controls-4.sql` | clean, 10 mutations (parts of a person, revisions, outcomes, the id sequence) |
 
 For the hosted test database only: every file refuses elsewhere. Each is one call ending in `RAISE EXCEPTION 'CONTROLS-ANSWER
 <json>'`, so nothing persists. Limits: 25 s per statement (all units of a call are one statement), lock_timeout 3 s.

@@ -405,6 +405,7 @@ CHECK_BODY = (
     + "  a := pg_temp.up('BC', 'deal_first', NULL);\n  a := pg_temp.up('BC', 'deal_price', NULL);\n"
     + P('C_owner_guard', "pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501'", "jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC'))")
     + P('C_no_api_role', "NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, '" + M.ALL_PRIVS + "')"
+        " OR has_sequence_privilege(x::name, 'public.cloud_deal_history_id_seq'::regclass, 'USAGE, SELECT, UPDATE')"
         " OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_add'] + "'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_purge'] + "'::regprocedure, 'EXECUTE'))", "'privileges'")
     + "  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused\n"
     + P('C_outcomes', "pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held'))",
@@ -479,6 +480,7 @@ def mutations():
         'M_no_owner_guard': (A(M.ADD_OWNER, ''), ['C_owner_guard']),
         'M_table_readable': ("GRANT SELECT ON TABLE public.cloud_deal_history TO authenticated;\n", ['C_no_api_role']),
         'M_add_callable': ("GRANT EXECUTE ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) TO authenticated;\n", ['C_no_api_role']),
+        'M_sequence_usable': ("GRANT USAGE ON SEQUENCE public.cloud_deal_history_id_seq TO service_role;\n", ['C_no_api_role']),
         # without the cascade the rows would keep the deal: turning off and deleting for good fail
         'M_no_cascade': ("ALTER TABLE public.cloud_deal_history DROP CONSTRAINT cloud_deal_history_deal_fk;\n"
                          "ALTER TABLE public.cloud_deal_history ADD CONSTRAINT cloud_deal_history_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES public.cloud_deals(id, owner_user_id);\n",
@@ -512,7 +514,7 @@ CALLS = {
     'c3': (['M_purge_no_copy_rule', 'M_purge_no_gone_rule', 'M_purge_no_50', 'M_purge_no_age', 'M_table_readable', 'M_add_callable', 'M_no_cascade', 'M_no_link_to_deal',
             'M_rb_on_ignored', 'M_rb_rows_ignored'], 'harness-4294-controls-3.sql'),
     'c4': (['M_identity_one_part', 'M_meta_at', 'M_withheld_company_kept', 'M_gap_ignored', 'M_gap_hidden', 'M_row_version_stale', 'M_removal_not_counted',
-            'M_lost_refused', 'M_outcome_free'], 'harness-4294-controls-4.sql'),
+            'M_lost_refused', 'M_outcome_free', 'M_sequence_usable'], 'harness-4294-controls-4.sql'),
 }
 TIMEOUT_S = 25
 
