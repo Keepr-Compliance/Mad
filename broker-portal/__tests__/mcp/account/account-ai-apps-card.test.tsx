@@ -8,6 +8,8 @@
 
 import { render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 const mockRpc = jest.fn();
 const mockGetUser = jest.fn();
@@ -120,6 +122,87 @@ describe('connected apps on the card', () => {
     mockRpc.mockRejectedValue(new Error('boom'));
     await renderPage();
     expect(card()).toHaveTextContent(M_A.loadFailed);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------- BACKLOG-4297
+// get_my_ai_connections_allowed exists in no database yet; its answers follow the plan (pm_comments daa133c3), not a capture.
+describe('BACKLOG-4297: the brokerage has turned AI app connections off', () => {
+  const OFF_TEXT = 'Your brokerage has turned off AI app connections.';
+  const EMPTY_OFF = 'You have no AI apps connected.';
+  const OFF = { data: { ok: true, allowed: false }, error: null };
+  const ON = { data: { ok: true, allowed: true }, error: null };
+  const MISSING = { data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } };
+  const allowedCalls = () => mockRpc.mock.calls.filter((c) => c[0] === 'get_my_ai_connections_allowed');
+  const answer = (list: unknown, allowed: unknown) =>
+    mockRpc.mockImplementation(async (fn: string) => {
+      if (fn !== 'get_my_ai_connections_allowed') return list;
+      if (allowed instanceof Error) throw allowed;
+      return allowed;
+    });
+  /** The card's text block (everything but the arrow icon, a library's markup) for one pair of answers. */
+  const cardWith = async (list: unknown, allowed: unknown) => {
+    answer(list, allowed);
+    const { unmount } = await renderPage();
+    const html = card().firstElementChild!.outerHTML;
+    unmount();
+    return html;
+  };
+
+  it('off, with an app: says so above the list, which stays; one call for the switch', async () => {
+    answer(listOk([connectionRow()]), OFF);
+    await renderPage();
+    const line = screen.getByTestId('account-ai-apps-off');
+    expect(card()).toContainElement(line);
+    expect(line.textContent).toBe(OFF_TEXT);
+    const list = within(card()).getByTestId('account-ai-apps-list');
+    expect(within(list).getAllByTestId('account-ai-app')).toHaveLength(1);
+    expect(line.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(allowedCalls()).toEqual([['get_my_ai_connections_allowed']]);
+    expect(screen.getByTestId('account-ai-apps-link')).toHaveAttribute('href', AI_APPS_HREF);
+  });
+
+  it('off, with no app: says so, and does not say how to connect one', async () => {
+    answer(listOk([]), OFF);
+    await renderPage();
+    expect(screen.getByTestId('account-ai-apps-off').textContent).toBe(OFF_TEXT);
+    expect(within(card()).getByText(EMPTY_OFF)).toBeInTheDocument();
+    expect(card()).not.toHaveTextContent('To connect one');
+  });
+
+  it('on: the card of before, exact markup, with and without an app', async () => {
+    // recorded from the card at e1b057144, before it read the switch
+    const saved = JSON.parse(readFileSync(path.join(__dirname, '../fixtures/account-card-e1b057144.json'), 'utf8')) as Record<string, string>;
+    expect(await cardWith(listOk([connectionRow()]), ON)).toBe(saved.one_app);
+    expect(await cardWith(listOk([]), ON)).toBe(saved.no_app);
+  });
+
+  it.each<[string, unknown]>([
+    ['the function is missing', MISSING],
+    ['a transport error', { data: null, error: { name: 'PostgrestError', code: 'XX000', message: 'raw database text' } }],
+    ['a call that throws', new Error('network')],
+    ['impersonating', { data: { ok: false, error: 'impersonating' }, error: null }],
+    ['allowed false with ok false', { data: { ok: false, allowed: false }, error: null }],
+    ['allowed false with an extra key', { data: { ok: true, allowed: false, x: 1 }, error: null }],
+    ['allowed null', { data: { ok: true, allowed: null }, error: null }],
+    ['a bare false', { data: false, error: null }],
+  ])('%s is never shown as off: exactly the card shown when connections are on', async (_l, allowed) => {
+    for (const list of [listOk([connectionRow()]), listOk([])]) {
+      expect(await cardWith(list, allowed)).toBe(await cardWith(list, ON));
+    }
+  });
+
+  it('off with a list that cannot be read: the load-failed text only', async () => {
+    const failed = { data: null, error: { name: 'Err', code: 'X' } };
+    expect(await cardWith(failed, OFF)).toBe(await cardWith(failed, ON));
+  });
+
+  it('a support session does not ask', async () => {
+    mockGetImpersonationSession.mockResolvedValue({ target_user_id: 'someone' });
+    answer(listOk([]), OFF);
+    await renderPage();
+    expect(allowedCalls()).toEqual([]);
+    expect(card()).toHaveTextContent(M_A.supportSession);
   });
 });
 
