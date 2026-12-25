@@ -80,13 +80,13 @@ import { outsideAuditDates } from "../checklistDbService";
 import { auditPeriodFromRow } from "../../submissionAuditPeriod";
 import type { Communication } from "../../../types/models";
 import { ALL_TEXT_IDS } from "../../__tests__/helpers/selectedTextIds";
+import { emailIdsInReviewForTests, NONE_IN_REVIEW } from "../../__tests__/helpers/emailIdsInReview";
+import type { EmailIdsInReview } from "../../reviewStateService";
 
 // ---------------------------------------------------------------------------
 // The audit window under test: a transaction closed on 2026-07-29.
 // ---------------------------------------------------------------------------
 const CLOSED_AT = "2026-07-29";
-/** BACKLOG-4301: nothing on this deal is in Needs Review. */
-const NONE_IN_REVIEW: ReadonlySet<string> = new Set();
 const STARTED_AT = "2026-01-01";
 
 /** What the submission actually passes down: `auditPeriodFromRow` (BACKLOG-3683/3734). */
@@ -322,7 +322,7 @@ describe("submissionDbService — closing-day audit window (BACKLOG-2781)", () =
       INSERT INTO transaction_checklist_link_members VALUES ('m1', 'ln', NULL, 'E_early');
       INSERT INTO transaction_checklist_link_members VALUES ('m2', 'ln', 'AE_firstout', NULL);
     `);
-    const read = (inReview: ReadonlySet<string>) => ({
+    const read = (inReview: EmailIdsInReview) => ({
       emails: getTransactionEmails("T1", auditStart, auditEnd, inReview).map((r) => r.id as string),
       files: getTransactionAttachments("T1", auditStart, auditEnd, ALL_TEXT_IDS, inReview)
         .map((r) => r.id as string)
@@ -333,7 +333,7 @@ describe("submissionDbService — closing-day audit window (BACKLOG-2781)", () =
     expect(open.emails).toContain("E_early");
     expect(open.files).toEqual(expect.arrayContaining(["AE_early", "AE_firstout"]));
 
-    const held = read(new Set(["E_early", "E_firstout", "E_mid"]));
+    const held = read(emailIdsInReviewForTests(["E_early", "E_firstout", "E_mid"]));
     expect(new Set(held.emails)).toEqual(new Set(["E_dawn", "E_evening", "E_lastin"]));
     expect(new Set(held.files)).toEqual(new Set(["AE_dawn", "AE_evening", "AE_lastin"]));
   });

@@ -216,6 +216,7 @@ import { databaseEncryptionService } from "./databaseEncryptionService";
 import { initializationBroadcaster } from "./initializationBroadcaster";
 import type { AuditLogEntry } from "./auditService";
 import type { SelectedTextIds } from "./exportPlan";
+import type { EmailIdsInReview } from "./reviewStateService";
 
 // Import domain services for delegation
 import * as userDb from "./db/userDbService";
@@ -3492,9 +3493,10 @@ class DatabaseService implements IDatabaseService {
     transactionId: string,
     auditStartDate: Date | null | undefined,
     auditEndDate: Date | null | undefined,
-    inReview: ReadonlySet<string>
+    inReview: EmailIdsInReview,
+    onHeldBack?: (ids: string[]) => void
   ) {
-    return submissionDb.getTransactionEmails(transactionId, auditStartDate, auditEndDate, inReview);
+    return submissionDb.getTransactionEmails(transactionId, auditStartDate, auditEndDate, inReview, onHeldBack);
   }
 
   getTransactionAttachments(
@@ -3502,9 +3504,17 @@ class DatabaseService implements IDatabaseService {
     auditStartDate: Date | null | undefined,
     auditEndDate: Date | null | undefined,
     selected: SelectedTextIds,
-    inReview: ReadonlySet<string>
+    inReview: EmailIdsInReview,
+    onHeldBack?: (ids: string[]) => void
   ) {
-    return submissionDb.getTransactionAttachments(transactionId, auditStartDate, auditEndDate, selected, inReview);
+    return submissionDb.getTransactionAttachments(
+      transactionId,
+      auditStartDate,
+      auditEndDate,
+      selected,
+      inReview,
+      onHeldBack
+    );
   }
 
   /** BACKLOG-3403: email attachment rows the on-demand download could not fill. */

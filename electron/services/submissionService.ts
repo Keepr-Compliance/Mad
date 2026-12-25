@@ -51,7 +51,7 @@ import { abandonSubmission, readSubmissionStatus } from "./submissionAbandon";
 import { auditPeriodFromRow, type AuditPeriodSource } from "./submissionAuditPeriod";
 import { selectSubmissionTextIds } from "./transactionCommunicationSet";
 import type { SelectedTextIds } from "./exportPlan";
-import { emailIdsInReview } from "./reviewStateService";
+import { emailIdsInReview, type EmailIdsInReview } from "./reviewStateService";
 import {
   flatAttemptCounts,
   pickRefusalCounts,
@@ -801,11 +801,14 @@ class SubmissionService {
     // files. Complete already refuses while the queue has items, but only at
     // the click; a background sync can link one after that.
     const inReviewBefore = this.readEmailIdsInReview(transactionId);
+    const heldEmailIds = new Set<string>();
+    const heldFileIds = new Set<string>();
     const loadedEmails = await this.loadTransactionEmails(
       transactionId,
       auditStartDate,
       auditEndDate,
-      inReviewBefore
+      inReviewBefore,
+      (ids) => ids.forEach((id) => heldEmailIds.add(id))
     );
     // Downloads missing email attachment bytes FIRST (BACKLOG-1369), then reads.
     const { attachments, inReview } = await this.loadTransactionAttachments(
@@ -813,10 +816,20 @@ class SubmissionService {
       auditStartDate,
       auditEndDate,
       selected,
-      inReviewBefore
+      inReviewBefore,
+      (ids) => ids.forEach((id) => heldFileIds.add(id))
     );
     // The download took time, so both lists hold back the same union.
     const emails = loadedEmails.filter((e) => !inReview.has(e.id as string));
+    const emailsHeldBack = heldEmailIds.size + (loadedEmails.length - emails.length);
+    if (emailsHeldBack > 0 || heldFileIds.size > 0) {
+      // Counts only. Logged here, not beside "Loaded N emails": the numbers are final only now.
+      logService.info(
+        `[Submission] Held back ${emailsHeldBack} emails and ${heldFileIds.size} files still in Needs Review`,
+        "SubmissionService",
+        { emailsHeldBack, filesHeldBack: heldFileIds.size }
+      );
+    }
     const emailIds = emails
       .map((e) => e.id)
       .filter((id): id is string => typeof id === "string");
@@ -2079,9 +2092,16 @@ class SubmissionService {
     transactionId: string,
     auditStartDate: Date | null | undefined,
     auditEndDate: Date | null | undefined,
-    inReview: ReadonlySet<string>
+    inReview: EmailIdsInReview,
+    onHeldBack: (ids: string[]) => void
   ): Promise<Record<string, unknown>[]> {
-    const rows = databaseService.getTransactionEmails(transactionId, auditStartDate, auditEndDate, inReview);
+    const rows = databaseService.getTransactionEmails(
+      transactionId,
+      auditStartDate,
+      auditEndDate,
+      inReview,
+      onHeldBack
+    );
 
     logService.info(
       `[Submission] Loaded ${rows.length} emails for audit period`,
@@ -2116,29 +2136,32 @@ class SubmissionService {
     auditStartDate: Date | null | undefined,
     auditEndDate: Date | null | undefined,
     selected: SelectedTextIds,
-    inReviewBefore: ReadonlySet<string>
-  ): Promise<{ attachments: Attachment[]; inReview: ReadonlySet<string> }> {
+    inReviewBefore: EmailIdsInReview,
+    onHeldBack: (ids: string[]) => void
+  ): Promise<{ attachments: Attachment[]; inReview: EmailIdsInReview }> {
     // Download missing email attachments before returning
     await this.downloadMissingEmailAttachments(transactionId);
 
-    const inReview = new Set([...inReviewBefore, ...this.readEmailIdsInReview(transactionId)]);
+    const inReview = this.readEmailIdsInReview(transactionId, inReviewBefore);
     const attachments = databaseService.getTransactionAttachments(
       transactionId,
       auditStartDate,
       auditEndDate,
       selected,
-      inReview
+      inReview,
+      onHeldBack
     );
     return { attachments, inReview };
   }
 
   /**
    * BACKLOG-4301: the emails still in Needs Review. If that cannot be read,
-   * nothing is sent: unreadable is not "nothing in review".
+   * nothing is sent: unreadable is not "nothing in review". `alsoHeld` is an
+   * earlier read whose emails stay held back.
    */
-  private readEmailIdsInReview(transactionId: string): ReadonlySet<string> {
+  private readEmailIdsInReview(transactionId: string, alsoHeld?: EmailIdsInReview): EmailIdsInReview {
     try {
-      return emailIdsInReview(transactionId);
+      return emailIdsInReview(transactionId, alsoHeld);
     } catch (error) {
       logService.warn(
         `[Submission] Review state could not be read: ${error instanceof Error ? error.message : "Unknown error"}`,

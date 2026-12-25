@@ -25,10 +25,10 @@ jest.mock("electron", () => ({
 import { submissionService } from "../submissionService";
 import databaseService from "../databaseService";
 import { textIdsForTests } from "./helpers/selectedTextIds";
+import { NONE_IN_REVIEW } from "./helpers/emailIdsInReview";
 
 // BACKLOG-3733: the text set the submit passes down; the loader forwards it.
 const SELECTED = textIdsForTests(["msg-1"]);
-const NONE_IN_REVIEW: ReadonlySet<string> = new Set();
 
 describe("SubmissionService", () => {
   beforeEach(() => {
@@ -44,7 +44,7 @@ describe("SubmissionService", () => {
     // Access the private method through reflection for testing
     const loadAttachments = async (transactionId: string, startDate?: Date, endDate?: Date) => {
       const loaded = await (submissionService as any).loadTransactionAttachments(
-        transactionId, startDate, endDate, SELECTED, NONE_IN_REVIEW,
+        transactionId, startDate, endDate, SELECTED, NONE_IN_REVIEW, jest.fn(),
       );
       return loaded.attachments;
     };
@@ -74,7 +74,7 @@ describe("SubmissionService", () => {
       const result = await loadAttachments("txn-123");
 
       // Verify databaseService was called with the correct transaction ID
-      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", undefined, undefined, SELECTED, NONE_IN_REVIEW);
+      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", undefined, undefined, SELECTED, NONE_IN_REVIEW, expect.any(Function));
 
       // Verify both attachments are returned
       expect(result).toHaveLength(2);
@@ -147,7 +147,7 @@ describe("SubmissionService", () => {
       await loadAttachments("txn-123", startDate, endDate);
 
       // Verify date filters are passed through to databaseService
-      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", startDate, endDate, SELECTED, NONE_IN_REVIEW);
+      expect(databaseService.getTransactionAttachments).toHaveBeenCalledWith("txn-123", startDate, endDate, SELECTED, NONE_IN_REVIEW, expect.any(Function));
     });
   });
 });

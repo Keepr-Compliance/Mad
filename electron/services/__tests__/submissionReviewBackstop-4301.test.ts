@@ -173,7 +173,10 @@ jest.mock("electron", () => ({
 import { linkEmailToTransaction } from "../autoLinkService";
 import { approveReviewItems, getReviewState, queueEmailForReview } from "../reviewStateService";
 import { SUBMISSION_NOT_SENT_ERROR, submissionService } from "../submissionService";
+import { getTransactionAttachments, getTransactionEmails } from "../db/submissionDbService";
+import logService from "../logService";
 import { setPreflightStatForTests } from "../submissionPreflight";
+import { textIdsForTests } from "./helpers/selectedTextIds";
 
 const TXN = "txn-4301";
 const USER = "user-4301";
@@ -248,6 +251,13 @@ describe("BACKLOG-4301 — what the submit gathers", () => {
     expect(await sent()).toEqual({ emails: ["e-found"], files: ["att-e-found"] });
   });
 
+  it("holds back an email approved during the download: never its file without it", async () => {
+    mockDownload.mockImplementation(async () => {
+      await approveReviewItems(getReviewState(TXN).items.map((i) => i.id));
+    });
+    expect(await sent()).toEqual({ emails: ["e-found"], files: ["att-e-found"] });
+  });
+
   it("sends it once the agent approves it", async () => {
     expect((await sent()).emails).toEqual(["e-found"]);
     await approveReviewItems(getReviewState(TXN).items.map((i) => i.id));
@@ -284,5 +294,56 @@ describe("BACKLOG-4301 — the date step and unreadable review state", () => {
     const result = await submissionService.submitTransaction(TXN);
     expect(result).toMatchObject({ success: false, error: SUBMISSION_NOT_SENT_ERROR });
     expect(cloudTablesTouched()).toEqual(["error_logs"]);
+  });
+});
+
+describe("BACKLOG-4301 — the held-back log line", () => {
+  const heldLines = () =>
+    (logService.info as jest.Mock).mock.calls.filter((c) => String(c[0]).includes("Held back"));
+
+  it("counts the emails and files held back, and names nothing", async () => {
+    await sent();
+    expect(heldLines()).toEqual([
+      [
+        "[Submission] Held back 1 emails and 1 files still in Needs Review",
+        "SubmissionService",
+        { emailsHeldBack: 1, filesHeldBack: 1 },
+      ],
+    ]);
+  });
+
+  it("also counts an email that enters review during the download", async () => {
+    expect(await linkFound("e-late")).toBe("linked");
+    mockDownload.mockImplementation(async () => {
+      expect(await queueEmailForReview(TXN, "e-late", USER)).toBe(true);
+    });
+    await sent();
+    expect(heldLines().map((c) => c[2])).toEqual([{ emailsHeldBack: 2, filesHeldBack: 2 }]);
+  });
+
+  it("is not written when nothing is held back", async () => {
+    await approveReviewItems(getReviewState(TXN).items.map((i) => i.id));
+    await sent();
+    expect(heldLines()).toEqual([]);
+    // The suite does see this logger: the neighbouring line is there.
+    expect(logService.info).toHaveBeenCalledWith(
+      "[Submission] Loaded 2 emails for audit period", "SubmissionService", expect.anything(),
+    );
+  });
+});
+
+/**
+ * Checked by `npm run type-check:tests`, not by jest: without the brand on
+ * `EmailIdsInReview` both directives below are unused, which is an error.
+ */
+describe("BACKLOG-4301 — a plain Set is not a review set", () => {
+  it("does not compile at either reader", () => {
+    const emails = () =>
+      // @ts-expect-error a plain Set<string> did not come from emailIdsInReview
+      getTransactionEmails(TXN, null, null, new Set<string>());
+    const files = () =>
+      // @ts-expect-error a plain Set<string> did not come from emailIdsInReview
+      getTransactionAttachments(TXN, null, null, textIdsForTests([]), new Set<string>());
+    expect([emails, files]).toHaveLength(2);
   });
 });

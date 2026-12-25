@@ -139,6 +139,7 @@ import { linkEmailToTransaction } from "../autoLinkService";
 import { approveReviewItems, getReviewState, queueEmailForReview } from "../reviewStateService";
 import { submissionService } from "../submissionService";
 import databaseService from "../databaseService";
+import { NONE_IN_REVIEW } from "./helpers/emailIdsInReview";
 import { setPreflightStatForTests } from "../submissionPreflight";
 import { selectSubmissionTextIds } from "../transactionCommunicationSet";
 import { auditPeriodFromRow } from "../submissionAuditPeriod";
@@ -310,7 +311,7 @@ for (const foreignUser of [false, true]) {
 
       const { auditStartDate, auditEndDate } = auditPeriodFromRow({ started_at: DAY, closed_at: DAY });
       const selected = await selectSubmissionTextIds(TXN);
-      const rows = databaseService.getTransactionAttachments(TXN, auditStartDate, auditEndDate, selected, new Set());
+      const rows = databaseService.getTransactionAttachments(TXN, auditStartDate, auditEndDate, selected, NONE_IN_REVIEW);
       expect(sorted(rows.map((a) => a.id))).toEqual(EXPECTED_ATTACHMENTS);
     });
 

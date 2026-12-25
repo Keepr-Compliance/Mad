@@ -11,6 +11,7 @@ import { ensureDb } from "./core/dbConnection";
 // independent regressions to guard. Text attachments have no window of their
 // own: they follow the texts `getTransactionMessages` returns (BACKLOG-3731).
 import { auditWindowEnd, type SelectedTextIds } from "../exportPlan";
+import type { EmailIdsInReview } from "../reviewStateService";
 import { selectTextAttachmentsForMessages } from "./textAttachmentLookupSql";
 import { NOT_PRIVATE_CHECKLIST_SQL } from "./checklistPrivacy";
 
@@ -132,13 +133,14 @@ export function getTransactionMessages(
  *
  * BACKLOG-4301: never an email in `inReview` (`emailIdsInReview`), whatever arm
  * selected it. Required, so a caller that has not read the review state does
- * not compile.
+ * not compile. `onHeldBack` gets the ids left out for that reason, if any.
  */
 export function getTransactionEmails(
   transactionId: string,
   auditStartDate: Date | null | undefined,
   auditEndDate: Date | null | undefined,
-  inReview: ReadonlySet<string>
+  inReview: EmailIdsInReview,
+  onHeldBack?: (ids: string[]) => void
 ): Record<string, unknown>[] {
   const db = ensureDb();
 
@@ -167,6 +169,8 @@ export function getTransactionEmails(
 
   sql += ` ORDER BY e.sent_at ASC`;
   const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
+  const held = rows.filter((e) => inReview.has(e.id as string));
+  if (held.length > 0) onHeldBack?.(held.map((e) => e.id as string));
   return rows.filter((e) => !inReview.has(e.id as string));
 }
 
@@ -178,14 +182,16 @@ export function getTransactionEmails(
  * same set {@link getTransactionMessages} sends.
  *
  * BACKLOG-4301: never a file of an email in `inReview`, including one a
- * checklist group would send regardless of the dates.
+ * checklist group would send regardless of the dates. `onHeldBack` gets the
+ * attachment ids left out for that reason, if any.
  */
 export function getTransactionAttachments(
   transactionId: string,
   auditStartDate: Date | null | undefined,
   auditEndDate: Date | null | undefined,
   selected: SelectedTextIds,
-  inReview: ReadonlySet<string>
+  inReview: EmailIdsInReview,
+  onHeldBack?: (ids: string[]) => void
 ): SubmissionAttachment[] {
   const db = ensureDb();
 
@@ -252,9 +258,12 @@ export function getTransactionAttachments(
     AND a.storage_path IS NOT NULL
     ${emailDateFilter}
   `;
-  const emailAttachments = (
-    db.prepare(emailAttachmentsSql).all(transactionId, ...emailDateParams) as SubmissionAttachment[]
-  ).filter((a) => !a.email_id || !inReview.has(a.email_id));
+  const linkedEmailAttachments = db
+    .prepare(emailAttachmentsSql)
+    .all(transactionId, ...emailDateParams) as SubmissionAttachment[];
+  const heldAttachments = linkedEmailAttachments.filter((a) => a.email_id && inReview.has(a.email_id));
+  if (heldAttachments.length > 0) onHeldBack?.(heldAttachments.map((a) => a.id));
+  const emailAttachments = linkedEmailAttachments.filter((a) => !a.email_id || !inReview.has(a.email_id));
 
   // Combine, deduplicate by id, and sort by created_at
   const allAttachments = [...textAttachments, ...emailAttachments];
