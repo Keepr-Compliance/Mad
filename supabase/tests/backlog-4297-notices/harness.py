@@ -209,8 +209,8 @@ BODY = (
     "  c := pg_temp.mine(pg_temp.claim(20));\n"
     + ck('C_fair', "(SELECT count(*) = 20 AND count(*) FILTER (WHERE x ->> 'user_id' = pg_temp.s('XI')) = 1 FROM jsonb_array_elements(c) x)", 'c::text')
     + ck('C_fair_sent_early', "(SELECT min(x.i) <= 2 FROM jsonb_array_elements(c) WITH ORDINALITY x(v, i) WHERE x.v ->> 'user_id' = pg_temp.s('XI'))", 'c::text')
-    + "  n := jsonb_array_length(c);\n  FOR k IN 1..5 LOOP n := n + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;\n"
-    + ck('C_fair_drops_none', "n = 202", 'n::text')
+    + "  cnt := jsonb_array_length(c);\n  FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;\n"
+    + ck('C_fair_drops_none', "cnt = 202", 'cnt::text')
     # the changer's own account is deleted before the send: that notice is skipped, the others still name the person
     + "  a := pg_temp.setc('IT', 'OT', false);\n  PERFORM pg_temp.gone('IT');\n  c := pg_temp.mine(pg_temp.claim(50));\n"
     + ck('C_deleted_skipped', "(SELECT string_agg(z.k, ',' ORDER BY z.k) FROM jsonb_array_elements(c) x JOIN pg_temp.t_fx z ON z.v = (x ->> 'user_id')::uuid) = 'A2,AD'"
@@ -231,10 +231,10 @@ BODY = (
     + ck('C_job_checks_caller', "t = ''", 't')
     # the pre-check and the rollback
     + ck('C_second_apply_refuses', "pg_temp.run_undo(mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%'", "'ran twice'")
-    + f"  n := (SELECT count(*) FROM {T} x WHERE x.status = 'due');\n"
-    + ck('C_rb_refuses_unsent', "n > 0 AND pg_temp.run_undo(rb, NULL) LIKE 'ERR P0001 ROLLBACK%none acknowledged%'", 'pg_temp.run_undo(rb, NULL)')
-    + ck('C_rb_refuses_wrong_count', "pg_temp.run_undo(rb, (n + 1)::text) LIKE 'ERR P0001 ROLLBACK%acknowledged%found%'", 'pg_temp.run_undo(rb, (n + 1)::text)')
-    + f"  PERFORM set_config('{ACK}', n::text, true);\n  t := pg_temp.run(rb);\n  PERFORM set_config('{ACK}', '', true);\n  a := pg_temp.setc('AD', 'OT', false);\n"
+    + f"  cnt := (SELECT count(*) FROM {T} x WHERE x.status = 'due');\n"
+    + ck('C_rb_refuses_unsent', "cnt > 0 AND pg_temp.run_undo(rb, NULL) LIKE 'ERR P0001 ROLLBACK%none acknowledged%'", 'pg_temp.run_undo(rb, NULL)')
+    + ck('C_rb_refuses_wrong_count', "pg_temp.run_undo(rb, (cnt + 1)::text) LIKE 'ERR P0001 ROLLBACK%acknowledged%found%'", 'pg_temp.run_undo(rb, (cnt + 1)::text)')
+    + f"  PERFORM set_config('{ACK}', cnt::text, true);\n  t := pg_temp.run(rb);\n  PERFORM set_config('{ACK}', '', true);\n  a := pg_temp.setc('AD', 'OT', false);\n"
     + ck('C_rb_runs', f"t = 'ok' AND pg_catalog.to_regclass('{T}') IS NULL AND a ->> 'ok' = 'true'", 't || a::text')
 )
 CHECKS = re.findall(r"jsonb_build_object\('(C_\w+)', pg_temp\.pass", BODY)
@@ -314,7 +314,7 @@ def call_file(call):
         keys[u] = ('mig', u, 'rb') if isinstance(what, str) else ('mig', None, u)
     q = lambda k: 'NULL' if k is None else f"(SELECT x.v FROM pg_temp.t_sql x WHERE x.k = '{k}')"
     unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
-            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; n bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
+            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
     main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;", "BEGIN",
             f"  meta := jsonb_build_object('call', '{call}', 'migration_md5', '{M.MIG_MD5}', 'rollback_md5', '{md5(M.ROLLBACK)}');"]
     for u in keys:

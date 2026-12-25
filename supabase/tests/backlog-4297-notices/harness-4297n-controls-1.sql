@@ -599,7 +599,7 @@ BEGIN
 END
 $fx$;
 CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; n bigint;
+DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
 BEGIN
   t := pg_temp.run(mig);
   res := res || jsonb_build_object('C_applies', pg_temp.pass(t = 'ok', t));
@@ -667,9 +667,9 @@ BEGIN
   c := pg_temp.mine(pg_temp.claim(20));
   res := res || jsonb_build_object('C_fair', pg_temp.pass((SELECT count(*) = 20 AND count(*) FILTER (WHERE x ->> 'user_id' = pg_temp.s('XI')) = 1 FROM jsonb_array_elements(c) x), c::text));
   res := res || jsonb_build_object('C_fair_sent_early', pg_temp.pass((SELECT min(x.i) <= 2 FROM jsonb_array_elements(c) WITH ORDINALITY x(v, i) WHERE x.v ->> 'user_id' = pg_temp.s('XI')), c::text));
-  n := jsonb_array_length(c);
-  FOR k IN 1..5 LOOP n := n + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;
-  res := res || jsonb_build_object('C_fair_drops_none', pg_temp.pass(n = 202, n::text));
+  cnt := jsonb_array_length(c);
+  FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;
+  res := res || jsonb_build_object('C_fair_drops_none', pg_temp.pass(cnt = 202, cnt::text));
   a := pg_temp.setc('IT', 'OT', false);
   PERFORM pg_temp.gone('IT');
   c := pg_temp.mine(pg_temp.claim(50));
@@ -701,10 +701,10 @@ BEGIN
   PERFORM pg_temp.claims(NULL);
   res := res || jsonb_build_object('C_job_checks_caller', pg_temp.pass(t = '', t));
   res := res || jsonb_build_object('C_second_apply_refuses', pg_temp.pass(pg_temp.run_undo(mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%', 'ran twice'));
-  n := (SELECT count(*) FROM public.org_ai_connection_notices x WHERE x.status = 'due');
-  res := res || jsonb_build_object('C_rb_refuses_unsent', pg_temp.pass(n > 0 AND pg_temp.run_undo(rb, NULL) LIKE 'ERR P0001 ROLLBACK%none acknowledged%', pg_temp.run_undo(rb, NULL)));
-  res := res || jsonb_build_object('C_rb_refuses_wrong_count', pg_temp.pass(pg_temp.run_undo(rb, (n + 1)::text) LIKE 'ERR P0001 ROLLBACK%acknowledged%found%', pg_temp.run_undo(rb, (n + 1)::text)));
-  PERFORM set_config('keepr.rollback_4297n_ack_due_count', n::text, true);
+  cnt := (SELECT count(*) FROM public.org_ai_connection_notices x WHERE x.status = 'due');
+  res := res || jsonb_build_object('C_rb_refuses_unsent', pg_temp.pass(cnt > 0 AND pg_temp.run_undo(rb, NULL) LIKE 'ERR P0001 ROLLBACK%none acknowledged%', pg_temp.run_undo(rb, NULL)));
+  res := res || jsonb_build_object('C_rb_refuses_wrong_count', pg_temp.pass(pg_temp.run_undo(rb, (cnt + 1)::text) LIKE 'ERR P0001 ROLLBACK%acknowledged%found%', pg_temp.run_undo(rb, (cnt + 1)::text)));
+  PERFORM set_config('keepr.rollback_4297n_ack_due_count', cnt::text, true);
   t := pg_temp.run(rb);
   PERFORM set_config('keepr.rollback_4297n_ack_due_count', '', true);
   a := pg_temp.setc('AD', 'OT', false);

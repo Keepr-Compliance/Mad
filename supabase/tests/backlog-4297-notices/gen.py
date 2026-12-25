@@ -8,6 +8,7 @@
   python3 -I gen.py selftest [--control-green-ok]   the recipients statement and the claim's order offline (model.py; SQLite), every mutation applied and, where the
                                     model can run it, red; text rules on plants; the judge on planted answers (negative control: exits 1)
 Texts: migration.py. Calls and mutations: harness.py. PostgreSQL has not parsed any of these files."""
+import importlib.util
 import json
 import os
 import re
@@ -20,6 +21,10 @@ import migration as M  # noqa: E402
 import model  # noqa: E402
 from migration import MIG, REL, V, md5, rd  # noqa: E402
 
+_spec = importlib.util.spec_from_file_location('sql_scan', os.path.join(M.HERE, '..', 'backlog-4275-trim', 'sql_scan.py'))
+SCAN = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(SCAN)
+COLUMNS = SCAN.table_columns()
 Q, C = '_org_ai_connection_notice_queue', 'org_ai_connection_notice_claim'
 RB_P, AP_P, PRE_P, POST_P = (f'{REL}/{n}-{V}.sql' for n in ('rollback', 'apply', 'precheck', 'postcheck'))
 
@@ -75,6 +80,9 @@ def static_problems(files):
             bad.append(f'{p}: not one read-only statement')
         if '::integer::text END AS answer' not in code:
             bad.append(f'{p}: does not raise when a term is red')
+    # names that only clash when a body runs (../backlog-4275-trim/sql_scan.py)
+    for p, t in files.items():
+        bad += [f'{p}: {x}' for x in SCAN.problems(t, COLUMNS)]
     for p, t in files.items():
         if '/harness-' not in p:
             continue
@@ -146,6 +154,7 @@ def plants():
             ('a write in the pre-check file', {**f, PRE_P: f[PRE_P] + 'DELETE FROM public.x;\n'}, 'not one read-only statement'),
             ('a post-check that only answers', sub(POST_P, '::integer::text END AS answer', '::text END AS answer'), 'does not raise'),
             ('a call that commits', {**f, c0: f[c0] + 'COMMIT;\n'}, 'may commit'), ('a longer limit', sub(c0, "transaction_timeout = '30s'", "transaction_timeout = '90s'"), 'time limits'),
+            ('a variable that is also a table alias', sub(c0, 'i2 text; cnt bigint;', 'i2 text; n bigint; cnt bigint;'), 'alias'),
             ('a helper that is not there', sub(c0, 'CREATE FUNCTION pg_temp.due_now(', 'CREATE FUNCTION pg_temp.due_then('), 'pg_temp.due_now')]
 
 
