@@ -1,0 +1,4777 @@
+{
+ "source_commit": "008d1c58cd4b62b7af2a6b1bdb9009e0f7c8ff4a",
+ "files": [
+  "supabase/migrations/20261221100000_backlog_4275_files_gate.sql",
+  "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql",
+  "supabase/migrations/20261221110000_backlog_4275_file_writes.sql",
+  "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql",
+  "supabase/migrations/20261221115000_backlog_4275_files_off.sql",
+  "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql",
+  "supabase/migrations/20261222100000_backlog_4292_decisions_tables.sql",
+  "supabase/migrations/20261222110000_backlog_4292_decisions_rpcs.sql",
+  "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql",
+  "supabase/migrations/20261222130000_backlog_4292_viewer_is_owner.sql",
+  "supabase/migrations/20261229100000_backlog_4276_submissions_rows_linear.sql",
+  "supabase/tests/backlog-4276-q30/postcheck-20261229100000.sql",
+  "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql",
+  "supabase/tests/backlog-4263-prod/postcheck-20261229110000.sql",
+  "supabase/migrations/20261230100000_backlog_4293_groups.sql",
+  "supabase/tests/backlog-4293/postcheck-20261230100000.sql",
+  "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql",
+  "supabase/tests/backlog-4293/postcheck-20261230110000.sql",
+  "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql",
+  "supabase/tests/backlog-4263-prod/postcheck-20261231100000.sql",
+  "supabase/tests/backlog-4295/postcheck-20261231100000.sql",
+  "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql",
+  "supabase/tests/backlog-4263-prod/postcheck-20270101100000.sql",
+  "supabase/tests/backlog-4297/postcheck-20270101100000.sql",
+  "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql",
+  "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql",
+  "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql"
+ ],
+ "checked": [
+  {
+   "sig": "public._cloud_attach_max_items()",
+   "md5": "af1a76fd90317b05d86f3b2e62e8138f",
+   "writer": {
+    "src": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql:88",
+    "version": "20261217110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:135",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "af1a76fd90317b05d86f3b2e62e8138f"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_erase_job_live()",
+   "md5": "c7eb83273ccfade60437b46686d71161",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:120",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:111",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c7eb83273ccfade60437b46686d71161"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_fence_unreferenced(uuid,uuid[])",
+   "md5": "d0132bbeebc49feeb596703cdaeac558",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:766",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:105",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d0132bbeebc49feeb596703cdaeac558"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_file_quota_mb(uuid)",
+   "md5": "a6a0eb87c6a475ac1eb701eb427de503",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:131",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:682",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "a6a0eb87c6a475ac1eb701eb427de503"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:14",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "a6a0eb87c6a475ac1eb701eb427de503"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:172",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "a6a0eb87c6a475ac1eb701eb427de503"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_files_gate(uuid,uuid)",
+   "md5": "71426e9812b4686bbe005aa3f50ce86b",
+   "writer": {
+    "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:100",
+    "version": "20261221115000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:501",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "71426e9812b4686bbe005aa3f50ce86b"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql:11",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "71426e9812b4686bbe005aa3f50ce86b"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:176",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "71426e9812b4686bbe005aa3f50ce86b"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_files_quota(uuid,text,bigint)",
+   "md5": "165d6ea61a34772b8aa2d7a8a2b8242b",
+   "writer": {
+    "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:132",
+    "version": "20261221115000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:507",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "165d6ea61a34772b8aa2d7a8a2b8242b"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql:12",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "165d6ea61a34772b8aa2d7a8a2b8242b"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:177",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "165d6ea61a34772b8aa2d7a8a2b8242b"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_files_upload_open(text)",
+   "md5": "0afb3af56873c733163f19919d2514c8",
+   "writer": {
+    "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:195",
+    "version": "20261221115000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:531",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "0afb3af56873c733163f19919d2514c8"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql:14",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "0afb3af56873c733163f19919d2514c8"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:178",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "0afb3af56873c733163f19919d2514c8"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_install_inactive(uuid,uuid)",
+   "md5": "ecc15a2eb8a3928f86aa0d2f969a9b3f",
+   "writer": {
+    "src": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql:146",
+    "version": "20261123100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:76",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "ecc15a2eb8a3928f86aa0d2f969a9b3f"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_install_removed(uuid,uuid)",
+   "md5": "31b403ac4f5e7701e11841d767260f4e",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:239",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:13",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "31b403ac4f5e7701e11841d767260f4e"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_message_file_text_clear()",
+   "md5": "4896fc5562862357a7a3151212f6692d",
+   "writer": {
+    "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:164",
+    "version": "20261221110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:555",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "4896fc5562862357a7a3151212f6692d"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql:13",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "4896fc5562862357a7a3151212f6692d"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:173",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4896fc5562862357a7a3151212f6692d"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_message_orphans(uuid,uuid[])",
+   "md5": "8cb9f8a6d17567a2b8e62aa45d0e8458",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:307",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:104",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "8cb9f8a6d17567a2b8e62aa45d0e8458"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_message_scope_gate()",
+   "md5": "eea355fb5d73741b5db219db812dcc06",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:139",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:102",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "eea355fb5d73741b5db219db812dcc06"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_message_sort_at_upd()",
+   "md5": "134185cc27efc0159be3fd32e0e39a1c",
+   "writer": {
+    "src": "supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql:77",
+    "version": "20261220110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:145",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "134185cc27efc0159be3fd32e0e39a1c"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_off_inline_max_bytes()",
+   "md5": "fbf73d1354c48367a0fb7dfec0440653",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:102",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:108",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fbf73d1354c48367a0fb7dfec0440653"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_off_inline_max_rows()",
+   "md5": "8c423f0b54490d40bf64a12a8ed0c8df",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:108",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:109",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "8c423f0b54490d40bf64a12a8ed0c8df"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_retired_table_refuse()",
+   "md5": "00c208f6fcaeb35d19582160dc58240c",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:291",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:103",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "00c208f6fcaeb35d19582160dc58240c"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_scope_arm(text,integer,integer,timestamptz,text,timestamptz,timestamptz)",
+   "md5": "d1d74578f592d3658cf3d6e54f6b730e",
+   "writer": {
+    "src": "supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql:75",
+    "version": "20261209110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:118",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d1d74578f592d3658cf3d6e54f6b730e"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_scope_future_skew()",
+   "md5": "de277decf1481f799849c53cb13cc936",
+   "writer": {
+    "src": "supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql:66",
+    "version": "20261209110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:117",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "de277decf1481f799849c53cb13cc936"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_scope_notice_current()",
+   "md5": "fec954e3b0179e1aa32dd80f4805d50b",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:114",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:110",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fec954e3b0179e1aa32dd80f4805d50b"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_scope_ready()",
+   "md5": "78c5d624bcb03bbca88e37d5280a6040",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:131",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:112",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "78c5d624bcb03bbca88e37d5280a6040"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_apply(uuid,jsonb,jsonb)",
+   "md5": "d3c73a0efa379e77de2ca3f546544197",
+   "writer": {
+    "src": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql:140",
+    "version": "20261217110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:25",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d3c73a0efa379e77de2ca3f546544197"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamptz)",
+   "md5": "be677deb5d0e682f7bc248d4f5b56b75",
+   "writer": {
+    "src": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql:223",
+    "version": "20261217110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:24",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "be677deb5d0e682f7bc248d4f5b56b75"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_checklist_json(public.cloud_deal_checklists)",
+   "md5": "9c911ee731cd402102a1463a05a14fb1",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:352",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:17",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "9c911ee731cd402102a1463a05a14fb1"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_deal_locked(uuid,uuid)",
+   "md5": "3fa102177ec1ec56ae5915bc7d58e675",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:459",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:21",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "3fa102177ec1ec56ae5915bc7d58e675"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_hist(uuid,uuid,text,uuid,text,text,jsonb,jsonb,text,jsonb,text,timestamptz,timestamptz,uuid)",
+   "md5": "b11b9c73994c06b829ae8a52d4625eda",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:313",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:15",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b11b9c73994c06b829ae8a52d4625eda"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_item_json(public.cloud_deal_checklist_items)",
+   "md5": "b931d25ccca30e23f3098b35b8b9e1b3",
+   "writer": {
+    "src": "supabase/migrations/20261119100000_backlog_4263_todo_part_app.sql:128",
+    "version": "20261119100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:16",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b931d25ccca30e23f3098b35b8b9e1b3"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_norm(text,text,jsonb,boolean,timestamptz)",
+   "md5": "96433e825f3415515eb6fdaa237625bd",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:377",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:19",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "96433e825f3415515eb6fdaa237625bd"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_part_app()",
+   "md5": "73b8a7401e2535dd978a0921feada6ff",
+   "writer": {
+    "src": "supabase/migrations/20261119100000_backlog_4263_todo_part_app.sql:81",
+    "version": "20261119100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:74",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "73b8a7401e2535dd978a0921feada6ff"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_purge()",
+   "md5": "fb164b50a59ecde6cd2e8c46990cd9f7",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1261",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:34",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fb164b50a59ecde6cd2e8c46990cd9f7"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_purge_deal(uuid,uuid)",
+   "md5": "682278137a4b376696d45d118f4f6913",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:734",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:33",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "682278137a4b376696d45d118f4f6913"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_recorded(jsonb)",
+   "md5": "83f5cbba2294c03331a1ff14dea4d072",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:249",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:14",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "83f5cbba2294c03331a1ff14dea4d072"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_same(text,jsonb,jsonb)",
+   "md5": "3256209a2c9db9287ae77088fb612ba3",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:368",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:18",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "3256209a2c9db9287ae77088fb612ba3"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_soft_remove_deal(uuid,uuid,text,jsonb)",
+   "md5": "5a7a08ef1a6f0868a64f712640f098d5",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:472",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:22",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5a7a08ef1a6f0868a64f712640f098d5"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_take_seq(uuid,integer)",
+   "md5": "6e14cd3db1cac8afc87b8f44ca80816e",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:216",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:12",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "6e14cd3db1cac8afc87b8f44ca80816e"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_unremove_deal(uuid,uuid,jsonb)",
+   "md5": "c49f4dd9cb3e63e60586f9c12c1c6cfe",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:487",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:23",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c49f4dd9cb3e63e60586f9c12c1c6cfe"
+    }
+   ]
+  },
+  {
+   "sig": "public._cloud_todo_write_part(uuid,text,uuid,text,jsonb,timestamptz,text,bigint)",
+   "md5": "bf071deb44429b685f8e915f7157123d",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:419",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:20",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "bf071deb44429b685f8e915f7157123d"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_attach_frame(text,uuid,uuid)",
+   "md5": "b2d40027cb69a88fde9134d77fbf4a29",
+   "writer": {
+    "src": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql:128",
+    "version": "20261217110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:137",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b2d40027cb69a88fde9134d77fbf4a29"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_bump(text,interval,integer)",
+   "md5": "9a8047a8d2fdf6b0599afd58fdb20ecc",
+   "writer": {
+    "src": "supabase/migrations/20261112170000_backlog_4238_mcp_oauth_server.sql:217",
+    "version": "20261112170000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:51",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "9a8047a8d2fdf6b0599afd58fdb20ecc"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:40",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "9a8047a8d2fdf6b0599afd58fdb20ecc"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_bump_n(text,interval,integer,integer)",
+   "md5": "ee9a6777820f6fc4433ef97660a1b701",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:169",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:53",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "ee9a6777820f6fc4433ef97660a1b701"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_checklist_out(uuid,uuid)",
+   "md5": "65d19347ad59cfe05cee153b77142525",
+   "writer": {
+    "src": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql:98",
+    "version": "20261217110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:136",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "65d19347ad59cfe05cee153b77142525"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_conn_can_write(uuid)",
+   "md5": "b5ca801bf23e9cc20046c36b82efe416",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:134",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:51",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b5ca801bf23e9cc20046c36b82efe416"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_conn_files(uuid)",
+   "md5": "fa54e892330afd2ff0f14d5c58432793",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:104",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:664",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "fa54e892330afd2ff0f14d5c58432793"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:12",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "fa54e892330afd2ff0f14d5c58432793"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:170",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fa54e892330afd2ff0f14d5c58432793"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_conn_message_days(uuid)",
+   "md5": "a46d21f13d25613d81f385b6ae1574f4",
+   "writer": {
+    "src": "supabase/migrations/20261220100000_backlog_4271_message_consent.sql:180",
+    "version": "20261220100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:144",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "a46d21f13d25613d81f385b6ae1574f4"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_conn_message_scope(uuid)",
+   "md5": "afe8b842341031bc8ed09041d650827f",
+   "writer": {
+    "src": "supabase/migrations/20261220100000_backlog_4271_message_consent.sql:162",
+    "version": "20261220100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:143",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "afe8b842341031bc8ed09041d650827f"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_conn_reads_messages(uuid)",
+   "md5": "1906af9a3b208f2bb779e092bcc93fa4",
+   "writer": {
+    "src": "supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql:138",
+    "version": "20261123140000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:90",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "1906af9a3b208f2bb779e092bcc93fa4"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_conn_templates(uuid)",
+   "md5": "29178f1fff27e123f90908c4cd8c16ef",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:131",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:129",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "29178f1fff27e123f90908c4cd8c16ef"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_connection_days_fixed()",
+   "md5": "d83bc839a0f34f9c11dd9c18a63b275e",
+   "writer": {
+    "src": "supabase/migrations/20261220100000_backlog_4271_message_consent.sql:91",
+    "version": "20261220100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:139",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d83bc839a0f34f9c11dd9c18a63b275e"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_connection_scope_fixed()",
+   "md5": "798722e209532bfdf6c0d4e09272cdea",
+   "writer": {
+    "src": "supabase/migrations/20261203110000_backlog_4271_message_readers.sql:52",
+    "version": "20261203110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:106",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "798722e209532bfdf6c0d4e09272cdea"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_connection_scope_max_fixed()",
+   "md5": "186f5f8ec6fb31a3265dd24ac67adbde",
+   "writer": {
+    "src": "supabase/migrations/20261203110000_backlog_4271_message_readers.sql:71",
+    "version": "20261203110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:107",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "186f5f8ec6fb31a3265dd24ac67adbde"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_connection_version_fixed()",
+   "md5": "4ed7ea84ed79cb6eec9e894f14ec7bb6",
+   "writer": {
+    "src": "supabase/migrations/20261123150000_backlog_4263_ai_approval_notice_2.sql:93",
+    "version": "20261123150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:98",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4ed7ea84ed79cb6eec9e894f14ec7bb6"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_files_min_notice()",
+   "md5": "3558431375c3304061cd238dcca98f5c",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:98",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:658",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "3558431375c3304061cd238dcca98f5c"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:11",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "3558431375c3304061cd238dcca98f5c"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:169",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "3558431375c3304061cd238dcca98f5c"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_files_open(uuid)",
+   "md5": "208aea9212e6e274828465885c56b2b7",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:115",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:670",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "208aea9212e6e274828465885c56b2b7"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:13",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "208aea9212e6e274828465885c56b2b7"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:171",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "208aea9212e6e274828465885c56b2b7"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_granted_scope(text)",
+   "md5": "c82560997ffd376ccef7b39c722d48d2",
+   "writer": {
+    "src": "supabase/migrations/20261220150000_backlog_4276_team_settings.sql:151",
+    "version": "20261220150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:50",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c82560997ffd376ccef7b39c722d48d2"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_impersonating(uuid)",
+   "md5": "4acea2daf391be7e3d2e5d7cca11c069",
+   "writer": {
+    "src": "supabase/migrations/20261112170000_backlog_4238_mcp_oauth_server.sql:269",
+    "version": "20261112170000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:32",
+     "phase": "pre",
+     "version": "20261229110000",
+     "md5": "4acea2daf391be7e3d2e5d7cca11c069"
+    },
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:52",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "4acea2daf391be7e3d2e5d7cca11c069"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:41",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "4acea2daf391be7e3d2e5d7cca11c069"
+    },
+    {
+     "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:36",
+     "phase": "pre",
+     "version": "20270101100000",
+     "md5": "4acea2daf391be7e3d2e5d7cca11c069"
+    },
+    {
+     "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:219",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4acea2daf391be7e3d2e5d7cca11c069"
+    },
+    {
+     "src": "supabase/tests/backlog-4297/postcheck-20270101100000.sql:38",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4acea2daf391be7e3d2e5d7cca11c069"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_msg_people(jsonb,boolean)",
+   "md5": "9291e4ceae08ce1ffde941923e4671ee",
+   "writer": {
+    "src": "supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql:150",
+    "version": "20261123140000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:91",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "9291e4ceae08ce1ffde941923e4671ee"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_notice_change_expires_requests()",
+   "md5": "c6c5cc1976da55e4cb896e0f6e8ca2fb",
+   "writer": {
+    "src": "supabase/migrations/20261123150000_backlog_4263_ai_approval_notice_2.sql:70",
+    "version": "20261123150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:97",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c6c5cc1976da55e4cb896e0f6e8ca2fb"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_pick_org(uuid)",
+   "md5": "df1e3d4f9a5ad84065829ae535c0b76b",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:108",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:127",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "df1e3d4f9a5ad84065829ae535c0b76b"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_pick_org_from(jsonb)",
+   "md5": "8ffdc0279d06ca0ea1deb88ad7a67ec6",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:95",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:126",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "8ffdc0279d06ca0ea1deb88ad7a67ec6"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_prune_message_reads()",
+   "md5": "5fcc039167ee947d0f060adb39c98e8c",
+   "writer": {
+    "src": "supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql:678",
+    "version": "20261123140000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:96",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5fcc039167ee947d0f060adb39c98e8c"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_prune_unused_clients()",
+   "md5": "62843f08da0c36a7214698a9c0476c69",
+   "writer": {
+    "src": "supabase/migrations/20261118190000_backlog_4263_mcp_register_refresh_bounds.sql:179",
+    "version": "20261118190000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:73",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "62843f08da0c36a7214698a9c0476c69"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_deal_checklists(uuid,boolean,uuid)",
+   "md5": "c8b91cac998caf8b9774f8970188574d",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:878",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:48",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "c8b91cac998caf8b9774f8970188574d"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:37",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "c8b91cac998caf8b9774f8970188574d"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:48",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c8b91cac998caf8b9774f8970188574d"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_find_people(text,text,uuid,text,text,uuid)",
+   "md5": "fbfb9203340e58aad51894e5165aab4e",
+   "writer": {
+    "src": "supabase/migrations/20261118150000_backlog_4263_mcp_read_tools.sql:53",
+    "version": "20261118150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:66",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fbfb9203340e58aad51894e5165aab4e"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_get_deal(uuid)",
+   "md5": "6ad91466d4b1e52ab160b21f8eba70dd",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:2261",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:47",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "6ad91466d4b1e52ab160b21f8eba70dd"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:36",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "6ad91466d4b1e52ab160b21f8eba70dd"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:47",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "6ad91466d4b1e52ab160b21f8eba70dd"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_get_message(uuid,integer,boolean)",
+   "md5": "1e8c464d936c49fd88cdeba720f87aa2",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:318",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:636",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "1e8c464d936c49fd88cdeba720f87aa2"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:17",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "1e8c464d936c49fd88cdeba720f87aa2"
+    },
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:50",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "1e8c464d936c49fd88cdeba720f87aa2"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:39",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "1e8c464d936c49fd88cdeba720f87aa2"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:175",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "1e8c464d936c49fd88cdeba720f87aa2"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_list_all_deals(text,date,date,uuid)",
+   "md5": "1013e786d5770839281fb0c27f29b6aa",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:2447",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:10",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "1013e786d5770839281fb0c27f29b6aa"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)",
+   "md5": "36065e57b3f93b6ec34372cc09ebf766",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:215",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:630",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "36065e57b3f93b6ec34372cc09ebf766"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:16",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "36065e57b3f93b6ec34372cc09ebf766"
+    },
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:49",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "36065e57b3f93b6ec34372cc09ebf766"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:38",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "36065e57b3f93b6ec34372cc09ebf766"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:174",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "36065e57b3f93b6ec34372cc09ebf766"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_list_deals(text,text,integer,timestamptz,uuid)",
+   "md5": "c187c21a125495ce7cccd96d88952211",
+   "writer": {
+    "src": "supabase/migrations/20261118160000_backlog_4263_mcp_list_deals_match.sql:37",
+    "version": "20261118160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:46",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "c187c21a125495ce7cccd96d88952211"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:35",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "c187c21a125495ce7cccd96d88952211"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:46",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c187c21a125495ce7cccd96d88952211"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_list_templates(boolean,integer,uuid)",
+   "md5": "6a581fb0a17d809f55f93bb448e9afce",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:172",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:132",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "6a581fb0a17d809f55f93bb448e9afce"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_list_todos(text,text,date,date,boolean,boolean,date,uuid)",
+   "md5": "c744547eefbc072fbe767e46d2d3e6ee",
+   "writer": {
+    "src": "supabase/migrations/20261118150000_backlog_4263_mcp_read_tools.sql:169",
+    "version": "20261118150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:67",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c744547eefbc072fbe767e46d2d3e6ee"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_team_brokerages(uuid,jsonb)",
+   "md5": "4b14777f5dac6b6dca7d213da86d093a",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:245",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:153",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4b14777f5dac6b6dca7d213da86d093a"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_team_missing(uuid,jsonb)",
+   "md5": "82fbfc6c54fd7dd33c36894e0dfe5912",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:404",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:156",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "82fbfc6c54fd7dd33c36894e0dfe5912"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_team_report(uuid,jsonb)",
+   "md5": "d8a05d92e6acb3e0fa072ee2105ec9b2",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:458",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:157",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d8a05d92e6acb3e0fa072ee2105ec9b2"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_team_submission(uuid,jsonb)",
+   "md5": "f6190e412889aa4adc4a558b4cce326f",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:312",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:155",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "f6190e412889aa4adc4a558b4cce326f"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_r_team_submissions(uuid,jsonb)",
+   "md5": "6af0694ee3f799f24387d77653b45997",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:260",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:154",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "6af0694ee3f799f24387d77653b45997"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_reader_ok(regprocedure)",
+   "md5": "0aa3f2d0b231ecabe30105360800ae99",
+   "writer": {
+    "src": "supabase/migrations/20261112170000_backlog_4238_mcp_oauth_server.sql:280",
+    "version": "20261112170000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:53",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "0aa3f2d0b231ecabe30105360800ae99"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:42",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "0aa3f2d0b231ecabe30105360800ae99"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_refuse(text)",
+   "md5": "7405e2d7da7678ee28bf5fc298ec407d",
+   "writer": {
+    "src": "supabase/migrations/20261112170000_backlog_4238_mcp_oauth_server.sql:198",
+    "version": "20261112170000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:54",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "7405e2d7da7678ee28bf5fc298ec407d"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:43",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "7405e2d7da7678ee28bf5fc298ec407d"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_scope_account()",
+   "md5": "fbf7c126eee987f7581cfef2466bf7f5",
+   "writer": {
+    "src": "supabase/migrations/20261220100000_backlog_4271_message_consent.sql:151",
+    "version": "20261220100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:142",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fbf7c126eee987f7581cfef2466bf7f5"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_scope_account_of(uuid)",
+   "md5": "968896432b88a940ed56c4d5769bdb16",
+   "writer": {
+    "src": "supabase/migrations/20261220100000_backlog_4271_message_consent.sql:137",
+    "version": "20261220100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:141",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "968896432b88a940ed56c4d5769bdb16"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_scope_rank(text)",
+   "md5": "0612931aca8bd7ef0ff7ac085e3185f2",
+   "writer": {
+    "src": "supabase/migrations/20261220100000_backlog_4271_message_consent.sql:126",
+    "version": "20261220100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:140",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "0612931aca8bd7ef0ff7ac085e3185f2"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_squeeze(text)",
+   "md5": "60c374dcc589947bd95f8a93da32a09b",
+   "writer": {
+    "src": "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql:66",
+    "version": "20261123180000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:101",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "60c374dcc589947bd95f8a93da32a09b"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_team_connect_ok()",
+   "md5": "5f0bd8d37d7256149bc9bf1df7bcf912",
+   "writer": {
+    "src": "supabase/migrations/20261220150000_backlog_4276_team_settings.sql:134",
+    "version": "20261220150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:146",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5f0bd8d37d7256149bc9bf1df7bcf912"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_team_gate(public.mcp_gate,uuid,timestamptz)",
+   "md5": "607b5bc4046c07be13b4a26e9dd9fb4e",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:509",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:158",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "607b5bc4046c07be13b4a26e9dd9fb4e"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_team_min_notice()",
+   "md5": "461c5d2da0eff2e7b0b03529eba14b5d",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:186",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:149",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "461c5d2da0eff2e7b0b03529eba14b5d"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_team_org(uuid,uuid)",
+   "md5": "4a7faca83902de141ef609634c368ac8",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:201",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:151",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4a7faca83902de141ef609634c368ac8"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_team_run(public.mcp_gate,uuid,text,jsonb,timestamptz)",
+   "md5": "065f079af4e5e4f8be0ab0df51107482",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:554",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:159",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "065f079af4e5e4f8be0ab0df51107482"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_team_visible(uuid)",
+   "md5": "d0e2e1b659b4f320512a047309d020c6",
+   "writer": {
+    "src": "supabase/migrations/20261220190000_backlog_4276_team_visible_linear.sql:48",
+    "version": "20261220190000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:152",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d0e2e1b659b4f320512a047309d020c6"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_templates_min_notice()",
+   "md5": "60f91f4ae99b4d0fd5f6aab4fd3eba67",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:125",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:128",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "60f91f4ae99b4d0fd5f6aab4fd3eba67"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_templates_org(uuid)",
+   "md5": "e7b47a56e66dfc593b69a71b28350d46",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:142",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:130",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "e7b47a56e66dfc593b69a71b28350d46"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_templates_visible(uuid)",
+   "md5": "cf40476b34ae9b29902479365355a0de",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:154",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:131",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "cf40476b34ae9b29902479365355a0de"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_todo_call(text,bytea,text,text,jsonb)",
+   "md5": "fa142e8334fae865d0150f55a4d9448c",
+   "writer": {
+    "src": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql:694",
+    "version": "20261217110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:54",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fa142e8334fae865d0150f55a4d9448c"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_todo_item_out(uuid,uuid)",
+   "md5": "66ed6c0f610df5b910586b618ad14b8f",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:144",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:52",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "66ed6c0f610df5b910586b618ad14b8f"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_unjoin(text)",
+   "md5": "2c4ad938ba21e0ce9919c7181fe72b90",
+   "writer": {
+    "src": "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql:56",
+    "version": "20261123180000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:100",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "2c4ad938ba21e0ce9919c7181fe72b90"
+    }
+   ]
+  },
+  {
+   "sig": "public._mcp_writes_on()",
+   "md5": "577abf8a7102c05a6bb43196cc254de2",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:118",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:49",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "577abf8a7102c05a6bb43196cc254de2"
+    }
+   ]
+  },
+  {
+   "sig": "public._org_feature_allowed(uuid,text)",
+   "md5": "fc1007396cdff5e197012dd542888a6a",
+   "writer": {
+    "src": "supabase/migrations/20261020160000_backlog_4012_idp_join_guard.sql:144",
+    "version": "20261020160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:33",
+     "phase": "pre",
+     "version": "20261229110000",
+     "md5": "fc1007396cdff5e197012dd542888a6a"
+    }
+   ]
+  },
+  {
+   "sig": "public._org_group_admin_ok(uuid,uuid)",
+   "md5": "a0531f1bf91e746bd974ba50c9837bfd",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:119",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:364",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "a0531f1bf91e746bd974ba50c9837bfd"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:21",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "a0531f1bf91e746bd974ba50c9837bfd"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:42",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "a0531f1bf91e746bd974ba50c9837bfd"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:720",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "a0531f1bf91e746bd974ba50c9837bfd"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:34",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "a0531f1bf91e746bd974ba50c9837bfd"
+    }
+   ]
+  },
+  {
+   "sig": "public._org_group_clause(uuid,uuid,uuid)",
+   "md5": "b3ff9eae1268c12cab15d0517412074c",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:132",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:370",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "b3ff9eae1268c12cab15d0517412074c"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:27",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "b3ff9eae1268c12cab15d0517412074c"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:43",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "b3ff9eae1268c12cab15d0517412074c"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:721",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "b3ff9eae1268c12cab15d0517412074c"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:35",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "b3ff9eae1268c12cab15d0517412074c"
+    }
+   ]
+  },
+  {
+   "sig": "public._security_notice_backoff(integer)",
+   "md5": "58e1777e6bb811f60172633679fc96e7",
+   "writer": {
+    "src": "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:74",
+    "version": "20261210100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:122",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "58e1777e6bb811f60172633679fc96e7"
+    }
+   ]
+  },
+  {
+   "sig": "public._security_notice_giveup()",
+   "md5": "a3e4486e55c4dadf3fba2ef37c41a259",
+   "writer": {
+    "src": "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:81",
+    "version": "20261210100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:123",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "a3e4486e55c4dadf3fba2ef37c41a259"
+    }
+   ]
+  },
+  {
+   "sig": "public.add_submission_checklist_at_review(uuid,uuid)",
+   "md5": "15e45be6480c3033d00216a7edc207dc",
+   "writer": {
+    "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:297",
+    "version": "20261230110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:703",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "15e45be6480c3033d00216a7edc207dc"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:17",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "15e45be6480c3033d00216a7edc207dc"
+    }
+   ]
+  },
+  {
+   "sig": "public.ai_app_notice_done(uuid,integer,text,text)",
+   "md5": "6d07ede92141851e588006d19bfc20c5",
+   "writer": {
+    "src": "supabase/migrations/20261118180000_backlog_4263_ai_app_connect_notice.sql:227",
+    "version": "20261118180000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:71",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "6d07ede92141851e588006d19bfc20c5"
+    }
+   ]
+  },
+  {
+   "sig": "public.ai_connections_allowed(uuid)",
+   "md5": "0144861d7efeb21b6e866828e43f6189",
+   "writer": {
+    "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:79",
+    "version": "20270101100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:188",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "0144861d7efeb21b6e866828e43f6189"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20270101100000.sql:11",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "0144861d7efeb21b6e866828e43f6189"
+    },
+    {
+     "src": "supabase/tests/backlog-4297/postcheck-20270101100000.sql:7",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "0144861d7efeb21b6e866828e43f6189"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:184",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "0144861d7efeb21b6e866828e43f6189"
+    }
+   ]
+  },
+  {
+   "sig": "public.archive_organization_group(uuid)",
+   "md5": "004c48bc1dd1a3c405fe5812e05afa1a",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:241",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:400",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "004c48bc1dd1a3c405fe5812e05afa1a"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:57",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "004c48bc1dd1a3c405fe5812e05afa1a"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:48",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "004c48bc1dd1a3c405fe5812e05afa1a"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:726",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "004c48bc1dd1a3c405fe5812e05afa1a"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:40",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "004c48bc1dd1a3c405fe5812e05afa1a"
+    }
+   ]
+  },
+  {
+   "sig": "public.broker_report_scope(uuid,uuid)",
+   "md5": "86899bd79510d5c29d6f33374e1040ff",
+   "writer": {
+    "src": "supabase/migrations/20261112200000_backlog_3513_broker_report_definitions.sql:283",
+    "version": "20261112200000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:49",
+     "phase": "pre",
+     "version": "20261230100000",
+     "md5": "86899bd79510d5c29d6f33374e1040ff"
+    },
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:413",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "86899bd79510d5c29d6f33374e1040ff"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:70",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "86899bd79510d5c29d6f33374e1040ff"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:69",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "86899bd79510d5c29d6f33374e1040ff"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:729",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "86899bd79510d5c29d6f33374e1040ff"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:43",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "86899bd79510d5c29d6f33374e1040ff"
+    }
+   ]
+  },
+  {
+   "sig": "public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamptz,timestamptz,text,integer,integer)",
+   "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae",
+   "writer": {
+    "src": "supabase/migrations/20261229100000_backlog_4276_submissions_rows_linear.sql:51",
+    "version": "20261229100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261229100000_backlog_4276_submissions_rows_linear.sql:139",
+     "phase": "post",
+     "version": "20261229100000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    },
+    {
+     "src": "supabase/tests/backlog-4276-q30/postcheck-20261229100000.sql:4",
+     "phase": "post",
+     "version": "20261229100000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    },
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:51",
+     "phase": "pre",
+     "version": "20261230100000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    },
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:415",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:72",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:71",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:731",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:45",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "c1dc3b9ccb70ddb66a75aa7bd92697ae"
+    }
+   ]
+  },
+  {
+   "sig": "public.can_review_submission(uuid)",
+   "md5": "f9af201be08e1509986b2f7e4d98c6bc",
+   "writer": {
+    "src": "supabase/migrations/20261020220000_backlog_4019_auto_renew.sql:105",
+    "version": "20261020220000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:48",
+     "phase": "pre",
+     "version": "20261230100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:412",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:69",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:68",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:728",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:42",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:34",
+     "phase": "pre",
+     "version": "20270102100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:110",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:16",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    }
+   ]
+  },
+  {
+   "sig": "public.can_review_submission_of(uuid,uuid)",
+   "md5": "f75e3afe6d74db2e67b4b930932755c3",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:152",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:376",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "f75e3afe6d74db2e67b4b930932755c3"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:33",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "f75e3afe6d74db2e67b4b930932755c3"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:44",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "f75e3afe6d74db2e67b4b930932755c3"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:722",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "f75e3afe6d74db2e67b4b930932755c3"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:36",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "f75e3afe6d74db2e67b4b930932755c3"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_account_notice_claim(integer)",
+   "md5": "84f066c4b50182107da2be45fa052c02",
+   "writer": {
+    "src": "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:191",
+    "version": "20261210100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:115",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "84f066c4b50182107da2be45fa052c02"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_account_notice_done(uuid,integer,text,text)",
+   "md5": "926c4e6f0307e4d8e2f9f1dfee5b489e",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:465",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:116",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "926c4e6f0307e4d8e2f9f1dfee5b489e"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_autosave_entitled()",
+   "md5": "fad109d912ff494879fd91cc6a9261fe",
+   "writer": {
+    "src": "supabase/migrations/20261112190000_backlog_4236_cloud_autosave_schema.sql:490",
+    "version": "20261112190000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:55",
+     "phase": "pre",
+     "version": "20261231100000",
+     "md5": "fad109d912ff494879fd91cc6a9261fe"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:44",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "fad109d912ff494879fd91cc6a9261fe"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_blob_erase_claim(boolean,integer,integer)",
+   "md5": "3ddf2b6857085524aca99bbc2ee5a7b6",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:785",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:85",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "3ddf2b6857085524aca99bbc2ee5a7b6"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)",
+   "md5": "5d6b901cf17134e2a1ee0a84d9fe5d1d",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:959",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:86",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5d6b901cf17134e2a1ee0a84d9fe5d1d"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_blob_erase_invoke()",
+   "md5": "72fe4c0add8be193bab3eb384a40e5b4",
+   "writer": {
+    "src": "supabase/migrations/20261123110000_backlog_4263_cloud_blob_erase.sql:471",
+    "version": "20261123110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:89",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "72fe4c0add8be193bab3eb384a40e5b4"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_blob_erase_note(uuid,jsonb,text)",
+   "md5": "2145d36a0cbb3ecffdf6df394d44af42",
+   "writer": {
+    "src": "supabase/migrations/20261123110000_backlog_4263_cloud_blob_erase.sql:325",
+    "version": "20261123110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:87",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "2145d36a0cbb3ecffdf6df394d44af42"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)",
+   "md5": "dac1af69659425e8412967b82c59e423",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:1004",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:88",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "dac1af69659425e8412967b82c59e423"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_blob_erase_secret()",
+   "md5": "5e1fc753469874c31f5a86a4f80655e6",
+   "writer": {
+    "src": "supabase/migrations/20261123110000_backlog_4263_cloud_blob_erase.sql:103",
+    "version": "20261123110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:84",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5e1fc753469874c31f5a86a4f80655e6"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_claim_install(uuid,uuid,boolean)",
+   "md5": "93fe1f5c48855e5f70950dcb7b5fca09",
+   "writer": {
+    "src": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql:827",
+    "version": "20261123100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:81",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "93fe1f5c48855e5f70950dcb7b5fca09"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_computer_move_notice_claim(integer)",
+   "md5": "e6761eca722ef24bf58a0b8e2ae0c479",
+   "writer": {
+    "src": "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:140",
+    "version": "20261210100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:82",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "e6761eca722ef24bf58a0b8e2ae0c479"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_computer_move_notice_done(uuid,integer,text,text)",
+   "md5": "b4b115cf7f04d19977baf0b5a622032a",
+   "writer": {
+    "src": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql:922",
+    "version": "20261123100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:83",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b4b115cf7f04d19977baf0b5a622032a"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_confirm_blob(uuid,uuid,uuid)",
+   "md5": "6bf0fa84103846edfe15a6c063a229a5",
+   "writer": {
+    "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:156",
+    "version": "20261221115000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:513",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "6bf0fa84103846edfe15a6c063a229a5"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql:13",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "6bf0fa84103846edfe15a6c063a229a5"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:80",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "6bf0fa84103846edfe15a6c063a229a5"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_delete_deal(uuid,uuid)",
+   "md5": "8890663b333c5bfe6ef6d79dd8174cb4",
+   "writer": {
+    "src": "supabase/migrations/20261203100000_backlog_4271_message_layout.sql:701",
+    "version": "20261203100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:37",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "8890663b333c5bfe6ef6d79dd8174cb4"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_delete_install(uuid,uuid)",
+   "md5": "02c0119be9138824a9929c9bcf1b8c26",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1504",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:38",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "02c0119be9138824a9929c9bcf1b8c26"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_install_status(uuid,uuid)",
+   "md5": "d06bcc3458b779f81142b56169f68992",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1210",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:32",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d06bcc3458b779f81142b56169f68992"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)",
+   "md5": "d8378fdc14d3d5395615ec1eae61f346",
+   "writer": {
+    "src": "supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql:336",
+    "version": "20261209110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:40",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d8378fdc14d3d5395615ec1eae61f346"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_list_installs()",
+   "md5": "5261a09b32f1267fdc9448d962d7d628",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1538",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:39",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5261a09b32f1267fdc9448d962d7d628"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_list_removed(uuid)",
+   "md5": "30cfe8bb13545aebef0478c027c12d6c",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1162",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:30",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "30cfe8bb13545aebef0478c027c12d6c"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_mark_deal_synced(uuid,uuid,uuid)",
+   "md5": "d36b57d8ccd8523c1b25b45451a4893d",
+   "writer": {
+    "src": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql:556",
+    "version": "20261123100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:44",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d36b57d8ccd8523c1b25b45451a4893d"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_off_purge(uuid,boolean,integer)",
+   "md5": "f828b460421a4b723333076aeea2b345",
+   "writer": {
+    "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:414",
+    "version": "20261221115000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:525",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "f828b460421a4b723333076aeea2b345"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql:17",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "f828b460421a4b723333076aeea2b345"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:114",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "f828b460421a4b723333076aeea2b345"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_purge_deal_now(uuid,uuid)",
+   "md5": "086b4db18df81679875a63e27612779d",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1358",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:35",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "086b4db18df81679875a63e27612779d"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_reclaim_install(uuid,uuid)",
+   "md5": "7486907d6221b2cc23ee25fe4b27d21b",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1193",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:31",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "7486907d6221b2cc23ee25fe4b27d21b"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_register_blob(uuid,uuid,text,bigint,text)",
+   "md5": "743acdf63164a9b244a4474f7a39aec9",
+   "writer": {
+    "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:190",
+    "version": "20261221110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:531",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "743acdf63164a9b244a4474f7a39aec9"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql:14",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "743acdf63164a9b244a4474f7a39aec9"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:79",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "743acdf63164a9b244a4474f7a39aec9"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_scope_erase(uuid,uuid,boolean,integer)",
+   "md5": "8cd567fd12be09b86cd520afdcae2d49",
+   "writer": {
+    "src": "supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql:433",
+    "version": "20261209110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:121",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "8cd567fd12be09b86cd520afdcae2d49"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_scope_erase_owners(uuid,boolean)",
+   "md5": "7dc13282944606799a934ee4cd0f3a96",
+   "writer": {
+    "src": "supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql:404",
+    "version": "20261209110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:120",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "7dc13282944606799a934ee4cd0f3a96"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_todo_history(uuid,text,uuid,integer)",
+   "md5": "5acfacff265509eb44dcf24977ad050a",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1080",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:28",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5acfacff265509eb44dcf24977ad050a"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_todo_pull(uuid,uuid,bigint,integer,bigint)",
+   "md5": "e6145730d8039d222d49ab26500144fe",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1018",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:27",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "e6145730d8039d222d49ab26500144fe"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_todo_push(uuid,uuid,text,jsonb)",
+   "md5": "300de7ee13eeffb029773b1c41a900b7",
+   "writer": {
+    "src": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql:157",
+    "version": "20261123100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:26",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "300de7ee13eeffb029773b1c41a900b7"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_todo_restore(uuid,text,uuid,uuid)",
+   "md5": "43a7469861ccc725c851e6e76efca7fd",
+   "writer": {
+    "src": "supabase/migrations/20261118110000_backlog_4263_todo_server_core.sql:1108",
+    "version": "20261118110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:29",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "43a7469861ccc725c851e6e76efca7fd"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_tombstone(uuid,uuid,text,uuid[])",
+   "md5": "89767edb97bcdcd13839dc9adaef663a",
+   "writer": {
+    "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:349",
+    "version": "20261221110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:543",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "89767edb97bcdcd13839dc9adaef663a"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql:16",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "89767edb97bcdcd13839dc9adaef663a"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:45",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "89767edb97bcdcd13839dc9adaef663a"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_upsert_deal(uuid,jsonb)",
+   "md5": "49fe9c6b681dadbc5311c30f4d2f472d",
+   "writer": {
+    "src": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql:192",
+    "version": "20261123100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:36",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "49fe9c6b681dadbc5311c30f4d2f472d"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)",
+   "md5": "90b176ce7123cb712a3b1f43fab5b8b7",
+   "writer": {
+    "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:227",
+    "version": "20261221110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:537",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "90b176ce7123cb712a3b1f43fab5b8b7"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql:15",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "90b176ce7123cb712a3b1f43fab5b8b7"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:43",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "90b176ce7123cb712a3b1f43fab5b8b7"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)",
+   "md5": "9112f6b4865360cc19fd6c2f988839fc",
+   "writer": {
+    "src": "supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql:98",
+    "version": "20261220110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:42",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "9112f6b4865360cc19fd6c2f988839fc"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)",
+   "md5": "9bd37a79d81a1d465079613861038f2a",
+   "writer": {
+    "src": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql:287",
+    "version": "20261123100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:41",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "9bd37a79d81a1d465079613861038f2a"
+    }
+   ]
+  },
+  {
+   "sig": "public.cloud_upsert_scope_messages(uuid,uuid,jsonb)",
+   "md5": "eeb22d43966200e9f1ede4d5cf909f91",
+   "writer": {
+    "src": "supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql:90",
+    "version": "20261209110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:119",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "eeb22d43966200e9f1ede4d5cf909f91"
+    }
+   ]
+  },
+  {
+   "sig": "public.create_organization_group(uuid,text)",
+   "md5": "2fd6db6fd63c89138bedf503112ce3db",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:171",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:388",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "2fd6db6fd63c89138bedf503112ce3db"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:45",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "2fd6db6fd63c89138bedf503112ce3db"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:46",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "2fd6db6fd63c89138bedf503112ce3db"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:724",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "2fd6db6fd63c89138bedf503112ce3db"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:38",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "2fd6db6fd63c89138bedf503112ce3db"
+    }
+   ]
+  },
+  {
+   "sig": "public.get_my_cloud_autosave_state()",
+   "md5": "fec7a2793ba83a3291c23cd7d8e315b0",
+   "writer": {
+    "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:481",
+    "version": "20261221110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:549",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "fec7a2793ba83a3291c23cd7d8e315b0"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql:17",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "fec7a2793ba83a3291c23cd7d8e315b0"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:77",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fec7a2793ba83a3291c23cd7d8e315b0"
+    }
+   ]
+  },
+  {
+   "sig": "public.get_org_ai_connections(uuid)",
+   "md5": "bd7362197345ea0c9bf75b8b033e4800",
+   "writer": {
+    "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:143",
+    "version": "20270101100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:200",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "bd7362197345ea0c9bf75b8b033e4800"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20270101100000.sql:13",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "bd7362197345ea0c9bf75b8b033e4800"
+    },
+    {
+     "src": "supabase/tests/backlog-4297/postcheck-20270101100000.sql:19",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "bd7362197345ea0c9bf75b8b033e4800"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:186",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "bd7362197345ea0c9bf75b8b033e4800"
+    }
+   ]
+  },
+  {
+   "sig": "public.get_org_ai_team_tools(uuid)",
+   "md5": "3e9ebfef0b4da0db748b1c8c32d370a0",
+   "writer": {
+    "src": "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:50",
+    "version": "20261229110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:97",
+     "phase": "post",
+     "version": "20261229110000",
+     "md5": "3e9ebfef0b4da0db748b1c8c32d370a0"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261229110000.sql:11",
+     "phase": "post",
+     "version": "20261229110000",
+     "md5": "3e9ebfef0b4da0db748b1c8c32d370a0"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:166",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "3e9ebfef0b4da0db748b1c8c32d370a0"
+    }
+   ]
+  },
+  {
+   "sig": "public.group_review_scope_for(uuid,uuid)",
+   "md5": "76e1aeb2d67ccfe2b48d4bb2073c764c",
+   "writer": {
+    "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:44",
+    "version": "20270102100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:101",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "76e1aeb2d67ccfe2b48d4bb2073c764c"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:7",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "76e1aeb2d67ccfe2b48d4bb2073c764c"
+    }
+   ]
+  },
+  {
+   "sig": "public.guard_status_history_append_only()",
+   "md5": "d8c4564830ad36122a58f67ca4cb517d",
+   "writer": {
+    "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:113",
+    "version": "20261230110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:699",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "d8c4564830ad36122a58f67ca4cb517d"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:13",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "d8c4564830ad36122a58f67ca4cb517d"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_add_todo(text,bytea,text,text,text,text,text,text)",
+   "md5": "95e1d7688be6adbfdf2d15a2d65a46af",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:494",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:57",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "95e1d7688be6adbfdf2d15a2d65a46af"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_attach_template(text,bytea,text,text,text,text)",
+   "md5": "f5f77aed7e7de4bb0e173459ece8d208",
+   "writer": {
+    "src": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql:1051",
+    "version": "20261217110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:138",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "f5f77aed7e7de4bb0e173459ece8d208"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)",
+   "md5": "63cd23455a2f16f54441f72c2c7e851e",
+   "writer": {
+    "src": "supabase/migrations/20261220150000_backlog_4276_team_settings.sql:161",
+    "version": "20261220150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:60",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "63cd23455a2f16f54441f72c2c7e851e"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_find_people(text,bytea,text,text,text,text,text,text,text)",
+   "md5": "b4d00d31eb7521a2853a7a52cd73329a",
+   "writer": {
+    "src": "supabase/migrations/20261118150000_backlog_4263_mcp_read_tools.sql:262",
+    "version": "20261118150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:68",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b4d00d31eb7521a2853a7a52cd73329a"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_get_message(text,bytea,text,text,integer)",
+   "md5": "3a5f722893f984112ae13b18a763d19d",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:556",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:648",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "3a5f722893f984112ae13b18a763d19d"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:19",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "3a5f722893f984112ae13b18a763d19d"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:93",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "3a5f722893f984112ae13b18a763d19d"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_list_all_deals(text,bytea,text,text,text,text,text)",
+   "md5": "5b12fa79e9f010af2c7c8752f23d3c9c",
+   "writer": {
+    "src": "supabase/migrations/20261118100000_backlog_4263_mcp_list_all_deals.sql:140",
+    "version": "20261118100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:11",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5b12fa79e9f010af2c7c8752f23d3c9c"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_list_checklist_templates(text,bytea,text,boolean,text)",
+   "md5": "9326d19c29987b8f9ee85a53604611c3",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:294",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:134",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "9326d19c29987b8f9ee85a53604611c3"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)",
+   "md5": "ca59fe579c6673c9b5e6765e5184b0b3",
+   "writer": {
+    "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:473",
+    "version": "20261221100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:642",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "ca59fe579c6673c9b5e6765e5184b0b3"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:18",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "ca59fe579c6673c9b5e6765e5184b0b3"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:92",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "ca59fe579c6673c9b5e6765e5184b0b3"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_list_my_connections()",
+   "md5": "7a415b5e31c52c4636be29c08fb27565",
+   "writer": {
+    "src": "supabase/migrations/20261118140000_backlog_4263_mcp_connection_scope.sql:26",
+    "version": "20261118140000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:65",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "7a415b5e31c52c4636be29c08fb27565"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_list_my_message_reads(text,integer)",
+   "md5": "b7a43553cb9954129c976f4135daa6a5",
+   "writer": {
+    "src": "supabase/migrations/20261203110000_backlog_4271_message_readers.sql:424",
+    "version": "20261203110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:95",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b7a43553cb9954129c976f4135daa6a5"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_list_todos(text,bytea,text,text,text,text,text,boolean,boolean,text)",
+   "md5": "a5f43fbee39365d168c1d5ce87b00995",
+   "writer": {
+    "src": "supabase/migrations/20261118150000_backlog_4263_mcp_read_tools.sql:341",
+    "version": "20261118150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:69",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "a5f43fbee39365d168c1d5ce87b00995"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_message_access(text,bytea,text)",
+   "md5": "1fb7181cbb05c85dd38819d814949b4d",
+   "writer": {
+    "src": "supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql:576",
+    "version": "20261123140000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:94",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "1fb7181cbb05c85dd38819d814949b4d"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_refresh(text,bytea,text,text,bytea,bytea)",
+   "md5": "912c6e001271b289c7a8c929492b4ac9",
+   "writer": {
+    "src": "supabase/migrations/20261118190000_backlog_4263_mcp_register_refresh_bounds.sql:104",
+    "version": "20261118190000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:62",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "912c6e001271b289c7a8c929492b4ac9"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_register_client(text,text,text,text[],bytea)",
+   "md5": "ac3e98941cd2f5ef50a16d6409438fb4",
+   "writer": {
+    "src": "supabase/migrations/20261118190000_backlog_4263_mcp_register_refresh_bounds.sql:53",
+    "version": "20261118190000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:72",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "ac3e98941cd2f5ef50a16d6409438fb4"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_remove_todo(text,bytea,text,text,text)",
+   "md5": "87ba918ce134bd6b38902b87dbce5643",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:504",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:58",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "87ba918ce134bd6b38902b87dbce5643"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_restore_todo(text,bytea,text,text,text)",
+   "md5": "d2a773ec97e68b82ca267a21bd44cf2c",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:514",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:59",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d2a773ec97e68b82ca267a21bd44cf2c"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_team_get_submission(text,bytea,text,uuid,uuid)",
+   "md5": "d7a395e79b38727d0acb051dc6ffb122",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:721",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:163",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "d7a395e79b38727d0acb051dc6ffb122"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_team_list_brokerages(text,bytea,text)",
+   "md5": "a14f44273908ab910a8513e7e74b243c",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:648",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:161",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "a14f44273908ab910a8513e7e74b243c"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_team_list_missing_items(text,bytea,text,uuid,text[],text)",
+   "md5": "5511785cef8cdbb9b71bc261ee5960ba",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:757",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:164",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5511785cef8cdbb9b71bc261ee5960ba"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_team_list_submissions(text,bytea,text,uuid,text[],uuid[],timestamptz,timestamptz,text,text)",
+   "md5": "acf24396f31a610cd0268b55d9137897",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:680",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:162",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "acf24396f31a610cd0268b55d9137897"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_team_report(text,bytea,text,uuid,timestamptz,timestamptz)",
+   "md5": "80292c8d8a254e2a20b1f621f949a89e",
+   "writer": {
+    "src": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql:794",
+    "version": "20261220160000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:165",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "80292c8d8a254e2a20b1f621f949a89e"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_template_access(text,bytea,text)",
+   "md5": "fec54d9b74720dcb876dace728440a48",
+   "writer": {
+    "src": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql:258",
+    "version": "20261217100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:133",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "fec54d9b74720dcb876dace728440a48"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_update_todo(text,bytea,text,text,jsonb,text)",
+   "md5": "6e1b1653dea3374900d9a1cf8587323b",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:484",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:56",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "6e1b1653dea3374900d9a1cf8587323b"
+    }
+   ]
+  },
+  {
+   "sig": "public.mcp_write_access(text,bytea,text)",
+   "md5": "7729e001d5bcfec47fba3abf79897d24",
+   "writer": {
+    "src": "supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql:452",
+    "version": "20261118130000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:55",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "7729e001d5bcfec47fba3abf79897d24"
+    }
+   ]
+  },
+  {
+   "sig": "public.my_fully_reviewed_organizations()",
+   "md5": "4088ed7289327af4178c8f7c055a4a49",
+   "writer": {
+    "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:81",
+    "version": "20261230110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:711",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:25",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:32",
+     "phase": "pre",
+     "version": "20270102100000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:108",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:14",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
+    }
+   ]
+  },
+  {
+   "sig": "public.my_reviewable_submitters()",
+   "md5": "dfce9b20effa892e45af2d8679aa6960",
+   "writer": {
+    "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:93",
+    "version": "20261230110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:714",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:28",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:33",
+     "phase": "pre",
+     "version": "20270102100000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:109",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:15",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    }
+   ]
+  },
+  {
+   "sig": "public.my_reviewed_organization_groups()",
+   "md5": "cca4a2337d633657da2518768b10d5cb",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:159",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:382",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "cca4a2337d633657da2518768b10d5cb"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:39",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "cca4a2337d633657da2518768b10d5cb"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:45",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "cca4a2337d633657da2518768b10d5cb"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:723",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "cca4a2337d633657da2518768b10d5cb"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:37",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "cca4a2337d633657da2518768b10d5cb"
+    }
+   ]
+  },
+  {
+   "sig": "public.org_report_scope(uuid)",
+   "md5": "5da18d4f3b62daca6e28860897db04c2",
+   "writer": {
+    "src": "supabase/migrations/20261108190000_backlog_3511_broker_report_readers.sql:40",
+    "version": "20261108190000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:50",
+     "phase": "pre",
+     "version": "20261230100000",
+     "md5": "5da18d4f3b62daca6e28860897db04c2"
+    },
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:414",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "5da18d4f3b62daca6e28860897db04c2"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:71",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "5da18d4f3b62daca6e28860897db04c2"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:70",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "5da18d4f3b62daca6e28860897db04c2"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:730",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "5da18d4f3b62daca6e28860897db04c2"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:44",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "5da18d4f3b62daca6e28860897db04c2"
+    }
+   ]
+  },
+  {
+   "sig": "public.pm_decision_json(uuid)",
+   "md5": "59db6f5444d74b37d009f8bd852779d3",
+   "writer": {
+    "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:259",
+    "version": "20261222120000"
+   },
+   "computed": true,
+   "pins": []
+  },
+  {
+   "sig": "public.pm_decision_link_close(uuid,uuid,uuid)",
+   "md5": "eee449f6fe80897cb96ccd2cefb0728d",
+   "writer": {
+    "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:233",
+    "version": "20261222120000"
+   },
+   "computed": true,
+   "pins": []
+  },
+  {
+   "sig": "public.pm_decision_link_open(uuid,uuid,uuid)",
+   "md5": "ca697e3022e87e0cebf3d3bfe276f151",
+   "writer": {
+    "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:212",
+    "version": "20261222120000"
+   },
+   "computed": true,
+   "pins": []
+  },
+  {
+   "sig": "public.pm_get_decision_detail(uuid)",
+   "md5": "4a34ff1f7259987df7f3cb6137666f15",
+   "writer": {
+    "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:290",
+    "version": "20261222120000"
+   },
+   "computed": true,
+   "pins": []
+  },
+  {
+   "sig": "public.pm_withdraw_decision(uuid,text)",
+   "md5": "24b0da12b9bfe9e181e62c4182ba0d6f",
+   "writer": {
+    "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:322",
+    "version": "20261222120000"
+   },
+   "computed": true,
+   "pins": []
+  },
+  {
+   "sig": "public.remove_submission_checklist_at_review(uuid)",
+   "md5": "2b7e605251ba3cdacfa0fc99d15f30a0",
+   "writer": {
+    "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:416",
+    "version": "20261230110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:705",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "2b7e605251ba3cdacfa0fc99d15f30a0"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:19",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "2b7e605251ba3cdacfa0fc99d15f30a0"
+    }
+   ]
+  },
+  {
+   "sig": "public.rename_organization_group(uuid,text)",
+   "md5": "ca9abb1a87afa5744ba9a2e9ac1db81b",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:201",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:394",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "ca9abb1a87afa5744ba9a2e9ac1db81b"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:51",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "ca9abb1a87afa5744ba9a2e9ac1db81b"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:47",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "ca9abb1a87afa5744ba9a2e9ac1db81b"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:725",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "ca9abb1a87afa5744ba9a2e9ac1db81b"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:39",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "ca9abb1a87afa5744ba9a2e9ac1db81b"
+    }
+   ]
+  },
+  {
+   "sig": "public.restore_submission_checklist_at_review(uuid,uuid)",
+   "md5": "35994674ce5182ba903d239b52dd490d",
+   "writer": {
+    "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:518",
+    "version": "20261230110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:707",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "35994674ce5182ba903d239b52dd490d"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:21",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "35994674ce5182ba903d239b52dd490d"
+    }
+   ]
+  },
+  {
+   "sig": "public.security_notice_gave_up_ack(uuid[])",
+   "md5": "bdcb071e93c0619e08056fa769a03311",
+   "writer": {
+    "src": "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:303",
+    "version": "20261210100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:125",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "bdcb071e93c0619e08056fa769a03311"
+    }
+   ]
+  },
+  {
+   "sig": "public.security_notice_gave_up_list()",
+   "md5": "e0649ee1b6ffdef1e9bbe4d13926928f",
+   "writer": {
+    "src": "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:243",
+    "version": "20261210100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:124",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "e0649ee1b6ffdef1e9bbe4d13926928f"
+    }
+   ]
+  },
+  {
+   "sig": "public.set_my_cloud_autosave(uuid,boolean,integer,uuid)",
+   "md5": "2acec8dc173cef2f8ed646aab5236bf8",
+   "writer": {
+    "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:314",
+    "version": "20261221115000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:519",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "2acec8dc173cef2f8ed646aab5236bf8"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql:16",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "2acec8dc173cef2f8ed646aab5236bf8"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:78",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "2acec8dc173cef2f8ed646aab5236bf8"
+    }
+   ]
+  },
+  {
+   "sig": "public.set_my_cloud_files(uuid,uuid,boolean)",
+   "md5": "099762d1f0638ee6a6e2b3e2012d6422",
+   "writer": {
+    "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:245",
+    "version": "20261221115000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:537",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "099762d1f0638ee6a6e2b3e2012d6422"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql:15",
+     "phase": "post",
+     "version": "20261221115000",
+     "md5": "099762d1f0638ee6a6e2b3e2012d6422"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:179",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "099762d1f0638ee6a6e2b3e2012d6422"
+    }
+   ]
+  },
+  {
+   "sig": "public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)",
+   "md5": "b2230c99aade455e472f7de145d2a69f",
+   "writer": {
+    "src": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql:151",
+    "version": "20261209100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:113",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b2230c99aade455e472f7de145d2a69f"
+    }
+   ]
+  },
+  {
+   "sig": "public.set_org_ai_connections(uuid,boolean)",
+   "md5": "c7af1bb3d6ec72f0c1963c6be603ae71",
+   "writer": {
+    "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:95",
+    "version": "20270101100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql:194",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c7af1bb3d6ec72f0c1963c6be603ae71"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20270101100000.sql:12",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c7af1bb3d6ec72f0c1963c6be603ae71"
+    },
+    {
+     "src": "supabase/tests/backlog-4297/postcheck-20270101100000.sql:13",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c7af1bb3d6ec72f0c1963c6be603ae71"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:185",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "c7af1bb3d6ec72f0c1963c6be603ae71"
+    }
+   ]
+  },
+  {
+   "sig": "public.set_org_ai_team_tools(uuid,boolean)",
+   "md5": "cd24338598397e6ec644ccb315ca30a3",
+   "writer": {
+    "src": "supabase/migrations/20261220150000_backlog_4276_team_settings.sql:467",
+    "version": "20261220150000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:31",
+     "phase": "pre",
+     "version": "20261229110000",
+     "md5": "cd24338598397e6ec644ccb315ca30a3"
+    },
+    {
+     "src": "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:103",
+     "phase": "post",
+     "version": "20261229110000",
+     "md5": "cd24338598397e6ec644ccb315ca30a3"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:148",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "cd24338598397e6ec644ccb315ca30a3"
+    }
+   ]
+  },
+  {
+   "sig": "public.set_organization_group_members(uuid,jsonb)",
+   "md5": "0973101ef1e41281185cf432b4f785e6",
+   "writer": {
+    "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:269",
+    "version": "20261230100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230100000_backlog_4293_groups.sql:406",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "0973101ef1e41281185cf432b4f785e6"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230100000.sql:63",
+     "phase": "post",
+     "version": "20261230100000",
+     "md5": "0973101ef1e41281185cf432b4f785e6"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:49",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "0973101ef1e41281185cf432b4f785e6"
+    },
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:727",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "0973101ef1e41281185cf432b4f785e6"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:41",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "0973101ef1e41281185cf432b4f785e6"
+    }
+   ]
+  },
+  {
+   "sig": "public.set_submission_checklist_reviewer_check(uuid,boolean)",
+   "md5": "211704741b4634ed0bb5491dc5391c88",
+   "writer": {
+    "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:203",
+    "version": "20261230110000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:701",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "211704741b4634ed0bb5491dc5391c88"
+    },
+    {
+     "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:15",
+     "phase": "post",
+     "version": "20261230110000",
+     "md5": "211704741b4634ed0bb5491dc5391c88"
+    }
+   ]
+  },
+  {
+   "sig": "public.snapshot_submission_checklists(uuid,jsonb)",
+   "md5": "0c0114b0e98d4ee3f9d473d94c79652a",
+   "writer": {
+    "src": "supabase/migrations/20261119100000_backlog_4263_todo_part_app.sql:152",
+    "version": "20261119100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:75",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "0c0114b0e98d4ee3f9d473d94c79652a"
+    }
+   ]
+  },
+  {
+   "sig": "public.web_get_deal(text,text)",
+   "md5": "bb2a87176996b31ca9399995f8b02a20",
+   "writer": {
+    "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:141",
+    "version": "20261231100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:349",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "bb2a87176996b31ca9399995f8b02a20"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261231100000.sql:12",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "bb2a87176996b31ca9399995f8b02a20"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:13",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "bb2a87176996b31ca9399995f8b02a20"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:181",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "bb2a87176996b31ca9399995f8b02a20"
+    }
+   ]
+  },
+  {
+   "sig": "public.web_get_message(text,integer)",
+   "md5": "ea0a4d4236434f8298768da3aa64da59",
+   "writer": {
+    "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:281",
+    "version": "20261231100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:361",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "ea0a4d4236434f8298768da3aa64da59"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261231100000.sql:14",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "ea0a4d4236434f8298768da3aa64da59"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:25",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "ea0a4d4236434f8298768da3aa64da59"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:183",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "ea0a4d4236434f8298768da3aa64da59"
+    }
+   ]
+  },
+  {
+   "sig": "public.web_list_deal_messages(text,text,text,integer,text)",
+   "md5": "b335320c805d7bbbcce31b1d76cbfee6",
+   "writer": {
+    "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:209",
+    "version": "20261231100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:355",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "b335320c805d7bbbcce31b1d76cbfee6"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261231100000.sql:13",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "b335320c805d7bbbcce31b1d76cbfee6"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:19",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "b335320c805d7bbbcce31b1d76cbfee6"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:182",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b335320c805d7bbbcce31b1d76cbfee6"
+    }
+   ]
+  },
+  {
+   "sig": "public.web_list_deals(text,text,integer,text)",
+   "md5": "abd932605e7c4377d37d754dc6304f53",
+   "writer": {
+    "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:69",
+    "version": "20261231100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql:343",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "abd932605e7c4377d37d754dc6304f53"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261231100000.sql:11",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "abd932605e7c4377d37d754dc6304f53"
+    },
+    {
+     "src": "supabase/tests/backlog-4295/postcheck-20261231100000.sql:7",
+     "phase": "post",
+     "version": "20261231100000",
+     "md5": "abd932605e7c4377d37d754dc6304f53"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:180",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "abd932605e7c4377d37d754dc6304f53"
+    }
+   ]
+  }
+ ],
+ "unchecked": [
+  {
+   "sig": "public._cloud_files_gate(uuid,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:561",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "df84a86a9e0dc9db2198165c79582f43"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql:11",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "df84a86a9e0dc9db2198165c79582f43"
+    },
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:56",
+     "phase": "pre",
+     "version": "20261221115000",
+     "md5": "df84a86a9e0dc9db2198165c79582f43"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221115000_backlog_4275_files_off.sql:100"
+  },
+  {
+   "sig": "public._cloud_files_quota(uuid,text,bigint)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:567",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "87c869ae8c7a17d045fca7416203edf8"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql:12",
+     "phase": "post",
+     "version": "20261221110000",
+     "md5": "87c869ae8c7a17d045fca7416203edf8"
+    },
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:62",
+     "phase": "pre",
+     "version": "20261221115000",
+     "md5": "87c869ae8c7a17d045fca7416203edf8"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221115000_backlog_4275_files_off.sql:132"
+  },
+  {
+   "sig": "public._cloud_message_file_text_clear()",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:676",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "be7c8d3d5a05312980182168de898e8c"
+    },
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql:15",
+     "phase": "post",
+     "version": "20261221100000",
+     "md5": "be7c8d3d5a05312980182168de898e8c"
+    },
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:68",
+     "phase": "pre",
+     "version": "20261221110000",
+     "md5": "be7c8d3d5a05312980182168de898e8c"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221110000_backlog_4275_file_writes.sql:164"
+  },
+  {
+   "sig": "public._mcp_conn_team(uuid)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:150",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "5184b3ff30dfc4dfad111c7b32754cc7"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public._mcp_connect_offer(text)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:168",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "410cff0d85ffbc89a0bb97c5a8c7a9e9"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public._mcp_connection_team_access_fixed()",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:167",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "a90375341908c865d50b2733edc43f2f"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public._mcp_enter(bytea,text,text)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:147",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "e32468726af56717140dd8ed362e32e4"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public._mcp_r_get_message(uuid,integer)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:49",
+     "phase": "pre",
+     "version": "20261221100000",
+     "md5": "ba8bd5ed1f74d5d6ede1d6c92ef2cafa"
+    }
+   ],
+   "why": "dropped by supabase/migrations/20261221100000_backlog_4275_files_gate.sql:317"
+  },
+  {
+   "sig": "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:43",
+     "phase": "pre",
+     "version": "20261221100000",
+     "md5": "2256a4f31b7a4dc604c298158bea93a4"
+    }
+   ],
+   "why": "dropped by supabase/migrations/20261221100000_backlog_4275_files_gate.sql:214"
+  },
+  {
+   "sig": "public.add_submission_checklist_at_review(uuid,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:54",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "84a87a9d9becc6ec8b2091c1c48f66bc"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:297"
+  },
+  {
+   "sig": "public.ai_app_notice_claim(integer)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:70",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "1f048d3f804b5af1159e65d3a493624c"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamptz,timestamptz,text,integer,integer)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261229100000_backlog_4276_submissions_rows_linear.sql:33",
+     "phase": "pre",
+     "version": "20261229100000",
+     "md5": "08ea53083ce7d6f57a3a735617fcb4ef"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261229100000_backlog_4276_submissions_rows_linear.sql:51"
+  },
+  {
+   "sig": "public.cloud_confirm_blob(uuid,uuid,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:68",
+     "phase": "pre",
+     "version": "20261221115000",
+     "md5": "5d61fa5c5611035c62e46747e4b817b0"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221115000_backlog_4275_files_off.sql:156"
+  },
+  {
+   "sig": "public.cloud_off_purge(uuid,boolean,integer)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:80",
+     "phase": "pre",
+     "version": "20261221115000",
+     "md5": "a2779a66749fe4f60398d5ac1a09d311"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221115000_backlog_4275_files_off.sql:414"
+  },
+  {
+   "sig": "public.cloud_register_blob(uuid,uuid,text,bigint,text)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:44",
+     "phase": "pre",
+     "version": "20261221110000",
+     "md5": "e93b0145e909eb893e4a8be7ab05e160"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221110000_backlog_4275_file_writes.sql:190"
+  },
+  {
+   "sig": "public.cloud_tombstone(uuid,uuid,text,uuid[])",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:56",
+     "phase": "pre",
+     "version": "20261221110000",
+     "md5": "61c12e91055760ad1f38aea9a95887c2"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221110000_backlog_4275_file_writes.sql:349"
+  },
+  {
+   "sig": "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:50",
+     "phase": "pre",
+     "version": "20261221110000",
+     "md5": "c582353b0008f98ec084830cd762a3b2"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221110000_backlog_4275_file_writes.sql:227"
+  },
+  {
+   "sig": "public.get_my_cloud_autosave_state()",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql:62",
+     "phase": "pre",
+     "version": "20261221110000",
+     "md5": "00f3f758ac7a8827141f117bc431775e"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221110000_backlog_4275_file_writes.sql:481"
+  },
+  {
+   "sig": "public.get_org_ai_team_tools(uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:30",
+     "phase": "pre",
+     "version": "20261229110000",
+     "md5": "71a83e5ededd57137f7c415ea98e9813"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261229110000_backlog_4276_it_admin_switch_read.sql:50"
+  },
+  {
+   "sig": "public.guard_status_history_append_only()",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:50",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "7bdcafeaacb65f164c85056501724071"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:113"
+  },
+  {
+   "sig": "public.mcp_authorize_approve(text,bytea,text,bytea)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:64",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "b06570a9db4b4cde2a22df0e1a4e7d5d"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public.mcp_authorize_view(text,bytea)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:63",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "421a6f64a944a358b78e3b4c4575fecf"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:61",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4d1c4131b9de82ba5d4d290f81e6b0c0"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public.mcp_get_message(text,bytea,text,text,integer)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:61",
+     "phase": "pre",
+     "version": "20261221100000",
+     "md5": "c21687cefc90936d3fc61702a120b0a1"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221100000_backlog_4275_files_gate.sql:556"
+  },
+  {
+   "sig": "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221100000_backlog_4275_files_gate.sql:55",
+     "phase": "pre",
+     "version": "20261221100000",
+     "md5": "f3c855e6faa5ced6f26f039216a9ebd2"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221100000_backlog_4275_files_gate.sql:473"
+  },
+  {
+   "sig": "public.mcp_list_my_connection_access()",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:99",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "4f350d99f27b910f10cbb4f1cf7d42e0"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public.mcp_team_access(text,bytea,text)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:160",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "1cfa07092c007c883a21f4fa6d0eea75"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public.pm_answer_decision(uuid,text,text)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:59",
+     "phase": "pre",
+     "version": "20261222120000",
+     "md5": "c38e0a3da5f79f11038e6cbfb46d5348"
+    }
+   ],
+   "why": "dropped by supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:352"
+  },
+  {
+   "sig": "public.pm_decision_json(uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:47",
+     "phase": "pre",
+     "version": "20261222120000",
+     "md5": "174e146d6c9be22a75a2ff73594b640a"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:259"
+  },
+  {
+   "sig": "public.pm_decision_link_close(uuid,uuid,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:43",
+     "phase": "pre",
+     "version": "20261222120000",
+     "md5": "75e86d14fe2652ef563c8ed2ba85fc2e"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:233"
+  },
+  {
+   "sig": "public.pm_decision_link_open(uuid,uuid,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:39",
+     "phase": "pre",
+     "version": "20261222120000",
+     "md5": "a08ca2d54495150f5523a37dfcccbc36"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:212"
+  },
+  {
+   "sig": "public.pm_get_decision_detail(uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:51",
+     "phase": "pre",
+     "version": "20261222120000",
+     "md5": "9ccf60eecb437c2b7b4972adce0b38e0"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:290"
+  },
+  {
+   "sig": "public.pm_withdraw_decision(uuid,text)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:55",
+     "phase": "pre",
+     "version": "20261222120000",
+     "md5": "24a3b67914894b48fd5ad2fab7b101c2"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261222120000_backlog_4292_answer_revision.sql:322"
+  },
+  {
+   "sig": "public.remove_submission_checklist_at_review(uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:56",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "bdf18e8767a3e15d4758a62c8a227256"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:416"
+  },
+  {
+   "sig": "public.restore_submission_checklist_at_review(uuid,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:58",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "b15a1a0bd3096fce9f976ca590f3f5cd"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:518"
+  },
+  {
+   "sig": "public.set_my_cloud_autosave(uuid,boolean,integer,uuid)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261221115000_backlog_4275_files_off.sql:74",
+     "phase": "pre",
+     "version": "20261221115000",
+     "md5": "a24848f4d61353f179068e315c2e6e40"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261221115000_backlog_4275_files_off.sql:314"
+  },
+  {
+   "sig": "public.set_submission_checklist_reviewer_check(uuid,boolean)",
+   "pins": [
+    {
+     "src": "supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:52",
+     "phase": "pre",
+     "version": "20261230110000",
+     "md5": "e6afaf6a05ff52b992302e3982f4435d"
+    }
+   ],
+   "why": "describe an earlier body: last written by supabase/migrations/20261230110000_backlog_4293_wire_readers.sql:203"
+  }
+ ]
+}

@@ -19,11 +19,13 @@ import { leaveTo } from '@/lib/mcp/account/navigate';
 interface ConsentFormProps {
   requestId: string;
   nonce: string;
+  /** BACKLOG-4276: set when the page showed team access; sent with Allow so a refusal can say the right thing. */
+  shown?: 'both' | 'team';
 }
 
 type Pending = 'approve' | 'deny' | null;
 
-export function ConsentForm({ requestId, nonce }: ConsentFormProps) {
+export function ConsentForm({ requestId, nonce, shown }: ConsentFormProps) {
   const [mounted, setMounted] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -35,7 +37,12 @@ export function ConsentForm({ requestId, nonce }: ConsentFormProps) {
     setMessage(null);
     let result: ConsentActionResult;
     try {
-      result = which === 'approve' ? await approveAiApp(requestId, nonce) : await denyAiApp(requestId, nonce);
+      result =
+        which === 'deny'
+          ? await denyAiApp(requestId, nonce)
+          : shown === undefined
+            ? await approveAiApp(requestId, nonce)
+            : await approveAiApp(requestId, nonce, shown);
     } catch {
       result = { kind: 'refused', message: M_C.failed };
     }

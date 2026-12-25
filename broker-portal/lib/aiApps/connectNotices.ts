@@ -37,21 +37,28 @@ export interface ClaimedNotice {
   message_text_days?: number | null;
   message_email_days?: number | null;
   /**
-   * From migration 20261220170000 (BACKLOG-4276 PR-3, KEYS:claim): the connection was granted 'mcp:team' (team tools,
-   * deals submitted to the brokerage). Absent before it. A team notice never uses the personal wording.
+   * From migration 20261220170000 (BACKLOG-4276 PR-3, KEYS:claim): the connection has team access (team tools, deals
+   * submitted to the brokerage). Absent before it.
    */
   team?: boolean;
+  /**
+   * From migration 20261220200000 (BACKLOG-4276): the connection has personal access. True with team true: the e-mail
+   * states both. Absent before it, when a team connection never had personal access.
+   */
+  personal?: boolean;
 }
 
 /**
  * The exact key sets accepted, sorted: before 20261203110000, from it on (one more key), from 20261220100000 on
  * (three more keys; domains from that migration's column checks: level 'deal', 'people' or 'all'; each window null
- * or 1..366), and from 20261220170000 on (one more key, team, a boolean).
+ * or 1..366), from 20261220170000 on (one more key, team, a boolean), and from 20261220200000 on (one more key,
+ * personal, a boolean; team and personal are never both false, that migration's CHECK).
  */
 const CLAIM_KEYS = ['attempts', 'connected_at', 'id', 'provider', 'replaced', 'user_id'];
 const CLAIM_KEYS_TODOS = ['attempts', 'can_change_todos', 'connected_at', 'id', 'provider', 'replaced', 'user_id'];
 const CLAIM_KEYS_CONSENT = [...CLAIM_KEYS_TODOS, 'message_email_days', 'message_scope_max', 'message_text_days'].sort();
 const CLAIM_KEYS_TEAM = [...CLAIM_KEYS_CONSENT, 'team'].sort();
+const CLAIM_KEYS_PERSONAL = [...CLAIM_KEYS_TEAM, 'personal'].sort();
 const sameKeys = (keys: string[], expected: string[]) => keys.length === expected.length && keys.every((k, i) => k === expected[i]);
 const isDaysOrNull = (v: unknown) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366);
 
@@ -59,11 +66,13 @@ function isClaimedNotice(v: unknown): v is ClaimedNotice {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
   const keys = Object.keys(r).sort();
-  const withTeam = sameKeys(keys, CLAIM_KEYS_TEAM);
+  const withPersonal = sameKeys(keys, CLAIM_KEYS_PERSONAL);
+  const withTeam = sameKeys(keys, CLAIM_KEYS_TEAM) || withPersonal;
   const consent = sameKeys(keys, CLAIM_KEYS_CONSENT) || withTeam;
   if (!sameKeys(keys, CLAIM_KEYS) && !sameKeys(keys, CLAIM_KEYS_TODOS) && !consent) return false;
   if ('can_change_todos' in r && typeof r.can_change_todos !== 'boolean') return false;
   if (withTeam && typeof r.team !== 'boolean') return false;
+  if (withPersonal && (typeof r.personal !== 'boolean' || (!r.personal && !r.team))) return false;
   if (
     consent &&
     !(
@@ -114,6 +123,7 @@ export const CONNECT_NOTICE_CONFIG: NoticeSenderConfig<ClaimedNotice> = {
       portalOrigin: origin,
       canChangeTodos: row.can_change_todos === true,
       team: row.team === true,
+      personal: row.personal ?? row.team !== true,
       late,
     }),
 };
