@@ -30,39 +30,41 @@ export function SubmissionPagination({
   totalPages,
   baseUrl,
 }: SubmissionPaginationProps) {
-  const hasPrevious = currentPage > 1;
-  const hasNext = currentPage < totalPages;
+  return (
+    <PaginationBar
+      label={`Page ${currentPage} of ${totalPages}`}
+      previousHref={currentPage > 1 ? buildPageUrl(baseUrl, currentPage - 1) : null}
+      nextHref={currentPage < totalPages ? buildPageUrl(baseUrl, currentPage + 1) : null}
+    />
+  );
+}
 
+/** Previous / Next, each a link or, with no page there, its disabled look. `label` is the text on the left. */
+export function PaginationBar({
+  label,
+  previousHref,
+  nextHref,
+  prefetch,
+}: {
+  label?: string;
+  previousHref: string | null;
+  nextHref: string | null;
+  prefetch?: false;
+}) {
+  const button = (href: string | null, text: string) =>
+    href ? (
+      <Link href={href} prefetch={prefetch} className={paginationButtonClasses}>
+        {text}
+      </Link>
+    ) : (
+      <span className={`${paginationButtonClasses} opacity-50 cursor-not-allowed pointer-events-none`}>{text}</span>
+    );
   return (
     <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-t border-gray-200">
-      <span className="text-sm text-gray-600">
-        Page {currentPage} of {totalPages}
-      </span>
+      <span className="text-sm text-gray-600">{label}</span>
       <div className="flex gap-2">
-        {hasPrevious ? (
-          <Link
-            href={buildPageUrl(baseUrl, currentPage - 1)}
-            className={paginationButtonClasses}
-          >
-            Previous
-          </Link>
-        ) : (
-          <span className={`${paginationButtonClasses} opacity-50 cursor-not-allowed pointer-events-none`}>
-            Previous
-          </span>
-        )}
-        {hasNext ? (
-          <Link
-            href={buildPageUrl(baseUrl, currentPage + 1)}
-            className={paginationButtonClasses}
-          >
-            Next
-          </Link>
-        ) : (
-          <span className={`${paginationButtonClasses} opacity-50 cursor-not-allowed pointer-events-none`}>
-            Next
-          </span>
-        )}
+        {button(previousHref, 'Previous')}
+        {button(nextHref, 'Next')}
       </div>
     </div>
   );

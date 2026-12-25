@@ -16,7 +16,7 @@ import { windowLockService } from "../../services/windowLockService";
 import { LOCK_SCREEN_TEXT, lockScreenErrorText } from "./lockScreenText";
 
 interface LockScreenProps {
-  /** Whose Keepr this is; present only when main is built to show it. */
+  /** The locked account's masked e-mail; absent when there is no usable one. */
   accountName?: string;
   /** BACKLOG-4274 (L3b): no sign-in can unlock (the last sign-in was not saved); offer sign-out only. */
   signOutOnly?: boolean;
@@ -44,7 +44,9 @@ export function LockScreen({ accountName, signOutOnly = false }: LockScreenProps
       onLoginSuccess={noop}
       lockScreen={{
         heading: LOCK_SCREEN_TEXT.heading,
-        accountName,
+        accountName: accountName
+          ? LOCK_SCREEN_TEXT.lockedAccount.replace("{account}", () => accountName)
+          : undefined,
         notice: signOutFailed
           ? LOCK_SCREEN_TEXT.signOutFailed
           : signOutOnly

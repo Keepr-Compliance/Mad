@@ -10,6 +10,7 @@
  */
 
 import ListFilterCard from '@/components/ui/ListFilterCard';
+import { GROUP_TEXT } from '@/lib/groups/texts';
 import { ROLE_LABELS, LICENSE_STATUS_LABELS } from '@/lib/types/users';
 
 interface UserSearchFilterProps {
@@ -19,6 +20,8 @@ interface UserSearchFilterProps {
   onRoleChange: (_value: string) => void;
   statusFilter: string;
   onStatusChange: (_value: string) => void;
+  /** BACKLOG-4293: present when the brokerage has an active group. */
+  group?: { value: string; onChange: (_value: string) => void; options: Array<{ value: string; label: string }> };
 }
 
 const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
@@ -41,6 +44,7 @@ export default function UserSearchFilter({
   onRoleChange,
   statusFilter,
   onStatusChange,
+  group,
 }: UserSearchFilterProps) {
   return (
     <ListFilterCard
@@ -54,6 +58,7 @@ export default function UserSearchFilter({
       filters={[
         { id: 'role-filter', label: 'Filter by role', value: roleFilter, onChange: onRoleChange, options: ROLE_OPTIONS },
         { id: 'status-filter', label: 'Filter by status', value: statusFilter, onChange: onStatusChange, options: STATUS_OPTIONS },
+        ...(group ? [{ id: 'group-filter', label: GROUP_TEXT.filterLabel, ...group }] : []),
       ]}
     />
   );

@@ -5,6 +5,8 @@
  * bar and the page heading cannot drift apart. Detail pages (a record's own
  * name is their heading) get the short generic title below instead.
  */
+import { DEALS_TEXT } from '@/lib/deals/text';
+
 export const PAGE_TITLES = {
   dashboard: 'Dashboard',
   users: 'Users Management',
@@ -22,6 +24,8 @@ export const PAGE_TITLES = {
   setup: 'Account Setup',
   aiApps: 'AI apps',
   connectAiApp: 'Connect an AI app',
+  // BACKLOG-4295: from the pending-wording registry (not approved yet).
+  myDeals: DEALS_TEXT.title,
 } as const;
 
 /** Exact-path titles, relative to /dashboard. */
@@ -42,6 +46,7 @@ const EXACT: Record<string, string> = {
   '/reports': PAGE_TITLES.reports,
   '/setup': PAGE_TITLES.setup,
   '/account/ai-apps': PAGE_TITLES.aiApps,
+  '/deals': PAGE_TITLES.myDeals,
 };
 
 /** One-segment detail routes: /dashboard/<section>/<id>. */
@@ -67,6 +72,8 @@ export function getPhoneTitle(pathname: string | null | undefined): string | und
   if (seg.length === 4 && seg[0] === 'account' && seg[1] === 'ai-apps' && seg[2] === 'connect') {
     return PAGE_TITLES.connectAiApp;
   }
+  // BACKLOG-4295: one deal and one of its messages keep the section title.
+  if (seg[0] === 'deals' && (seg.length === 2 || (seg.length === 4 && seg[2] === 'messages'))) return PAGE_TITLES.myDeals;
   // BACKLOG-3513 PR-3b: one shared report, /dashboard/reports/d/<id>.
   if (seg.length === 3 && seg[0] === 'reports' && seg[1] === 'd') return DETAIL.reports;
   return undefined;

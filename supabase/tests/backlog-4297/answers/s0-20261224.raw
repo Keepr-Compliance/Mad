@@ -1,0 +1,2 @@
+{"message":"Failed to run sql query: ERROR:  P0001: CONTROLS-ANSWER {\"meta\": {\"call\": \"s0\", \"ended\": \"2026-12-24T09:35:13.040133+00:00\", \"started\": \"2026-12-24T09:35:12.778076+00:00\", \"rollback_md5\": \"4e0bc5ecc0f02082297910a55756b386\", \"migration_md5\": \"9ba3c53eb3a0dd67b91172760d87ff82\"}, \"units\": {\"clean\": \"ERROR 42883 function pg_temp.keys(jsonb) does not exist\", \"M_pred_always_true\": \"ERROR 42883 function pg_temp.keys(jsonb) does not exist\"}}\nCONTEXT:  PL/pgSQL function inline_code_block line 19 at RAISE\n"}
+kt-sql: HTTP 400

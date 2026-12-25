@@ -16,7 +16,7 @@
  */
 
 const mockRpc = jest.fn();
-const mockSubmissionRow: unknown = { id: 'sub-1', organization_id: 'org-1', status: 'under_review' };
+const mockSubmissionRow: unknown = { id: 'sub-1', organization_id: 'org-1', submitted_by: 'agent-1', status: 'under_review' };
 
 jest.mock('@/lib/supabase/server', () => ({
   createClient: jest.fn(async () => ({
@@ -55,7 +55,7 @@ import { REVIEW_MESSAGES } from '@/lib/submissions/reviewMessages';
 function rpcAnswers(answers: Record<string, { data: unknown; error: unknown }>) {
   mockRpc.mockImplementation(async (name: string) => answers[name] ?? { data: null, error: null });
 }
-const REVIEWER = { can_review_submission: { data: true, error: null } };
+const REVIEWER = { can_review_submission_of: { data: true, error: null } };
 
 let quiet: jest.SpyInstance[] = [];
 beforeEach(() => {

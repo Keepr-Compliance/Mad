@@ -33,6 +33,7 @@ import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { createClient } from '@/lib/supabase/server';
 import { loadVerifiedDomains } from '@/lib/domain/claimView';
 import { readAiTeamToolsState, type AiTeamToolsState, type SwitchClient } from '@/lib/aiApps/teamToolsSwitch';
+import { readGroupsWithPeople, type GroupsWithPeople } from '@/lib/groups/read';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import OrgSettingsClient from './OrgSettingsClient';
 
@@ -78,14 +79,28 @@ export default async function SettingsPage() {
     verifiedDomains = [];
   }
 
-  // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins only: the getter and the setter refuse every other
-  // role (IT admin included). Any failure or refusal is no card; it must never take Settings down with it.
+  // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins change it; IT admins see it read-only (q27: the
+  // getter admits both from migration 20261229110000; the setter and setAiTeamToolsEnabled still refuse an IT admin).
+  // Only admin and it_admin reach this line (a broker got the People-only page above). Any failure or refusal is no
+  // card; it must never take Settings down with it.
   let aiTeamTools: AiTeamToolsState | null = null;
-  if (access.role === 'admin') {
+  const aiTeamToolsCanChange = access.role === 'admin';
+  if (access.role === 'admin' || access.role === 'it_admin') {
     try {
       aiTeamTools = await readAiTeamToolsState((await createClient()) as unknown as SwitchClient, access.organizationId);
     } catch {
       aiTeamTools = null;
+    }
+  }
+
+  // BACKLOG-4293: the groups card, for an admin and an IT admin (both may change groups; the write functions admit
+  // both). No card when this database has no group tables or the organization is a personal one.
+  let groups: GroupsWithPeople = { status: 'absent' };
+  if (seesOrgPolicy(access.role)) {
+    try {
+      groups = await readGroupsWithPeople(await createClient(), access.organizationId);
+    } catch {
+      groups = { status: 'failed' };
     }
   }
 
@@ -95,6 +110,8 @@ export default async function SettingsPage() {
       peopleOrganizationId={access.organizationId}
       verifiedDomains={verifiedDomains}
       aiTeamTools={aiTeamTools}
+      aiTeamToolsCanChange={aiTeamToolsCanChange}
+      groups={groups}
     />
   );
 }

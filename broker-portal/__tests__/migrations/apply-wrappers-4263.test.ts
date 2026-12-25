@@ -164,6 +164,48 @@ const CASES: Array<{
     version: '20261220200000',
     name: 'backlog_4276_team_connect',
   },
+  {
+    // BACKLOG-4276 q30: version 20261229100000, claimed on the tracker
+    migration: 'supabase/migrations/20261229100000_backlog_4276_submissions_rows_linear.sql',
+    apply: 'supabase/tests/backlog-4276-q30/apply-20261229100000.sql',
+    version: '20261229100000',
+    name: 'backlog_4276_submissions_rows_linear',
+  },
+  {
+    // BACKLOG-4293 P1: version 20261230100000, from the range claimed on the tracker (20261230100000-20261230190000)
+    migration: 'supabase/migrations/20261230100000_backlog_4293_groups.sql',
+    apply: 'supabase/tests/backlog-4293/apply-20261230100000.sql',
+    version: '20261230100000',
+    name: 'backlog_4293_groups',
+  },
+  {
+    // BACKLOG-4293 P2: version 20261230110000, from the range claimed on the tracker (20261230100000-20261230190000)
+    migration: 'supabase/migrations/20261230110000_backlog_4293_wire_readers.sql',
+    apply: 'supabase/tests/backlog-4293/apply-20261230110000.sql',
+    version: '20261230110000',
+    name: 'backlog_4293_wire_readers',
+  },
+  {
+    // BACKLOG-4295 PR-1: version 20261231100000 (reserved 20261231100000-20261231190000 on the tracker)
+    migration: 'supabase/migrations/20261231100000_backlog_4295_web_read_wrappers.sql',
+    apply: 'supabase/tests/backlog-4295/apply-20261231100000.sql',
+    version: '20261231100000',
+    name: 'backlog_4295_web_read_wrappers',
+  },
+  {
+    // BACKLOG-4297 P1: version 20270101100000, claimed on the tracker (range 20270101100000-20270101190000)
+    migration: 'supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql',
+    apply: 'supabase/tests/backlog-4297/apply-20270101100000.sql',
+    version: '20270101100000',
+    name: 'backlog_4297_ai_connections_switch',
+  },
+  {
+    // BACKLOG-4293 P2b: version 20270102100000, claimed on the tracker (pm_comments 3d2fb784)
+    migration: 'supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql',
+    apply: 'supabase/tests/backlog-4293-p2b/apply-20270102100000.sql',
+    version: '20270102100000',
+    name: 'backlog_4293_review_scope_for',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {

@@ -10,6 +10,8 @@ export const LOCK_SCREEN_TEXT = {
   /** One line for now; the later piece that records why the window locked adds the idle / 24-hour variants. */
   reason: "Sign in again to see your deals. Keepr Cloud keeps saving in the background.",
   signOut: "Sign out",
+  /** `{account}` is the locked account's e-mail, already masked by main. */
+  lockedAccount: "This Mac is locked on {account}.",
   otherAccount: "That is a different account. Sign in with the account this Mac is locked on, or sign out.",
   unlockFailed: "Sign-in did not finish. Try again.",
   signOutFailed: "Sign-out did not finish. Try again.",

@@ -4,7 +4,8 @@
  *   - the card: switch, line, who/when, the plan note; hidden during a support session; no optimistic flip (the card
  *     shows the action's answer, which is the database's read after the write); a failed change says so; while the
  *     change is being saved the card says so and the switch is disabled and busy
- *   - the page: reads the state for role 'admin' only (the getter and the setter refuse IT admins and brokers too)
+ *   - the page: reads the state for role 'admin' (can change it) and 'it_admin' (read-only, q27); see
+ *     ai-team-tools-access-4276.test.tsx and ai-team-tools-it-admin-4276.test.tsx
  *   - the action: refuses a support session and every role but admin before any database call; the organization comes
  *     from the server, never from the browser
  *   - the parser: only the getter's exact answer is a state (a refusal or any other rpc's answer is "no card")
@@ -56,7 +57,7 @@ beforeEach(() => {
 
 describe('the card', () => {
   it('shows the switch, the line and who changed it last (date in UTC)', async () => {
-    render(<OrgSettingsClient features={FEATURES} aiTeamTools={ON} />);
+    render(<OrgSettingsClient features={FEATURES} aiTeamTools={ON} aiTeamToolsCanChange />);
     const sw = await screen.findByRole('switch', { name: TITLE });
     expect(sw).toHaveAttribute('aria-checked', 'true');
     expect(sw).toBeEnabled();
@@ -90,7 +91,7 @@ describe('the card', () => {
   });
 
   it('the plan allows it: the card and its switch are there', async () => {
-    render(<AiTeamToolsCard initial={OFF} />);
+    render(<AiTeamToolsCard initial={OFF} canChange />);
     expect(screen.getByText(TITLE)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: TITLE })).toBeEnabled();
   });
@@ -98,7 +99,7 @@ describe('the card', () => {
   it('no optimistic flip: while the action runs the switch keeps the old value and is disabled; then it shows the answer', async () => {
     let resolve: (v: unknown) => void = () => {};
     mockSet.mockImplementation(() => new Promise((r) => (resolve = r)));
-    render(<AiTeamToolsCard initial={OFF} />);
+    render(<AiTeamToolsCard initial={OFF} canChange />);
     const sw = screen.getByRole('switch', { name: TITLE });
     await userEvent.click(sw);
     expect(mockSet).toHaveBeenCalledWith(true);
@@ -114,7 +115,7 @@ describe('the card', () => {
   it('while saving: says so in a polite live region, switch disabled and busy; afterwards the text is gone', async () => {
     let resolve: (v: unknown) => void = () => {};
     mockSet.mockImplementation(() => new Promise((r) => (resolve = r)));
-    render(<AiTeamToolsCard initial={OFF} />);
+    render(<AiTeamToolsCard initial={OFF} canChange />);
     const sw = screen.getByRole('switch', { name: TITLE });
     const region = screen.getByTestId('ai-team-tools-saving');
     expect(region).toHaveAttribute('aria-live', 'polite');
@@ -145,7 +146,7 @@ describe('the card', () => {
           settle.reject = reject;
         })
     );
-    render(<AiTeamToolsCard initial={ON} />);
+    render(<AiTeamToolsCard initial={ON} canChange />);
     const sw = screen.getByRole('switch', { name: TITLE });
     await userEvent.click(sw);
     expect(screen.getByText(SAVING)).toBeInTheDocument();
@@ -158,7 +159,7 @@ describe('the card', () => {
 
   it('a refused change keeps the previous state and says it was not saved', async () => {
     mockSet.mockResolvedValue({ ok: false, error: 'not_allowed' });
-    render(<AiTeamToolsCard initial={ON} />);
+    render(<AiTeamToolsCard initial={ON} canChange />);
     const sw = screen.getByRole('switch', { name: TITLE });
     await userEvent.click(sw);
     expect(await screen.findByRole('alert')).toHaveTextContent(PENDING_WORDING.ai_team_switch_failed.text);
@@ -167,7 +168,7 @@ describe('the card', () => {
 
   it('saved but the new state could not be read back: says so (not "not saved") and keeps the previous state', async () => {
     mockSet.mockResolvedValue({ ok: false, error: SAVED_UNCONFIRMED });
-    render(<AiTeamToolsCard initial={ON} />);
+    render(<AiTeamToolsCard initial={ON} canChange />);
     const sw = screen.getByRole('switch', { name: TITLE });
     await userEvent.click(sw);
     expect(await screen.findByRole('alert')).toHaveTextContent(PENDING_WORDING.ai_team_switch_unconfirmed.text);

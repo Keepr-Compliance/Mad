@@ -15,6 +15,8 @@ and, in ../backlog-4263-prod-verify/ (TEST DATABASE ONLY, never production; kept
                             database that is not the test database
   README.md
 
+and, in ../backlog-4276-term/ (TEST DATABASE ONLY): harness-4276-term.sql and README.md, the ai_team_tools term on four states.
+
 `python3 gen.py guard-control <out>`  writes the refusal control (two mutant guards, then the unmodified controls file)
 
 `python3 gen.py`          writes the files
@@ -47,7 +49,14 @@ C = lambda xs: sorted(xs, key=lambda x: x.encode('utf-8'))  # COLLATE "C" order
 # The ten files FIRST .. LAST, then (as the jest tripwire selects them) every later migration that names an mcp_, _mcp_,
 # cloud_, _cloud_ or ai_app_ object. postcheck-final.sql stays the state after the ten (production runs it before the
 # later ones); postcheck-final-249.sql is the state after the last lane migration.
-LANE_OBJECT = re.compile(r'\b_?(mcp|cloud)_\w+|\bai_app_\w+')
+# BACKLOG-4293: and every later migration that names a brokerage-group object or an object the groups migrations replaced
+# or altered (20261230110000 replaces five functions and alters three policies whose names say nothing about groups). The
+# jest tripwire holds the same pattern (it compares the two) and checks it against every object of those migrations.
+LANE_OBJECT = re.compile(r'\b_?(mcp|cloud)_\w+|\bai_app_\w+'
+                         r'|organization_group|\b_org_group_\w+'
+                         r'|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b'
+                         r'|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b'
+                         r'|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b')
 TEN = sorted(f for f in os.listdir(MIGDIR) if f.endswith('.sql') and FIRST <= f[:14] <= LAST)
 LATER = sorted(f for f in os.listdir(MIGDIR) if f.endswith('.sql') and f[:14] > LAST
                and LANE_OBJECT.search(open(os.path.join(MIGDIR, f), encoding='utf-8').read()))
@@ -238,6 +247,9 @@ def table_constraint(t, dd):
         assert not dd[close + 1:].strip(), ('text after a CHECK constraint', dd)
         e = dd[mk.end() - 1:close + 1]
         return mk.group(1), check_value(e), e, ''
+    mp = re.match(r'CONSTRAINT (\w+) PRIMARY KEY \(([^)]*)\)$', dd, re.I)
+    if mp:
+        return mp.group(1), 'p (' + ','.join(x.strip() for x in mp.group(2).split(',')) + ')', None, ''
     mc = re.match(r'CONSTRAINT (\w+) (FOREIGN KEY|UNIQUE) \(([^)]*)\)\s*(.*)$', dd, re.I)
     assert mc, ('constraint not modelled', dd)
     cname, ck, ccols, rest = mc.groups()
@@ -245,6 +257,13 @@ def table_constraint(t, dd):
     if ck.upper() == 'FOREIGN KEY':
         return cname, f'f ({ccols}) ' + fk_detail(rest), None, fk_delete_cols(rest)
     return cname, f'u ({ccols})', None, ''
+
+
+def split_on_update(dd):
+    """A 'CONSTRAINT n FOREIGN KEY ... ON UPDATE <action>' element -> (the element without it, pg_constraint.confupdtype);
+    ('...', '') when it names no update action. The action is its own check kind, so the files before it keep their text."""
+    m = re.match(r'(CONSTRAINT \w+ FOREIGN KEY .*?) ON UPDATE (CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION)$', dd, re.I)
+    return (m.group(1), DEL[m.group(2).lower()]) if m else (dd, '')
 
 
 def add_column(t, part):
@@ -347,23 +366,36 @@ def lock_timeout_first(text):
 POLCMD = {'ALL': 'all', 'SELECT': 'select', 'INSERT': 'insert', 'UPDATE': 'update', 'DELETE': 'delete'}
 
 
+def policy_exprs(s, at):
+    """(USING text, WITH CHECK text or None) of a policy statement whose USING parenthesis opens at s[at]"""
+    close = paren(s, at)
+    using, rest = s[at:close + 1], s[close + 1:].strip()
+    if not rest:
+        return using, None
+    m = re.match(r'WITH CHECK \(', rest, re.I)
+    assert m and paren(rest, m.end() - 1) == len(rest) - 1, ('policy text after USING not modelled', s[:120])
+    return using, rest[m.end() - 1:]
+
+
 def parse_policy(s):
-    """('create', table, name, value, USING text) for CREATE POLICY; ('drop', table, name) for DROP POLICY [IF EXISTS];
-    None otherwise. value = '<command> to <roles> <permissive|restrictive>' (roles sorted, PUBLIC as 'public').
-    WITH CHECK and a policy on another schema stop the generator."""
+    """('create', table, name, value, USING text, WITH CHECK text or None) for CREATE POLICY; ('drop', table, name) for DROP
+    POLICY [IF EXISTS]; ('alter', table, name, USING text, WITH CHECK text or None) for ALTER POLICY ... USING; None
+    otherwise. value = '<command> to <roles> <permissive|restrictive>' (roles sorted, PUBLIC as 'public').
+    A policy with no USING, ALTER POLICY ... TO / RENAME and a policy on another schema stop the generator."""
     m = re.match(r'DROP POLICY (?:IF EXISTS )?(\w+) ON public\.(\w+)$', s, re.I)
     if m:
         return ('drop', m.group(2), m.group(1))
+    m = re.match(r'ALTER POLICY (\w+) ON public\.(\w+) USING \(', s, re.I)
+    if m:
+        return ('alter', m.group(2), m.group(1), *policy_exprs(s, m.end() - 1))
     m = re.match(r'CREATE POLICY (\w+) ON public\.(\w+)(?: AS (PERMISSIVE|RESTRICTIVE))?(?: FOR (ALL|SELECT|INSERT|UPDATE|DELETE))?'
                  r'(?: TO ((?:\w+)(?:, ?\w+)*))? USING \(', s, re.I)
     if not m:
         assert not re.match(r'(CREATE|DROP|ALTER) POLICY', s, re.I), ('policy statement not modelled', s[:120])
         return None
-    close = paren(s, m.end() - 1)
-    assert not s[close + 1:].strip(), ('policy text after USING not modelled (WITH CHECK)', s[:120])
     roles = C({('public' if r.strip().upper() == 'PUBLIC' else r.strip()) for r in (m.group(5) or 'PUBLIC').split(',')})
     value = f"{POLCMD[(m.group(4) or 'ALL').upper()]} to {','.join(roles)} {(m.group(3) or 'PERMISSIVE').lower()}"
-    return ('create', m.group(2), m.group(1), value, s[m.end() - 1:close + 1])
+    return ('create', m.group(2), m.group(1), value, *policy_exprs(s, m.end() - 1))
 
 
 # ------------------------------------------------------------------------------------------------ the model
@@ -377,6 +409,57 @@ def pre_lane_function(name):
     return [f for f in PRE_LANE if pat.search(open(os.path.join(MIGDIR, f), encoding='utf-8').read())]
 
 
+def no_comments(sql):
+    return re.sub(r'--[^\n]*', '', re.sub(r'/\*.*?\*/', '', sql, flags=re.S))
+
+
+# BACKLOG-4293: a function created before the lane and first replaced by a lane migration from FN_REPLAY_FROM on starts with
+# the EXECUTE grants its earlier migrations left (CREATE OR REPLACE keeps them, and 20261230110000 repeats none of them).
+# The lane migrations before it revoke and grant in full what they replace, so their files stay as they are.
+FN_REPLAY_FROM = '20261230100000'
+FN_DEFAULT = ('PUBLIC', 'anon', 'authenticated', 'service_role')
+
+
+def pre_lane_function_grants(name, sig):
+    ex, seen = set(FN_DEFAULT), 0
+    pat = re.compile(r'^\s*(?:(GRANT|REVOKE) (?:ALL|EXECUTE)(?: PRIVILEGES)? ON FUNCTION public\.' + re.escape(name) + r'\s*\(([^)]*)\)\s+(?:TO|FROM) ([\w, ]+)'
+                     r'|(DROP) FUNCTION (?:IF EXISTS )?public\.' + re.escape(name) + r'\s*\(([^)]*)\))\s*;', re.M | re.I)
+    for f in PRE_LANE:
+        for m in pat.finditer(no_comments(open(os.path.join(MIGDIR, f), encoding='utf-8').read())):
+            if sig_of(name, [ctype(x) for x in commas(m.group(2) if m.group(1) else m.group(5))]) != sig:
+                continue
+            seen += 1
+            if m.group(4):
+                ex = set(FN_DEFAULT)
+                continue
+            roles = {r.strip() for r in m.group(3).split(',')}
+            ex = ex | roles if m.group(1).upper() == 'GRANT' else ex - roles
+    assert seen, ('a function created before the lane with no grant statement before it: its grants are not known', sig)
+    return ex
+
+
+def pre_lane_policies(table):
+    """name -> value ('<command> to <roles> <permissive|restrictive>') of the policies of a table created before the lane,
+    replayed from every pre-lane CREATE / DROP / ALTER POLICY ... TO / RENAME on it"""
+    out = {}
+    pat = re.compile(r'\b(CREATE|DROP|ALTER)\s+POLICY\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+ON\s+(?:public\.)?"?' + re.escape(table) + r'"?(?=[\s;])([^;(]*)', re.I)
+    for f in PRE_LANE:
+        for m in pat.finditer(no_comments(open(os.path.join(MIGDIR, f), encoding='utf-8').read())):
+            verb, name, head = m.group(1).upper(), m.group(2), ws(m.group(3))
+            to = re.search(r'\bTO (\w+(?:, ?\w+)*?)(?= USING| WITH|$)', head, re.I)
+            roles = ','.join(C(r.strip().lower() if r.strip().upper() == 'PUBLIC' else r.strip() for r in to.group(1).split(','))) if to else None
+            if verb == 'DROP':
+                out.pop(name, None)
+            elif verb == 'CREATE':
+                cmd = re.search(r'\bFOR (ALL|SELECT|INSERT|UPDATE|DELETE)\b', head, re.I)
+                kind = 'restrictive' if re.search(r'\bAS RESTRICTIVE\b', head, re.I) else 'permissive'
+                out[name] = (POLCMD[cmd.group(1).upper()] if cmd else 'all', roles or 'public', kind)
+            else:
+                assert name in out and not re.search(r'\bRENAME\b', head, re.I), ('ALTER POLICY before the lane not modelled', f, name)
+                out[name] = (out[name][0], roles or out[name][1], out[name][2])
+    return {n: f'{c} to {r} {k}' for n, (c, r, k) in out.items()}
+
+
 # Index keys. The catalogue read of every file up to 20261209100000 names each key through pg_attribute, so an
 # expression key (attnum 0) is dropped from what it reads (the first real run of 20261209110000's post-check showed it).
 # Indexes created by IDX_KEYS_FROM or later are read key by key with pg_get_indexdef(index, k, true) instead, in their own
@@ -386,7 +469,9 @@ IDX_CREATED = {}
 # pg_get_indexdef's text of each expression key, per index (keys joined by ','). NOT measured: PostgreSQL's ruleutils
 # prints a CoalesceExpr key without extra parentheses, keyword upper case, ', ' between arguments; the first send of
 # postcheck-20261209110000 measures it (a raw text compare, no normalisation).
-PREDICTED_INDEX_KEYS = {'cloud_messages_scope_owner_idx': 'owner_user_id,COALESCE(sent_at, received_at)'}
+PREDICTED_INDEX_KEYS = {'cloud_messages_scope_owner_idx': 'owner_user_id,COALESCE(sent_at, received_at)',
+                        # 20261230100000: measured on the test database, 2026-12-25 10:27 UTC (PostgreSQL 17.11)
+                        'organization_groups_live_name_key': 'organization_id,lower(name)'}
 # Function results (BACKLOG-4268 review). The shared 'returns' row reads format_type(prorettype): 'record' for a RETURNS
 # TABLE function, the element type for SETOF; its model says so. Functions last (re)defined at RESULT_FROM or later also
 # get a 'function result' row read with pg_get_function_result (the OUT column names and types, SETOF) in their own check
@@ -467,7 +552,7 @@ def ret_model(header, v):
 
 
 state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {}, 'trg_when': {},
-         'sr_revoked': set(), 'fkdelcols': {}, 'pol': {}, 'pre_revoked': {}, 'prepol': {}}
+         'sr_revoked': set(), 'fkdelcols': {}, 'fkupd': {}, 'pol': {}, 'altpol': {}, 'pre_revoked': {}, 'prepol': {}}
 # DO blocks the generator accepts, by dollar tag per version: none creates a function, table or policy or grants
 # (checked below), and cron.schedule calls in them are read as cron jobs. Any other DO block stops the generator.
 DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$', '$backfill4263$', '$cron4263$'),
@@ -525,7 +610,30 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20261220190000': ('$pre4276t5$', '$post4276t5$'),
            # 20261220200000 (BACKLOG-4276 team connect): pre-check (20261220190000 in the ledger, the eight replaced bodies, seven
            # dependencies, objects absent), the backfill (rows only), post-check
-           '20261220200000': ('$pre4276tc$', '$backfill4276tc$', '$post4276tc$')}
+           '20261220200000': ('$pre4276tc$', '$backfill4276tc$', '$post4276tc$'),
+           # 20261221100000 (BACKLOG-4275 PR-1, files gate): pre-check (20261220190000 in the ledger, the four message
+           # functions at their pinned bodies, no object of the migration present), post-check
+           '20261221100000': ('$pre4275f1$', '$post4275f1$'),
+           # 20261221110000 (BACKLOG-4275 PR-2a, file writes): pre-check (20261221100000 in the ledger, the five functions at
+           # their pinned bodies, the trigger at its 20261221100000 definition, no removed file row holding a name, type,
+           # size, blob or text, no object of the migration present), post-check
+           '20261221110000': ('$pre4275f2$', '$post4275f2$'),
+           # 20261221115000 (BACKLOG-4275 PR-2b, attachments off): pre-check (20261221110000 in the ledger, no later version
+           # of the item, the five functions at their pinned bodies, the storage INSERT policy as in 20261112190000, no object
+           # of the migration present), post-check
+           '20261221115000': ('$pre4275f3$', '$post4275f3$'),
+           # 20261229110000 (BACKLOG-4276 q27): pre-check (20261220180000 in the ledger, the getter at 20261220180000's body,
+           # the setter and two dependencies at their pinned bodies), post-check
+           '20261229110000': ('$pre4276t6$', '$post4276t6$'),
+           # 20261231100000 (BACKLOG-4295 PR-1): pre-check (ledger, the four web_ wrappers absent, ten dependencies at their
+           # pinned bodies), post-check
+           '20261231100000': ('$pre4295w1$', '$post4295w1$'),
+           # 20270101100000 (BACKLOG-4297 P1): pre-check (ledger row and the new objects absent, _mcp_impersonating at its
+           # pinned body), post-check
+           '20270101100000': ('$pre4297p1$', '$post4297p1$'),
+           # 20261230100000 (BACKLOG-4293 P1): pre-check, post-check; 20261230110000 (P2): the same; 20270102100000 (P2b): the same
+           '20261230100000': ('$pre4293p1$', '$post4293p1$'), '20261230110000': ('$pre4293p2$', '$post4293p2$'),
+           '20270102100000': ('$pre4293p2b$', '$post4293p2b$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -583,6 +691,65 @@ DATA_EXPR.update({
         "(SELECT coalesce(string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text COLLATE \"C\"), '(none)') "
         "FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace "
         "AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0))"})
+# BACKLOG-4275 PR-2b (20261221115000): the storage INSERT policy "Cloud deal files: owner uploads registered blob" is
+# dropped and re-created with the upload helper as a fourth conjunct. Its WITH CHECK deparse text is NOT measured on
+# production, so the fact is a pattern (as the migration's own post-check): 'helper' when the INSERT policy for
+# authenticated holds the three earlier conjuncts and the helper call, else the text read.
+STORAGE_POLICY_VERSIONS = ('20261221115000',)
+_STO_WC = ("(SELECT p.with_check FROM pg_catalog.pg_policies p WHERE p.schemaname = 'storage' AND p.tablename = 'objects'"
+           " AND p.policyname = 'Cloud deal files: owner uploads registered blob' AND p.cmd = 'INSERT' AND p.roles = ARRAY['authenticated']::name[])")
+DATA_SET['20261221115000'] = [('storage policy Cloud deal files: owner uploads registered blob', 'helper')]
+# strpos, not LIKE: '_' is a LIKE wildcard and the folder holds no backslash (no escapes)
+DATA_EXPR['storage policy Cloud deal files: owner uploads registered blob'] = (
+    "(SELECT CASE WHEN strpos(x.w, 'bucket_id = ''cloud-deal-files''') > 0 AND strpos(x.w, 'split_part(') > 0 AND strpos(x.w, 'cloud_autosave_entitled()') > 0 AND strpos(x.w, 'b.uploaded_at IS NULL') > 0 AND strpos(x.w, 'b.purge_requested_at IS NULL') > 0 AND strpos(x.w, '_cloud_files_upload_open(objects.name)') > 0"
+    f" THEN 'helper' ELSE coalesce(x.w, '(none)') END FROM (SELECT {_STO_WC} AS w) x)")
+# BACKLOG-4276: whether a plan includes ai_team_tools is a setting a person changes, not something a migration sets. The
+# finals whose last version is FEATURE_TERM_FROM or later pin only what 20261220150000 set: the key exists and its
+# default is 'false'. Every earlier file keeps the first term (its bytes ran on production).
+FEATURE_TERM_FROM = '20261221100000'
+FEATURE_TERM_OLD, FEATURE_TERM_NEW = 'feature ai_team_tools default and plan rows', 'feature ai_team_tools default'
+FEATURE_TERM_WANT = 'false'
+DATA_EXPR[FEATURE_TERM_NEW] = "coalesce((SELECT f.default_value FROM public.feature_definitions f WHERE f.key = 'ai_team_tools'), '(no such feature)')"
+# BACKLOG-4293: functions the groups migrations rely on and do not write. Their own pre- and post-checks pin these bodies, so
+# the files of those versions and the later finals do too. The md5 is that of the last migration that writes the function.
+_ROWS_MULTI = 'broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamp with time zone,timestamp with time zone,text,integer,integer)'
+RELIED_BODIES = {'20261230100000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
+                 '20261230110000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
+                 '20270102100000': ('can_review_submission(uuid)',)}
+KIT_POSTCHECKS = {'20261230100000': 'supabase/tests/backlog-4293/postcheck-20261230100000.sql',
+                  '20261230110000': 'supabase/tests/backlog-4293/postcheck-20261230110000.sql',
+                  '20270102100000': 'supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql'}
+
+
+def last_body(name, upto):
+    """(version, md5) of the last CREATE FUNCTION public.<name> in any migration up to a version"""
+    last = None
+    for f in sorted(x for x in os.listdir(MIGDIR) if x.endswith('.sql') and x[:14] <= upto):
+        text = open(os.path.join(MIGDIR, f), encoding='utf-8').read()
+        if not re.search(r'FUNCTION\s+public\.' + name + r'\s*\(', text):
+            continue
+        for raw, code, spans in split(text):
+            if re.match(r'\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.' + name + r'\s*\(', code, re.I):
+                last = (f[:14], md5(raw[spans[0][0]:spans[0][1]]))
+    assert last, ('no migration writes', name)
+    return last
+
+
+for _v, _sigs in RELIED_BODIES.items():
+    for _sig in _sigs:
+        _name, _dn = _sig.split('(')[0], f'body md5 of {_sig}'
+        _w = last_body(_name, _v)
+        assert last_body(_name, VERSIONS[-1]) == _w, ('a function a file relies on is written again later: pin it at that version too', _v, _sig)
+        assert f"'pinned {_name}'" in rd(KIT_POSTCHECKS[_v]) and lit(_w[1]) in rd(KIT_POSTCHECKS[_v]), ("the kit's own post-check pins another body", _v, _sig)
+        DATA_SET.setdefault(_v, []).append((_dn, _w[1]))
+        DATA_EXPR[_dn] = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({lit('public.' + _sig)}))"
+# the two tables of the policies 20261230110000 alters: every policy by name (a second one could open the table), and RLS on
+ALTERED_POLICY_TABLES = ('submission_attempts', 'transaction_submissions')
+for _t in ALTERED_POLICY_TABLES:
+    DATA_SET['20261230110000'].append((f'policies on {_t}', ','.join(C(pre_lane_policies(_t)))))
+    DATA_EXPR[f'policies on {_t}'] = DATA_EXPR['policies on cloud_deals'].replace('public.cloud_deals', f'public.{_t}')
+    DATA_SET['20261230110000'].append((f'row level security on {_t}', 'true'))
+    DATA_EXPR[f'row level security on {_t}'] = f"(SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.{_t}'))"
 per = {}          # version -> what the migration touched
 default_dep = {}  # assertion id -> why it rests on a default or on state from before the lane
 stmt_kinds = {}
@@ -763,13 +930,23 @@ def trigger_selftest(green_ok=False):
          ('AssertionError', 'RLS enabled on a table the lane did not create'))
     case('CREATE POLICY FOR SELECT TO one role', lambda: parse_policy(
         'CREATE POLICY m_select_own ON public.m FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()))'),
-         ('create', 'm', 'm_select_own', 'select to mcp_reader permissive', '(owner_user_id = (SELECT auth.uid()))'))
+         ('create', 'm', 'm_select_own', 'select to mcp_reader permissive', '(owner_user_id = (SELECT auth.uid()))', None))
     case('CREATE POLICY defaults', lambda: parse_policy('CREATE POLICY p ON public.m USING (true)'),
-         ('create', 'm', 'p', 'all to public permissive', '(true)'))
+         ('create', 'm', 'p', 'all to public permissive', '(true)', None))
     case('DROP POLICY IF EXISTS', lambda: parse_policy('DROP POLICY IF EXISTS m_select_own ON public.m'), ('drop', 'm', 'm_select_own'))
     case('CREATE POLICY WITH CHECK', lambda: parse_policy('CREATE POLICY p ON public.m FOR INSERT TO a USING (true) WITH CHECK (true)'),
-         ('AssertionError', 'policy text after USING not modelled (WITH CHECK)'))
-    case('ALTER POLICY', lambda: parse_policy('ALTER POLICY p ON public.m TO b'), ('AssertionError', 'policy statement not modelled'))
+         ('create', 'm', 'p', 'insert to a permissive', '(true)', '(true)'))
+    # BACKLOG-4293 (20261230110000): ALTER POLICY with USING and WITH CHECK; a named primary key; ON UPDATE
+    case('ALTER POLICY USING WITH CHECK', lambda: parse_policy("ALTER POLICY p ON public.m USING (a = ')') WITH CHECK (b IN (1, 2))"),
+         ('alter', 'm', 'p', "(a = ')')", '(b IN (1, 2))' if not green_ok else None))
+    case('ALTER POLICY USING only', lambda: parse_policy('ALTER POLICY p ON public.m USING (true)'), ('alter', 'm', 'p', '(true)', None))
+    case('ALTER POLICY with text after WITH CHECK', lambda: parse_policy('ALTER POLICY p ON public.m USING (true) WITH CHECK (true) x'),
+         ('AssertionError', 'policy text after USING not modelled'))
+    case('ALTER POLICY TO', lambda: parse_policy('ALTER POLICY p ON public.m TO b'), ('AssertionError', 'policy statement not modelled'))
+    case('named PRIMARY KEY', lambda: table_constraint('x', 'CONSTRAINT x_pk PRIMARY KEY (a, b)'), ('x_pk', 'p (a,b)', None, ''))
+    case('FOREIGN KEY ON UPDATE CASCADE', lambda: split_on_update('CONSTRAINT f FOREIGN KEY (a) REFERENCES public.y(id) ON DELETE CASCADE ON UPDATE CASCADE'),
+         ('CONSTRAINT f FOREIGN KEY (a) REFERENCES public.y(id) ON DELETE CASCADE', 'c'))
+    case('FOREIGN KEY without ON UPDATE', lambda: split_on_update('CONSTRAINT f FOREIGN KEY (a) REFERENCES public.y(id) ON DELETE CASCADE')[1], '')
     case('DO block on the list', lambda: do_tag('20261203100000', 'DO $fkt4271m1$ BEGIN END $fkt4271m1$', ' BEGIN END '), '$fkt4271m1$')
     case('DO block not on the list', lambda: do_tag('20261203100000', 'DO $x4271$ BEGIN END $x4271$', ' BEGIN END '),
          ('AssertionError', 'DO block not on the list'))
@@ -872,7 +1049,7 @@ for f in MIGS:
     v = f[:14]
     per[v] = {'file': f'supabase/migrations/{f}', 'file_md5': md5(rd(f'supabase/migrations/{f}')),
               'fn': [], 'dropped': [], 'tables': [], 'cols': [], 'cons': [], 'idx': [], 'cron': [], 'pretables': [], 'trg': [], 'data': [],
-              'prepol': []}
+              'prepol': [], 'altpol': []}
     text = rd(f'supabase/migrations/{f}')
     role = 'postgres'
     stmts = split(text)
@@ -910,6 +1087,8 @@ for f in MIGS:
             if old is None:
                 pre = pre_lane_function(name)
                 execute = {role} | ({'PUBLIC', 'anon', 'authenticated', 'service_role'} if role == 'postgres' else {'PUBLIC'})
+                if pre and v >= FN_REPLAY_FROM:
+                    execute = {role} | pre_lane_function_grants(name, sig)
                 old = {'owner': role, 'execute': execute, 'pre_lane': pre, 'created_in': v}
             state['fn'][sig] = {**old, **fact}
             state['dropped'].discard(sig)
@@ -962,7 +1141,10 @@ for f in MIGS:
             for d in commas(code[m.end():close]):
                 dd = ws(d)
                 if re.match(r'CONSTRAINT ', dd, re.I):
+                    dd, upd = split_on_update(dd)
                     cname, val, e, delcols = table_constraint(t, dd)
+                    if upd:
+                        state['fkupd'][f'{t}.{cname}'] = upd
                     cons[cname] = val
                     if e is not None:
                         state['conexpr'][f'{t}.{cname}'] = e
@@ -1024,9 +1206,14 @@ for f in MIGS:
                 state['cons'].pop(f'{t}.{md.group(1)}', None)
                 state['conexpr'].pop(f'{t}.{md.group(1)}', None)
                 state['fkdelcols'].pop(f'{t}.{md.group(1)}', None)
+                state['fkupd'].pop(f'{t}.{md.group(1)}', None)
                 continue
             if re.match(r'ADD CONSTRAINT ', rest, re.I):
-                cname, val, e, delcols = table_constraint(t, rest[len('ADD '):])
+                dd, upd = split_on_update(rest[len('ADD '):])
+                cname, val, e, delcols = table_constraint(t, dd)
+                state['fkupd'].pop(f'{t}.{cname}', None)
+                if upd:
+                    state['fkupd'][f'{t}.{cname}'] = upd
                 state['cons'][f'{t}.{cname}'] = val
                 if e is not None:
                     state['conexpr'][f'{t}.{cname}'] = e
@@ -1069,12 +1256,32 @@ for f in MIGS:
             stmt_kinds.setdefault('LOCK', 0)
             stmt_kinds['LOCK'] += 1
             continue
+        # BACKLOG-4275 PR-2b (20261221115000): the storage INSERT policy of the attachments bucket is re-created on
+        # storage.objects (a table outside the lane). Not modelled as a lane policy; its post-check fact is the DATA_SET row
+        # 'storage policy ...' below (the three earlier conjuncts and the upload helper, matched by pattern)
+        if v in STORAGE_POLICY_VERSIONS and re.fullmatch(r'(DROP POLICY IF EXISTS|CREATE POLICY) "Cloud deal files: owner uploads registered blob" ON storage\.objects\b.*',
+                                                         s, re.I | re.S):
+            stmt_kinds.setdefault('STORAGE_POLICY', 0)
+            stmt_kinds['STORAGE_POLICY'] += 1
+            continue
         pol = parse_policy(s)
         if pol:
             t, name = pol[1], pol[2]
+            if pol[0] == 'alter':
+                k = f'{t}.{name}'
+                if t in state['tables']:
+                    state['pol'][k].update(using=pol[3], **({'check': pol[4]} if pol[4] else {}))
+                    touch(v, 'tables', t)
+                    continue
+                # a policy on a table created before the lane: command, roles and kind as the earlier migrations left them
+                value = state['altpol'][k]['value'] if k in state['altpol'] else pre_lane_policies(t)[name]
+                assert pol[4] or value.startswith('select '), ('ALTER POLICY without WITH CHECK on a policy that may hold one', k)
+                state['altpol'][k] = {'value': value, 'using': pol[3], 'check': pol[4]}
+                touch(v, 'altpol', k)
+                continue
             assert t in state['tables'], ('policy on a table the lane did not create', t)
             if pol[0] == 'create':
-                state['pol'][f'{t}.{name}'] = {'value': pol[3], 'using': pol[4]}
+                state['pol'][f'{t}.{name}'] = {'value': pol[3], 'using': pol[4], 'check': pol[5]}
             else:
                 state['pol'].pop(f'{t}.{name}', None)
             state['tables'][t]['policies'] = ','.join(C(k.split('.', 1)[1] for k in state['pol'] if k.split('.', 1)[0] == t))
@@ -1098,6 +1305,8 @@ for f in MIGS:
     for _name, _val in DATA_SET.get(v, []):
         state.setdefault('data', {})[_name] = _val
         touch(v, 'data', _name)
+        if _name == FEATURE_TERM_OLD:
+            state['data'][FEATURE_TERM_NEW] = FEATURE_TERM_WANT  # the later finals pin this one (final_keys)
     for _k, _x in PRE_LANE_POLICY_PINS.get(v, {}).items():
         state['prepol'][_k] = _x
         touch(v, 'prepol', _k)
@@ -1107,7 +1316,8 @@ for f in MIGS:
     state['ledger'].add(v)
     per[v]['state'] = json.loads(json.dumps(state, default=lambda o: C(o) if isinstance(o, set) else o))
 
-assert set(stmt_kinds) <= {'DO', 'SET', 'INSERT', 'SELECT', 'COMMENT', 'LOCK'}, stmt_kinds
+assert set(stmt_kinds) <= {'DO', 'SET', 'INSERT', 'SELECT', 'COMMENT', 'LOCK', 'STORAGE_POLICY'}, stmt_kinds
+assert stmt_kinds.get('STORAGE_POLICY', 0) == 2 * len(STORAGE_POLICY_VERSIONS), stmt_kinds
 for t, x in state['tables'].items():
     assert not any('ALL' in p for p in x['privs'].values()), ('a created table keeps default grants; the check would rest on default privileges', t, x['privs'])
 
@@ -1223,6 +1433,23 @@ MEASURED_POLICY_DRYRUN = {
     "cloud_messages.cloud_messages_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
 }
 # <<< MEASURED_DRYRUN
+# BACKLOG-4293: policies pinned by the md5 of the catalogue's text. PostgreSQL prints a name in schema public with or
+# without 'public.' depending on the session's search_path, so 'public.' is removed and white space collapsed on both sides
+# (the readings of the groups kits' post-checks). qual / check: measured on the test database, 2026-12-25 10:27 UTC (PostgreSQL 17.11), equal to the values
+# the kits' post-checks read there after each apply. using / with_check: md5 of the migration's own text (white space
+# collapsed) those readings belong to: a changed policy text stops the generator until the policy is measured again.
+MEASURED_POLICY_MD5 = {
+    'organization_group_members.organization_group_members_select': {'qual': '57f4947068edaf9b1d6d7ab1075ca273', 'check': None,
+        'using': '6de4ae52564f489ef2244b59b12d209a', 'with_check': None},
+    'organization_groups.organization_groups_select': {'qual': 'b679c045bd0aaccbe58f1f3bf66f3d31', 'check': None,
+        'using': '81961f66919291e5a5a8cef81d643aa0', 'with_check': None},
+    'submission_attempts.submission_attempts_select': {'qual': '1210bb4a623113db2ca4c22d269b0b16', 'check': None,
+        'using': 'f37640d5e4e2573b6a5101ac74aa643c', 'with_check': None},
+    'transaction_submissions.transaction_submissions_select_public': {'qual': 'bb8996a21717fccc45413d5fad8895dc', 'check': None,
+        'using': '3e53fbde2d48a9e9029a935bed86236d', 'with_check': None},
+    'transaction_submissions.transaction_submissions_update_public': {'qual': 'cb01c5d3ced95b6b7e715b3d0049f3af', 'check': '98088610992b3dd855c2bf593b3e2484',
+        'using': 'a6ba2434b142251055c63badc460faf6', 'with_check': 'd193a35e279fda4537b407cd47873953'},
+}
 # CHECKs whose full text is MUST HOLD (scope, privacy after removal, what readers show); every other CHECK text is
 # report only. Their texts are the measured ones (MEASURED_CHECKDEF_DRYRUN).
 MUST_TEXT_CHECKS = ('cloud_autosave_settings.cloud_autosave_settings_message_scope_ck', 'cloud_messages.cloud_messages_scope_reason_check',
@@ -1280,7 +1507,28 @@ PREDICTED_CHECKDEF.update({
     'ai_app_connect_notices.ai_app_connect_notices_message_email_days_ck': 'CHECK (((message_email_days >= 1) AND (message_email_days <= 366)))',
     'ai_app_connect_notices.ai_app_connect_notices_message_days_ck': _V4A_DAYS('message_text_days', 'message_email_days', None),
 })
+# 20261221100000 (BACKLOG-4275 PR-1): NOT measured. The deparsed forms of the same shapes measured above (char_length as
+# cloud_messages_body_text_check, IN as cloud_message_files_not_saved_reason_check, an OR of IS NULL tests as
+# cloud_message_files_live_name_ck); report only
+PREDICTED_CHECKDEF.update({
+    'cloud_message_files.cloud_message_files_text_content_ck': 'CHECK ((char_length(text_content) <= 200000))',
+    'cloud_message_files.cloud_message_files_text_state_ck': "CHECK ((text_state = ANY (ARRAY['none'::text, 'extracted'::text, 'empty'::text, 'not_extracted'::text])))",
+    'cloud_message_files.cloud_message_files_removed_text_ck': 'CHECK (((removed_at IS NULL) OR (text_content IS NULL)))',
+})
+# 20261221115000 (BACKLOG-4275 PR-2b): NOT measured. The deparsed form of a column CHECK on a bigint; report only
+PREDICTED_CHECKDEF.update({'cloud_file_purges.cloud_file_purges_bytes_check': 'CHECK ((bytes >= 0))'})
+# 20261221110000 (BACKLOG-4275 PR-2a): NOT measured. The deparsed form of an OR over an AND of IS NULL tests; report only
+PREDICTED_CHECKDEF.update({
+    'cloud_message_files.cloud_message_files_removed_meta_ck':
+        'CHECK (((removed_at IS NULL) OR ((filename IS NULL) AND (mime_type IS NULL) AND (size_bytes IS NULL) AND (blob_id IS NULL))))',
+})
+# 20261230100000 (BACKLOG-4293 P1): measured on the test database, 2026-12-25 10:27 UTC (PostgreSQL 17.11); report only
+PREDICTED_CHECKDEF.update({
+    'organization_groups.organization_groups_name_check': "CHECK (((name = btrim(name)) AND ((char_length(name) >= 1) AND (char_length(name) <= 80)) AND (name !~ '[[:cntrl:]]'::text)))",
+    'organization_group_members.organization_group_members_role_check': "CHECK ((group_role = ANY (ARRAY['agent'::text, 'broker'::text, 'admin'::text])))",
+})
 PREDICTED_PREDICATE = {
+    'organization_groups_live_name_key': '(archived_at IS NULL)', 'organization_groups_org_live_idx': '(archived_at IS NULL)',
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     # 20261209110000: NOT measured; the shape of cloud_deal_checklists_my_items_uq's predicate
@@ -1400,6 +1648,12 @@ for _k, _v in IDX_CREATED.items():
         ('an expression index key before IDX_KEYS_FROM: the old reader drops it; move the boundary', _k, _v)
 
 
+def policy_md5_facts(out, k):
+    m = MEASURED_POLICY_MD5[k]
+    out[f'policy {k} qual md5'] = ('policy qual md5', m['qual'])
+    out[f'policy {k} with check md5'] = ('policy with check md5', m['check'] or '(none)')
+
+
 def facts(st, keys):
     """id -> (kind, wanted value), for the objects named in keys, at state st."""
     out = {}
@@ -1435,6 +1689,9 @@ def facts(st, keys):
                 out[f'policy {t}.{pn}'] = ('policy', st['pol'][f'{t}.{pn}']['value'])
                 # the USING and WITH CHECK texts are MUST HOLD: a policy with the right name, command and roles but
                 # another predicate must fail ('(none)' when the policy has none)
+                if f'{t}.{pn}' in MEASURED_POLICY_MD5:
+                    policy_md5_facts(out, f'{t}.{pn}')
+                    continue
                 out[f'policy {t}.{pn} qual'] = ('policy qual text', MEASURED_POLICY_DRYRUN[f'{t}.{pn}']['qual'])
                 out[f'policy {t}.{pn} with check'] = ('policy with check text', MEASURED_POLICY_DRYRUN[f'{t}.{pn}']['with_check'] or '(none)')
             out[f'relation {t} columns'] = ('relation columns', x['columns'])
@@ -1454,6 +1711,9 @@ def facts(st, keys):
         out[f'policy {k}'] = ('policy', x['value'])
         out[f'policy {k} qual'] = ('policy qual text', x['qual'])
         out[f'policy {k} with check'] = ('policy with check text', x['with_check'] or '(none)')
+    for k in keys.get('altpol', []):
+        out[f'policy {k}'] = ('policy', st['altpol'][k]['value'])
+        policy_md5_facts(out, k)
     for k in keys['cols']:
         out[f'column {k}'] = ('column', st['cols'][k])
     for k in keys['cons']:
@@ -1462,6 +1722,8 @@ def facts(st, keys):
             out[f'constraint {k} definition'] = ('check definition text, must hold' if k in MUST_TEXT_CHECKS else 'check definition text', checkdef(st, k))
         if k in st['fkdelcols']:
             out[f'constraint {k} delete columns'] = ('foreign key delete columns', st['fkdelcols'][k])
+        if k in st['cons'] and k in st['fkupd']:
+            out[f'constraint {k} on update'] = ('foreign key update action', st['fkupd'][k])
     for k in keys['idx']:
         out[f'index {k}'] = ('index', idx_want(st, k))
         if st['idx'][k].endswith('partial=true'):
@@ -1488,7 +1750,7 @@ def keys_of(v):
     p = per[v]
     return {'fn': p['fn'], 'dropped': [d for d in p['dropped'] if d not in p['fn']], 'tables': p['tables'], 'cols': p['cols'],
             'cons': p['cons'], 'idx': p['idx'], 'cron': p['cron'], 'ledger': [v], 'pretables': p['pretables'], 'trg': p['trg'],
-            'data': p['data'], 'prepol': p['prepol'], 'colgrants': colgrant_tables(p['state'], p['tables'], v)}
+            'data': p['data'], 'prepol': p['prepol'], 'altpol': p['altpol'], 'colgrants': colgrant_tables(p['state'], p['tables'], v)}
 
 
 # column-level grants (pg_attribute.attacl) on created tables: pinned (none, MUST HOLD) in every file of a stage from
@@ -1502,7 +1764,7 @@ PRE_GRANTS = {t: pre_lane_table_grants(t) for v in VERSIONS for t in per[v]['pre
 
 
 def final_keys(versions, st):
-    keys = {k: [] for k in ('fn', 'dropped', 'tables', 'cols', 'cons', 'idx', 'cron', 'ledger', 'pretables', 'trg', 'data', 'prepol')}
+    keys = {k: [] for k in ('fn', 'dropped', 'tables', 'cols', 'cons', 'idx', 'cron', 'ledger', 'pretables', 'trg', 'data', 'prepol', 'altpol')}
     for v in versions:
         for k, xs in keys_of(v).items():
             if k == 'colgrants':
@@ -1518,6 +1780,8 @@ def final_keys(versions, st):
                     keys[k2].append(x)
     keys['cons'] = [c for c in keys['cons'] if c in st['cons']]
     keys['colgrants'] = colgrant_tables(st, keys['tables'], max(versions))
+    if max(versions) >= FEATURE_TERM_FROM:
+        keys['data'] = [FEATURE_TERM_NEW if n == FEATURE_TERM_OLD else n for n in keys['data']]
     return keys
 
 
@@ -1530,7 +1794,11 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4268', '20261210100000'), ('final-4284r', '20261217100000'), ('final-4284w', '20261217110000'),
                 ('final-4284c', '20261217120000'), ('final-s3b1', '20261220100000'), ('final-4271sw', '20261220120000'), ('final-x3', '20261220130000'),
                 ('final-4276t1', '20261220150000'), ('final-4276t2', '20261220160000'), ('final-4276t3', '20261220170000'), ('final-4276t4', '20261220180000'),
-                ('final-4276t5', '20261220190000'), ('final-4276tc', '20261220200000')]
+                ('final-4276t5', '20261220190000'), ('final-4276tc', '20261220200000'),
+                ('final-4275f1', '20261221100000'), ('final-4275f2', '20261221110000'),
+                ('final-4275f3', '20261221115000'), ('final-4276t6', '20261229110000'),
+                ('final-4295w1', '20261231100000'),
+                ('final-4297p1', '20270101100000'), ('final-4293p2b', '20270102100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
@@ -1539,7 +1807,11 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4284c': '8fcb3adee2d2a785b05a5fc7beee9e21', 'final-s3b1': '83285a744430bb50a48410c899978a96',
           'final-4271sw': 'a9f1301c4323db4afd2be9a7b96c4c0a', 'final-x3': '74372cee98ffef51777f0f5c7f2ff64a',
           'final-4276t1': 'a6afccbbe18fbb5c92355c0e40f3c091', 'final-4276t2': '7152fe365578ec1761e32402c23ba796', 'final-4276t3': 'cdb8dc1c4a59f4247ada808611b9d97b',
-          'final-4276t4': '02944728f7c6769cdbeca7a64269b60f', 'final-4276t5': 'c9f541d685db2081ae81e29be1526e92'}
+          'final-4276t4': '02944728f7c6769cdbeca7a64269b60f', 'final-4276t5': 'c9f541d685db2081ae81e29be1526e92',
+          'final-4276tc': '6bc4cdb0f60960467ca39383967b2781',
+          'final-4275f1': '92e7449c6ce5ceb7a7168121bbc1bf92', 'final-4275f2': '57ae47036ca297fdb8bd9fbbb8fdaa7e',
+          'final-4275f3': '6cd4a1863b1915a91ae19bcdbaa76a23', 'final-4276t6': 'a18cf43f75637f9196875ba089fa2339',
+          'final-4295w1': 'b7bd455d295f977c04b737151ccf8ae1', 'final-4297p1': 'b65d9afe83ffc0d86ec7964acf72fefc'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -1548,7 +1820,12 @@ FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final
               'final-x3': 'the named final final-x3.',
               'final-4276t1': 'the named final final-4276t1.', 'final-4276t2': 'the named final final-4276t2.',
               'final-4276t3': 'the named final final-4276t3.', 'final-4276t4': 'the named final final-4276t4.',
-              'final-4276t5': 'the named final final-4276t5.', 'final-4276tc': 'the named final final-4276tc.'}
+              'final-4276t5': 'the named final final-4276t5.', 'final-4276tc': 'the named final final-4276tc.',
+              'final-4275f1': 'the named final final-4275f1.',
+              'final-4275f2': 'the named final final-4275f2.', 'final-4275f3': 'the named final final-4275f3.',
+              'final-4276t6': 'the named final final-4276t6.',
+              'final-4295w1': 'the named final final-4295w1.',
+              'final-4297p1': 'the named final final-4297p1.', 'final-4293p2b': 'the named final final-4293p2b.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1578,7 +1855,40 @@ for k, text in {**PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}.items():  # ea
 assert {k for k in stage_of(VERSIONS[-1])['cons'] if stage_of(VERSIONS[-1])['cons'][k].startswith('c ')
         and k not in FINAL['cons']} == set(PREDICTED_CHECKDEF) | set(MEASURED_CHECKDEF_DRYRUN), 'a later CHECK without a predicted or measured text'
 # the measured policies are exactly the lane's policies, with the command and roles the parser read
-assert set(MEASURED_POLICY_DRYRUN) == set(stage_of(VERSIONS[-1])['pol']), set(MEASURED_POLICY_DRYRUN) ^ set(stage_of(VERSIONS[-1])['pol'])
+_LAST_ST = stage_of(VERSIONS[-1])
+assert not set(MEASURED_POLICY_MD5) & set(MEASURED_POLICY_DRYRUN)
+assert set(MEASURED_POLICY_DRYRUN) | set(MEASURED_POLICY_MD5) == set(_LAST_ST['pol']) | set(_LAST_ST['altpol']), \
+    (set(MEASURED_POLICY_DRYRUN) | set(MEASURED_POLICY_MD5)) ^ (set(_LAST_ST['pol']) | set(_LAST_ST['altpol']))
+for _v in VERSIONS:
+    for k, x in {**per[_v]['state']['pol'], **per[_v]['state']['altpol']}.items():
+        if k in MEASURED_POLICY_MD5:
+            m = MEASURED_POLICY_MD5[k]
+            got = (md5(ws(x['using'])), md5(ws(x['check'])) if x['check'] else None)
+            assert got == (m['using'], m['with_check']), ('the policy text is not the one that was measured: measure it again', _v, k, got)
+# BACKLOG-4293: the EXECUTE and table grants of the model against what the groups kits' own post-checks require (their
+# answers on the test database were green): a wrong grant replay is red here, before any database sees the file
+_kit = {'exact': 0, 'table': 0, 'mode': 0}
+for _v, _p in KIT_POSTCHECKS.items():
+    for _l in rd(_p).split('\n'):
+        m = re.match(r"\s*\('(\w+) exact grants', pg_catalog\.to_(regprocedure|regclass)\('public\.([^']+)'\) IS NOT NULL .* = ARRAY\[(.*?)\]::text\[\]\)", _l)
+        if m:
+            want_ = C(re.findall(r"'([^']+)'", m.group(4)))
+            if m.group(2) == 'regclass':
+                got = C(f'{r}:{p}' for r, ps in _LAST_ST['tables'][m.group(3)]['privs'].items() for p in ps)
+                _kit['table'] += 1
+            else:
+                x = _LAST_ST['fn'][sig_of(m.group(1), [ctype(a) for a in commas(m.group(3).split('(', 1)[1][:-1])])]
+                got = C(f'{r}:EXECUTE' for r in set(x['execute']) - {x['owner']})
+                _kit['exact'] += 1
+            assert got == want_, ("grants of the model differ from the kit's post-check", _v, m.group(1), got, want_)
+        m = re.match(r"\s*\('(\w+) mode and grants', .*has_function_privilege\('authenticated', pg_catalog\.to_regprocedure\('public\.([^']+)'\), 'EXECUTE'\) = (true|false)"
+                     r" AND NOT has_function_privilege\('anon', ", _l)
+        if m:
+            x = _LAST_ST['fn'][m.group(2)]
+            got = ('PUBLIC' in x['execute'], 'anon' in x['execute'], 'authenticated' in x['execute'])
+            assert got == (False, False, m.group(3) == 'true'), ("grants of the model differ from the kit's post-check", _v, m.group(1), got)
+            _kit['mode'] += 1
+assert _kit == {'exact': 11, 'table': 2, 'mode': 5}, ('the kit post-checks no longer read as expected', _kit)
 for k, x in MEASURED_POLICY_DRYRUN.items():
     # the transcription matches the migration: the USING text the parser read is the text the catalogue deparsed, and
     # that deparse is the measured text (whitespace collapsed; both PostgreSQL 17)
@@ -1756,18 +2066,26 @@ def render(k):
         ctes[-1] = CHECKS[:-1] + extra.replace('@@DATA_CASE@@', case) + ')'
     # 20261203100000 on: policies, delete columns, column grants; and the trigger and policy name lists of the created
     # tables read from the rel CTE when one is not empty (the earlier files keep the fixed empty want)
-    pols = [i[len('policy '):] for i in want if i.startswith('policy ') and not i.endswith((' qual', ' with check'))]
+    pols = [i[len('policy '):] for i in want if i.startswith('policy ') and not i.endswith((' qual', ' with check', ' qual md5', ' with check md5'))]
     new = ''
     if pols:
-        new += POLICY_CHECKS.replace('@@POLS@@', ',\n            '.join(row(*p.split('.', 1), want['policy ' + p]) for p in pols)).replace(
-            '@@QUALS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} qual']) for p in pols)).replace(
-            '@@WCHKS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} with check']) for p in pols))
+        rows_of = lambda ps, suffix: ',\n            '.join(row(*p.split('.', 1), want[f'policy {p}{suffix}']) for p in ps)
+        text_, hashed = [p for p in pols if f'policy {p} qual' in want], [p for p in pols if f'policy {p} qual md5' in want]
+        assert C(text_ + hashed) == C(pols), k
+        new += POLICY_CHECKS.replace('@@POLS@@', rows_of(pols, ''))
+        if text_:
+            new += POLICY_TEXT_CHECKS.replace('@@QUALS@@', rows_of(text_, ' qual')).replace('@@WCHKS@@', rows_of(text_, ' with check'))
+        if hashed:
+            new += POLICY_MD5_CHECKS.replace('@@QUALS@@', rows_of(hashed, ' qual md5')).replace('@@WCHKS@@', rows_of(hashed, ' with check md5'))
     mtc = [c for c in keys['cons'] if c in MUST_TEXT_CHECKS and f'constraint {c} definition' in want]
     if mtc:
         new += MUST_TEXT_CHECKS_SQL.replace('@@MTC@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} definition']) for c in mtc))
     fkd = [i[len('constraint '):-len(' delete columns')] for i in want if i.startswith('constraint ') and i.endswith(' delete columns')]
     if fkd:
         new += FKDEL_CHECKS.replace('@@FKDEL@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} delete columns']) for c in fkd))
+    fku = [i[len('constraint '):-len(' on update')] for i in want if i.startswith('constraint ') and i.endswith(' on update')]
+    if fku:
+        new += FKUPD_CHECKS.replace('@@FKUPD@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} on update']) for c in fku))
     colg = [i[len('relation '):-len(' column grants')] for i in want if i.endswith(' column grants')]
     if colg:
         new += COLGRANT_CHECKS.replace('@@COLG@@', ',\n            '.join(row(t, want[f'relation {t} column grants']) for t in colg))
@@ -1928,7 +2246,9 @@ NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when', 'check def
              # 20261203100000 on: only in the files that pin one (the earlier files keep their bytes)
              'policy', 'policy qual text', 'policy with check text', 'foreign key delete columns', 'relation column grants',
              # 20261210100000 on (RESULT_FROM): only in the files that pin a function last (re)defined from then on
-             'function result')
+             'function result',
+             # 20261230100000 on (BACKLOG-4293): policies pinned by md5, and a foreign key's ON UPDATE action
+             'policy qual md5', 'policy with check md5', 'foreign key update action')
 # the four kinds' readings, appended to the checks of a file that pins one of them
 POLICY_CHECKS = """  UNION ALL
   SELECT 'policy ' || x.tbl || '.' || x.name, 'policy', x.want,
@@ -1938,7 +2258,8 @@ POLICY_CHECKS = """  UNION ALL
                           || CASE WHEN y.polpermissive THEN ' permissive' ELSE ' restrictive' END
                      FROM pg_catalog.pg_policy y WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name), '(absent)')
     FROM (VALUES @@POLS@@) x(tbl, name, want)
-  UNION ALL
+"""
+POLICY_TEXT_CHECKS = """  UNION ALL
   SELECT 'policy ' || x.tbl || '.' || x.name || ' qual', 'policy qual text', x.want,
          (SELECT pg_catalog.pg_get_expr(y.polqual, y.polrelid) FROM pg_catalog.pg_policy y
            WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
@@ -1948,6 +2269,24 @@ POLICY_CHECKS = """  UNION ALL
          (SELECT coalesce(pg_catalog.pg_get_expr(y.polwithcheck, y.polrelid), '(none)') FROM pg_catalog.pg_policy y
            WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
     FROM (VALUES @@WCHKS@@) x(tbl, name, want)
+"""
+_POLMD5 = lambda col: ("coalesce(md5(regexp_replace(replace(pg_catalog.pg_get_expr(y." + col + ", y.polrelid), 'public.', ''), '[[:space:]]+', ' ', 'g')), '(none)')")
+POLICY_MD5_CHECKS = """  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' qual md5', 'policy qual md5', x.want,
+         (SELECT """ + _POLMD5('polqual') + """ FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES @@QUALS@@) x(tbl, name, want)
+  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' with check md5', 'policy with check md5', x.want,
+         (SELECT """ + _POLMD5('polwithcheck') + """ FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES @@WCHKS@@) x(tbl, name, want)
+"""
+FKUPD_CHECKS = """  UNION ALL
+  SELECT 'constraint ' || x.tbl || '.' || x.name || ' on update', 'foreign key update action', x.want,
+         coalesce((SELECT k.confupdtype::text FROM pg_catalog.pg_constraint k
+                    WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name), '(absent)')
+    FROM (VALUES @@FKUPD@@) x(tbl, name, want)
 """
 MUST_TEXT_CHECKS_SQL = """  UNION ALL
   SELECT 'constraint ' || x.tbl || '.' || x.name || ' definition', 'check definition text, must hold', x.want,
@@ -2041,6 +2380,13 @@ FINAL_SELECT = """SELECT CASE WHEN f.must IS NULL THEN 'ok'
 RUN_ORDER = ['final'] + VERSIONS + [n for n, _ in NAMED_FINALS]
 VERIFY_ORDER = ['final'] + TEN_VERSIONS  # the test-database harness below covers the ten (unchanged)
 FILES = {k: render(k) for k in RUN_ORDER}
+# BACKLOG-4276: the later finals read the feature's default only, never a plan row; the earlier ones keep the first term
+for _n, _l in NAMED_FINALS:
+    if _l >= FEATURE_TERM_FROM:
+        assert 'plan_features' not in FILES[_n], ('a final from FEATURE_TERM_FROM on reads plan rows', _n)
+        assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_NEW)} THEN {DATA_EXPR[FEATURE_TERM_NEW]}") == 1 and FEATURE_TERM_OLD not in FILES[_n], ('the feature term', _n)
+    elif _l >= '20261220150000':
+        assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_OLD)} THEN {DATA_EXPR[FEATURE_TERM_OLD]}") == 1 and f"({lit(FEATURE_TERM_NEW)}," not in FILES[_n], ('the first feature term', _n)
 for _n, _m in FROZEN.items():  # a frozen final is never written differently
     assert md5(FILES[_n]) == _m, ('FROZEN FINAL WOULD MOVE', _n, md5(FILES[_n]), _m)
 # BACKLOG-4276: every file whose last version is QUALIFIED_FROM or later reads returns and result without the
@@ -2056,7 +2402,7 @@ for _k in RUN_ORDER:
         assert _old[0] and not _old[2], ('a file before QUALIFIED_FROM lost the old returns reader', _k)
         _dotted = [i for i, (kind, w) in WANT[_k].items() if kind in ('function returns', 'function result') and '.' in w]
         assert not _dotted, ('a file before QUALIFIED_FROM pins a schema-qualified result; move the boundary', _k, _dotted)
-assert len(QUALIFIED_FILES) == 12, QUALIFIED_FILES
+assert len(QUALIFIED_FILES) == 28, QUALIFIED_FILES
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files
@@ -2320,6 +2666,13 @@ the measured text of an identical expression on an earlier table (`gen.py`, `PRE
 `PREDICTED_PREDICATE`; report only). Those of `20261203100000`, and its policy USING texts, were measured on the
 dry-run database in one rolled-back call (`gen.py`, `MEASURED_CHECKDEF_DRYRUN`, `MEASURED_PREDICATE_DRYRUN`,
 `MEASURED_POLICY_DRYRUN`; report only).
+Finals through `{FEATURE_TERM_FROM}` or later pin `{FEATURE_TERM_NEW}` = `{FEATURE_TERM_WANT}` and read no plan row: which plans include
+the feature is a setting, not schema. The files before them keep the first term (`{FEATURE_TERM_OLD}`), as they ran.
+The term's test-database harness is `../backlog-4276-term/`.
+Brokerage groups (`20261230100000`, `20261230110000`, `20270102100000`): their files pin the two tables, their functions, the
+five functions and three policies `20261230110000` replaces or alters, and the bodies of four functions they rely on. Policy
+texts are pinned as the md5 of the catalogue's text without `public.` and with white space collapsed (`gen.py`,
+`MEASURED_POLICY_MD5`). The kits' own post-checks in `../backlog-4293/` and `../backlog-4293-p2b/` stay as they are.
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 
@@ -2512,6 +2865,96 @@ time and continues past an error still stops there.
 forced, in the top-level guard and in the writing block) must refuse before the first write, then the unmodified
 `verify-controls.sql` runs to its rollback.
 """
+# ------------------------------------------------------------------------------------------------ BACKLOG-4276 term harness
+# ../backlog-4276-term/ (TEST DATABASE ONLY): both feature terms, copied from the finals that carry them, on four data
+# states. Generated here, so `check` fails when the harness and the finals differ.
+TREL = 'supabase/tests/backlog-4276-term'
+TDIR = os.path.join(REPO, TREL)
+TERM_FINALS = {'new': (LAST_FINAL, FEATURE_TERM_NEW, FEATURE_TERM_WANT), 'old': ('final-4276tc', FEATURE_TERM_OLD, 'false/false')}
+_K = "'ai_team_tools'"
+_DEL = f"DELETE FROM public.plan_features WHERE feature_id = (SELECT f.id FROM public.feature_definitions f WHERE f.key = {_K})"
+_INS = ("INSERT INTO public.plan_features (plan_id, feature_id, enabled) SELECT p.id, f.id, true FROM public.plans p CROSS JOIN "
+        f"public.feature_definitions f WHERE f.key = {_K} ORDER BY p.id LIMIT 1")
+TERM_ARMS = [  # (arm, statements (the last one must write exactly one row), new term, new green, old term, old green)
+    ('plan_row_present', [_DEL, _INS], 'false', True, 'false/true', False),
+    ('no_plan_row', [_DEL, _INS, _DEL], 'false', True, 'false/false', True),
+    ('default_flipped', [_DEL, f"UPDATE public.feature_definitions SET default_value = 'true' WHERE key = {_K}"], 'true', False, 'true/false', False),
+    ('key_renamed', [_DEL, f"UPDATE public.feature_definitions SET key = 'x4276_renamed' WHERE key = {_K}"], '(no such feature)', False, None, False)]
+
+
+def term_expr(which):
+    """the expression as the final's own text has it (between its WHEN name THEN and the next WHEN or END)"""
+    final, name, want = TERM_FINALS[which]
+    text = FILES[final]
+    assert text.count(f"({lit(name)}, {lit(want)})") == 1, (final, name, want)
+    at = text.index(f'WHEN {lit(name)} THEN ') + len(f'WHEN {lit(name)} THEN ')
+    ends = [i for i in (text.find(" WHEN '", at), text.find(' END\n', at)) if i >= 0]
+    expr = text[at:min(ends)]
+    assert expr == DATA_EXPR[name], ('the harness expression is not the one the final reads', final)
+    return expr
+
+
+def term_arm(arm, stmts, new, new_ok, old, old_ok):
+    q = lambda x: 'NULL' if x is None else lit(x)
+    return (f"  -- {arm}: new term {'green' if new_ok else 'red'}, old term {'green' if old_ok else 'red'}\n  BEGIN\n"
+            + ''.join(f"    x_stmt := {dq1(s)};\n    EXECUTE x_stmt;\n    GET DIAGNOSTICS x_rows = ROW_COUNT;\n" for s in stmts)
+            + f"""    EXECUTE x_new_sql INTO x_new;
+    EXECUTE x_old_sql INTO x_old;
+    EXECUTE x_state_sql INTO x_state;
+    x_ok := x_rows = 1 AND x_new IS NOT DISTINCT FROM {q(new)} AND x_old IS NOT DISTINCT FROM {q(old)}
+            AND (x_new IS NOT DISTINCT FROM {lit(TERM_FINALS['new'][2])}) = {str(new_ok).lower()} AND (x_old IS NOT DISTINCT FROM {lit(TERM_FINALS['old'][2])}) = {str(old_ok).lower()};
+    x_arm := jsonb_build_object('statement', x_stmt, 'rows', x_rows, 'read_back', x_state, 'new_term', x_new, 'new', CASE WHEN x_new IS NOT DISTINCT FROM {lit(TERM_FINALS['new'][2])} THEN 'green' ELSE 'red' END,
+                                'old_term', x_old, 'old', CASE WHEN x_old IS NOT DISTINCT FROM {lit(TERM_FINALS['old'][2])} THEN 'green' ELSE 'red' END, 'as_expected', x_ok);
+    RAISE EXCEPTION 'undo-4276-term';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'undo-4276-term' THEN RAISE; END IF;
+    x_all := x_all AND coalesce(x_ok, false);
+    r := r || jsonb_build_object({lit(arm)}, x_arm);
+  END;
+""")
+
+
+def dq1(s):
+    assert '$s4276$' not in s and '\n' not in s
+    return f'$s4276${s}$s4276$'
+
+
+TERM_HARNESS = f"""-- harness-4276-term.sql (generated by {REL}/gen.py; do not hand-edit). {NEVER}
+-- One DO block: the test-database guard, four arms (each undone in its own subtransaction), then RAISE: nothing is kept.
+-- Row writes only (public.plan_features, public.feature_definitions, the ai_team_tools rows); no LOCK, no schema change.
+-- Pass: the error text starts with TERM4276 and holds "all_as_expected": true. Run with ~/.claude/bin/kt-sql.
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '20s';
+DO $term4276$
+DECLARE
+  n bigint := 0; r jsonb := '{{}}'; x_arm jsonb; x_state jsonb; x_before jsonb; x_after jsonb;
+  x_stmt text; x_rows bigint; x_new text; x_old text; x_ok boolean; x_all boolean := true;
+  x_new_sql text := {dq1('SELECT ' + term_expr('new'))};
+  x_old_sql text := {dq1('SELECT ' + term_expr('old'))};
+  x_state_sql text := $s4276$SELECT jsonb_build_object('features', (SELECT jsonb_agg(jsonb_build_object('key', f.key, 'default_value', f.default_value) ORDER BY f.key) FROM public.feature_definitions f WHERE f.key IN ('ai_team_tools', 'x4276_renamed')), 'plan_rows', (SELECT count(*) FROM public.plan_features pf JOIN public.feature_definitions f ON f.id = pf.feature_id WHERE f.key IN ('ai_team_tools', 'x4276_renamed')))$s4276$;
+BEGIN
+{guard_checks().replace('verify-controls.sql', 'harness-4276-term.sql')}  EXECUTE x_state_sql INTO x_before;
+""" + ''.join(term_arm(*a) for a in TERM_ARMS) + """  EXECUTE x_state_sql INTO x_after;
+  x_all := x_all AND x_before = x_after;
+  RAISE EXCEPTION 'TERM4276 %', jsonb_build_object('all_as_expected', x_all, 'before', x_before, 'after_equals_before', x_before = x_after, 'arms', r);
+END
+$term4276$;
+"""
+TERM_README = f"""# The ai_team_tools term of the cumulative post-checks (BACKLOG-4276)
+
+**TEST DATABASE ONLY. Never run on production.** Generated by `../backlog-4263-prod/gen.py`; do not hand-edit. Its
+`check` fails when this harness and the finals differ.
+
+`harness-4276-term.sql` is one `DO` block that ends in `RAISE`, so nothing is kept. It evaluates the term of
+`postcheck-{TERM_FINALS['new'][0]}.sql` (new) and of `postcheck-{TERM_FINALS['old'][0]}.sql` (old), copied from those files, on four states:
+
+| Arm | New term | Old term |
+|---|---|---|
+""" + ''.join(f"| `{a}` | {'green' if no else 'red'} (`{nw}`) | {'green' if oo else 'red'} (`{'NULL' if ol is None else ol}`) |\n" for a, _, nw, no, ol, oo in TERM_ARMS) + """
+Each arm prints the statement that changed the state, its row count (must be 1), the state read back, and both values.
+Pass: `all_as_expected` is true and `after_equals_before` is true. Run: `~/.claude/bin/kt-sql harness-4276-term.sql`.
+"""
+TOUTS = {'harness-4276-term.sql': TERM_HARNESS, 'README.md': TERM_README}
 VOUTS = {'verify-run.sql': verify_run, 'verify-controls.sql': verify_controls, 'README.md': VERIFY_README}
 FIRST_WRITE = CONTROLS[0][2][0]
 GUARD_MUTANTS = {'a_production_rows_present': guard(a='n > -1'), 'b_test_marker_absent': guard(b=GUARD_B.replace("'53a3", "'0000")),
@@ -2590,6 +3033,7 @@ if len(sys.argv) > 2 and sys.argv[1] == 'guard-control':
     sys.exit(0)
 ALL_OUTS = {os.path.join(HERE, k): v for k, v in OUTS.items()}
 ALL_OUTS.update({os.path.join(VDIR, k): v for k, v in VOUTS.items()})
+ALL_OUTS.update({os.path.join(TDIR, k): v for k, v in TOUTS.items()})
 if len(sys.argv) > 1 and sys.argv[1] == 'check':
     extra = [f for f in os.listdir(HERE) if f.startswith('verify-')]
     bad = [os.path.relpath(k, REPO) for k, v in ALL_OUTS.items() if not os.path.exists(k) or open(k, encoding='utf-8').read() != v] + extra
@@ -2598,6 +3042,7 @@ if len(sys.argv) > 1 and sys.argv[1] == 'check':
     print('differs: ' + ', '.join(bad) if bad else 'all generated files match')
     sys.exit(1 if bad else 0)
 os.makedirs(VDIR, exist_ok=True)
+os.makedirs(TDIR, exist_ok=True)
 for k, v in ALL_OUTS.items():
     open(k, 'w', encoding='utf-8').write(v)
 for k in RUN_ORDER:

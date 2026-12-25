@@ -86,6 +86,8 @@ export interface CloudSyncServiceDeps {
   onTodoDealsChanged?: (transactionIds: string[]) => void;
   /** BACKLOG-4263 PR-6: how long turn-off waits for its best-effort pull (default 10 s). */
   turnOffPullMs?: number;
+  /** BACKLOG-4275 PR-5: the attachments step's file reads and storage upload (RunnerDeps.files). */
+  files?: RunnerDeps["files"];
 }
 
 /** BACKLOG-4263 PR-6 (plan §7): turn-off waits at most this long for a last pull; it never blocks the turn-off. */
@@ -138,6 +140,7 @@ export class CloudSyncService {
           reportFailure: deps.reportFailure,
           auditRestore: deps.auditRestore,
           onTodoActivity: (a) => this.todoActivity(a),
+          files: deps.files,
           launchFacts: () => ({
             installCreatedThisLaunch: this.installCreatedThisLaunch,
             restoredThisLaunch: restoreEpoch() > 0,

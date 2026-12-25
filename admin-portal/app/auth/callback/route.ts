@@ -3,7 +3,7 @@
  *
  * Handles the OAuth redirect from Supabase Auth:
  * 1. Exchanges authorization code for session
- * 2. Logs authentication events (success/failure) for SOC 2 CC6.2
+ * 2. Logs sign-in events (signed in / denied) for SOC 2 CC6.2
  * 3. Processes pending internal invitations (auto-assigns role on first login)
  * 4. Verifies user has an internal_roles entry
  * 5. Redirects to dashboard or login with error
@@ -13,40 +13,7 @@ import { createClient, createServiceClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 import { clearAuthCookies, signOutLocal } from '@/lib/auth/signOutLocal';
 import { safeNextPath } from '@/lib/auth/safeNextPath';
-
-/**
- * Log an authentication event to admin_audit_logs.
- * Never blocks the auth flow - failures are caught and logged to console.
- */
-async function logAuthEvent(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  action: string,
-  targetType: string,
-  targetId: string,
-  metadata: Record<string, unknown>,
-  request?: Request
-) {
-  try {
-    const ip = request
-      ? (request.headers.get('x-forwarded-for')?.split(',')[0].trim() ??
-        request.headers.get('x-real-ip') ??
-        'unknown')
-      : null;
-    const userAgent = request?.headers.get('user-agent') ?? null;
-
-    await supabase.rpc('log_admin_action', {
-      p_action: action,
-      p_target_type: targetType,
-      p_target_id: targetId,
-      p_metadata: metadata,
-      p_ip_address: ip,
-      p_user_agent: userAgent,
-    });
-  } catch (err) {
-    // Never block auth flow for audit logging failures
-    console.error('[auth-callback] Failed to log auth event:', err);
-  }
-}
+import { writeSignInAuditEvent } from '@/lib/auth/signInAudit';
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -64,12 +31,6 @@ export async function GET(request: Request) {
 
   if (error) {
     console.error('Auth exchange error:', error);
-    // Log failed auth exchange
-    await logAuthEvent(supabase, 'auth.login_failed', 'auth', 'unknown', {
-      error: error.message,
-      source: 'admin_portal',
-      stage: 'code_exchange',
-    }, request);
     return NextResponse.redirect(`${origin}/login?error=auth_failed`);
   }
 
@@ -80,11 +41,16 @@ export async function GET(request: Request) {
 
   if (user) {
     // Log successful login
-    await logAuthEvent(supabase, 'auth.login', 'user', user.id, {
-      email: user.email,
-      source: 'admin_portal',
-      provider: user.app_metadata?.provider || 'unknown',
-    }, request);
+    await writeSignInAuditEvent({
+      action: 'auth.login',
+      userId: user.id,
+      metadata: {
+        email: user.email,
+        source: 'admin_portal',
+        provider: user.app_metadata?.provider || 'unknown',
+      },
+      request,
+    });
 
     // Process any pending internal invitation for this user
     const oauthProvider = user.app_metadata?.provider ?? 'azure';
@@ -108,11 +74,16 @@ export async function GET(request: Request) {
     }
 
     // User does not have an internal role - sign them out and reject
-    await logAuthEvent(supabase, 'auth.login_denied', 'user', user.id, {
-      email: user.email,
-      source: 'admin_portal',
-      reason: invitationOutcome === 'refused' ? 'invitation_not_accepted' : 'no_internal_role',
-    }, request);
+    await writeSignInAuditEvent({
+      action: 'auth.login_denied',
+      userId: user.id,
+      metadata: {
+        email: user.email,
+        source: 'admin_portal',
+        reason: invitationOutcome === 'refused' ? 'invitation_not_accepted' : 'no_internal_role',
+      },
+      request,
+    });
     await signOutLocal(supabase);
     const response = NextResponse.redirect(`${origin}/login?error=not_authorized`);
     clearAuthCookies(request, response);

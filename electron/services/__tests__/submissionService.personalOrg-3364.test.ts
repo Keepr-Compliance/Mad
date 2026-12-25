@@ -58,6 +58,8 @@ jest.mock("../supabaseStorageService", () => ({
 }));
 
 jest.mock("../databaseService");
+// BACKLOG-4301: the submit reads review state; this suite's deals have nothing in review.
+jest.mock("../reviewStateService", () => ({ emailIdsInReview: () => new Set<string>() }));
 // BACKLOG-3764: the gather reads the transaction's checklists; this deal has none.
 jest.mock("../db/checklistDbService", () => ({
   getChecklistsForTransaction: jest.fn().mockResolvedValue({ checklists: [], requiredDone: 0, requiredTotal: 0 }),
