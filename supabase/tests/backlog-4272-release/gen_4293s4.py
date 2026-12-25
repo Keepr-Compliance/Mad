@@ -29,8 +29,8 @@ import gen_4276 as g76                                                          
 REPO, REL, PROD, rd, rt, md5, sql_lit = g76.REPO, g76.REL, g76.PROD, g76.rd, g76.rt, g76.md5, g76.sql_lit
 LIST_PATH, README_PATH = g76.LIST_PATH, g76.README_PATH
 # ---- set when this card goes behind the one of sitting 3
-FIRST = None                                       # the entry after the last one of that card
-BASE_MD5 = None                                    # md5 of RELEASE-LIST.txt through the entry before FIRST
+FIRST = 484                                        # the entry after the last one of that card
+BASE_MD5 = 'a3b7f214ef20267aff2905c5aeebba02'                                    # md5 of RELEASE-LIST.txt through the entry before FIRST
 ROWS_BEFORE = 384                                  # ledger rows once 20261229110000 is applied
 ACK_OFF = 0                                        # brokerages off that a rollback of 20270101100000 acknowledges; changed only on the owner's answer
 # ----
@@ -68,7 +68,8 @@ PIN = {g76.mig_path(G1): '8346b93290d0f8e0a7e05dd117980f0b', g76.mig_path(G2): '
        PER[G1]: '520ba94117c0e59093b435215a8472db', PER[G2]: '328a50480ba5eb6001dac65a46fde1ac', PER[W1]: '4123dc47ec4c40d5445688467109eb61',
        PER[P1]: '15c1fb3c9966b3664cbb00826ed6cd98', PER[G3]: 'e080e946610fb11186abf0694bcf9fbb',
        FIN[W1]: 'b7bd455d295f977c04b737151ccf8ae1', FIN[P1]: 'b65d9afe83ffc0d86ec7964acf72fefc', FIN[G3]: 'c0f8be9fed74b8769393ab2b60e8065e'}
-REHEARSAL_RUN_MD5 = None                           # set to the md5 of the bytes sent, once they were sent and judged
+# calls a and b as sent on 2026-12-25 and judged OK (tracker row 0efcb487); the one-call file holds the same texts and was not sent
+REHEARSAL_PIN = {'a': '2b4f7c103579a9039d424713aff69893', 'b': 'bf2eae95da3d9cb26f61e2ac1a74fb3f', 'one': '3d0136aaa659eeab62ec20ffd67150db'}
 ENTRIES = [('read', PREREAD, 'pre-read: raises unless the database is in the state the five migrations need'),
            ('read', PLAN1, 'the two list queries under EXPLAIN ANALYZE, before: the baseline; raises when nothing could be measured'),
            ('apply', APPLY[G1], f'migration {G1} unchanged and its ledger row (marker `pre4293g1`)'),
@@ -587,7 +588,6 @@ def draft_text(v, base, fb=rd):
 def readme_section(base, fb=rd):
     rows = '\n'.join(f'| {seq(i)} | {k} | `{p}` | `{md5(fb(p))}` | {r} |' for i, (k, p, r) in enumerate(ENTRIES))
     of_list = f"`RELEASE-LIST.txt` through entry {seq(len(ENTRIES) - 1)} has md5\n`{md5(base + block_text(fb))}`." if JOINED else 'The entries are not in `RELEASE-LIST.txt` yet.'
-    ran = f'Result: file md5 `{REHEARSAL_RUN_MD5}`, sent once and judged `rehearsal: OK`.' if REHEARSAL_RUN_MD5 else 'Not sent yet.'
     a = {v: at(APPLY[v]) for v in VERSIONS}
     applies = ', '.join(a[v] for v in VERSIONS)
     old = '\n'.join(f'| `{n}` {p} | `{w}` |' for _, n, p, w in OLD_POL + KEPT_POL)
@@ -607,7 +607,7 @@ Sitting 4, on a new arm. Production starts at ledger {PREV}, {ROWS_BEFORE} rows,
 - **P1.** Every entry before {at(PREREAD)} is done.
 - **P2.** Armed from a pushed commit; the before-note states its SHA and the list md5.
 - **P3.** Each apply file is the one sent on the hosted test database plus the marker at the end of line 1. Nothing else differs.
-- **P4.** The owner has answered questions-board card q51 (pm_comments daa133c3 on BACKLOG-4297). **The sitting is not armed before his answer.**
+- **P4.** **NOT TO BE ARMED before the owner's answer on questions-board card q51** (tracker rows c824c396 and daa133c3 on BACKLOG-4297).
 - **P5.** The pre-arm query (before-note) was read on production right before arming and shows nothing unexpected.
 - **P6.** `{G1}`, `{G2}` and `{G3}` are applied in one sitting.
 - **P7.** No send in minutes 20 to 30 of the hour. The clock is read again before the `next` of each apply.
@@ -657,10 +657,9 @@ After {a[G1]} (the first two) and {a[G2]}:
 |---|---|
 {new}
 
-These were measured on PostgreSQL 17.11; production is 17.6. If 17.6 prints one of them differently, {at(CHECK1)} or {at(CHECK2)} refuses and prints the
-whole text. Then: the sitting stops there; the migration IS applied; no rollback without a go; the text is read against the
-migration; the cumulative files hold the same md5s and have to be generated again, `postcheck-final-4297p1.sql` included, before
-any of them can be sent.
+**PostgreSQL versions.** The hosted test database, where these were measured and the card was rehearsed, is 17.11; production is 17.6. Same
+major version. The md5s above depend on how the server prints a policy back. So do, with much shorter texts, the column defaults and index
+expressions of the card checks and post-checks, and the plan wording (`hashed SubPlan`) that {at(PLAN2)} reads.
 
 ### The submissions list at real size
 
@@ -668,9 +667,10 @@ any of them can be sent.
 times each, and give the fastest. They print no person and no brokerage. {at(PLAN2)} refuses by itself unless both sets of the policy are read by a
 hashed subplan, once per statement. It cannot see the answer of {at(PLAN1)}. **The operator compares:** for each `viewer` and `query`,
 `execution_ms` of {at(PLAN2)} may be at most that of {at(PLAN1)} plus 25. The baseline is in the sender's log folder, in the `.result` file of {at(PLAN1)}
-(`{RESULTS}{at(PLAN1)}.<attempt>.result`). More than that is a stop: send nothing further and report. The remedy is the rollback of {G2}, on a go.
-A `measured` false in both answers means nobody of that role exists; report it, it is not a stop. No group exists on that day, so a
-group reviewer is not measured: repeat both reads when the first real group exists.
+(`{RESULTS}{at(PLAN1)}.<attempt>.result`). More than that is a stop, although the entry is `ok`: send nothing further, delete the arm file, report.
+`measured` false for one role means nobody of that role can be used: the after-line says "not measured" for it, and the sitting goes on. Both reads
+refuse only when neither role can be measured. No group exists on that day, so a group reviewer is not measured: repeat both reads when
+the first real group exists.
 
 ### Stop conditions
 
@@ -682,16 +682,33 @@ group reviewer is not measured: repeat both reads when the first real group exis
 | {applies} | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
 | {applies} | result unknown | the lost-answer procedure below |
 | {applies} | ok, but `elapsed_ms` above 10000 in `{RESULTS}<entry>.<attempt>.result` | stop even on ok: send nothing further and delete the arm file `~/Library/Application Support/keepr-prod-apply/arm.json`; report the time. The migration is applied; no rollback without a go |
-| {at(CHECK1)}, {at(CHECK2)}, {at(CHECKW)} | 22P02 `CHECK G1`, `CHECK G2` or `CHECK W1 REFUSED: ...`; or any other error | stop: the next apply is not sent; ask before any rollback |
-| {at(PLAN2)} | P0001 `PLAN AFTER 4293S4 ...`; any other error; or more than the baseline plus 25 ms | stop; report both answers; the rollback of {G2} on a go |
+| {at(CHECK1)}, {at(CHECK2)}, {at(CHECKW)} | 22P02 `CHECK G1`, `CHECK G2` or `CHECK W1 REFUSED: ...`; or any other error | stop: the next apply is not sent. Its own apply is in place: the rule below |
+| {at(PLAN2)} | P0001 `PLAN AFTER 4293S4 ...`; any other error; or more than the baseline plus 25 ms | stop; {a[G2]} is in place: the rule below; report both answers |
 | {', '.join(at(PER[v]) for v in VERSIONS)} | 22P02 `POSTCHECK <version> FAILED: ...`; or any other error | stop; ask before any rollback |
 | {', '.join(at(FIN[v]) for v in (W1, P1, G3))} | 22P02 `POSTCHECK final-... FAILED: ...`; or any other error | stop; report; no rollback |
 | {at(POSTREAD)} | 22P02 `POSTREAD 4293S4 REFUSED: ...`; or any other error | stop; report the terms and values |
 
 - The operator reads every answer, and the `elapsed_ms` of every apply, before the next `next`. No red is reinterpreted during the sitting.
-- A non-empty `report_only` at the finals comes back as `ok`; the one line expected there is the service_role grants of
-  `submission_checklist_items` (`../backlog-4263-prod/README.md`, F-12b).
+- A non-empty `report_only` at {at(FIN[W1])}, {at(FIN[P1])} and {at(FIN[G3])} comes back as `ok`. One line is expected at each of the three: the service_role grants of
+  `submission_checklist_items` (`../backlog-4263-prod/README.md`, F-12b). Any other line: report it before the next `next`.
 - Older copies of `postcheck-final-4295w1.sql` and `postcheck-final-4297p1.sql` (md5 c27f52a4, 48046c93, 120ba953, 80c48dd9) are not used.
+
+### A red read after its apply has committed
+
+Rule of tracker row 81c5bbed. Two cases are named, because the apply before them is already in place:
+
+- **(a)** {at(CHECK1)} or {at(CHECK2)} refuses on a policy text, because PostgreSQL 17.6 prints it differently from 17.11. The refusal holds the whole text.
+- **(b)** {at(PLAN2)} refuses, or its figures are above the limit, after {G2} has committed. The refusal holds the figures.
+
+In both:
+
+1. Stop. The migration IS applied. The sender has deleted the arm after a refusal; after an `ok` that breaks the limit, delete the arm file.
+2. Compare the printed text or the plan with the migration.
+3. The same meaning, only printed or planned differently: a coordinator row accepts it with new md5s. For (a) the cumulative files hold the same md5s and are
+   generated again too, `postcheck-final-4297p1.sql` included. Work continues in a **new sitting**.
+4. Anything else goes to the owner with a rollback recommendation.
+
+No rollback without the coordinator and the owner. No red is reinterpreted during the sitting.
 
 ### After the last entry: the function over REST
 
@@ -734,7 +751,7 @@ back, the list ends with `postcheck-final-4297p1.sql`: stop there.
   copy). The rollback files do not look at groups; the reads before them do and refuse. A group made between the read and the rollback is not seen.
 - **{P1}** refuses by itself while a brokerage has AI app connections off, unless the exact number is acknowledged. The owner decides that. Then
   `ACK_OFF` in `gen_4293s4.py` is set to the number, the files are written again, and `rollback-ack-{P1}.sql` takes the place of the rollback in
-  the list. It leaves two owner-only tables behind with the rows it removed.
+  the list. That moves the rehearsal calls too, so `check` refuses until their pins are moved with them, on the coordinator's word. It leaves two owner-only tables behind with the rows it removed.
 - **{W1}** goes back before 20261221100000 of BACKLOG-4275 can: that rollback refuses while the web functions exist.
 - Every rollback but that of {P1} refuses while any later version is in the ledger.
 - After a rollback `RELEASE-LIST.txt` itself is not used to go forward again: its entries stay recorded as ok.
@@ -743,7 +760,17 @@ back, the list ends with `postcheck-final-4297p1.sql`: stop there.
 
 `harness-4293s4-card-rehearsal.sql` is one rolled-back call for the hosted test database, never production; `-a.sql` and `-b.sql` are the same in two calls (a:
 the card, its finals and rollbacks; b: the mutations). Order, expected answer and what it cannot show are in the header;
-`gen_4293s4.py judge <saved answer>` reads the answer. {ran}
+`gen_4293s4.py judge <saved answer> [one|a|b]` reads the answer.
+
+Result: sent on 2026-12-25 at commit d025372e5 as the two calls, each once, each judged `rehearsal: OK`, the database unchanged after each
+(tracker row 0efcb487, accepted in row 81c5bbed). The one-call file was not sent. `gen_4293s4.py check` refuses when one of the three moves.
+
+| call | md5 | in the database | locks held at most |
+|---|---|---|---|
+| a | `{REHEARSAL_PIN['a']}` | 1,795.0 ms | 1,561.3 ms |
+| b | `{REHEARSAL_PIN['b']}` | 1,254.1 ms | 1,170.0 ms |
+
+The plan reads ran for the admin only: that database has no broker they can use. They have not run for a broker on any database.
 {END_LINE}
 """
 
@@ -820,6 +847,10 @@ def policy_problems(fb=rt):
     return bad
 
 
+def rehearsal_problems(fb=rd):
+    return [f'{REHEARSAL[w]}: md5 {md5(fb(REHEARSAL[w]))}, but the rehearsed text is {h}: a new rehearsal is needed' for w, h in REHEARSAL_PIN.items() if md5(fb(REHEARSAL[w])) != h]
+
+
 def static_problems():
     bad = []
     files = sql_files()
@@ -855,9 +886,7 @@ def static_problems():
     t = rt(FINAL)
     if f'-- State after every lane migration through {G3} ' not in t or 'plan_features' in t:
         bad.append(f'{FINAL}: not the state through {G3}, or it reads plan rows')
-    if REHEARSAL_RUN_MD5 and md5(rd(REHEARSAL['one'])) != REHEARSAL_RUN_MD5:
-        bad.append(f"{REHEARSAL['one']}: not the file that was sent and judged; the README states its result")
-    return bad
+    return bad + rehearsal_problems()
 
 
 def check():
@@ -910,9 +939,10 @@ def selftest(green_ok=False):
     cases = [('list: as it is', lambda: list_problems(lst), ''),
              ('list: a rollback listed', lambda: list_problems(lst + line('999', 'apply', ROLLBACK[G2]) + '\n'), 'must never be listed'),
              ('list: a kit post-check that does not raise listed', lambda: list_problems(lst + line('999', 'read', KITPOST[G1]) + '\n'), 'must never be listed'),
-             ('pins: as written', pin_problems, ''), ('policies: as written', policy_problems, '')]
+             ('rehearsal calls: as rehearsed', rehearsal_problems, ''), ('pins: as written', pin_problems, ''), ('policies: as written', policy_problems, '')]
     cases += [(f'one byte changed: {p}', (lambda q: lambda: pin_problems(flip(q)))(p), 'is not the pinned') for p in PIN]
     cases += [(f'one byte changed: {APPLY[v]}', (lambda q: lambda: pin_problems(flip(q)))(APPLY[v]), 'is not the file sent') for v in VERSIONS]
+    cases += [(f'one byte changed: {p}', (lambda q: lambda: rehearsal_problems(flip(q)))(p), 'a new rehearsal is needed') for p in REHEARSAL.values()]
     if JOINED:
         base, blk = split_list(lst)[0], block_text()
         cases += [('list: an earlier entry changed', lambda: list_problems(base.replace('100|', '1OO|', 1) + blk), 'are not the pinned ones'), ('list: the block missing', lambda: list_problems(base), 'no block')]
