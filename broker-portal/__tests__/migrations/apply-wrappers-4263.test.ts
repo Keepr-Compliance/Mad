@@ -207,6 +207,13 @@ const CASES: Array<{
     name: 'backlog_4293_review_scope_for',
   },
   {
+    // BACKLOG-4275 quota trim: version 20270103100000, from the day block reserved on the tracker (20270103)
+    migration: 'supabase/migrations/20270103100000_backlog_4275_quota_trim.sql',
+    apply: 'supabase/tests/backlog-4275-trim/apply-20270103100000.sql',
+    version: '20270103100000',
+    name: 'backlog_4275_quota_trim',
+  },
+  {
     // BACKLOG-4294 phase 1: version 20270106100000 (block 20270106 reserved on the tracker)
     migration: 'supabase/migrations/20270106100000_backlog_4294_deal_history.sql',
     apply: 'supabase/tests/backlog-4294/apply-20270106100000.sql',

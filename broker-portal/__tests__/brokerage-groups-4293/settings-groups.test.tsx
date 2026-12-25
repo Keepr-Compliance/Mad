@@ -18,6 +18,7 @@ jest.mock('@/lib/impersonation-guards', () => ({ blockWriteDuringImpersonation: 
 jest.mock('@/lib/feature-gate', () => ({ isFeatureEnabledFailClosed: async () => false }));
 jest.mock('@/lib/domain/claimView', () => ({ loadVerifiedDomains: async () => [] }));
 jest.mock('@/lib/aiApps/teamToolsSwitch', () => ({ readAiTeamToolsState: async () => null }));
+jest.mock('@/lib/aiApps/connectionsSwitch', () => ({ readAiConnectionsState: async () => null }));
 jest.mock('@/lib/actions/scim', () => ({ getConsentStatus: async () => null, getRetentionPolicy: async () => ({ retentionYears: 7 }) }));
 jest.mock('@/components/settings/PeopleCard', () => ({ PeopleCard: () => <div data-testid="people-card" /> }));
 jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mockRefresh }), redirect: jest.fn() }));

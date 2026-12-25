@@ -197,11 +197,16 @@ describe('the pending-wording registry', () => {
       ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
       ['deals_unknown_sender', 'DEALS-97'], // BACKLOG-4295
       ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
-      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297
+      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297
+      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297
+      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297
+      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297
+      ['ai_conn_apps_empty_off', 'CONN-P1'], // BACKLOG-4297
+      ['ai_conn_switch_off_title', 'CONN-S3'], // BACKLOG-4297
+      ['ai_conn_switch_off_line', 'CONN-S4'], // BACKLOG-4297
+      ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
+      ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -251,7 +256,7 @@ describe('the pending-wording registry', () => {
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20, T-1..T-8 on 2026-12-23 (BACKLOG-4284), the first BACKLOG-4276 texts on 2026-12-23, and TEAM-S7 (the switch card's saving text) and the ten BOTH-*, APPS-* and REFUSED-* texts on 2026-12-24.
-  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25.
+  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25 (CONN-P1 and CONN-S3..S6 by the lane, see their lines).
   // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
@@ -365,7 +370,8 @@ describe('the pending-wording registry', () => {
     ['groups_part_label', 'Role for {name} in {group}'],
     // BACKLOG-4293 G-39: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77)
     ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
-    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-*: approved by the owner on 2026-12-25 (pm_comments 3eea3b15)
+    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, S2, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
+    // 3eea3b15). CONN-P1 has its own line below.
     ['deals_title', 'My deals'],
     ['deals_subtitle', 'Your Keepr Cloud deals. To make changes, use the Keepr app.'],
     ['deals_empty', 'No deals yet'],
@@ -436,9 +442,18 @@ describe('the pending-wording registry', () => {
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
+    // BACKLOG-4297 CONN-P1: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 76adb553)
+    ['ai_conn_apps_empty_off', 'You have no AI apps connected.'],
+    // BACKLOG-4297 CONN-S3..S5: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments fa0131a1;
+    // the delegation: db50d65e on BACKLOG-4276)
+    ['ai_conn_switch_off_title', 'Turn off AI app connections?'],
+    ['ai_conn_switch_off_line', 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.'],
+    ['ai_conn_switch_off_confirm', 'Turn off AI connections'],
+    // BACKLOG-4297 CONN-S6: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 6eec0ea9)
+    ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
   ];
 
-  it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
+  it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
     const e = (PENDING_WORDING as Record<string, PendingText>)[key];
     expect(e.text).toBe(text);
     expect(e.approved).toBe(true);
@@ -461,9 +476,9 @@ describe('the pending-wording registry', () => {
 
   // TEAM-S7 is one common word that other portal screens already show on their own save buttons, so it cannot be unique
   // in the tree. It is checked against its one served place instead.
-  it('ai_team_switch_saving: the card does not inline the word', () => {
-    const card = SOURCES.find(([f]) => f === 'components/settings/AiTeamToolsCard.tsx')![1];
-    expect(card).not.toMatch(/Saving(…|\.\.\.)/);
+  it.each(['components/settings/AiTeamToolsCard.tsx', 'components/settings/AiConnectionsCard.tsx', 'lib/aiApps/switchTexts.ts'])('ai_team_switch_saving: %s does not inline the word', (file) => {
+    const src = SOURCES.find(([f]) => f === file)![1];
+    expect(src).not.toMatch(/Saving(…|\.\.\.)/);
   });
 
   it.each(ENTRIES.filter((e) => !isShortLabel(e) && e[0] !== 'ai_team_switch_saving'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
@@ -523,10 +538,10 @@ describe('the pending-wording registry', () => {
     ['connect_email_team', 'lib/email/templates/ai-app-connected.ts'],
     ['ai_team_switch_title', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_line', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_last_change', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_unconfirmed', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_failed', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_saving', 'components/settings/AiTeamToolsCard.tsx'],
+    ['ai_team_switch_last_change', 'lib/aiApps/switchTexts.ts'],
+    ['ai_team_switch_unconfirmed', 'lib/aiApps/switchTexts.ts'],
+    ['ai_team_switch_failed', 'lib/aiApps/switchTexts.ts'],
+    ['ai_team_switch_saving', 'lib/aiApps/switchTexts.ts'],
     ['both_consent_lead', 'lib/mcp/account/messages.ts'],
     ['both_consent_write_lead', 'lib/mcp/account/messages.ts'],
     ['both_consent_team_scope', 'lib/mcp/account/messages.ts'],
@@ -600,12 +615,24 @@ describe('the pending-wording registry', () => {
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
   });
 
-  it('the BACKLOG-4297 texts (CONN-*) are approved and not served anywhere yet', () => {
-    const keys = Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'));
-    expect(keys).toEqual(['ai_conn_switch_title', 'ai_conn_switch_line', 'ai_conn_refused_tool', 'ai_conn_refused_connect', 'ai_conn_desktop_off']);
-    for (const k of keys) {
+  it('the BACKLOG-4297 texts (CONN-*) are approved; each is served from the one file its entry names', () => {
+    const files: Record<string, string[]> = {
+      ai_conn_switch_title: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_line: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_refused_tool: ['lib/mcp/tools/text.ts'],
+      ai_conn_refused_connect: ['lib/mcp/account/messages.ts'],
+      ai_conn_desktop_off: ['lib/mcp/account/messages.ts'],
+      ai_conn_apps_empty_off: ['lib/mcp/account/messages.ts'],
+      ai_conn_switch_off_title: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_off_line: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_off_confirm: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_not_in_plan: ['components/settings/AiConnectionsCard.tsx'],
+    };
+    expect(Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'))).toEqual(Object.keys(files));
+    for (const [k, places] of Object.entries(files)) {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
-      expect([k, e.approved, e.servedAt.startsWith('NOT SERVED YET'), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, []]);
+      const says = e.servedAt.startsWith(`${places[0]};`);
+      expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
     }
   });
 

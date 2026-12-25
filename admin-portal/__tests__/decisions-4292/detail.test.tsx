@@ -13,6 +13,7 @@
  */
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { LOAD_FAILED_TEXT, NOT_FOUND_TEXT } from '@/lib/pm-decisions/load-failure';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNames, fail, ok, resetRpc, rpcState, stubClient } from './rpcStub';
 import { FX, derivedFunctionMissing, id } from './fixtures';
@@ -164,18 +165,21 @@ describe('decision detail page (BACKLOG-4292)', () => {
     expect(screen.getByText(/Answered by/).textContent).toContain('Owner');
   });
 
-  it('a failed load shows the returned message (DERIVED PGRST202 body)', async () => {
+  it('a failed load shows the fixed sentence, not the returned message (DERIVED PGRST202 body)', async () => {
     route.id = id(17);
     resetRpc({ pm_get_decision_detail: fail(derivedFunctionMissing), pm_list_assignable_users: users });
     render(<DecisionDetailPage />);
-    expect(await screen.findByText(derivedFunctionMissing.message)).toBeTruthy();
+    expect(await screen.findByText(LOAD_FAILED_TEXT)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(derivedFunctionMissing.message);
   });
 
-  it('not found shows the captured P0002 text', async () => {
+  it('not found (captured P0002) says so, without the returned text or a retry', async () => {
     route.id = id(10);
     resetRpc({ pm_get_decision_detail: fail(FX.err_not_found), pm_list_assignable_users: users });
     render(<DecisionDetailPage />);
-    expect(await screen.findByText(FX.err_not_found.message)).toBeTruthy();
+    expect(await screen.findByText(NOT_FOUND_TEXT)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(FX.err_not_found.message);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
   it('sends the revision that was displayed, even when the database already has a newer one', async () => {
     route.id = id(17);

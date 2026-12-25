@@ -32,10 +32,23 @@ import {
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { createClient } from '@/lib/supabase/server';
 import { loadVerifiedDomains } from '@/lib/domain/claimView';
+import { readAiConnectionsState, type AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { readAiTeamToolsState, type AiTeamToolsState, type SwitchClient } from '@/lib/aiApps/teamToolsSwitch';
 import { readGroupsWithPeople, type GroupsWithPeople } from '@/lib/groups/read';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import OrgSettingsClient from './OrgSettingsClient';
+
+/**
+ * BACKLOG-4297: the brokerage switch for AI app connections. Any failure, refusal or unknown answer, a database without the
+ * function included, is no card; it never rejects and never takes Settings down.
+ */
+async function readAiConnections(organizationId: string): Promise<AiConnectionsState | null> {
+  try {
+    return await readAiConnectionsState((await createClient()) as unknown as SwitchClient, organizationId);
+  } catch {
+    return null;
+  }
+}
 
 export default async function SettingsPage() {
   // Support sessions read this page through impersonation and have no
@@ -79,6 +92,9 @@ export default async function SettingsPage() {
     verifiedDomains = [];
   }
 
+  // BACKLOG-4297: for an admin and an IT admin, who both change it (a broker returned above). Read beside the next switch.
+  const aiConnectionsRead = seesOrgPolicy(access.role) ? readAiConnections(access.organizationId) : Promise.resolve(null);
+
   // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins change it; IT admins see it read-only (q27: the
   // getter admits both from migration 20261229110000; the setter and setAiTeamToolsEnabled still refuse an IT admin).
   // Only admin and it_admin reach this line (a broker got the People-only page above). Any failure or refusal is no
@@ -111,6 +127,7 @@ export default async function SettingsPage() {
       verifiedDomains={verifiedDomains}
       aiTeamTools={aiTeamTools}
       aiTeamToolsCanChange={aiTeamToolsCanChange}
+      aiConnections={await aiConnectionsRead}
       groups={groups}
     />
   );
