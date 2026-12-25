@@ -4,11 +4,11 @@
  * tables the broker portal shows), never an agent's own Keepr data.
  *
  * Every rule is enforced in the database (supabase/migrations/20261220160000_backlog_4276_team_readers.sql): the
- * connection must be granted 'mcp:team' and approved on the approval-page version with the team wording, and the
+ * connection must have team access, approved on the approval-page version with the team wording, and the
  * brokerage rule (role, licence, switch, plan, Reports access) is read on every call. This module checks argument
  * shapes only (so a bad call makes no database call) and maps the answer to fixed texts.
- * tools/list shows these tools only for a connection mcp_team_access answers team true (lib/mcp/server.ts); a personal
- * connection never lists or reaches them here.
+ * tools/list shows these tools only for a connection mcp_team_access answers team true (lib/mcp/server.ts), alone or
+ * after the personal tools when it has both; a connection without team access never lists or reaches them here.
  */
 
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
