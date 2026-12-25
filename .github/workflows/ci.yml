@@ -1564,6 +1564,10 @@ jobs:
               gate "$T/backlog-4293/gen_p2.py" check
               gate "$T/backlog-4293/gen_p2.py" selftest
               negative "$T/backlog-4293/gen_p2.py" selftest --control-green-ok
+              # BACKLOG-4293 P2b (migration 20270102100000): files match gen_p2b.py; judge on planted answers; negative control
+              gate "$T/backlog-4293-p2b/gen_p2b.py" check
+              gate "$T/backlog-4293-p2b/gen_p2b.py" selftest
+              negative "$T/backlog-4293-p2b/gen_p2b.py" selftest --control-green-ok
               # BACKLOG-4293 P4 (reports and team readers; no migration): files match gen_p4.py; judge on planted answers; negative control
               gate "$T/backlog-4293-p4/gen_p4.py" check
               gate "$T/backlog-4293-p4/gen_p4.py" selftest

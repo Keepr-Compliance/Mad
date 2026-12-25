@@ -14,7 +14,7 @@
  */
 
 const mockRpc = jest.fn();
-let mockSubmissionRow: unknown = { id: 'sub-1', organization_id: 'org-1', status: 'under_review' };
+let mockSubmissionRow: unknown = { id: 'sub-1', organization_id: 'org-1', submitted_by: 'agent-1', status: 'under_review' };
 let mockUpdateResult: { data: unknown; error: unknown } = { data: [], error: null };
 const mockWrites: unknown[] = [];
 
@@ -55,13 +55,13 @@ import { REVIEW_MESSAGES } from '@/lib/submissions/reviewMessages';
 function rpcAnswers(answers: Record<string, { data: unknown; error: unknown }>) {
   mockRpc.mockImplementation(async (name: string) => answers[name] ?? { data: null, error: null });
 }
-const REVIEWER = { can_review_submission: { data: true, error: null } };
+const REVIEWER = { can_review_submission_of: { data: true, error: null } };
 
 let quiet: jest.SpyInstance[] = [];
 beforeEach(() => {
   jest.clearAllMocks();
   mockWrites.length = 0;
-  mockSubmissionRow = { id: 'sub-1', organization_id: 'org-1', status: 'under_review' };
+  mockSubmissionRow = { id: 'sub-1', organization_id: 'org-1', submitted_by: 'agent-1', status: 'under_review' };
   mockUpdateResult = { data: [], error: null };
   quiet = [jest.spyOn(console, 'error').mockImplementation(() => {}), jest.spyOn(console, 'warn').mockImplementation(() => {})];
 });
@@ -102,9 +102,9 @@ describe('setReviewerCheck', () => {
   });
 
   it('refuses a non-reviewer before calling the tick RPC', async () => {
-    rpcAnswers({ can_review_submission: { data: false, error: null } });
+    rpcAnswers({ can_review_submission_of: { data: false, error: null } });
     expect(await setReviewerCheck('sub-1', 'item-1', true)).toMatchObject({ ok: false, reason: 'not_authorized' });
-    expect(mockRpc.mock.calls.map((c) => c[0])).toEqual(['can_review_submission']);
+    expect(mockRpc.mock.calls.map((c) => c[0])).toEqual(['can_review_submission_of']);
   });
 
   it('refuses during impersonation before any read', async () => {

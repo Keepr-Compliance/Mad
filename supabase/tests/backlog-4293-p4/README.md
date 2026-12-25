@@ -131,7 +131,7 @@ Read before sending. The waits below last from the fixture to the end of the cal
 - **The one row of `public.mcp_settings`** is updated (this call's portal secret) and held. Reading it does not wait; another UPDATE of it does (the master
   switch, a secret rotation, a migration that changes it).
 - Up to 200 counter rows older than a day may be pruned by the product and are held; other sessions skip them.
-- **Run no migration during c4**: three units grant and revoke CREATE on schema `public` for `mcp_reader`, as the BACKLOG-4276 migration does.
+- **Run no migration during c2 or c4**: one unit of c2 and three of c4 grant and revoke CREATE on schema `public` for `mcp_reader`, as the BACKLOG-4276 migration does.
 - `CREATE OR REPLACE FUNCTION` in c1 to c4 locks no table: other sessions keep using the committed text. The other rows written are the kit's own.
 - lock_timeout 3 s, statement_timeout 30 s, idle_in_transaction_session_timeout 60 s.
 
