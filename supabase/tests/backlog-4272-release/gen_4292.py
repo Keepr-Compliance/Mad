@@ -276,6 +276,9 @@ Sitting 2, on a new arm, after entry {FIRST - 1} is done. Production starts at l
 `lock_timeout` is 3 s for each lock: a lock not free in that time fails the apply and nothing is applied. On the hosted test database the four
 applies took 1.40 s, 1.09 s, 1.12 s and 0.97 s at most, network included. **Expected on production for each: 1 to 3 s.** Each apply makes the API reload its schema.
 
+Production runs PostgreSQL 17.6 (read from the answers of entries 449 and 453 to 465), the hosted test database 17.11: the same major version. No time
+or lock figure here depends on the difference.
+
 ### What each read guards
 
 - **{SEQ[PREREAD]}** guards the ledger end and row count; that no decision object and no 20261222 version exists; the status CHECK of `pm_backlog_items`; the
@@ -298,12 +301,14 @@ The kit's `final-check-4292*.sql` files are not listed: they return facts for a 
 | {aps} | P0001 (`4292 pre-check ...`, `4292: the owner list is empty`, `POST-CHECK <version> FAILED: ...`) or any other SQLSTATE | rolled back, that migration is not applied; report |
 | {aps} | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
 | {aps} | result unknown | the lost-answer procedure below |
-| {aps} | ok, but `elapsed_ms` in its result file is above {APPLY_STOP_S * 1000} | stop before the next entry; report the time. The migration is applied: no rollback without a go |
+| {aps} | ok, but `elapsed_ms` is above {APPLY_STOP_S * 1000} (see below) | send nothing further, even on ok; delete the arm file; report the time. The migration is applied: no rollback without a go |
 | {pcs} | 22P02 `POSTCHECK 4292D<n> REFUSED: ...`; or any other error | stop; ask the coordinator before any rollback |
 | {SEQ[POSTREAD]} | 22P02 `POSTREAD 4292 REFUSED: ...`; or any other error | stop; report the terms and values |
 | {LAST} | 22P02 `POSTCHECK final-4275f3 FAILED: ...`; or any other error | stop; report; no rollback |
 
 - The operator reads every answer before the next `next`. No red is reinterpreted during the sitting.
+- `elapsed_ms` is only in `~/Library/Logs/keepr-prod-apply/release-4272/<entry>.<attempt>.result`; the sender does not print it. After an ok the arm stays:
+  when the time is above the limit, delete the arm file, so that no later `next` can send.
 - Somebody replacing an older tracker function during the sitting makes the next check refuse; that is a stop like any other.
 - A stop between two applies leaves a working state: nothing in production calls the functions yet. A decision must not be created before entry {ap[3]} is done.
 
@@ -314,6 +319,11 @@ The kit's `final-check-4292*.sql` files are not listed: they return facts for a 
    `running` 0: not applied. `running` above 0: not finished; read again later.
 3. Report. On the coordinator's go: a new arm, one `state`, then `resolve <entry> applied --read <state answer>` when the ledger row is present.
    `resolve <entry> not-applied` followed by `next` sends the apply again: only on a separate go.
+
+### Lost answer on a rollback
+
+The reverse of an apply: `ledger_row` **false** and `running` 0 means the rollback **was applied**; `ledger_row` true and `running` 0 means it was
+not. `running` above 0: not finished; read again later. Never re-send it. Report.
 
 ### Rollback (not list entries)
 
