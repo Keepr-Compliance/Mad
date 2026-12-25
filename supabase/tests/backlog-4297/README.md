@@ -182,3 +182,11 @@ To put a choice back, use the holding tables and the owner's decision.
 ## P2 (the wiring, not built)
 
 Its rollback is the one that really lets people connect again: it needs the same lock, acknowledgement and copy.
+
+## Production list
+
+An entry of the production release list, sitting 4: `../backlog-4272-release/gen_4293s4.py`. The marker at the end of line 1 of
+`apply-20270101100000.sql` was added for that list; without it the file is the one sent on the hosted test database. `postcheck-20270101100000.sql` of
+this folder is not listed: it returns a row and does not raise. The list has a read that asks its terms and raises.
+`DRAFT-ROLLBACK-LIST-20270101100000.txt` is made by the same generator. When a brokerage is off, `../backlog-4272-release/rollback-ack-20270101100000.sql` is the rollback with
+the acknowledged number in front.

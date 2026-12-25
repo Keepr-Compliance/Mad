@@ -158,3 +158,11 @@ committed: stop and report.
   the delta.
 - **Support sessions (P3):** the service-role wrapper around `_org_group_clause` must be SECURITY DEFINER and must add
   the licence-status and billing checks itself (the clause has neither; only `can_review_submission` does).
+
+## Production list
+
+An entry of the production release list, sitting 4: `../backlog-4272-release/gen_4293s4.py`. The marker at the end of line 1 of
+`apply-20261230100000.sql` was added for that list; without it the file is the one sent on the hosted test database. `postcheck-20261230100000.sql` of
+this folder is not listed: it returns a row and does not raise. The list has a read that asks its terms and raises.
+`DRAFT-ROLLBACK-LIST-20261230100000.txt` is made by the same generator. Its rollback drops every group row and does not look whether there are any; the read before it in the draft
+rollback lists does and refuses.

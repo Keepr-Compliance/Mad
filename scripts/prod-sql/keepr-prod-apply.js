@@ -7,9 +7,13 @@
  *   state                                                send list entry 1 (the session probe) as a logged state read
  *   resolve <seq> applied|not-applied --read <file>      record a state read for an entry with no known result
  *   resolve <seq> --read <file>                          after a 55P03 / 40P01 refusal: allow one re-send
+ *   accept <seq> --notice <notice-row-8hex>              count a refused read entry as done (never an apply, a lock refusal or an
+ *                                                        unknown result); like resolve it needs no arm and sends nothing
  *
  * Check order: environment, arm, checkout, list and md5, keychain, send. Each send writes NNN.A.intent before the call,
  * then NNN.A.answer (raw body) and NNN.A.result, all fsynced, under ~/Library/Logs/keepr-prod-apply/release-4272/.
+ * accept writes NNN.A.accepted there; it counts only while A is the last attempt and the list names the same path and md5
+ * as a read at that seq.
  * Apply entries are sent as APPLY_PREFIX + file bytes, read entries as READ_PREFIX + file bytes, as one body.
  * Any result other than ok deletes the arm. Exit codes: 0 ok, 1 refused before sending, 2 refused by the database,
  * 3 unknown. Usage and the sitting procedure live in the runbook.
@@ -73,16 +77,33 @@ function readList(repo) {
 function readAttempts(dir) {
   const by = new Map();
   for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-    const hit = /^(\d{3})\.(\d+)\.(intent|result|resolved)$/.exec(f);
+    const hit = /^(\d{3})\.(\d+)\.(intent|result|resolved|accepted)$/.exec(f);
     if (!hit) continue;
     const seq = Number(hit[1]);
     if (!by.has(seq)) by.set(seq, new Map());
     const a = by.get(seq).get(Number(hit[2])) || { n: Number(hit[2]) };
-    a[hit[3]] = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    try { a[hit[3]] = JSON.parse(text); } catch (e) {
+      if (hit[3] === 'accepted') refuse(`refused: the record ${f} cannot be read (${e.message})`);
+      throw e;
+    }
     by.get(seq).set(a.n, a);
   }
   return (seq) => [...(by.get(seq) || new Map()).values()].sort((x, y) => x.n - y.n);
 }
+
+// The accepted record of a list entry, or null. Only the record of the last attempt counts, and never for an apply.
+function acceptedOf(attemptsOf, e) {
+  const r = attemptsOf(e.seq).slice(-1).map((a) => a.accepted).find((x) => x);
+  if (!r || r.seq !== e.seq) return null;
+  if (e.kind !== 'read' || r.kind !== e.kind) return null;
+  if (r.path !== e.path) return null;
+  if (r.file_md5 !== e.md5) return null;
+  return r;
+}
+
+const isDone = (attemptsOf, e) => attemptsOf(e.seq).some((a) => a.intent && a.intent.path === e.path && a.intent.file_md5 === e.md5
+  && ((a.result && a.result.cls === 'ok') || (a.resolved && a.resolved.verdict === 'applied'))) || acceptedOf(attemptsOf, e) !== null;
 
 async function run(opts) {
   for (const k of ['argv', 'env', 'post', 'readToken', 'root', 'now', 'git', 'repo']) {
@@ -109,7 +130,8 @@ async function run(opts) {
       return 0;
     }
     if (cmd === 'resolve') return resolve(args, dir, readList(repo), now, print);
-    if (cmd !== 'next' && cmd !== 'state') refuse('refused: usage arm | next | state | resolve');
+    if (cmd === 'accept') return accept(args, dir, readList(repo), now, print);
+    if (cmd !== 'next' && cmd !== 'state') refuse('refused: usage arm | next | state | resolve | accept');
     // arm
     if (!fs.existsSync(armFile)) refuse('refused: no arm');
     const arm = JSON.parse(fs.readFileSync(armFile, 'utf8'));
@@ -126,17 +148,24 @@ async function run(opts) {
     try { fs.closeSync(fs.openSync(lockFile, 'wx', 0o600)); } catch (e) { refuse('refused: another run holds the lock (a stale lock is removed by hand)'); }
     try {
       const attemptsOf = readAttempts(dir);
-      const done = (e) => attemptsOf(e.seq).some((a) => a.intent && a.intent.path === e.path && a.intent.file_md5 === e.md5
-        && ((a.result && a.result.cls === 'ok') || (a.resolved && a.resolved.verdict === 'applied')));
+      const done = (e) => isDone(attemptsOf, e);
       let entry;
       let tag;
       if (cmd === 'state') {
         entry = list.entries[0];
         if (!entry || entry.kind !== 'read' || !entry.path.endsWith('/probe-session.sql')) refuse('refused: entry 1 is not the session probe');
         tag = `state-${now()}`;
+        for (const e of list.entries) {
+          const r = acceptedOf(attemptsOf, e);
+          if (r) print(`PRODUCTION entry ${pad(e.seq)} accepted, not ok: attempt ${r.attempt} refused ${r.sqlstate}, notice row ${r.notice}`);
+        }
       } else {
         entry = list.entries.find((e) => !done(e));
-        if (!entry) { fs.rmSync(armFile, { force: true }); refuse('refused: every entry has an ok result (arm deleted)'); }
+        if (!entry) {
+          fs.rmSync(armFile, { force: true });
+          if (list.entries.some((e) => acceptedOf(attemptsOf, e))) refuse('refused: every entry is ok or accepted (arm deleted)');
+          refuse('refused: every entry has an ok result (arm deleted)');
+        }
         const last = attemptsOf(entry.seq).pop();
         if (last && !last.resolved) {
           if (!last.result) fs.rmSync(armFile, { force: true });
@@ -205,6 +234,36 @@ function resolve(args, dir, list, now, print) {
   if (!r || r.cls !== 'ok' || r.time <= (last.result ? last.result.time : last.intent.time)) refuse('refused: the state read must be ok and logged after the attempt');
   writeDurable(path.join(dir, `${pad(seq)}.${last.n}.resolved`), JSON.stringify({ time: now(), verdict: verdict || 'not-applied', read: path.basename(readArg) }));
   print(`PRODUCTION resolved entry ${pad(seq)} attempt ${last.n}: ${verdict || 'not-applied'}`);
+  return 0;
+}
+
+function accept(args, dir, list, now, print) {
+  const [seqArg, flag, notice] = args;
+  const entry = /^\d{1,3}$/.test(seqArg || '') ? list.entries[Number(seqArg) - 1] : undefined;
+  if (!entry || args.length !== 3 || flag !== '--notice' || !/^[0-9a-f]{8}$/.test(notice)) refuse('refused: usage accept <seq> --notice <notice-row-8hex>');
+  const id = pad(entry.seq);
+  if (entry.kind !== 'read') refuse(`refused: entry ${id} is an ${entry.kind}; only a read can be accepted`);
+  const sameFile = (a) => a.intent && a.intent.path === entry.path && a.intent.file_md5 === entry.md5;
+  const attemptsOf = readAttempts(dir);
+  const attempts = attemptsOf(entry.seq);
+  if (attempts.some((a) => sameFile(a) && a.result && a.result.cls === 'ok')) refuse(`refused: entry ${id} already has an ok result`);
+  const last = attempts.pop();
+  if (!last) refuse(`refused: entry ${id} has no attempt to accept`);
+  if (!sameFile(last)) refuse(`refused: the last attempt of entry ${id} sent another file than the list names`);
+  if (last.intent.kind !== 'read') refuse(`refused: the last attempt of entry ${id} was sent as an ${last.intent.kind}; only a read can be accepted`);
+  const result = last.result || { cls: 'unknown' };
+  if (result.cls !== 'refused') refuse(`refused: entry ${id} has no known result; state read and resolve first`);
+  if (RESEND_SQLSTATES.includes(result.sqlstate)) refuse(`refused: entry ${id} was refused on a lock (${result.sqlstate}); resolve and re-send it`);
+  const tag = `${id}.${last.n}`;
+  if (last.accepted !== undefined) refuse(`refused: ${tag}.accepted already exists`);
+  // Everything that can fail is read before the record is written.
+  const message = JSON.parse(fs.readFileSync(path.join(dir, `${tag}.answer`), 'utf8')).message.trim();
+  const after = list.entries.find((e) => e !== entry && !isDone(attemptsOf, e));
+  writeDurable(path.join(dir, `${tag}.accepted`), JSON.stringify({ time: now(), seq: entry.seq, kind: entry.kind, path: entry.path,
+    file_md5: entry.md5, notice, attempt: last.n, sqlstate: result.sqlstate, list_md5: list.md5 }));
+  print(`PRODUCTION accepted entry ${id} attempt ${last.n} (refused ${result.sqlstate}), notice row ${notice}`);
+  print(`PRODUCTION refused answer ${result.sqlstate}: ${message}`);
+  print(after ? `PRODUCTION next entry ${pad(after.seq)} ${after.kind} ${after.path}` : 'PRODUCTION no entry left to send');
   return 0;
 }
 

@@ -48,6 +48,8 @@ jest.mock("../supabaseService", () => ({
   },
 }));
 jest.mock("../databaseService");
+// BACKLOG-4301: the submit reads review state; this suite's deals have nothing in review.
+jest.mock("../reviewStateService", () => ({ emailIdsInReview: () => new Set<string>() }));
 jest.mock("../logService");
 jest.mock("../emailAttachmentService");
 jest.mock("../gmailFetchService");

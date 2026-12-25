@@ -136,8 +136,8 @@ describe("locked", () => {
     expect(screen.queryByTestId("lock-screen-account")).toBeNull();
     first.unmount();
 
-    setApi(api({ getState: jest.fn().mockResolvedValue({ locked: true, account: { name: "Person A" } }) }));
+    setApi(api({ getState: jest.fn().mockResolvedValue({ locked: true, account: { name: "a***@example.com" } }) }));
     mount();
-    expect(await screen.findByTestId("lock-screen-account")).toHaveTextContent("Person A");
+    expect(await screen.findByTestId("lock-screen-account")).toHaveTextContent("This Mac is locked on a***@example.com.");
   });
 });

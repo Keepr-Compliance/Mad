@@ -127,6 +127,8 @@ jest.mock("../db/submissionDbService", () => ({
   getOwedReviewChecklistPullsFor: () => [],
 }));
 jest.mock("../databaseService");
+// BACKLOG-4301: the submit reads review state; this suite's deals have nothing in review.
+jest.mock("../reviewStateService", () => ({ emailIdsInReview: () => new Set<string>() }));
 jest.mock("../logService", () => ({
   __esModule: true,
   default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },

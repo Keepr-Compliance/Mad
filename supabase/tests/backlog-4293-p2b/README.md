@@ -116,13 +116,19 @@ are `00000000-0000-4293-8003-*`. The apply writes one function and one ledger ro
 
 ## Cumulative post-checks (`../backlog-4263-prod`)
 
-That generator makes a per-version file, a final file and `expected.json` facts only for migrations that name an `mcp_`, `_mcp_`,
-`cloud_`, `_cloud_` or `ai_app_` object. This one names none, as 20261230100000 and 20261230110000 do not. So this version has one
-line in `apply-order.txt` (`postcheck: -`) and no cumulative file: the read-only check of this version is the post-check in this
-folder.
+That generator also selects the three groups versions (20261230100000, 20261230110000 and this one). For this version it writes
+`postcheck-20270102100000.sql` (named in this version's line of `apply-order.txt`), its facts in `expected.json`, and the named
+final `postcheck-final-4293p2b.sql`: the state after every version it selects through this one, the groups objects included.
 
-The generator was run on a base that holds every version up to this one, 20261231100000 and 20270101100000 included.
-It wrote every file as it already was: `postcheck-20261231100000.sql`, `postcheck-final-4295w1.sql`,
-`postcheck-20270101100000.sql`, `postcheck-final-4297p1.sql`, `expected.json` and that folder's `README.md`. The last final is
-`postcheck-final-4297p1.sql`. It stays valid after this version is applied, and it asserts nothing about
-`group_review_scope_for` or the ledger row 20270102100000.
+`postcheck-final-4295w1.sql` and `postcheck-final-4297p1.sql` cover the first two groups versions, which sort before them. They
+assert nothing about `group_review_scope_for` or the ledger row 20270102100000.
+
+The post-check in this folder has its own checks and stays the first read after the apply.
+
+## Production list
+
+An entry of the production release list, sitting 4: `../backlog-4272-release/gen_4293s4.py`. The marker at the end of line 1 of
+`apply-20270102100000.sql` was added for that list; without it the file is the one sent on the hosted test database. `postcheck-20270102100000.sql` of
+this folder is not listed: it returns a row and does not raise. The list has a read that asks its terms and raises.
+`DRAFT-ROLLBACK-LIST-20270102100000.txt` is made by the same generator. Its rollback does not look whether a brokerage has a live group; the read before it in the draft rollback
+lists does and refuses.
