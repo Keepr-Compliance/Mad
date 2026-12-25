@@ -4,7 +4,7 @@
  * line shown when the connection may change todos (BACKLOG-4272): PENDING wording, read from
  * lib/wording/pendingWording.ts (P4), not approved yet.
  *
- * The only inputs are the five fields below. The app-chosen client name, the redirect host, deal
+ * The only inputs are the fields below. The app-chosen client name, the redirect host, deal
  * or contact data, tokens and the notice id never reach this module, so they cannot appear in the
  * email. Layout: buildSimpleNotice, like the other short notices.
  */
@@ -26,10 +26,15 @@ export interface AiAppConnectedParams {
   /** The connection may change todos (the claim's can_change_todos; false when the database did not say). */
   canChangeTodos: boolean;
   /**
-   * BACKLOG-4276 PR-3: the connection was granted 'mcp:team' (the claim's team; false when the database did not say).
-   * The first line is then the team line (PENDING wording, TEAM-E1) and the todos line is never added.
+   * BACKLOG-4276: the connection has team access (the claim's team; false when the database did not say). Without
+   * personal access the first line is the team line (TEAM-E1) and the todos line is never added.
    */
   team?: boolean;
+  /**
+   * BACKLOG-4276: the connection has personal access (the claim's personal). With team access as well, the e-mail keeps
+   * every personal line and adds one for the team part. Absent: personal unless team.
+   */
+  personal?: boolean;
   /** BACKLOG-4268: built more than 30 minutes after connectedAt; the late sentence goes first. */
   late?: boolean;
 }
@@ -72,8 +77,9 @@ export function aiAppConnectedSubject(provider: Provider): string {
 
 export function aiAppConnectedLines(params: AiAppConnectedParams): string[] {
   const { provider, replaced, connectedAt, canChangeTodos, team } = params;
+  const personal = params.personal ?? team !== true;
   const lines =
-    team === true
+    !personal
       ? [
           PENDING_WORDING.connect_email_team.text
             .split('{when}')
@@ -82,7 +88,8 @@ export function aiAppConnectedLines(params: AiAppConnectedParams): string[] {
             .join(PROVIDER_LABELS[provider]),
         ]
       : [`On ${formatConnectedAt(connectedAt)}, you allowed ${PROVIDER_LABELS[provider]} to read your Keepr data.`];
-  if (canChangeTodos === true && team !== true) lines.push(PENDING_WORDING.connect_email_can_change_todos.text);
+  if (canChangeTodos === true && personal) lines.push(PENDING_WORDING.connect_email_can_change_todos.text);
+  if (personal && team === true) lines.push(PENDING_WORDING.both_email_team.text);
   if (replaced === true) lines.push(`This replaces your earlier ${PROVIDER_SHORT_NAMES[provider]} connection.`);
   lines.push('If this was you, you do not need to do anything.');
   lines.push(

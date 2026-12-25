@@ -80,6 +80,10 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
         return <Notice message={M_C.disabled} />;
       case 'request_invalid':
         return <Notice message={M_C.requestInvalid} />;
+      case 'not_entitled':
+        return <Notice message={M_C.notEntitledAccess} />;
+      case 'busy':
+        return <Notice message={M_C.failed} />;
     }
   }
   // BACKLOG-4263 P11: the text of exactly the version the database answered; any other version cannot be approved here
@@ -88,11 +92,11 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
   if (email === null) return <Notice message={M_C.failed} />;
 
   const provider = PROVIDER_LABELS[view.provider];
-  // BACKLOG-4276 PR-3: a team connection ('mcp:team') is approved only on a version with the team wording; it never
-  // shows the personal wording, the messages read-log line or the todos lines
-  if (view.team) {
-    const team = copy.team;
-    if (team === undefined) return <Notice message={M_C.noticeVersion} />;
+  // BACKLOG-4276: team access is approved only on a version with the team wording
+  const team = view.team ? copy.team : undefined;
+  if (view.team && team === undefined) return <Notice message={M_C.noticeVersion} />;
+  // team access alone never shows the personal wording, the messages read-log line or the todos lines
+  if (team !== undefined && !view.personal) {
     return (
       <Shell>
         <p className="text-base font-semibold text-gray-900">{team.lead(provider)}</p>
@@ -112,15 +116,22 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
         <p>{copy.disconnect}</p>
         <p>{copy.whatDisconnects}</p>
         <p className="pt-2 text-gray-600">{copy.signedInAs(email)}</p>
-        <ConsentForm requestId={requestId} nonce={view.nonce} />
+        <ConsentForm requestId={requestId} nonce={view.nonce} shown="team" />
       </Shell>
     );
   }
+  // personal access; with `team` set, approving grants both, and the page states the team part beside the personal one
+  const lead =
+    team !== undefined
+      ? view.canChangeTodos
+        ? team.both.writeLead(provider)
+        : team.both.lead(provider)
+      : view.canChangeTodos
+        ? copy.write.lead(provider)
+        : copy.lead(provider);
   return (
     <Shell>
-      <p className="text-base font-semibold text-gray-900">
-        {view.canChangeTodos ? copy.write.lead(provider) : copy.lead(provider)}
-      </p>
+      <p className="text-base font-semibold text-gray-900">{lead}</p>
       <p data-testid="consent-name-host">
         {copy.nameLabel}
         &ldquo;<bdi>{view.clientName}</bdi>&rdquo;{copy.nameHost(view.redirectHost)}
@@ -134,12 +145,14 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
       {view.ageSeconds !== undefined && <p className="text-gray-600">{copy.startedAgo(view.ageSeconds)}</p>}
       <p>{view.canChangeTodos ? copy.write.scope : copy.scope}</p>
       {view.canChangeTodos && <p>{copy.write.changes}</p>}
+      {team !== undefined && <p data-testid="consent-team-scope">{team.both.scope}</p>}
       <p>{copy.agreement(provider)}</p>
+      {team !== undefined && <p>{team.agreement(provider)}</p>}
       {copy.readLog !== undefined && <p data-testid="consent-read-log">{copy.readLog}</p>}
       <p>{copy.disconnect}</p>
       <p>{copy.whatDisconnects}</p>
       <p className="pt-2 text-gray-600">{copy.signedInAs(email)}</p>
-      <ConsentForm requestId={requestId} nonce={view.nonce} />
+      <ConsentForm requestId={requestId} nonce={view.nonce} {...(team !== undefined ? { shown: 'both' as const } : {})} />
     </Shell>
   );
 }

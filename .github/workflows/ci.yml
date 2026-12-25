@@ -1531,6 +1531,10 @@ jobs:
               gate "$T/backlog-4276/gen_t5.py" check
               gate "$T/backlog-4276/gen_t5.py" selftest
               negative "$T/backlog-4276/gen_t5.py" selftest --control-green-ok
+              # BACKLOG-4276 team connect (migration 20261220200000): files match gen.py; static rules; judge on planted answers; negative control
+              gate "$T/backlog-4276-tc/gen.py" check
+              gate "$T/backlog-4276-tc/gen.py" selftest
+              negative "$T/backlog-4276-tc/gen.py" selftest --control-green-ok
               # BACKLOG-4284 committed sitting kit: the three apply files (migration bytes + one ledger INSERT, pinned md5s)
               # and the G2 call match build_sitting.py; pre-send and keyed rules on the G2 call; the G2 judge on planted answers
               gate "$T/backlog-4284/build_sitting.py" check
@@ -1589,6 +1593,15 @@ jobs:
               gate "$T/backlog-4272-release/gen_4276.py" check
               gate "$T/backlog-4272-release/gen_4276.py" selftest
               negative "$T/backlog-4272-release/gen_4276.py" selftest --control-green-ok
+              # BACKLOG-4271 release list sitting B at 500 (rulings cd235973, a5cd8ac1): the sitting B block, the size read, the
+              # 500 chunk read, the README section and the draft 130000 rollback list match gen_4271b.py; selftest; negative control
+              gate "$T/backlog-4272-release/gen_4271b.py" check
+              gate "$T/backlog-4272-release/gen_4271b.py" selftest
+              negative "$T/backlog-4272-release/gen_4271b.py" selftest --control-green-ok
+              # BACKLOG-4271 chunk cost kit (phase 2, rolled-back calls): files match chunk_cost.py; static rules; reader; negative control
+              gate "$T/backlog-4271-chunk/chunk_cost.py" check
+              gate "$T/backlog-4271-chunk/chunk_cost.py" selftest
+              negative "$T/backlog-4271-chunk/chunk_cost.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1
