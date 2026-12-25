@@ -159,12 +159,15 @@ describe('broker only', () => {
 });
 
 describe('no refresh, no cookie', () => {
-  // The library refreshes inside the last 90 s of a session.
+  // The library refreshes when LESS than 90 s are left. The clock is held on a
+  // whole second, because expires_at has no milliseconds.
   it.each([
+    [90, 0],
     [91, 0],
     [3600, 0],
     [89, 1],
   ])('session with %i s left -> %i refresh', async (left, refreshes) => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
     for (const pad of [0, 3000]) {
       for (const [, exit] of [...PASSES, ...REDIRECTS]) {
         const { res, calls } = await run(exit, toCookies(session('old', USER, left, pad)), { pad });
@@ -204,11 +207,11 @@ describe('the session has ended', () => {
   });
 
   // Two writes in one request: TOKEN_REFRESHED, then SIGNED_OUT.
-  it('refreshed, then the user read says the session is gone: every cookie is removed', async () => {
-    const jar = expired(5000);
-    const { res } = await run({ path: '/login', user: GONE }, jar, { pad: 3000 });
+  it.each(SHAPES)('cookies %s, then the user read says the session is gone: every cookie is removed', async (_shape, { before, after }) => {
+    const jar = expired(before);
+    const { res } = await run({ path: '/login', user: GONE }, jar, { pad: after });
     expect(authCookieNames(browserAfter(jar, res))).toEqual([]);
-    const redirect = await run({ path: '/dashboard', user: GONE }, jar, { pad: 3000 });
+    const redirect = await run({ path: '/dashboard', user: GONE }, jar, { pad: after });
     expect(sessionLines(redirect.res)).toEqual([]);
   });
 });
