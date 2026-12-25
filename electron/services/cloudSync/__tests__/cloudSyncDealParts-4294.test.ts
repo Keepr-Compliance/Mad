@@ -59,6 +59,7 @@ const dealFields = (): string[] => [
 const partyFields = (): string[] => Object.keys(buildPartyDto({ row: {}, contact: null, emails: [], phones: [], sourceTypes: [] }));
 
 const DEAL = "deal-4294";
+const DEAL_B = "deal-4294-b";
 const AT = "2027-01-05T10:00:00.000Z";
 
 /** The rows of one deal through several edits, each projected as a pass sends it (projectDeal, projectChildren). */
@@ -102,10 +103,17 @@ function buildPayloads(): Record<string, unknown> {
   run("UPDATE contacts SET company = 'OtherCo' WHERE id = 'ct-4294-1'");
   run("UPDATE contacts SET company = 'GinaCo' WHERE id = 'ct-4294-2'");
   out.people_identity = people();
+  // the same contact on a second deal, as sent before and after the link below
+  insertDeal(db, DEAL_B, undefined, { created_at: "2026-12-02 09:00:00", updated_at: "2027-01-05 10:00:00" });
+  insertParty(db, "pt-4294-2b", DEAL_B, "ct-4294-2", { role: "seller_agent", role_category: "agent" });
+  const dealB = projectDeal(readDealRow(db, DEAL_B) as unknown as DealRow, "00000000-0000-0000-0000-000000000000").payload;
+  const peopleB = (): unknown[] => projectChildren(readDealChildren(db, DEAL_B)).party.map((p) => p.payload);
+  const peopleBFirst = peopleB();
   insertSourceLink(db, "sl-4294-2", "ct-4294-2", "google_contacts");
   out.people_withheld = people();
   run("UPDATE contact_phones SET phone_e164 = '+15555550102', phone_display = '+15555550102' WHERE id = 'ph-4294-1'");
   out.people_phone = people();
+  Object.assign(out, { b_deal: dealB, b_people: peopleBFirst, b_people_withheld: peopleB() });
   db.close();
   return out;
 }
@@ -157,6 +165,11 @@ describe(`cloud deal parts and payloads [${DRIVER}]`, () => {
     // the phone edit of pt-4294-1 changes the phones and nothing else
     const changed = Object.keys(p.people_phone[0]).filter((k) => JSON.stringify(p.people_phone[0][k]) !== JSON.stringify(p.people_identity[0][k]));
     expect(changed.sort()).toEqual(["content_hash", "phones"]);
+    // the second deal holds the same contact
+    expect([p.b_people[0], p.b_people_withheld[0]].map((r) => [r.local_id, r.local_contact_id, r.details_withheld])).toEqual([
+      ["pt-4294-2b", p.people_first[1].local_contact_id, false],
+      ["pt-4294-2b", p.people_first[1].local_contact_id, true],
+    ]);
     expect(p.people_withheld.map((r) => [r.local_id, r.details_withheld, r.display_name])).toEqual([
       ["pt-4294-1", false, "Robin Marsh"],
       ["pt-4294-2", true, null],

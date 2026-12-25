@@ -99,11 +99,18 @@ NEW_DEAL = edit(_t, _a, _a + DEAL_ADD, 'deal after')
 # cloud_upsert_parties: the same per person; a person who becomes withheld loses the stored identity values, switch on or off
 PARTY_ON = f"  v_on := {SWITCH};                /*HIST:party*/\n"
 PARTY_BEFORE = "      v_hist := v_on AND cur.version > 0;\n      v_before := to_jsonb(cur);\n"
+CONTACT_ROWS = ("                        OR x.entity_id IN (SELECT p.id FROM public.cloud_deal_parties p\n"
+                "                                            WHERE p.owner_user_id = v_uid AND p.local_contact_id = cur.local_contact_id)")
+_erase = lambda parts, contact: ("(\n            SELECT x.id FROM public.cloud_deal_history x\n"
+                                 f"             WHERE x.owner_user_id = v_uid AND x.entity = 'party' AND {parts}\n"
+                                 f"               AND (x.entity_id = cur.id\n{contact})\n             ORDER BY x.id FOR UPDATE)")
+ERASE_ROWS = _erase(f"x.part = ANY ({IDENTITY_SQL})", CONTACT_ROWS)
+ERASE_COPIES = _erase("x.part = 'removed'", CONTACT_ROWS)
 PARTY_ERASE = ("      IF v_withheld THEN                                                                         /*ERASE:withheld*/\n"
-               "        DELETE FROM public.cloud_deal_history h\n"
-               f"         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = ANY ({IDENTITY_SQL});\n"
+               "        -- the same contact on the owner's other deals too, removed ones included: those rows are not sent again\n"
+               f"        DELETE FROM public.cloud_deal_history h WHERE h.id IN {ERASE_ROWS};\n"
                f"        UPDATE public.cloud_deal_history h SET old_value = h.old_value - {IDENTITY_SQL}\n"
-               "         WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = cur.id AND h.part = 'removed';   /*ERASE:copy*/\n"
+               f"         WHERE h.id IN {ERASE_COPIES};   /*ERASE:copy*/\n"
                "      END IF;\n")
 PARTY_ADD = ("      IF v_hist THEN\n"
              "        v_meta := public._cloud_deal_history_add(v_uid, v_deal, 'party', cur.id, v_before, to_jsonb(cur),\n"
@@ -147,7 +154,11 @@ PART_ROWS = [part_row(e, p) for e in ('deal', 'party') for p in PARTS[e]]
 ADD_OWNER = ("  IF p_owner IS NULL OR p_owner IS DISTINCT FROM auth.uid() THEN                               /*ADD:owner*/\n"
              "    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';\n  END IF;\n")
 ADD_COMPARE = "    v_diff := o IS DISTINCT FROM n;                                                            /*ADD:compare*/\n"
-ADD_WITHHELD = (f"    IF r.part = ANY ({IDENTITY_SQL}) AND p_new -> 'details_withheld' = 'true'::jsonb THEN   /*ADD:withheld*/\n"
+ADD_ELSEWHERE = ("\n                 OR EXISTS (SELECT 1 FROM public.cloud_deal_parties w WHERE w.owner_user_id = p_owner AND w.removed_at IS NULL"
+                 "\n                             AND w.local_contact_id = p_new ->> 'local_contact_id' AND w.details_withheld)")
+ADD_HIDE = ("  -- withheld on this row, or on another live deal of the owner that was already saved as withheld\n"
+            "  v_hide := p_entity = 'party' AND (coalesce(p_new -> 'details_withheld' = 'true'::jsonb, false)" + ADD_ELSEWHERE + ");   /*ADD:hide*/\n")
+ADD_WITHHELD = (f"    IF v_hide AND r.part = ANY ({IDENTITY_SQL}) THEN                                /*ADD:withheld*/\n"
                 "      o := '{\"details_withheld\": true}'::jsonb;\n      n := o;\n    END IF;\n")
 ADD_ROW = "    IF v_diff AND p_outcome = 'changed' THEN                                                   /*ADD:changed*/\n"
 # the revisions across a time with the switch off: '_row' holds the row's version up to which they were counted. The version
@@ -170,6 +181,7 @@ ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid
        "  v_row  jsonb := v_meta -> '_row';\n"
        "  v_floor bigint := coalesce((v_row ->> 'floor')::bigint, 1);\n"
        "  v_all  jsonb := '{}'::jsonb;\n"
+       "  v_hide boolean;\n"
        "  v_diff boolean;\n"
        "  v_rev  bigint;\n"
        "  r      record;\n"
@@ -181,7 +193,7 @@ ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid
        "      AND ((p_entity = 'deal' AND p_outcome = 'changed') OR (p_entity = 'party' AND p_outcome IN ('changed', 'removed', 'restored')))) IS NOT TRUE THEN\n"
        "    RAISE EXCEPTION '_cloud_deal_history_add: invalid input' USING ERRCODE = '22023';\n"
        "  END IF;\n"
-       + ADD_GAP +
+       + ADD_HIDE + ADD_GAP +
        "  FOR r IN SELECT m.part, m.fields FROM (VALUES\n"
        + ',\n'.join('      ' + x for x in PART_ROWS) + ") m(entity, part, fields)\n"
        "            WHERE m.entity = p_entity LOOP\n"
@@ -212,16 +224,23 @@ ADD = ("CREATE FUNCTION public._cloud_deal_history_add(p_owner uuid, p_deal uuid
        "END\n$fn$;\n"
        "REVOKE ALL ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) FROM PUBLIC, anon, authenticated, service_role;\n")
 
+PURGE_ORDER = "ORDER BY x.id FOR UPDATE OF x SKIP LOCKED);"
 PURGE_COPY = ("  -- REMOVED-PERSON:begin (the copy cloud_tombstone keeps of a removed person)\n"
-              "  DELETE FROM public.cloud_deal_history h WHERE h.part = 'removed' AND h.received_at < v_cut;       /*PURGE:copy*/\n"
+              "  DELETE FROM public.cloud_deal_history h WHERE h.id IN (\n"
+              "    SELECT x.id FROM public.cloud_deal_history x WHERE x.part = 'removed' AND x.received_at < v_cut       /*PURGE:copy*/\n"
+              f"     {PURGE_ORDER}\n"
               "  GET DIAGNOSTICS n_copies = ROW_COUNT;\n"
               "  -- REMOVED-PERSON:end\n")
-PURGE_GONE = ("  DELETE FROM public.cloud_deal_history h USING public.cloud_deal_parties p\n"
-              "   WHERE h.entity = 'party' AND p.id = h.entity_id AND p.owner_user_id = h.owner_user_id AND p.removed_at < v_cut;   /*PURGE:gone*/\n"
+PURGE_GONE = ("  DELETE FROM public.cloud_deal_history h WHERE h.id IN (\n"
+              "    SELECT x.id FROM public.cloud_deal_history x JOIN public.cloud_deal_parties p ON p.id = x.entity_id AND p.owner_user_id = x.owner_user_id\n"
+              "     WHERE x.entity = 'party' AND p.removed_at < v_cut   /*PURGE:gone*/\n"
+              f"     {PURGE_ORDER}\n"
               "  GET DIAGNOSTICS n_gone = ROW_COUNT;\n")
-PURGE_OLD = ("  DELETE FROM public.cloud_deal_history h\n"
-             "   USING (SELECT x.id, row_number() OVER (PARTITION BY x.entity_id ORDER BY x.id DESC) AS rn FROM public.cloud_deal_history x) k\n"
-             "   WHERE h.id = k.id AND k.rn > 50 AND h.received_at < v_cut;                                       /*PURGE:old*/\n"
+PURGE_OLD = ("  DELETE FROM public.cloud_deal_history h WHERE h.id IN (\n"
+             "    SELECT x.id FROM public.cloud_deal_history x\n"
+             "      JOIN (SELECT y.id, row_number() OVER (PARTITION BY y.entity_id ORDER BY y.id DESC) AS rn FROM public.cloud_deal_history y) k ON k.id = x.id\n"
+             "     WHERE k.rn > 50 AND x.received_at < v_cut                                       /*PURGE:old*/\n"
+             f"     {PURGE_ORDER}\n"
              "  GET DIAGNOSTICS n_old = ROW_COUNT;\n")
 PURGE = ("CREATE FUNCTION public._cloud_deal_history_purge()\n"
          "RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$\n"
@@ -231,6 +250,8 @@ PURGE = ("CREATE FUNCTION public._cloud_deal_history_purge()\n"
          "  n_gone   bigint := 0;\n"
          "  n_old    bigint := 0;\n"
          "BEGIN\n"
+         "  -- rows are taken in id order and a row another session holds is left for the next day: turning Keepr Cloud off, deleting\n"
+         "  -- a deal for good and the withheld erase delete history rows too\n"
          + PURGE_COPY
          + "  -- a person removed more than 30 days ago keeps no earlier values either\n" + PURGE_GONE
          + "  -- everything else: 30 days, and the last 50 rows of a deal or person for longer (the todo history's rule)\n" + PURGE_OLD +
@@ -321,11 +342,14 @@ HEADER = f"""-- ================================================================
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
 -- New functions (no API role may execute them):
 --   _cloud_deal_history_add: compares a row before and after by part, writes the history rows, returns the new part_meta.
---     Never stores the identity values (name, company, emails, phones, contact) of a person whose details are withheld.
+--     Never stores the identity values (name, company, emails, phones, contact) of a person whose details are withheld, on this
+--     row or on another live deal of the owner.
 --   _cloud_deal_history_purge: daily job '{JOB}' ({JOB_AT} UTC).
 -- Replaced (same signature, owner, settings, grants):
 --   cloud_upsert_deal, cloud_upsert_parties: as above. cloud_upsert_parties also erases the stored identity values of a
---     person who becomes withheld, whatever the switch says.
+--     person who is withheld, on every deal of the owner that has or had the same contact, whatever the switch says.
+-- RESTORE: a removed person's name, company, emails and phones come back only from a save by the collecting computer that says
+--   the person is not withheld; never from the history alone.
 --   cloud_tombstone: kind 'party' copies the person to history before the row is cleared (one marked block).
 -- Lock order unchanged: the people functions still take the settings row, then the deal, then the person; none of them takes
 --   the todo feed head.

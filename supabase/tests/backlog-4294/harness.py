@@ -1,4 +1,4 @@
-"""BACKLOG-4294 phase 1: the rolled-back hosted-test calls (s0, c1, c2, c3, c4) and the two-session files. Imported by gen.py.
+"""BACKLOG-4294 phase 1: the rolled-back hosted-test calls (s0, c1, c2, c3, c4, c5) and the two-session files. Imported by gen.py.
 
 Each call is one transaction that ends in RAISE EXCEPTION, so nothing it does persists. It makes BACKLOG-4276 T1's fixtures
 (invented '@example.test' people; AG and BC have Keepr Cloud), claims one computer for AG and for BC, and then, per unit, in a
@@ -197,6 +197,38 @@ BEGIN
     IF SQLERRM <> 'undo-withhold' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
   END;
   RETURN jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', r::text ~* 'gina', 'rows', jsonb_array_length(r), 'saved', t #>> '{results,0,status}');
+END $h$;
+-- the contact of pt-4294-2 on a second deal as well (pt-4294-2b); then, by which:
+--   'removed': removed from the first deal, then withheld on the second; 'later': withheld on the second, then removed from the first;
+--   'restored': on the first deal alone, removed, then sent again as withheld. The history of that contact before and after; undone
+CREATE FUNCTION pg_temp.contact(u text, other text, which text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE bd uuid; b jsonb; r jsonb; o0 jsonb; a jsonb; c jsonb;
+BEGIN
+  BEGIN
+    o0 := pg_temp.hist(other);
+    a := jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_deal(%L::uuid, %L::jsonb)', pg_temp.s(u),
+           pg_temp.pay('b_deal') || jsonb_build_object('source_install_id', pg_temp.s('I_' || u)))));
+    SELECT d.id INTO bd FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(u) AND d.local_transaction_id = pg_temp.pay('b_deal') ->> 'local_id';
+    IF which <> 'restored' THEN
+      a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), bd, pg_temp.pay('b_people'))));
+    END IF;
+    IF which <> 'later' THEN a := a || jsonb_build_array(pg_temp.rmp(u, 'pt-4294-2')); END IF;
+    b := pg_temp.hist(u);
+    IF which = 'restored' THEN
+      a := a || jsonb_build_array(pg_temp.ppl(u, 'people_withheld', 'pt-4294-2'));
+    ELSE
+      a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), bd, pg_temp.pay('b_people_withheld'))));
+    END IF;
+    IF which = 'later' THEN a := a || jsonb_build_array(pg_temp.rmp(u, 'pt-4294-2')); END IF;
+    c := (SELECT jsonb_build_object('name', p.display_name, 'company', p.company, 'emails', p.emails, 'phones', p.phones, 'withheld', p.details_withheld, 'live', p.removed_at IS NULL)
+            FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid(u, 'pt-4294-2'));
+    r := jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', pg_temp.hist(u)::text ~* 'gina', 'other_same', pg_temp.hist(other) = o0, 'other_named', o0::text ~* 'gina',
+           'last', pg_temp.hist(u) -> -1, 'row', c, 'saved', (SELECT jsonb_agg(e #>> '{results,0,status}') FROM jsonb_array_elements(a) e));
+    RAISE EXCEPTION 'undo-contact';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-contact' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
+  END;
+  RETURN r;
 END $h$;
 -- one ageing of the rows of u, then the purge; the rows left; undone
 CREATE FUNCTION pg_temp.purged(u text, which text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
@@ -403,7 +435,18 @@ CHECK_BODY = (
     + P('C_withheld_off', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b ->> 'saved' = 'applied'", "b")
     + "  -- another person's rows, and who may write or read\n"
     + "  a := pg_temp.up('BC', 'deal_first', NULL);\n  a := pg_temp.up('BC', 'deal_price', NULL);\n"
-    + P('C_owner_guard', "pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501'", "jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC'))")
+    + "  -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id\n"
+    + "  s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));\n"
+    + "  b := pg_temp.contact('AG', 'BC', 'removed');\n"
+    + P('C_withheld_other_deal', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '[\"applied\", \"applied\", \"removed\", \"applied\"]'::jsonb", "b")
+    + P('C_withheld_other_owner', "b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb", "b")
+    + "  b := pg_temp.contact('AG', 'BC', 'later');\n"
+    + P('C_withheld_then_removed', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb", "b")
+    + "  -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back\n"
+    + "  b := pg_temp.contact('AG', 'BC', 'restored');\n"
+    + P('C_restore_withheld', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored'"
+        " AND b -> 'row' = '{\"name\": null, \"company\": null, \"emails\": null, \"phones\": null, \"withheld\": true, \"live\": true}'::jsonb", "b")
+    + P('C_owner_guard', "pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501'", "jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC'))")
     + P('C_never_added', "(SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added')",
         "(SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added')")
     + P('C_no_api_role', "NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, '" + M.ALL_PRIVS + "')"
@@ -478,12 +521,21 @@ def mutations():
         'M_removed_not_cleared': (T("display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL\n", "notes = NULL\n"), ['C_removed_row_cleared', 'C_off_same']),
         'M_withheld_kept': (Y(M.PARTY_ERASE, ''), ['C_withheld_on', 'C_withheld_off']),
         'M_withheld_only_on': (Y("      IF v_withheld THEN  ", "      IF v_withheld AND v_on THEN  "), ['C_withheld_off']),
+        'M_withheld_rows_this_deal': (Y(M.ERASE_ROWS, M.ERASE_ROWS.replace(M.CONTACT_ROWS, '')), ['C_withheld_other_deal']),
+        'M_withheld_copy_this_deal': (Y(M.ERASE_COPIES, M.ERASE_COPIES.replace(M.CONTACT_ROWS, '')), ['C_withheld_other_deal']),
+        # the owner is asked twice (the history row, the person's row): one of the two alone keeps the other owner's rows
+        'M_withheld_any_owner': (Y(M.PARTY_ERASE, M.PARTY_ERASE.replace("x.owner_user_id = v_uid AND ", '').replace("p.owner_user_id = v_uid AND ", '')), ['C_withheld_other_owner']),
+        'M_withheld_elsewhere_ignored': (A(M.ADD_ELSEWHERE, ''), ['C_withheld_then_removed']),
+        'M_restore_from_copy': (Y(M.PARTY_ERASE, "      IF v_before ->> 'removed_at' IS NOT NULL THEN\n"
+                                    "        UPDATE public.cloud_deal_parties SET display_name = (SELECT x.old_value #>> '{name,display_name}' FROM public.cloud_deal_history x\n"
+                                    "            WHERE x.entity_id = cur.id AND x.outcome = 'removed' ORDER BY x.id DESC LIMIT 1) WHERE id = cur.id RETURNING * INTO cur;\n"
+                                    "      END IF;\n" + M.PARTY_ERASE), ['C_restore_withheld']),
         'M_withheld_copy_kept': (Y(M.PARTY_ERASE, M.PARTY_ERASE.split('        UPDATE')[0] + '      END IF;\n'), ['C_withheld_on', 'C_withheld_off']),
         'M_withheld_old_stored': (A(M.ADD_WITHHELD, ''), ['C_withheld_on']),
-        'M_purge_no_copy_rule': (G("  DELETE FROM public.cloud_deal_history h WHERE h.part = 'removed' AND h.received_at < v_cut;       /*PURGE:copy*/\n", "  PERFORM 1;\n"), ['C_purge_copy']),
-        'M_purge_no_gone_rule': (G("p.removed_at < v_cut;   /*PURGE:gone*/", "false;"), ['C_purge_removed_person']),
+        'M_purge_no_copy_rule': (G(M.PURGE_COPY.split('  GET')[0].split('\n', 1)[1], "  PERFORM 1;\n"), ['C_purge_copy']),
+        'M_purge_no_gone_rule': (G("p.removed_at < v_cut   /*PURGE:gone*/", "false"), ['C_purge_removed_person']),
         'M_purge_no_50': (G("k.rn > 50 AND ", ""), ['C_purge_old_keeps_50']),
-        'M_purge_no_age': (G("WHERE h.part = 'removed' AND h.received_at < v_cut;", "WHERE h.part = 'removed';"), ['C_purge_keeps_fresh']),
+        'M_purge_no_age': (G("WHERE x.part = 'removed' AND x.received_at < v_cut ", "WHERE x.part = 'removed' "), ['C_purge_keeps_fresh']),
         'M_no_owner_guard': (A(M.ADD_OWNER, ''), ['C_owner_guard']),
         'M_table_readable': ("GRANT SELECT ON TABLE public.cloud_deal_history TO authenticated;\n", ['C_no_api_role']),
         'M_add_callable': ("GRANT EXECUTE ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) TO authenticated;\n", ['C_no_api_role']),
@@ -496,7 +548,7 @@ def mutations():
         # the parts of a person: one part for all of name, company, emails and phones (the build this replaced)
         'M_identity_one_part': (A(five, one), ['C_people_company', 'C_phone_alone']),
         'M_meta_at': (A("jsonb_build_object(r.part, " + M.PART_META + ')', "jsonb_build_object(r.part, " + M.PART_META.replace('received_at', 'at') + ')'), ['C_deal_meta']),
-        'M_withheld_company_kept': (Y("h.part = ANY (ARRAY['name', 'company', ", "h.part = ANY (ARRAY['name', "), ['C_withheld_on', 'C_withheld_off']),
+        'M_withheld_company_kept': (Y("x.part = ANY (ARRAY['name', 'company', ", "x.part = ANY (ARRAY['name', "), ['C_withheld_on', 'C_withheld_off']),
         # the revisions and the switch
         'M_gap_ignored': (A(M.ADD_GAP, ''), ['C_gap_rebased', 'C_gap_removed']),
         'M_gap_hidden': (D(M.DEAL_ADD, M.DEAL_ADD[:-len("    END IF;\n")] + hidden), ['C_gap_unknown', 'C_gap_rebased']),
@@ -511,7 +563,7 @@ def mutations():
     return {u: ('', rb[u], red) if s == 'rollback' else (s, M.ROLLBACK, red) for u, (s, red) in out.items()}
 
 
-# send order: s0 (the clean unit and one mutation), then c1 (deals), c2 (people), c3 (erasure, purge, access, rollback), c4 (parts, revisions)
+# send order: s0 (the clean unit and one mutation), then c1 (deals), c2 (people), c3 (erasure, purge, access, rollback), c4 (parts, revisions), c5 (one contact on two deals, restore)
 CALLS = {
     's0': (['M_switch_ignored_deal'], 'harness-4294-s0-structure.sql'),
     'c1': (['M_switch_ignored_people', 'M_switch_ignored_removed', 'M_answer_key', 'M_first_save_kept', 'M_first_person_kept', 'M_whole_details', 'M_address_split',
@@ -522,6 +574,7 @@ CALLS = {
             'M_rb_on_ignored', 'M_rb_rows_ignored'], 'harness-4294-controls-3.sql'),
     'c4': (['M_identity_one_part', 'M_meta_at', 'M_withheld_company_kept', 'M_gap_ignored', 'M_gap_hidden', 'M_row_version_stale', 'M_removal_not_counted',
             'M_lost_refused', 'M_outcome_free', 'M_sequence_usable', 'M_first_deal_added', 'M_first_person_added'], 'harness-4294-controls-4.sql'),
+    'c5': (['M_withheld_rows_this_deal', 'M_withheld_copy_this_deal', 'M_withheld_any_owner', 'M_withheld_elsewhere_ignored', 'M_restore_from_copy'], 'harness-4294-controls-5.sql'),
 }
 TIMEOUT_S = 25
 
@@ -573,7 +626,7 @@ def harness_files():
             fns += unit_fn(u, key, extra)
         rows = [f"('mig', {arr(M.statements(M.MIGRATION), '$m$')})"] + [f"('{k}', {arr(M.statements(v), '$r$')})" for k, v in rbs.items()]
         out[f'{REL}/{fname}'] = (
-            HEAD + f"-- BACKLOG-4294 phase 1 controls, call {call} (send order s0, c1, c2, c3, c4; stop unless s0 is OK). Per unit: migration {V}\n"
+            HEAD + f"-- BACKLOG-4294 phase 1 controls, call {call} (send order s0, c1, c2, c3, c4, c5; stop unless s0 is OK). Per unit: migration {V}\n"
             f"-- (md5 {M.MIG_MD5}) as committed or with one named mutation on top, and its rollback.\n"
             f"-- Units: {', '.join(['clean'] + grp)}.\n"
             f"-- Answer: ERROR P0001 {MARK} <json>; read it with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n"

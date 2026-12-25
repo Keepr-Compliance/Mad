@@ -68,10 +68,15 @@ class Model:
         self.p_switch = M.SWITCH in g('cloud_upsert_parties', r'v_on := ([^;]*);').group(1)
         self.p_first = 'cur.version > 0' not in g('cloud_upsert_parties', r'v_hist := ([^;]*);').group(1)
         names = lambda pat: set(re.findall(r"'(\w+)'", (re.search(pat, y) or [''])[0]))
-        self.erase = names(r"h\.part = ANY \(ARRAY\[[^\]]*\]") if 'IF v_withheld' in y and 'DELETE FROM public.cloud_deal_history' in y else set()
+        self.erase = names(r"x\.part = ANY \(ARRAY\[[^\]]*\]") if 'IF v_withheld' in y and 'DELETE FROM public.cloud_deal_history' in y else set()
         self.d_fresh = "SET part_meta = jsonb_set(part_meta, '{_row,version}'" in d
         self.erase_on = 'IF v_withheld AND v_on THEN' in y
         self.erase_copy = names(r"SET old_value = h\.old_value - ARRAY\[[^\]]*\]")
+        cut = [i for i in (y.find('DELETE FROM public.cloud_deal_history'), y.find('UPDATE public.cloud_deal_history h')) if i > 0] + [len(y)]
+        dele, upd = (y[cut[0]:cut[1]], y[cut[1]:]) if len(cut) == 3 else (y[cut[0]:], '')
+        self.rows_contact, self.copies_contact = M.CONTACT_ROWS in dele or 'p.local_contact_id' in dele, 'p.local_contact_id' in upd
+        self.any_owner, self.elsewhere = 'x.owner_user_id = v_uid' not in y, M.ADD_ELSEWHERE in a
+        self.restore_copy = 'SET display_name = (SELECT x.old_value' in y
         begin = '-- REMOVED-PERSON:begin'
         arm = t.index("UPDATE public.cloud_deal_parties SET removed_at = now()")
         spots = [m.start() for m in re.finditer(re.escape(begin), t)]
@@ -91,7 +96,7 @@ class Model:
         self.clock = set(re.findall(r"'rev', v_rev, '(\w+)', v_at", a))
         self.row_if = g('_cloud_deal_history_add', r"IF v_diff AND p_outcome (= 'changed'|<> 'removed') THEN").group(1)
         rule = lambda pat: re.search(pat, p, re.S)
-        self.r_copy, self.r_copy_age = bool(rule(r"WHERE h\.part = 'removed'")), bool(rule(r"WHERE h\.part = 'removed' AND h\.received_at < v_cut"))
+        self.r_copy, self.r_copy_age = bool(rule(r"WHERE x\.part = 'removed'")), bool(rule(r"WHERE x\.part = 'removed' AND x\.received_at < v_cut"))
         self.r_gone = 'p.removed_at < v_cut' in p
         self.r_50 = 'k.rn > 50 AND' in p
         self.on, self.deals, self.people, self.hist, self.uid = False, {}, {}, [], None
@@ -115,10 +120,12 @@ class Model:
             meta[k] = {'rev': max(meta.get(k, {}).get('rev', 1), floor) + 1, **{c: NOW for c in (self.clock if k != 'removed' else ())}}
             return meta[k]['rev']
         ins = lambda part, rev, o, n, how: self.hist.append(dict(owner=owner, who=who, part=part, rev=rev, old=copy.deepcopy(o), new=copy.deepcopy(n), outcome=how, at=NOW))
+        hide = who != 'deal' and (new.get('details_withheld') is True or self.elsewhere and any(
+            k[0] == owner and r['removed_at'] is None and r.get('details_withheld') and r.get('local_contact_id') == new.get('local_contact_id') for k, r in self.people.items()))
         for part, fields in self.parts['deal' if who == 'deal' else 'party'].items():
             o, n = {f: self.at(old, f) for f in fields}, {f: self.at(new, f) for f in fields}
             diff = o != n if self.compare else True
-            if part in self.hidden and new.get('details_withheld') is True:
+            if part in self.hidden and hide:
                 o = n = {'details_withheld': True}
             snap[part] = o
             rev = bump(part) if diff else None
@@ -145,10 +152,15 @@ class Model:
         before = copy.deepcopy(row)
         row.update({k: copy.deepcopy(v) for k, v in payload.items() if k not in ('content_hash', 'local_id', 'source_install_id')})
         row.update(content_hash=h, version=row['version'] + 1, removed_at=None)
+        if who != 'deal' and self.restore_copy and before['removed_at'] is not None:
+            copies = [x['old'] for x in self.hist if x['owner'] == owner and x['who'] == who and x['outcome'] == 'removed']
+            row['display_name'] = (copies[-1].get('name') or {}).get('display_name') if copies else None
         if who != 'deal' and row.get('details_withheld') and self.erase and (self.on and self.p_switch or not self.erase_on):
-            self.hist = [x for x in self.hist if not (x['owner'] == owner and x['who'] == who and x['part'] in self.erase)]
+            same = {k for k, r in self.people.items() if r.get('local_contact_id') == row.get('local_contact_id') and (self.any_owner or k[0] == owner)}
+            rows, copies = {(owner, who)} | (same if self.rows_contact else set()), {(owner, who)} | (same if self.copies_contact else set())
+            self.hist = [x for x in self.hist if not ((x['owner'], x['who']) in rows and x['part'] in self.erase)]
             for x in self.hist:
-                if x['owner'] == owner and x['who'] == who and x['part'] == 'removed' and x['old']:
+                if (x['owner'], x['who']) in copies and x['part'] == 'removed' and x['old']:
                     x['old'] = {k: v for k, v in x['old'].items() if k not in self.erase_copy}
         if (self.on or not switch) and (before['version'] > 0 or first):
             row['part_meta'] = self.add(owner, who, before, row, 'restored' if before['removed_at'] is not None else 'changed')
@@ -315,6 +327,29 @@ def run_model(extra):
         res[name] = before and 'gina' not in rows() and a == ['applied'] and (not on or rows() != '[]')
     m.up('BC', 'deal_first')
     m.up('BC', 'deal_price')
+    m.ppl('BC', 'people_first')
+    m.ppl('BC', 'people_identity', 'pt-4294-2')
+
+    def contact(which):
+        """pg_temp.contact: the contact of pt-4294-2 on a second deal (its rows are pt-4294-2b)"""
+        x = copy.deepcopy(m)
+        rows = lambda u: json.dumps([h for h in x.hist if h['owner'] == u]).lower()
+        other = rows('BC')
+        if which != 'restored':
+            x.ppl('AG', 'b_people')
+        if which != 'later':
+            x.rmp('AG', 'pt-4294-2')
+        before = 'gina' in rows('AG')
+        x.ppl('AG', 'people_withheld', 'pt-4294-2') if which == 'restored' else x.ppl('AG', 'b_people_withheld')
+        if which == 'later':
+            x.rmp('AG', 'pt-4294-2')
+        return before and 'gina' not in rows('AG'), 'gina' in other and rows('BC') == other, [h for h in x.hist if h['owner'] == 'AG'][-1]['outcome'], x.people[('AG', 'pt-4294-2')]
+    clean, res['C_withheld_other_owner'], _, _ = contact('removed')
+    res['C_withheld_other_deal'] = clean
+    clean, _, last, row = contact('later')
+    res['C_withheld_then_removed'] = clean and last == 'removed' and row['removed_at'] is not None
+    clean, _, last, row = contact('restored')
+    res['C_restore_withheld'] = clean and last == 'restored' and row['removed_at'] is None and row['details_withheld'] is True and not any(row[c] for c in ('display_name', 'company', 'emails', 'phones'))
 
     res['C_never_added'] = len(m.deals) == 2 and not any(h['outcome'] == 'added' for h in m.hist)
 
@@ -326,7 +361,7 @@ def run_model(extra):
         except PermissionError:
             return '42501'
         return 'ok'
-    res['C_owner_guard'] = sum(1 for h in m.hist if h['owner'] == 'BC') == 1 and (add_as('BC', 'BC'), add_as('AG', 'BC')) == ('ok', '42501')
+    res['C_owner_guard'] = sum(1 for h in m.hist if h['owner'] == 'BC') == 2 and (add_as('BC', 'BC'), add_as('AG', 'BC')) == ('ok', '42501')
     return res
 
 
@@ -408,6 +443,13 @@ def static_problems(files, readme=None):
     if 'must require deal_history' not in mig or 'must require `deal_history`' not in readme or 'DOES NOT ARBITRATE' not in mig or 'does not arbitrate' not in readme:
         bad.append('the two written rules (deal_edits requires deal_history; records, does not arbitrate) are not in the migration and the README')
     bad += [f'{fn}: writes the outcome {o}, which is for later phases' for fn, s in M.NEW.items() for o in ('added', 'lost', 'held') if f"'{o}'" in s]
+    # the deleting statements: the purge takes rows in id order and skips held ones; the withheld erase takes them in id order and waits
+    purge = M.NEW['_cloud_deal_history_purge'] if M.NEW['_cloud_deal_history_purge'] in mig else mig[mig.index('FUNCTION public._cloud_deal_history_purge()'):]
+    purge = purge[:purge.index('$fn$;')]
+    if purge.count('DELETE FROM') != 3 or purge.count(M.PURGE_ORDER) != 3:
+        bad.append('purge: a DELETE does not take its rows in id order with SKIP LOCKED')
+    if M.PARTY_ERASE.count('ORDER BY x.id FOR UPDATE)') != 2 or 'SKIP LOCKED' in M.PARTY_ERASE:
+        bad.append('withheld erase: rows are not taken in id order, or held rows are left')
     # one version
     disk = [f for f in os.listdir(os.path.join(M.REPO, 'supabase', 'migrations')) if f.endswith(f'_{M.NAME}.sql')]
     if disk not in ([], [f'{V}_{M.NAME}.sql']):
@@ -513,8 +555,9 @@ def static_plants():
             ('a pg_temp function called with too many arguments', sub(s0, "s0 := pg_temp.script('AG', false);\n  -- the migration", "s0 := pg_temp.script('AG', false, 1);\n  -- the migration")
              if base[s0].count("s0 := pg_temp.script('AG', false);\n  -- the migration") == 1 else {**base, s0: base[s0].replace("pg_temp.script('AG', false)", "pg_temp.script('AG', false, 1)", 1)}, None, 'pg_temp.script'),
             ('part_meta names a clock "at"', sub(M.MIG, "jsonb_build_object(r.part, " + M.PART_META, "jsonb_build_object(r.part, " + M.PART_META.replace("'received_at', v_at", "'at', v_at")), None, 'names a clock'),
-            ('the withheld list used twice only', sub(M.MIG, f"    IF r.part = ANY ({M.IDENTITY_SQL})", "    IF r.part = 'name'"), None, 'not used three times'),
+            ('the withheld list used twice only', sub(M.MIG, f"    IF v_hide AND r.part = ANY ({M.IDENTITY_SQL})", "    IF v_hide AND r.part = 'name'"), None, 'not used three times'),
             ('a README without the rule for deal_edits', base, M.rd(README).replace('must require `deal_history`', 'x'), 'two written rules'),
+            ('a purge DELETE without its order', sub(M.MIG, "AND x.received_at < v_cut       /*PURGE:copy*/\n     " + M.PURGE_ORDER, "AND x.received_at < v_cut       /*PURGE:copy*/);"), None, 'in id order with SKIP LOCKED'),
             ('a README that leaves out a table', base, M.rd(README).replace('cloud_removed_installs', 'x').replace('cloud_deal_parties', 'x'), 'does not name')]
 
 
