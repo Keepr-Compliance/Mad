@@ -1,5 +1,5 @@
 {
- "source_commit": "4f495ac99b2df280310a6028e0036a32559bd176",
+ "source_commit": "008d1c58cd4b62b7af2a6b1bdb9009e0f7c8ff4a",
  "files": [
   "supabase/migrations/20261221100000_backlog_4275_files_gate.sql",
   "supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql",
@@ -25,6 +25,8 @@
   "supabase/migrations/20270101100000_backlog_4297_ai_connections_switch.sql",
   "supabase/tests/backlog-4263-prod/postcheck-20270101100000.sql",
   "supabase/tests/backlog-4297/postcheck-20270101100000.sql",
+  "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql",
+  "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql",
   "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql"
  ],
  "checked": [
@@ -101,7 +103,7 @@
      "md5": "a6a0eb87c6a475ac1eb701eb427de503"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:170",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:172",
      "phase": "post",
      "version": "20270101100000",
      "md5": "a6a0eb87c6a475ac1eb701eb427de503"
@@ -130,7 +132,7 @@
      "md5": "71426e9812b4686bbe005aa3f50ce86b"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:174",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:176",
      "phase": "post",
      "version": "20270101100000",
      "md5": "71426e9812b4686bbe005aa3f50ce86b"
@@ -159,7 +161,7 @@
      "md5": "165d6ea61a34772b8aa2d7a8a2b8242b"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:175",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:177",
      "phase": "post",
      "version": "20270101100000",
      "md5": "165d6ea61a34772b8aa2d7a8a2b8242b"
@@ -188,7 +190,7 @@
      "md5": "0afb3af56873c733163f19919d2514c8"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:176",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:178",
      "phase": "post",
      "version": "20270101100000",
      "md5": "0afb3af56873c733163f19919d2514c8"
@@ -251,7 +253,7 @@
      "md5": "4896fc5562862357a7a3151212f6692d"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:171",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:173",
      "phase": "post",
      "version": "20270101100000",
      "md5": "4896fc5562862357a7a3151212f6692d"
@@ -813,7 +815,7 @@
      "md5": "fa54e892330afd2ff0f14d5c58432793"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:168",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:170",
      "phase": "post",
      "version": "20270101100000",
      "md5": "fa54e892330afd2ff0f14d5c58432793"
@@ -978,7 +980,7 @@
      "md5": "3558431375c3304061cd238dcca98f5c"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:167",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:169",
      "phase": "post",
      "version": "20270101100000",
      "md5": "3558431375c3304061cd238dcca98f5c"
@@ -1007,7 +1009,7 @@
      "md5": "208aea9212e6e274828465885c56b2b7"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:169",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:171",
      "phase": "post",
      "version": "20270101100000",
      "md5": "208aea9212e6e274828465885c56b2b7"
@@ -1289,7 +1291,7 @@
      "md5": "1e8c464d936c49fd88cdeba720f87aa2"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:173",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:175",
      "phase": "post",
      "version": "20270101100000",
      "md5": "1e8c464d936c49fd88cdeba720f87aa2"
@@ -1347,7 +1349,7 @@
      "md5": "36065e57b3f93b6ec34372cc09ebf766"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:172",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:174",
      "phase": "post",
      "version": "20270101100000",
      "md5": "36065e57b3f93b6ec34372cc09ebf766"
@@ -2038,7 +2040,7 @@
      "md5": "0144861d7efeb21b6e866828e43f6189"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:182",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:184",
      "phase": "post",
      "version": "20270101100000",
      "md5": "0144861d7efeb21b6e866828e43f6189"
@@ -2235,6 +2237,24 @@
      "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:42",
      "phase": "post",
      "version": "20261230110000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:34",
+     "phase": "pre",
+     "version": "20270102100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:110",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "f9af201be08e1509986b2f7e4d98c6bc"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:16",
+     "phase": "post",
+     "version": "20270102100000",
      "md5": "f9af201be08e1509986b2f7e4d98c6bc"
     }
    ]
@@ -3056,7 +3076,7 @@
      "md5": "bd7362197345ea0c9bf75b8b033e4800"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:184",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:186",
      "phase": "post",
      "version": "20270101100000",
      "md5": "bd7362197345ea0c9bf75b8b033e4800"
@@ -3089,6 +3109,29 @@
      "phase": "post",
      "version": "20270101100000",
      "md5": "3e9ebfef0b4da0db748b1c8c32d370a0"
+    }
+   ]
+  },
+  {
+   "sig": "public.group_review_scope_for(uuid,uuid)",
+   "md5": "76e1aeb2d67ccfe2b48d4bb2073c764c",
+   "writer": {
+    "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:44",
+    "version": "20270102100000"
+   },
+   "computed": false,
+   "pins": [
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:101",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "76e1aeb2d67ccfe2b48d4bb2073c764c"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:7",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "76e1aeb2d67ccfe2b48d4bb2073c764c"
     }
    ]
   },
@@ -3567,6 +3610,24 @@
      "phase": "post",
      "version": "20261230110000",
      "md5": "4088ed7289327af4178c8f7c055a4a49"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:32",
+     "phase": "pre",
+     "version": "20270102100000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:108",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:14",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "4088ed7289327af4178c8f7c055a4a49"
     }
    ]
   },
@@ -3589,6 +3650,24 @@
      "src": "supabase/tests/backlog-4293/postcheck-20261230110000.sql:28",
      "phase": "post",
      "version": "20261230110000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:33",
+     "phase": "pre",
+     "version": "20270102100000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    },
+    {
+     "src": "supabase/migrations/20270102100000_backlog_4293_review_scope_for.sql:109",
+     "phase": "post",
+     "version": "20270102100000",
+     "md5": "dfce9b20effa892e45af2d8679aa6960"
+    },
+    {
+     "src": "supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql:15",
+     "phase": "post",
+     "version": "20270102100000",
      "md5": "dfce9b20effa892e45af2d8679aa6960"
     }
    ]
@@ -3903,7 +3982,7 @@
      "md5": "099762d1f0638ee6a6e2b3e2012d6422"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:177",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:179",
      "phase": "post",
      "version": "20270101100000",
      "md5": "099762d1f0638ee6a6e2b3e2012d6422"
@@ -3955,7 +4034,7 @@
      "md5": "c7af1bb3d6ec72f0c1963c6be603ae71"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:183",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:185",
      "phase": "post",
      "version": "20270101100000",
      "md5": "c7af1bb3d6ec72f0c1963c6be603ae71"
@@ -4100,7 +4179,7 @@
      "md5": "bb2a87176996b31ca9399995f8b02a20"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:179",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:181",
      "phase": "post",
      "version": "20270101100000",
      "md5": "bb2a87176996b31ca9399995f8b02a20"
@@ -4135,7 +4214,7 @@
      "md5": "ea0a4d4236434f8298768da3aa64da59"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:181",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:183",
      "phase": "post",
      "version": "20270101100000",
      "md5": "ea0a4d4236434f8298768da3aa64da59"
@@ -4170,7 +4249,7 @@
      "md5": "b335320c805d7bbbcce31b1d76cbfee6"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:180",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:182",
      "phase": "post",
      "version": "20270101100000",
      "md5": "b335320c805d7bbbcce31b1d76cbfee6"
@@ -4205,7 +4284,7 @@
      "md5": "abd932605e7c4377d37d754dc6304f53"
     },
     {
-     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:178",
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:180",
      "phase": "post",
      "version": "20270101100000",
      "md5": "abd932605e7c4377d37d754dc6304f53"
@@ -4293,10 +4372,34 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:150",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "7ed1cd8f6448ad60aab4d2b419c87768"
+     "md5": "5184b3ff30dfc4dfad111c7b32754cc7"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public._mcp_connect_offer(text)",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:168",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "410cff0d85ffbc89a0bb97c5a8c7a9e9"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
+  },
+  {
+   "sig": "public._mcp_connection_team_access_fixed()",
+   "pins": [
+    {
+     "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:167",
+     "phase": "post",
+     "version": "20270101100000",
+     "md5": "a90375341908c865d50b2733edc43f2f"
+    }
+   ],
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public._mcp_enter(bytea,text,text)",
@@ -4305,10 +4408,10 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:147",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "b5642ed5a3013cdab86fc092ad98954d"
+     "md5": "e32468726af56717140dd8ed362e32e4"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public._mcp_r_get_message(uuid,integer)",
@@ -4353,10 +4456,10 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:70",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "912bf44d97f62792edd08b5344b6e2fe"
+     "md5": "1f048d3f804b5af1159e65d3a493624c"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamptz,timestamptz,text,integer,integer)",
@@ -4473,10 +4576,10 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:64",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "9a3c5583584902b3115fcbd3f64ae64d"
+     "md5": "b06570a9db4b4cde2a22df0e1a4e7d5d"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public.mcp_authorize_view(text,bytea)",
@@ -4485,10 +4588,10 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:63",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "a177bc0b4602a32912d5db11d979f07c"
+     "md5": "421a6f64a944a358b78e3b4c4575fecf"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)",
@@ -4497,10 +4600,10 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:61",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "c68ef3eec0c16c298d46db3508ba2686"
+     "md5": "4d1c4131b9de82ba5d4d290f81e6b0c0"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public.mcp_get_message(text,bytea,text,text,integer)",
@@ -4533,10 +4636,10 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:99",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "2abce2b1842a3fe93294e8f5f0e53d95"
+     "md5": "4f350d99f27b910f10cbb4f1cf7d42e0"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public.mcp_team_access(text,bytea,text)",
@@ -4545,10 +4648,10 @@
      "src": "supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql:160",
      "phase": "post",
      "version": "20270101100000",
-     "md5": "a3cc7765e486724561ae1fca5d91e2d6"
+     "md5": "1cfa07092c007c883a21f4fa6d0eea75"
     }
    ],
-   "why": "one of the eight: this migration replaces it; checked against the new body instead"
+   "why": "one of the ten this migration writes: checked against its new body instead (R_eight_bodies)"
   },
   {
    "sig": "public.pm_answer_decision(uuid,text,text)",

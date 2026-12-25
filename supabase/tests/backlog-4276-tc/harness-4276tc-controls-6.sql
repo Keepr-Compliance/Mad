@@ -309,11 +309,32 @@ BEGIN
   END;
   RETURN t;
 END $h$;
+-- the same, with one known later version's ledger row written again after this migration's: what a database looks like where
+-- that version was applied later
+CREATE FUNCTION pg_temp.rb_probe_after(stmts text[], ver text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE t text;
+BEGIN
+  BEGIN
+    INSERT INTO supabase_migrations.schema_migrations (version, name, statements) VALUES (ver, 'fx4276tc_later', ARRAY[]::text[])
+        ON CONFLICT (version) DO UPDATE SET version = excluded.version;
+    t := pg_temp.run(stmts);
+    RAISE EXCEPTION 'undo-probe';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-probe' THEN t := 'PROBE ' || SQLSTATE || ' ' || left(SQLERRM, 200); END IF;
+  END;
+  RETURN t;
+END $h$;
+-- what the ledger holds above 20261220190000 that this kit does not know, and what it knows and misses there
+CREATE FUNCTION pg_temp.fx_ledger() RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT jsonb_build_object(
+    'unknown', (SELECT coalesce(jsonb_agg(m.version ORDER BY m.version), '[]') FROM supabase_migrations.schema_migrations m WHERE m.version > '20261220190000' AND m.version <> ALL (ARRAY['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000', '20270102100000'])),
+    'missing', (SELECT coalesce(jsonb_agg(k ORDER BY k), '[]') FROM unnest(ARRAY['20261220190000', '20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000', '20270102100000']) k WHERE NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = k)))
+$h$;
 CREATE FUNCTION pg_temp.fx_mode() RETURNS text LANGUAGE sql VOLATILE AS $h$
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220190000')
                 OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220200000') THEN 'refused'
               WHEN x.later IS NULL THEN 'a'
-              WHEN x.later = ARRAY['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000'] THEN 'b'
+              WHEN x.later = ARRAY['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000', '20270102100000'] THEN 'b'
               ELSE 'refused' END
     FROM (SELECT array_agg(m.version::text ORDER BY m.version::text) AS later FROM supabase_migrations.schema_migrations m WHERE m.version > '20261220190000') x
 $h$;
@@ -1018,7 +1039,8 @@ BEGIN
     RAISE EXCEPTION 'POST-CHECK 20261220200000 FAILED: %', bad;
   END IF;
 END
-$post4276tc$;$m$]::text[]),
+$post4276tc$;$m$, $m$INSERT INTO supabase_migrations.schema_migrations (version, name, statements)
+VALUES ('20261220200000', 'backlog_4276_team_connect', ARRAY[]::text[]);$m$]::text[]),
 ('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.mcp_authorization_requests IN ACCESS EXCLUSIVE MODE;$r$, $r$LOCK TABLE public.mcp_connections IN ACCESS EXCLUSIVE MODE;$r$, $r$LOCK TABLE public.ai_app_connect_notices IN ACCESS EXCLUSIVE MODE;$r$, $r$DO $pre4276tcrb$
 DECLARE bad text[] := '{}'; v text; r record; n bigint;
 BEGIN
@@ -1038,10 +1060,16 @@ BEGIN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
     END IF;
   END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220200000') THEN   /*RB:own_row*/
+    bad := bad || 'ledger 20261220200000 missing'::text;
+  END IF;
   SELECT string_agg(m.version, ', ' ORDER BY m.version) INTO v FROM supabase_migrations.schema_migrations m
-   WHERE m.version > '20261220200000' AND m.version <> ALL (ARRAY['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000']);
+   WHERE m.version > '20261220200000'
+     AND NOT (m.version = ANY (ARRAY['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000', '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000', '20270101100000', '20270102100000'])
+                  AND pg_catalog.age(m.xmin) > (SELECT pg_catalog.age(f.xmin) FROM supabase_migrations.schema_migrations f WHERE f.version = '20261220200000')   /*RB:order*/
+             );
   IF v IS NOT NULL THEN                                                                          /*RB:later*/
-    bad := bad || ('later version(s) in the ledger this file does not know: ' || v);
+    bad := bad || ('later version(s) in the ledger, applied after this migration or not known to this file: ' || v);
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261220200000 REFUSED, nothing changed: %', bad;
@@ -1603,7 +1631,10 @@ DO $fx$
 DECLARE r jsonb; ua text; v_mode text;
 BEGIN
   v_mode := pg_temp.fx_mode();
-  PERFORM pg_temp.fx_check('the ledger is mode a or mode b', v_mode IN ('a', 'b'), (SELECT max(m.version) FROM supabase_migrations.schema_migrations m));
+  IF v_mode NOT IN ('a', 'b') THEN
+    RAISE EXCEPTION 'TEAMCONNECT-ANSWER %', jsonb_build_object('meta', jsonb_build_object('call', 'c6', 'mode', v_mode, 'migration_md5', '0222a92d386cb23d2d7d786596ccd009',
+      'rollback_md5', '2981c9bb7b790eb88ad406770e450846', 'ledger', pg_temp.fx_ledger()), 'units', '{}'::jsonb)::text;
+  END IF;
   PERFORM pg_temp.put_tx('mode', v_mode);
   PERFORM pg_temp.fx_check('approval page is 4', (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id) = 4, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
@@ -1908,6 +1939,8 @@ BEGIN
   t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;
   res := res || jsonb_build_object('TC_rb_refuses_unknown_later', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20261220250000%', left((t)::text, 900)));
+  t := pg_temp.rb_probe_after((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '20270102100000');
+  res := res || jsonb_build_object('TC_rb_refuses_known_applied_after', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20270102100000%', left((t)::text, 900)));
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());
   res := res || jsonb_build_object('TC_rb_runs', pg_temp.pass(t = 'ok' AND d = '{"added": [], "removed": [], "body": [], "facts": []}'::jsonb, left((jsonb_build_array(t, d))::text, 900)));
@@ -2161,6 +2194,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_list_my_connection_access() FROM 
   t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;
   res := res || jsonb_build_object('TC_rb_refuses_unknown_later', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20261220250000%', left((t)::text, 900)));
+  t := pg_temp.rb_probe_after((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '20270102100000');
+  res := res || jsonb_build_object('TC_rb_refuses_known_applied_after', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20270102100000%', left((t)::text, 900)));
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());
   res := res || jsonb_build_object('TC_rb_runs', pg_temp.pass(t = 'ok' AND d = '{"added": [], "removed": [], "body": [], "facts": []}'::jsonb, left((jsonb_build_array(t, d))::text, 900)));
@@ -2415,6 +2450,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_list_my_connection_access() FROM 
   t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;
   res := res || jsonb_build_object('TC_rb_refuses_unknown_later', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20261220250000%', left((t)::text, 900)));
+  t := pg_temp.rb_probe_after((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '20270102100000');
+  res := res || jsonb_build_object('TC_rb_refuses_known_applied_after', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20270102100000%', left((t)::text, 900)));
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());
   res := res || jsonb_build_object('TC_rb_runs', pg_temp.pass(t = 'ok' AND d = '{"added": [], "removed": [], "body": [], "facts": []}'::jsonb, left((jsonb_build_array(t, d))::text, 900)));
@@ -2669,6 +2706,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_list_my_connection_access() FROM 
   t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;
   res := res || jsonb_build_object('TC_rb_refuses_unknown_later', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20261220250000%', left((t)::text, 900)));
+  t := pg_temp.rb_probe_after((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '20270102100000');
+  res := res || jsonb_build_object('TC_rb_refuses_known_applied_after', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20270102100000%', left((t)::text, 900)));
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());
   res := res || jsonb_build_object('TC_rb_runs', pg_temp.pass(t = 'ok' AND d = '{"added": [], "removed": [], "body": [], "facts": []}'::jsonb, left((jsonb_build_array(t, d))::text, 900)));
@@ -2923,6 +2962,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_list_my_connection_access() FROM 
   t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;
   res := res || jsonb_build_object('TC_rb_refuses_unknown_later', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20261220250000%', left((t)::text, 900)));
+  t := pg_temp.rb_probe_after((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '20270102100000');
+  res := res || jsonb_build_object('TC_rb_refuses_known_applied_after', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20270102100000%', left((t)::text, 900)));
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());
   res := res || jsonb_build_object('TC_rb_runs', pg_temp.pass(t = 'ok' AND d = '{"added": [], "removed": [], "body": [], "facts": []}'::jsonb, left((jsonb_build_array(t, d))::text, 900)));
@@ -3173,6 +3214,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_list_my_connection_access() FROM 
   t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;
   res := res || jsonb_build_object('TC_rb_refuses_unknown_later', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20261220250000%', left((t)::text, 900)));
+  t := pg_temp.rb_probe_after((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'), '20270102100000');
+  res := res || jsonb_build_object('TC_rb_refuses_known_applied_after', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20270102100000%', left((t)::text, 900)));
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
   d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());
   res := res || jsonb_build_object('TC_rb_runs', pg_temp.pass(t = 'ok' AND d = '{"added": [], "removed": [], "body": [], "facts": []}'::jsonb, left((jsonb_build_array(t, d))::text, 900)));
@@ -3183,7 +3226,7 @@ END $h$;
 DO $unitsc6$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; xm jsonb := '{}'; am jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz; stop text;
 BEGIN
-  meta := jsonb_build_object('call', 'c6', 'mode', pg_temp.tx('mode'), 'migration_md5', '0222a92d386cb23d2d7d786596ccd009', 'rollback_md5', '1d6e7ba9dcf972b111769c57f68bd7d5',
+  meta := jsonb_build_object('call', 'c6', 'mode', pg_temp.tx('mode'), 'migration_md5', '0222a92d386cb23d2d7d786596ccd009', 'rollback_md5', '2981c9bb7b790eb88ad406770e450846',
     'server_version_num', current_setting('server_version_num'), 'transaction_timeout', coalesce(current_setting('transaction_timeout', true), 'not on this server'), 'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));
   r := NULL;
   IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
