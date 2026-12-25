@@ -15,6 +15,8 @@ const s = vi.hoisted(() => ({
   accept: { data: null as unknown, error: null as unknown },
   roleRows: new Set<string>(),
   signedOut: 0,
+  audit: [] as Array<Record<string, unknown>>,
+  auditError: null as { code: string; message: string } | null,
 }));
 
 function serviceTable(name: string) {
@@ -26,7 +28,11 @@ function serviceTable(name: string) {
     error: null,
   });
   b.single = b.maybeSingle;
-  b.insert = async () => { s.log.push(`svc.from(${name}).insert`); return { error: null }; };
+  b.insert = async (row: Record<string, unknown>) => {
+    if (name === 'admin_audit_logs') { s.audit.push(row); return { error: s.auditError }; }
+    s.log.push(`svc.from(${name}).insert`);
+    return { error: null };
+  };
   b.delete = () => { s.log.push(`svc.from(${name}).delete`); return b; };
   return b;
 }
@@ -36,14 +42,13 @@ vi.mock('@/lib/supabase/server', () => ({
     auth: {
       exchangeCodeForSession: async () => ({ error: null }),
       signOut: async () => { s.signedOut++; return { error: null }; },
+      // The cookie session names another user, so an actor taken from it is visible.
+      getSession: async () => ({ data: { session: { user: { id: 'cookie-user-fixture' } } }, error: null }),
       getUser: async () => ({
         data: { user: { id: 'user-fixture-1', email: 'Person@Example.test', app_metadata: { provider: 'azure' } } },
       }),
     },
-    rpc: async (fn: string, args: { p_action?: string; p_metadata?: Record<string, unknown> }) => {
-      if (fn === 'log_admin_action') s.log.push(`audit:${args.p_action}:${String(args.p_metadata?.reason ?? '')}`);
-      return { data: null, error: null };
-    },
+    rpc: async (fn: string) => { s.log.push(`session.rpc:${fn}`); return { data: null, error: null }; },
     from: () => {
       const b: Record<string, unknown> = {};
       b.select = () => b;
@@ -64,8 +69,14 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 
 import { GET } from '@/app/auth/callback/route';
+import { writeSignInAuditEvent, type SignInAuditAction } from '@/lib/auth/signInAudit';
 
-const call = () => GET(new Request('https://admin.test/auth/callback?code=fixture-code'));
+const call = (headers: Record<string, string> = {}) =>
+  GET(new Request('https://admin.test/auth/callback?code=fixture-code', { headers }));
+
+/** The written audit rows as [action, actor, reason]. */
+const auditRows = () => s.audit.map((r) => [r.action, r.actor_id, (r.metadata as { reason?: string }).reason]);
+const LOGIN = ['auth.login', 'user-fixture-1', undefined];
 
 let errSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -75,7 +86,10 @@ beforeEach(() => {
   s.accept = { data: { success: true, assigned: true, user_id: 'user-fixture-1', role: 'support-agent' }, error: null };
   s.roleRows = new Set();
   s.signedOut = 0;
+  s.audit = [];
+  s.auditError = null;
   errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  errSpy.mockClear();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
 
@@ -104,7 +118,7 @@ describe('auth callback invitation accept (BACKLOG-4168)', () => {
     expect(res.headers.get('location')).toBe('https://admin.test/login?error=not_authorized');
     expect(s.signedOut).toBe(1);
     expect(errSpy.mock.calls.some((c: unknown[]) => String(c[0]).includes('Invitation not accepted') && c[1] === '42501')).toBe(true);
-    expect(s.log).toContain('audit:auth.login_denied:invitation_not_accepted');
+    expect(auditRows()).toEqual([LOGIN, ['auth.login_denied', 'user-fixture-1', 'invitation_not_accepted']]);
   });
 
   it('an existing internal user with a stale invitation: refusal keeps the role and the login', async () => {
@@ -124,14 +138,14 @@ describe('auth callback invitation accept (BACKLOG-4168)', () => {
     expect(s.log.some((l) => l.startsWith('svc.rpc:'))).toBe(false);
     expect(s.log).not.toContain('svc.from(users).insert');
     expect(res.headers.get('location')).toBe('https://admin.test/login?error=not_authorized');
-    expect(s.log).toContain('audit:auth.login_denied:no_internal_role');
+    expect(auditRows()).toEqual([LOGIN, ['auth.login_denied', 'user-fixture-1', 'no_internal_role']]);
   });
 
   it('{assigned:false} keeps the no-invitation behaviour', async () => {
     s.accept = { data: { success: true, assigned: false }, error: null };
     const res = await call();
     expect(res.headers.get('location')).toBe('https://admin.test/login?error=not_authorized');
-    expect(s.log).toContain('audit:auth.login_denied:no_internal_role');
+    expect(auditRows()).toEqual([LOGIN, ['auth.login_denied', 'user-fixture-1', 'no_internal_role']]);
   });
 
   it('an existing users row is not inserted again', async () => {
@@ -139,5 +153,48 @@ describe('auth callback invitation accept (BACKLOG-4168)', () => {
     await call();
     expect(s.log).not.toContain('svc.from(users).insert');
     expect(s.log).toContain(ACCEPT);
+  });
+});
+
+describe('auth callback sign-in audit events (BACKLOG-4298)', () => {
+  it('writes the whole login row through the service client', async () => {
+    await call({ 'x-forwarded-for': '203.0.113.7, 198.51.100.2', 'user-agent': 'fixture-agent' });
+    expect(s.audit).toEqual([{
+      actor_id: 'user-fixture-1',
+      action: 'auth.login',
+      target_type: 'user',
+      target_id: 'user-fixture-1',
+      metadata: { email: 'Person@Example.test', source: 'admin_portal', provider: 'azure' },
+      ip_address: '203.0.113.7',
+      user_agent: 'fixture-agent',
+    }]);
+    expect(s.log.filter((l) => l.startsWith('session.rpc:'))).toEqual([]);
+  });
+
+  it.each([
+    ['no address header', {}],
+    ['a value that is not an address', { 'x-forwarded-for': 'unknown' }],
+    ['an address with a zone id', { 'x-forwarded-for': 'fe80::1%en0' }],
+  ])('writes a null address for %s', async (_name, headers) => {
+    await call(headers as Record<string, string>);
+    expect(s.audit.map((r) => r.ip_address)).toEqual([null]);
+  });
+
+  it('a returned insert error is logged without personal data and sign-in continues', async () => {
+    s.auditError = { code: '23503', message: 'fixture message naming Person@Example.test' };
+    const res = await call();
+    expect(res.headers.get('location')).toBe('https://admin.test/dashboard');
+    expect(errSpy.mock.calls).toEqual([['[sign-in-audit] Write failed:', 'auth.login', '23503']]);
+  });
+
+  it('refuses an action outside the allow-list', async () => {
+    await writeSignInAuditEvent({
+      action: 'user.suspend' as unknown as SignInAuditAction,
+      userId: 'user-fixture-1',
+      metadata: {},
+      request: new Request('https://admin.test/'),
+    });
+    expect(s.audit).toEqual([]);
+    expect(errSpy.mock.calls).toEqual([['[sign-in-audit] Unknown action, not written:', 'user.suspend']]);
   });
 });

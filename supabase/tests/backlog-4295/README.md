@@ -13,6 +13,13 @@ Checks: `python3 -I gen.py check`, `python3 -I gen.py selftest`, and the negativ
 `python3 -I gen.py selftest --control-green-ok` (must exit 1). All three run in CI (Harness Python Gates, part rest).
 `python3 -I gen.py bodies` prints every pinned body md5; `python3 -I gen.py footprint` what the calls write.
 
+## Production list
+
+An entry of the production release list, sitting 4: `../backlog-4272-release/gen_4293s4.py`. The marker at the end of line 1 of the apply
+file was added for that list; without it the file is the one sent on the hosted test database. `postcheck-20261231100000.sql` of this
+folder is not listed: it returns a row and does not raise. The list has a read that asks its terms and raises.
+`DRAFT-ROLLBACK-LIST-20261231100000.txt` is made by the same generator.
+
 ## Post-check after a committed apply
 
 `postcheck-20261231100000.sql` is one read-only SELECT and answers one row: `all_ok` must be true and `failed` empty. It asserts
@@ -53,8 +60,8 @@ BACKLOG-4276, 20261230100000 and 20261230110000 of BACKLOG-4293) write none of t
 
 Rollback, in this order:
 
-1. 20270101100000 (BACKLOG-4297), once it is applied. `rollback-20261231100000.sql` refuses while any later version is in the
-   ledger.
+1. 20270102100000 (BACKLOG-4293 phase 2b), then 20270101100000 (BACKLOG-4297), once they are applied. `rollback-20261231100000.sql`
+   refuses while any later version is in the ledger.
 2. 20261231100000 (this migration).
 3. 20261230110000, 20261230100000, 20261229110000, 20261229100000.
 4. The rest, newest first: 20261222130000 to 20261222100000, 20261221115000 to 20261221100000, 20261220190000 and older.
@@ -64,9 +71,9 @@ While 20261231100000 is applied:
 - These rollbacks refuse ("later version in the ledger"): 20261217100000, 20261217110000, 20261217120000, 20261220110000,
   20261220120000, 20261220130000, 20261220160000, 20261220170000, 20261220180000, 20261220190000, 20261229100000,
   20261229110000, 20261230100000, 20261230110000.
-- These do not look at it: 20261221100000, 20261221110000, 20261221115000 (they stop at versions of their own item).
-  Rolling back 20261221100000 first puts the readers' earlier signatures back: the two message functions then raise a
-  database error, and this rollback refuses until 20261221100000 is applied again.
+- 20261221100000's refuses while `web_list_deal_messages` or `web_get_message` exists: it would put the readers' earlier
+  signatures back and break the two message functions.
+- These do not look at it: 20261221110000, 20261221115000 (they stop at versions of their own item).
 - Rollbacks not named here have no later-version rule.
 - A migration with a lower version that is applied after this one can be rolled back only after this one is.
 

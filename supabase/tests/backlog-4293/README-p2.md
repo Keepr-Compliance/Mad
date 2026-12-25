@@ -276,3 +276,11 @@ group and an admin. The 4276 T5 cost check also reads this policy: re-run it at 
 - `broker-portal` `reviewAccess.ts:51` still calls `can_review_submission(org)` per organization: the portal's own review
   gate must move to the per-submission predicate.
 - Not covered at runtime here: the report-access arm of `submission_attempts_select` (no internal-report persona).
+
+## Production list
+
+An entry of the production release list, sitting 4: `../backlog-4272-release/gen_4293s4.py`. The marker at the end of line 1 of
+`apply-20261230110000.sql` was added for that list; without it the file is the one sent on the hosted test database. `postcheck-20261230110000.sql` of
+this folder is not listed: it returns a row and does not raise. The list has a read that asks its terms and raises.
+`DRAFT-ROLLBACK-LIST-20261230110000.txt` is made by the same generator. Its rollback does not look whether a brokerage has a live group; the read before it in the draft rollback
+lists does and refuses.

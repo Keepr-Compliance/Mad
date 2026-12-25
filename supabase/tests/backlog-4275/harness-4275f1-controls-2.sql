@@ -1676,6 +1676,10 @@ BEGIN
   IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000') THEN
     bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000'));
   END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+              AND p.proname IN ('web_list_deal_messages', 'web_get_message')) THEN                              /*RB:web*/
+    bad := bad || 'the web message wrappers of 20261231100000 call the readers this drops: roll that version back first'::text;
+  END IF;
   -- bodies first: a database without 20261221100000 (its columns absent) is refused above, before any statement names them
   IF cardinality(bad) = 0 THEN
     IF EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.text_content IS NOT NULL OR f.text_state <> 'none') THEN
@@ -2169,6 +2173,10 @@ BEGIN
   -- a later version of THIS item (the same day; BACKLOG-4275 S4 5556af96): other items' later versions do not depend on it
   IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000') THEN
     bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000'));
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+              AND p.proname IN ('web_list_deal_messages', 'web_get_message')) THEN                              /*RB:web*/
+    bad := bad || 'the web message wrappers of 20261231100000 call the readers this drops: roll that version back first'::text;
   END IF;
   -- bodies first: a database without 20261221100000 (its columns absent) is refused above, before any statement names them
   IF cardinality(bad) = 0 THEN
@@ -3852,7 +3860,7 @@ DECLARE res jsonb := '{}'; base jsonb := '{}'; um jsonb := '{}'; meta jsonb; mai
   t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'c2', 'migration_md5', 'f23f96514b2b81acc6c0d947363b4730', 'rollback_md5', '810f8eb6f61abced25d4cc7fe6bc6db4',
+  meta := jsonb_build_object('call', 'c2', 'migration_md5', 'f23f96514b2b81acc6c0d947363b4730', 'rollback_md5', '18a41f42c2d48ac47fd3b27778b61929',
     'live', (SELECT jsonb_object_agg(x.sig, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.sig)))
                FROM unnest(ARRAY['public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', 'public._mcp_r_get_message(uuid,integer)', 'public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)', 'public.mcp_get_message(text,bytea,text,text,integer)']) x(sig)),
     'setup_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0') - started) * 1000, 2),

@@ -21,6 +21,7 @@ import sessionService from "../sessionService";
 import supabaseService from "../supabaseService";
 import logService from "../logService";
 import { getMainWindow } from "../../windowRegistry";
+import { redactEmail } from "../../utils/redactSensitive";
 import { clearWindowLock, isWindowLocked } from "./lockState";
 import { resetIpcLockRefusalLog } from "./ipcLockGate";
 import { resetDroppedPushLog } from "./mainWindowGuards";
@@ -29,8 +30,12 @@ import { isSessionFileAwaitingWrite } from "../sessionFileState";
 import { signOutLocalSession } from "../../handlers/sessionSignOut";
 import { stopHeldWorkBeforeSignOut } from "./backgroundHold";
 
-/** Whether the lock screen names whose Keepr it is. Owner decision F-L8; default: not shown. */
-export const LOCK_SCREEN_SHOWS_ACCOUNT = false;
+/**
+ * Whether the lock screen names the locked account. Owner decision F-L8
+ * (2026-12-25): yes, as a masked e-mail only. It is the one exception to "no
+ * user data while locked": never the display name, never the full address.
+ */
+export const LOCK_SCREEN_SHOWS_ACCOUNT = true;
 
 export type UnlockRefusal = "other_account" | "account_unknown" | "database_closed";
 
@@ -260,13 +265,49 @@ export function lockedSignOutOnly(): boolean {
   return isSessionFileAwaitingWrite() === true;
 }
 
-/** `lock:get-state`. No account data unless LOCK_SCREEN_SHOWS_ACCOUNT. */
+/**
+ * The stored account's e-mail, masked here in main so the full address never
+ * reaches the window. null when there is no usable address: none, not an
+ * address, or a `@unknown.local` placeholder.
+ */
+function maskedAccountEmail(stored: User | null): string | null {
+  const email = stored?.email ?? "";
+  if (!/^[^@]+@[^@]+$/.test(email) || email.endsWith("@unknown.local")) return null;
+  return redactEmail(email);
+}
+
+/** How long `lock:get-state` waits for the stored account before answering without it. */
+export const LOCK_ACCOUNT_READ_TIMEOUT_MS = 1_000;
+
+/**
+ * `lockedAccount()`, waiting at most `LOCK_ACCOUNT_READ_TIMEOUT_MS`; null after
+ * that. The read waits behind every session.json write, so it can be slow. A
+ * late result is ignored (`Promise.race` also handles a late rejection).
+ */
+async function lockedAccountBounded(): Promise<User | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lockedAccount(),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), LOCK_ACCOUNT_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * `lock:get-state`. The only account data is the stored account's masked
+ * e-mail (`account.name`), and only while locked. `locked` and `signOutOnly`
+ * are decided before the session read and do not depend on it.
+ */
 export async function lockStateForWindow(showAccount: boolean = LOCK_SCREEN_SHOWS_ACCOUNT): Promise<WindowLockView> {
   const locked = isWindowLocked();
   if (!locked) return { locked };
   const base: WindowLockView = lockedSignOutOnly() ? { locked, signOutOnly: true } : { locked };
   if (!showAccount) return base;
-  const stored = await lockedAccount();
-  const name = stored?.display_name || stored?.email || "";
+  const name = maskedAccountEmail(await lockedAccountBounded());
   return name ? { ...base, account: { name } } : base;
 }

@@ -133,7 +133,10 @@ smaller call files (fewer units per call, `CALL_SIZE` in `harness_t2.py`), sized
   `../backlog-4263-prod/`). They are the per-version checks of earlier states; `postcheck-20261220190000.sql` and
   `postcheck-final-4276t5.sql` are the checks for this state.
 
-#### T5 controls (`gen_t5.py` writes four staged calls; WRITTEN, NOT SENT)
+#### T5 controls (`gen_t5.py` writes four staged calls)
+
+Sent rolled back on the hosted test database on 2026-12-21, judged `T5 controls: OK` (75b6b636); 20261220190000 was applied there
+the same day and kept (056e5893).
 
 For the hosted test database with 20261220180000 applied and kept and 20261220190000 NOT applied; never production. Each
 call file is many top-level statements sent as one call (one implicit transaction): statement_timeout 45 s, lock_timeout
@@ -195,7 +198,11 @@ that function until the unit ends.
   and, on the 4275 branches, `postcheck-final-4275f1/f2/f3.sql`. They are checks of earlier states;
   `postcheck-20261229110000.sql` and `postcheck-final-4276t6.sql` are the checks for this state.
 
-#### T6 controls (`gen_t6.py` writes two staged calls; WRITTEN, NOT SENT)
+#### T6 controls (`gen_t6.py` writes two staged calls)
+
+Sent rolled back on the hosted test database on 2026-12-24, judged `T6 controls: OK` (fdb511cd); 20261229110000 was applied there
+the same day and kept (d45cf1c4). The controls files refuse on that database while it is applied. Production: not applied; its
+release list card is made by `../backlog-4272-release/gen_4276s3.py`.
 
 For the hosted test database with 20261220180000 applied and kept and 20261229110000 NOT applied; never production. Each
 call is one transaction that ends in `RAISE EXCEPTION 'CONTROLS-ANSWER <call> <json>'`: nothing persists;
