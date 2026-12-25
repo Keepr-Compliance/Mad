@@ -104,7 +104,14 @@ describe('migration 20261217120000 (approval page version 3)', () => {
       // BACKLOG-4276 PR-3: the one later bump, 3 -> 4 (the team wording; claims 007dc7dc, 3b820590), refusing unless 3 —
       // its guard is checked in team-readers-4276.test.ts; every other later migration still must not set the version
       if (f === '20261220170000_backlog_4276_team_wording.sql') continue;
-      expect([f, /notice_version\s*=/.test(t)]).toEqual([f, false]);
+      // BACKLOG-4275 PR-2a re-creates get_my_cloud_autosave_state, whose body compares the Keepr Cloud settings row's own
+      // notice version (`s.notice_version = v_cur`): a comparison of another table, not a write of the approval version
+      // BACKLOG-4275 PR-2b re-creates set_my_cloud_autosave unchanged in that part: turning Keepr Cloud on writes the
+      // Keepr Cloud settings row's own notice version (`SET enabled = true, notice_version = p_notice_version`), not the
+      // approval version (mcp_settings)
+      const u = f === '20261221110000_backlog_4275_file_writes.sql' ? t.split('s.notice_version = v_cur').join('')
+        : f === '20261221115000_backlog_4275_files_off.sql' ? t.split('SET enabled = true, notice_version = p_notice_version').join('') : t;
+      expect([f, /notice_version\s*=/.test(u)]).toEqual([f, false]);
     }
   });
 
@@ -124,6 +131,8 @@ describe('migration 20261217120000 (approval page version 3)', () => {
       // gate read the other way: which connections connecting again would help
       '20261220200000_backlog_4276_team_connect.sql: AND c.notice_version >= public._mcp_team_min_notice())                         /*TEAMCONN:version*/',
       '20261220200000_backlog_4276_team_connect.sql: AND c.notice_version < public._mcp_templates_min_notice()                  /*RECONNECT:version*/',
+      // BACKLOG-4275 PR-1: the files gate (_mcp_files_min_notice, 5: above today's page)
+      '20261221100000_backlog_4275_files_gate.sql: AND c.notice_version >= public._mcp_files_min_notice())   /*FILESGATE:version*/',
     ]);
   });
 });

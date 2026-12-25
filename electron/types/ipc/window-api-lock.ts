@@ -29,7 +29,11 @@ export const LOCKED_SIGN_IN_ERROR_CODES = {
 
 export interface WindowLockView {
   locked: boolean;
-  /** Present only while locked AND when main is built to show whose Keepr it is. */
+  /**
+   * Present only while locked AND when the stored account has a usable e-mail.
+   * `name` is that e-mail masked by main (first letter and domain); no other
+   * account data is sent.
+   */
   account?: { name: string };
   /**
    * BACKLOG-4274 (L3b): present (true) only while locked AND the last sign-in's

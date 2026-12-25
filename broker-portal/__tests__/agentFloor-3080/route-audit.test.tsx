@@ -46,7 +46,7 @@ const mockGetUser = jest.fn();
  * refusal rows assert on is unchanged. Every other RPC answers null.
  *
  * BACKLOG-3917: production's definitions of this function,
- * can_create_own_checklist_templates and can_review_submission now also
+ * can_create_own_checklist_templates and can_review_submission(_of) now also
  * require member_status_grants_access(license_status) (migration
  * 20261014002359). The three emulations below KEEP the earlier shape on
  * purpose: the BACKLOG-3917 block at the end of this file proves the portal
@@ -106,14 +106,17 @@ function canCreateOwnChecklistTemplates(orgId: unknown): boolean {
   );
 }
 /**
- * can_review_submission, transcribed from
- * supabase/migrations/20260925073000_backlog_3477_submission_checklist_review.sql
- * §3: the caller is a member of p_org_id with role broker / admin / it_admin.
+ * can_review_submission_of (20261230100000_backlog_4293_groups.sql): the
+ * caller is a member of p_org_id with role broker / admin / it_admin
+ * (can_review_submission, 20260925073000 §3) AND the group rule for
+ * p_submitter. No organization here has groups, except that a submitter in
+ * `mockOutsideMyGroups` is one the caller does not review.
  * No feature term (the reviewer RPCs check the feature themselves).
  */
 const SUBMISSION_REVIEWER_ROLES = ['broker', 'admin', 'it_admin'];
-function canReviewSubmission(orgId: unknown): boolean {
-  return (mockEmulator.state.rows.organization_members ?? []).some(
+let mockOutsideMyGroups: string[] = [];
+function canReviewSubmissionOf(orgId: unknown, submitter: unknown): boolean {
+  return !mockOutsideMyGroups.includes(submitter as string) && (mockEmulator.state.rows.organization_members ?? []).some(
     (m) =>
       m.organization_id === orgId &&
       m.user_id === FIXTURE_USER_ID &&
@@ -128,8 +131,8 @@ const mockRpc = jest.fn(async (name: string, args?: Record<string, unknown>) =>
     ? { data: canEditChecklistTemplates(args?.p_org_id), error: null }
     : name === 'can_create_own_checklist_templates'
       ? { data: canCreateOwnChecklistTemplates(args?.p_org_id), error: null }
-    : name === 'can_review_submission'
-      ? { data: canReviewSubmission(args?.p_org_id), error: null }
+    : name === 'can_review_submission_of'
+      ? { data: canReviewSubmissionOf(args?.p_org_id, args?.p_submitter), error: null }
     : name === 'broker_report_def_get'
       ? { data: mockSharedReportDefinition(args?.p_def), error: null }
       : { data: null, error: null }
@@ -571,6 +574,35 @@ const MCP_GATED_PAGES: Record<string, PageEntry> = {
   },
 };
 
+/**
+ * BACKLOG-4295 PR-2: My deals. No portal-side role or plan gate: every read is a web_* function through the session
+ * client, and the DATABASE refuses (not_signed_in, impersonating, not_entitled). So every persona gets the page
+ * element (here the emulator answers null, which the page shows as its error text), and the checks are that it reads
+ * no table, calls nothing but web_* functions and writes nothing. Refusal states: __tests__/deals-4295.
+ */
+const CLOUD_GATED_PAGES: Record<string, PageEntry> = {
+  'app/dashboard/deals/page.tsx': {
+    invoke: async () => (await import('@/app/dashboard/deals/page')).default({ searchParams: Promise.resolve({}) }),
+    refused: { element: 'div' },
+  },
+  'app/dashboard/deals/[id]/page.tsx': {
+    invoke: async () =>
+      (await import('@/app/dashboard/deals/[id]/page')).default({
+        params: Promise.resolve({ id: OWN_SUBMISSION_ID }),
+        searchParams: Promise.resolve({}),
+      }),
+    refused: { element: 'div' },
+  },
+  'app/dashboard/deals/[id]/messages/[messageId]/page.tsx': {
+    invoke: async () =>
+      (await import('@/app/dashboard/deals/[id]/messages/[messageId]/page')).default({
+        params: Promise.resolve({ id: OWN_SUBMISSION_ID, messageId: OWN_SUBMISSION_ID }),
+        searchParams: Promise.resolve({}),
+      }),
+    refused: { element: 'div' },
+  },
+};
+
 const PLAN_GATED_ADMITTED = {
   'brokerage agent': [brokerageMembership('agent')],
   '[brokerage agent, personal-org owner]': [brokerageMembership('agent'), personalMembership()],
@@ -594,6 +626,8 @@ const users = () => import('@/lib/actions/bulkUpdateRole');
 const scim = () => import('@/lib/actions/scim');
 const checklists = () => import('@/lib/actions/checklists');
 const submissionChecklists = () => import('@/lib/actions/submissionChecklists');
+const organizationGroups = () => import('@/lib/actions/organizationGroups');
+const GROUP_ID = '00000000-0000-4000-8000-0000004293a1'; // pii-allow-uuid: invented fixture id
 
 /** Everything above the floor. 6 user-admin + 11 in scim.ts. */
 const REFUSED_ACTIONS: Record<string, ActionEntry> = {
@@ -681,6 +715,12 @@ const REFUSED_ACTIONS: Record<string, ActionEntry> = {
   'lib/actions/domainCapture.ts#cancelCapture': act(() => import('@/lib/actions/domainCapture'), 'cancelCapture', '00000000-0000-4000-8000-000000003962'), // pii-allow-uuid: invented fixture id
   // BACKLOG-4276 PR-4: the brokerage switch for AI team tools; admin of the brokerage only, refused before any rpc.
   'lib/actions/aiTeamTools.ts#setAiTeamToolsEnabled': act(() => import('@/lib/actions/aiTeamTools'), 'setAiTeamToolsEnabled', true),
+  // BACKLOG-4293 phase 5: the groups screens; admin and IT admin only, organization from the server
+  'lib/actions/organizationGroups.ts#createGroup': act(organizationGroups, 'createGroup', 'Audit group', [{ userId: FIXTURE_USER_ID, part: 'agent' }]),
+  'lib/actions/organizationGroups.ts#findCreatedGroup': act(organizationGroups, 'findCreatedGroup', ['Audit group'], []),
+  'lib/actions/organizationGroups.ts#saveGroup': act(organizationGroups, 'saveGroup', GROUP_ID, { name: 'Audit group', people: [] }, { name: 'Before', members: [] }),
+  'lib/actions/organizationGroups.ts#archiveGroup': act(organizationGroups, 'archiveGroup', GROUP_ID),
+  'lib/actions/organizationGroups.ts#savePersonGroups': act(organizationGroups, 'savePersonGroups', FIXTURE_USER_ID, [{ groupId: GROUP_ID, part: 'agent', expected: null }]),
 };
 
 /**
@@ -703,7 +743,7 @@ const OWN_GATE_ACTIONS: Record<string, ActionEntry> = {
 /**
  * BACKLOG-3477: the submission review writes carry their own gate,
  * lib/submissions/reviewAccess.ts (requireSubmissionReviewer): the submission
- * is read under RLS, then can_review_submission(its org) decides. Refused to a
+ * is read under RLS, then can_review_submission_of(its org, its submitter) decides. Refused to a
  * brokerage agent and to the personal-org owner (no reviewer row in the
  * submission's organization); admitted to a brokerage admin. The only table
  * read before refusal is transaction_submissions (the RLS-scoped lookup of the
@@ -818,6 +858,11 @@ const REFUSALS: Record<string, Outcome | Record<Persona, Outcome>> = {
   'lib/actions/scim.ts#updateJitStatus': NOT_AUTHORIZED_THROW,
   'lib/actions/scim.ts#listScimSyncLogs': NOT_AUTHORIZED_THROW,
   'lib/actions/aiTeamTools.ts#setAiTeamToolsEnabled': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#createGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#findCreatedGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#saveGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#archiveGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#savePersonGroups': { returned: { ok: false, error: 'not_allowed' } },
 };
 const OWN_GATE_REFUSALS: Record<string, Outcome> = {
   'lib/actions/checklists.ts#saveChecklistTemplate': {
@@ -1147,6 +1192,38 @@ function discoverServerActions(): string[] {
   return found.sort();
 }
 
+/**
+ * BACKLOG-4293: the source of each export, from its declaration to the next
+ * top-level export (or the end of the file).
+ */
+function exportBody(source: string, name: string): string {
+  const at = source.search(new RegExp(`^export\\s+(?:async\\s+)?(?:function\\s*\\*?|const|let|var)\\s+${name}\\b`, 'm'));
+  if (at < 0) return '';
+  const next = source.slice(at + 1).search(/^export\s/m);
+  return next < 0 ? source.slice(at) : source.slice(at, at + 1 + next);
+}
+
+/**
+ * A server module that works on submissions: it names a submission table, the
+ * attachment bucket or a submission function, takes a submission id, or imports
+ * a submission helper. Read on the code without comments.
+ */
+const SUBMISSION_SOURCE =
+  /transaction_submissions|submission-attachments|['"`]submission_\w+['"`]|['"`]\w+_submission_\w+['"`]|\bsubmission_?id\b|@\/lib\/submissions\/|\/submissions\/\w+['"]/i;
+function worksOnSubmissions(source: string): boolean {
+  return SUBMISSION_SOURCE.test(source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''));
+}
+
+/** Every submission action must pass this before anything else it does with the submission. */
+const SUBMISSION_GATE = /const reviewer = await requireSubmissionReviewer\(submissionId\);\s*if \(!reviewer\) return /;
+/** The submission actions of a module that do not. */
+function ungatedSubmissionActions(source: string): string[] {
+  if (!worksOnSubmissions(source)) return [];
+  return [...runtimeExports(source), ...inlineServerFunctions(source)].filter(
+    (name) => !SUBMISSION_GATE.test(exportBody(source, name))
+  );
+}
+
 describe('discovery can see what it claims to see', () => {
   it('keys Windows-shaped paths the same as POSIX ones', () => {
     const root = 'C:\\repo\\broker-portal';
@@ -1182,7 +1259,7 @@ describe('discovery can see what it claims to see', () => {
     const pages = discoverDashboardPages();
     expect(pages).toContain('app/dashboard/page.tsx');
     expect(pages).toContain('app/dashboard/users/[id]/page.tsx');
-    expect(pages.length).toBe(24); // base 19; BACKLOG-4238: + account/ai-apps, account/ai-apps/connect/[requestId]; BACKLOG-3513 PR-3b: + reports/d/[id]; BACKLOG-3962: + settings/domain; BACKLOG-3513 PR-3a: + reports/submissions; BACKLOG-3505: + reports; BACKLOG-4007: - people (now a card on settings, /dashboard/people redirects in next.config.mjs); BACKLOG-4007 PR-3: + setup
+    expect(pages.length).toBe(27); // base 19; BACKLOG-4295 PR-2: + deals, deals/[id], deals/[id]/messages/[messageId]; BACKLOG-4238: + account/ai-apps, account/ai-apps/connect/[requestId]; BACKLOG-3513 PR-3b: + reports/d/[id]; BACKLOG-3962: + settings/domain; BACKLOG-3513 PR-3a: + reports/submissions; BACKLOG-3505: + reports; BACKLOG-4007: - people (now a card on settings, /dashboard/people redirects in next.config.mjs); BACKLOG-4007 PR-3: + setup
   });
 
   it('finds route handlers, keyed POSIX on any OS (R8)', () => {
@@ -1221,7 +1298,7 @@ describe('discovery can see what it claims to see', () => {
     const actions = discoverServerActions();
     expect(actions).toContain('lib/actions/bulkUpdateRole.ts#bulkUpdateRole');
     expect(actions).toContain('lib/actions/scim.ts#listScimSyncLogs');
-    expect(actions.length).toBe(72); // base 58; BACKLOG-4276 PR-4: + setAiTeamToolsEnabled; BACKLOG-4238: + approveAiApp, denyAiApp, disconnectAiApp, disconnectAllAiApps; BACKLOG-3962 PR4a: + setBlockSoloSignups, desktopJitJoin; BACKLOG-3962 join now: + joinNowSelf; BACKLOG-3962 PR3a: + startCapture, cancelCapture, optOutSelf; BACKLOG-3962: + createDomainClaim, checkDomainClaim, withdrawDomainClaim; BACKLOG-3854: + addSeats, openBrokerageBillingPortal; BACKLOG-4019: + setAutoRenew; BACKLOG-4007 People v2: + invitePerson, getMyPhone, setMyPhone, - setOrgBillingLogin; BACKLOG-4007 PR-4: + 4 People actions; BACKLOG-4007 PR-3: + completeBillingSetup, askAboutPrice; BACKLOG-3991: + setMemberName, syncDesktopIdpNames; BACKLOG-3851: + setMemberLicense; BACKLOG-3607: + removeChecklistAtReview, restoreChecklistAtReview; BACKLOG-3847: + 4 Agent plan actions; BACKLOG-3848: + endAgentPlanNow, startCardUpdate, confirmCardUpdate, updateBillingContact
+    expect(actions.length).toBe(77); // base 58; BACKLOG-4293 phase 5: + createGroup, findCreatedGroup, saveGroup, archiveGroup, savePersonGroups; BACKLOG-4276 PR-4: + setAiTeamToolsEnabled; BACKLOG-4238: + approveAiApp, denyAiApp, disconnectAiApp, disconnectAllAiApps; BACKLOG-3962 PR4a: + setBlockSoloSignups, desktopJitJoin; BACKLOG-3962 join now: + joinNowSelf; BACKLOG-3962 PR3a: + startCapture, cancelCapture, optOutSelf; BACKLOG-3962: + createDomainClaim, checkDomainClaim, withdrawDomainClaim; BACKLOG-3854: + addSeats, openBrokerageBillingPortal; BACKLOG-4019: + setAutoRenew; BACKLOG-4007 People v2: + invitePerson, getMyPhone, setMyPhone, - setOrgBillingLogin; BACKLOG-4007 PR-4: + 4 People actions; BACKLOG-4007 PR-3: + completeBillingSetup, askAboutPrice; BACKLOG-3991: + setMemberName, syncDesktopIdpNames; BACKLOG-3851: + setMemberLicense; BACKLOG-3607: + removeChecklistAtReview, restoreChecklistAtReview; BACKLOG-3847: + 4 Agent plan actions; BACKLOG-3848: + endAgentPlanNow, startCardUpdate, confirmCardUpdate, updateBillingContact
   });
 });
 
@@ -1246,6 +1323,23 @@ describe('reports pages with the shipped registry (BACKLOG-3505, BACKLOG-3513 PR
   });
 });
 
+describe('My deals pages (BACKLOG-4295 PR-2): the database decides, the portal reads no table', () => {
+  const personas = { ...PERSONAS, 'brokerage admin': ADMIN } as Record<string, readonly Row[]>;
+  const cases = Object.keys(CLOUD_GATED_PAGES).flatMap((file) => Object.keys(personas).map((n) => [file, n] as const));
+  it.each(cases)('%s for the %s: renders, reads no table, calls only web_* functions, writes nothing', async (file, n) => {
+    given(personas[n]);
+    const from = jest.spyOn(mockEmulator, 'from');
+    const rpcBefore = mockRpc.mock.calls.length;
+    expect(await run(CLOUD_GATED_PAGES[file].invoke)).toEqual(CLOUD_GATED_PAGES[file].refused);
+    expect(from).not.toHaveBeenCalled();
+    const names = mockRpc.mock.calls.slice(rpcBefore).map((c) => c[0]);
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toMatch(/^web_/);
+    expect(mockEmulator.state.writes).toEqual([]);
+    from.mockRestore();
+  });
+});
+
 describe('set completeness', () => {
   it('every dashboard page is classified exactly once', () => {
     const classified = [
@@ -1256,6 +1350,7 @@ describe('set completeness', () => {
       ...Object.keys(BILLING_PAGES),
       ...Object.keys(REPORTS_PAGES),
       ...Object.keys(MCP_GATED_PAGES),
+      ...Object.keys(CLOUD_GATED_PAGES),
     ];
     expect(new Set(classified).size).toBe(classified.length);
     expect(discoverDashboardPages()).toEqual([...classified].sort());
@@ -1278,6 +1373,44 @@ describe('set completeness', () => {
     expect(Object.keys(AGENT_ACTION_OUTCOMES).sort()).toEqual(Object.keys(OWN_GATE_ACTIONS).sort());
     for (const name of Object.keys(READS_BEFORE_REFUSAL)) expect(REFUSED_ACTIONS).toHaveProperty([name]);
     expect(discoverServerActions()).toEqual([...classified].sort());
+  });
+
+  it('BACKLOG-4293: every server action on a submission asks the per-submission question first', () => {
+    const files = ['app', 'lib', 'components']
+      .flatMap((d) => walk(join(ROOT, d)))
+      .filter((f) => /\.(ts|tsx|js|jsx)$/.test(f));
+    const onSubmissions: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8');
+      const inline = inlineServerFunctions(source);
+      if (!isUseServerModule(source) && inline.length === 0) continue;
+      if (!worksOnSubmissions(source)) continue;
+      expect([repoKey(file), ungatedSubmissionActions(source)]).toEqual([repoKey(file), []]);
+      for (const name of [...runtimeExports(source), ...inline]) onSubmissions.push(`${repoKey(file)}#${name}`);
+    }
+    // The scan finds the actions there are, and each one is run below.
+    expect(onSubmissions.sort()).toEqual(Object.keys(REVIEWER_ACTIONS).sort());
+  });
+
+  it('BACKLOG-4293: the scan sees an action without the question', () => {
+    const gate = 'const reviewer = await requireSubmissionReviewer(submissionId);\n  if (!reviewer) return no;\n';
+    const action = (name: string, body: string) => `export async function ${name}(submissionId: string) {\n  ${body}\n}\n`;
+    const read = "await supabase.from('transaction_submissions').select('*').eq('id', submissionId);";
+    expect(ungatedSubmissionActions(`'use server';\n${action('a', gate + read)}`)).toEqual([]);
+    expect(ungatedSubmissionActions(`'use server';\n${action('a', read)}`)).toEqual(['a']);
+    // A gated neighbour does not vouch for it, before or after.
+    expect(ungatedSubmissionActions(`'use server';\n${action('a', gate + read)}${action('b', read)}`)).toEqual(['b']);
+    expect(ungatedSubmissionActions(`'use server';\n${action('b', read)}${action('a', gate + read)}`)).toEqual(['b']);
+    // An answer nobody looks at is not a check.
+    expect(ungatedSubmissionActions(`'use server';\n${action('a', `await requireSubmissionReviewer(submissionId);\n${read}`)}`)).toEqual(['a']);
+    for (const source of [
+      "import { loadVersionChain } from '@/lib/submissions/versions';",
+      "supabase.rpc('remove_submission_checklist_at_review', {})",
+      "supabase.from('submission_messages')",
+      "supabase.storage.from('submission-attachments')",
+      'export const x = async (submissionId: string) => {}',
+    ]) expect([source, worksOnSubmissions(source)]).toEqual([source, true]);
+    expect(worksOnSubmissions("/* transaction_submissions */\nargs.p_include_in_submission = payload.include_in_submission;")).toBe(false);
   });
 
   it('every route handler is known (R8)', () => {
@@ -1462,7 +1595,24 @@ describe('reviewer server actions (BACKLOG-3477)', () => {
   it.each(Object.keys(REVIEWER_ACTIONS))('%s admits a brokerage admin', async (name) => {
     given(ADMIN);
     expect(await run(REVIEWER_ACTIONS[name])).not.toEqual(REVIEWER_REFUSED);
-    expect(mockRpc.mock.calls.map((c) => c[0])).toContain('can_review_submission');
+    expect(mockRpc.mock.calls.map((c) => c[0])).toContain('can_review_submission_of');
+  });
+
+  it.each(Object.keys(REVIEWER_ACTIONS))('BACKLOG-4293: %s refuses a deal of a submitter the broker does not review', async (name) => {
+    given([brokerageMembership('broker')]);
+    expect(await run(REVIEWER_ACTIONS[name])).not.toEqual(REVIEWER_REFUSED);
+    mockOutsideMyGroups = [FIXTURE_OTHER_USER_ID];
+    try {
+      given([brokerageMembership('broker')]);
+      mockRpc.mockClear();
+      expect(await run(REVIEWER_ACTIONS[name])).toEqual(REVIEWER_REFUSED);
+      expect(mockEmulator.state.writes).toEqual([]);
+      expect(mockRpc.mock.calls).toEqual([
+        ['can_review_submission_of', { p_org_id: FIXTURE_BROKERAGE_ORG_ID, p_submitter: FIXTURE_OTHER_USER_ID }],
+      ]);
+    } finally {
+      mockOutsideMyGroups = [];
+    }
   });
 });
 
@@ -1743,13 +1893,13 @@ describe('BACKLOG-3917: deactivated brokerage member', () => {
     expect(await run(REVIEWER_ACTIONS[name])).toEqual(REVIEWER_REFUSED);
     expect(mockEmulator.state.writes).toEqual([]);
     const called = mockRpc.mock.calls.map((c) => c[0]);
-    for (const rpc of called) expect(rpc).toBe('can_review_submission');
+    for (const rpc of called) expect(rpc).toBe('can_review_submission_of');
   });
 
   it.each(Object.keys(REVIEWER_ACTIONS))('review: %s refuses an active admin whose licence is suspended', async (name) => {
     givenLicenceSuspendedAdmin();
     expect(await run(REVIEWER_ACTIONS[name])).toEqual(REVIEWER_REFUSED);
-    expect(mockRpc.mock.calls.map((c) => c[0]).filter((n) => n !== 'can_review_submission')).toEqual([]);
+    expect(mockRpc.mock.calls.map((c) => c[0]).filter((n) => n !== 'can_review_submission_of')).toEqual([]);
   });
 
   it.each(Object.keys(BILLING_ACTIONS))('billing: %s refuses a suspended brokerage admin (no personal row)', async (name) => {

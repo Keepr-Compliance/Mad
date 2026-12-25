@@ -7,6 +7,9 @@
  * TEAM-S7 (the card's saving text) was approved by the owner on 2026-12-24.
  * The entries BOTH-*, APPS-* and REFUSED-* (BACKLOG-4276, one connection with personal and team access) were
  * approved by the owner on 2026-12-24 (pm_comments 9691adf8).
+ * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): all approved on 2026-12-25.
+ * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and the BACKLOG-4297 entries (CONN-*: the brokerage switch
+ * for AI app connections) were approved by the owner on 2026-12-25 (pm_comments 3eea3b15).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -24,6 +27,8 @@ export interface PendingText {
   /** Where the text is served (one place). */
   readonly servedAt: string;
   readonly text: string;
+  /** The form for exactly one, when the text counts something. */
+  readonly one?: string;
   readonly approved: boolean;
 }
 
@@ -97,6 +102,118 @@ export const PENDING_WORDING: {
   readonly apps_team_reconnect: PendingText;
   readonly refused_access: PendingText;
   readonly refused_team: PendingText;
+  // BACKLOG-4295: the My deals pages. Approved by the owner on 2026-12-25. "desktop": the Keepr desktop app's own string, copied verbatim (file:line at origin/main)
+  readonly deals_title: PendingText;
+  readonly deals_subtitle: PendingText;
+  readonly deals_empty: PendingText;
+  readonly deals_empty_line: PendingText;
+  readonly deals_empty_filtered: PendingText;
+  readonly deals_search: PendingText;
+  readonly deals_back: PendingText;
+  readonly deals_field_closing: PendingText;
+  readonly deals_saved_online: PendingText;
+  readonly deals_status_active: PendingText;
+  readonly deals_status_pending: PendingText;
+  readonly deals_status_closed: PendingText;
+  readonly deals_open_todos: PendingText;
+  readonly deals_saved_at: PendingText;
+  readonly deals_key_contacts: PendingText;
+  readonly deals_contacts_empty: PendingText;
+  readonly deals_contact_withheld: PendingText;
+  readonly deals_contacts_more: PendingText;
+  readonly deals_checklist_empty: PendingText;
+  readonly deals_checklist_private: PendingText;
+  readonly deals_checklist_more: PendingText;
+  readonly deals_refused_not_signed_in: PendingText;
+  readonly deals_sign_in: PendingText;
+  readonly deals_refused_impersonating: PendingText;
+  readonly deals_refused_not_entitled: PendingText;
+  readonly deals_refused_rate_limited: PendingText;
+  readonly deals_refused_not_found: PendingText;
+  readonly deals_refused_busy: PendingText;
+  readonly deals_refused_error: PendingText;
+  readonly deals_saved_from: PendingText;
+  readonly deals_type_listing: PendingText;
+  readonly deals_type_sale: PendingText;
+  readonly deals_type_other: PendingText;
+  readonly deals_contact_primary: PendingText;
+  readonly deals_contact_deleted: PendingText;
+  readonly deals_contact_no_name: PendingText;
+  readonly deals_item_due: PendingText;
+  readonly deals_my_items_line: PendingText;
+  readonly deals_role_client_purchase: PendingText;
+  readonly deals_role_client_sale: PendingText;
+  readonly deals_role_client: PendingText;
+  readonly deals_role_agent: PendingText;
+  readonly deals_role_buyers_agent: PendingText;
+  readonly deals_role_listing_agent: PendingText;
+  readonly deals_role_co_agent: PendingText;
+  readonly deals_role_mortgage_broker: PendingText;
+  readonly deals_role_transaction_coordinator: PendingText;
+  readonly deals_role_hoa_management: PendingText;
+  readonly deals_role_unknown: PendingText;
+  readonly deals_message_back: PendingText;
+  readonly deals_messages_more: PendingText;
+  readonly deals_messages_short: PendingText;
+  readonly deals_messages_earlier: PendingText;
+  readonly deals_messages_later: PendingText;
+  readonly deals_label_needs_review: PendingText;
+  readonly deals_label_hidden: PendingText;
+  readonly deals_label_unknown: PendingText;
+  readonly deals_no_subject: PendingText;
+  readonly deals_message_from: PendingText;
+  readonly deals_message_to: PendingText;
+  readonly deals_message_cc: PendingText;
+  readonly deals_message_part: PendingText;
+  readonly deals_messages_hidden: PendingText;
+  readonly deals_unknown_sender: PendingText;
+  readonly deals_unknown_date: PendingText;
+  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). Approved by the owner on 2026-12-25; NOT SERVED YET
+  readonly ai_conn_switch_title: PendingText;
+  readonly ai_conn_switch_line: PendingText;
+  readonly ai_conn_refused_tool: PendingText;
+  readonly ai_conn_refused_connect: PendingText;
+  readonly ai_conn_desktop_off: PendingText;
+  // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
+  readonly groups_title: PendingText;
+  readonly groups_line: PendingText;
+  readonly groups_empty: PendingText;
+  readonly groups_add: PendingText;
+  readonly groups_window_line: PendingText;
+  readonly groups_name_label: PendingText;
+  readonly groups_first_notice: PendingText;
+  readonly groups_edit: PendingText;
+  readonly groups_part_reviewer: PendingText;
+  readonly groups_not_listed: PendingText;
+  readonly groups_agent_count: PendingText;
+  readonly groups_reviewers: PendingText;
+  readonly groups_no_reviewer: PendingText;
+  readonly groups_archive: PendingText;
+  readonly groups_archive_title: PendingText;
+  readonly groups_archive_line: PendingText;
+  readonly groups_archive_last_line: PendingText;
+  readonly groups_column: PendingText;
+  readonly groups_filter_all: PendingText;
+  readonly groups_none: PendingText;
+  readonly groups_name_reviewer: PendingText;
+  readonly groups_card_line: PendingText;
+  readonly groups_menu: PendingText;
+  readonly groups_person_title: PendingText;
+  readonly groups_person_add: PendingText;
+  readonly groups_person_choose: PendingText;
+  readonly groups_agent_ungrouped: PendingText;
+  readonly groups_broker_ungrouped: PendingText;
+  readonly groups_err_name: PendingText;
+  readonly groups_err_name_taken: PendingText;
+  readonly groups_err_people_not_saved: PendingText;
+  readonly groups_err_member_gone: PendingText;
+  readonly groups_err_archived: PendingText;
+  readonly groups_err_not_allowed: PendingText;
+  readonly groups_err_too_many: PendingText;
+  readonly groups_load_failed: PendingText;
+  readonly groups_filter_label: PendingText;
+  readonly groups_part_label: PendingText;
+  readonly groups_err_changed: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -490,6 +607,710 @@ export const PENDING_WORDING: {
     id: 'REFUSED-2',
     servedAt: 'lib/mcp/account/messages.ts M_C.notEntitledTeam (approval page showed team access only, and it was lost before Allow)',
     text: 'Team tools are not available for your account.',
+    approved: true,
+  },
+  // BACKLOG-4295: the My deals pages. Approved by the owner on 2026-12-25. "desktop": the Keepr desktop app's own string, copied verbatim (file:line at origin/main)
+  deals_title: {
+    id: 'DEALS-1',
+    servedAt: 'nav entry, list heading, phone top bar',
+    text: 'My deals',
+    approved: true,
+  },
+  deals_subtitle: {
+    id: 'DEALS-2',
+    servedAt: 'app/dashboard/deals/page.tsx',
+    text: 'Your Keepr Cloud deals. To make changes, use the Keepr app.',
+    approved: true,
+  },
+  deals_empty: {
+    id: 'DEALS-3',
+    servedAt: 'app/dashboard/deals/page.tsx (title)',
+    text: 'No deals yet',
+    approved: true,
+  },
+  deals_empty_line: {
+    id: 'DEALS-99',
+    servedAt: 'app/dashboard/deals/page.tsx (under the title)',
+    text: 'Deals you save to Keepr Cloud show up here.',
+    approved: true,
+  },
+  deals_empty_filtered: {
+    id: 'DEALS-100',
+    servedAt: 'app/dashboard/deals/page.tsx (nothing under the search or filter; the review list says "No matching submissions")',
+    text: 'No matching deals',
+    approved: true,
+  },
+  // desktop: src/components/transaction/components/TransactionsToolbar.tsx:128
+  deals_search: {
+    id: 'DEALS-101',
+    servedAt: 'app/dashboard/deals/page.tsx (search box)',
+    text: 'Search by address...',
+    approved: true,
+  },
+  deals_back: {
+    id: 'DEALS-12',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (link; the review page says "Back to submissions")',
+    text: 'Back to My deals',
+    approved: true,
+  },
+  // desktop: src/components/transactionDates/TransactionDatesFields.tsx:166
+  deals_field_closing: {
+    id: 'DEALS-23',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (label)',
+    text: 'Closing Date',
+    approved: true,
+  },
+  // desktop: src/components/settings/cloudSync/keeprCloudCopy.ts:34
+  deals_saved_online: {
+    id: 'DEALS-102',
+    servedAt: 'app/dashboard/deals/page.tsx (column heading)',
+    text: 'Saved online',
+    approved: true,
+  },
+  // desktop: src/components/transaction/components/TransactionMobileCard.tsx:52
+  deals_status_active: {
+    id: 'DEALS-5',
+    servedAt: 'filter and pill',
+    text: 'Active',
+    approved: true,
+  },
+  // desktop: src/components/transaction/components/TransactionMobileCard.tsx:44
+  deals_status_pending: {
+    id: 'DEALS-6',
+    servedAt: 'pill',
+    text: 'Pending',
+    approved: true,
+  },
+  // desktop: src/components/transaction/components/TransactionMobileCard.tsx:50
+  deals_status_closed: {
+    id: 'DEALS-7',
+    servedAt: 'filter and pill',
+    text: 'Closed',
+    approved: true,
+  },
+  deals_open_todos: {
+    id: 'DEALS-10',
+    servedAt: 'app/dashboard/deals/page.tsx (each deal; {n} a number)',
+    text: 'Required todos open: {n}',
+    approved: true,
+  },
+  // desktop: src/components/settings/cloudSync/keeprCloudCopy.ts:32
+  deals_saved_at: {
+    id: 'DEALS-11',
+    servedAt: 'each deal and the deal heading ({when} a relative time)',
+    text: 'Saved online · last saved {when}',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:579
+  deals_key_contacts: {
+    id: 'DEALS-14',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (heading)',
+    text: 'Key Contacts',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:662
+  deals_contacts_empty: {
+    id: 'DEALS-24',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview',
+    text: 'No contacts assigned',
+    approved: true,
+  },
+  deals_contact_withheld: {
+    id: 'DEALS-25',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (this contact\'s details are withheld)',
+    text: 'Contact details not shown.',
+    approved: true,
+  },
+  deals_contacts_more: {
+    id: 'DEALS-26',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (the list was cut)',
+    text: 'Some contacts are not shown. See them all in the Keepr app.',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/ChecklistTemplateChooser.tsx:293
+  deals_checklist_empty: {
+    id: 'DEALS-27',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab',
+    text: 'No checklist added yet.',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/MyItemsSection.tsx:299
+  deals_checklist_private: {
+    id: 'DEALS-30',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab (pill)',
+    text: 'Private',
+    approved: true,
+  },
+  deals_checklist_more: {
+    id: 'DEALS-31',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab (items were cut)',
+    text: 'Some todos are not shown. See them all in the Keepr app.',
+    approved: true,
+  },
+  deals_refused_not_signed_in: {
+    id: 'DEALS-32',
+    servedAt: 'answer not_signed_in',
+    text: 'You are signed out. Sign in again to see your deals.',
+    approved: true,
+  },
+  // desktop: src/components/Login.tsx:611
+  deals_sign_in: {
+    id: 'DEALS-33',
+    servedAt: 'link under the signed-out notice',
+    text: 'Sign in',
+    approved: true,
+  },
+  deals_refused_impersonating: {
+    id: 'DEALS-34',
+    servedAt: 'a support session; nothing is read',
+    text: 'My deals is not available during a support session.',
+    approved: true,
+  },
+  deals_refused_not_entitled: {
+    id: 'DEALS-35',
+    servedAt: 'answer not_entitled',
+    text: 'Not available. Keepr Cloud, or saving emails and texts, is off for this account.',
+    approved: true,
+  },
+  deals_refused_rate_limited: {
+    id: 'DEALS-36',
+    servedAt: 'answer rate_limited',
+    text: 'Too many requests. Wait a minute, then reload the page.',
+    approved: true,
+  },
+  deals_refused_not_found: {
+    id: 'DEALS-37',
+    servedAt: 'answer not_found or invalid_input',
+    text: 'Not found. It may have been removed, or the link is wrong.',
+    approved: true,
+  },
+  deals_refused_busy: {
+    id: 'DEALS-38',
+    servedAt: 'answer busy, after one retry',
+    text: 'Keepr is busy right now. Reload the page in a moment.',
+    approved: true,
+  },
+  deals_refused_error: {
+    id: 'DEALS-39',
+    servedAt: 'too_large, timeout, error, or no answer',
+    text: 'This page could not be loaded. Reload to try again.',
+    approved: true,
+  },
+  deals_saved_from: {
+    id: 'DEALS-58',
+    servedAt: 'app/dashboard/deals/page.tsx (only when copy.computers > 1; {n} a number)',
+    text: 'Saved from computer {n}',
+    approved: true,
+  },
+  // desktop: src/constants/transactionTypes.ts:31
+  deals_type_listing: {
+    id: 'DEALS-64',
+    servedAt: 'deal type, stored value purchase',
+    text: 'Listing',
+    approved: true,
+  },
+  // desktop: src/constants/transactionTypes.ts:32
+  deals_type_sale: {
+    id: 'DEALS-65',
+    servedAt: 'deal type, stored value sale',
+    text: 'Sale',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:130
+  deals_type_other: {
+    id: 'DEALS-66',
+    servedAt: 'deal type, anything else',
+    text: 'Other',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:864
+  deals_contact_primary: {
+    id: 'DEALS-67',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (pill)',
+    text: 'Primary',
+    approved: true,
+  },
+  // desktop: src/components/shared/ContactTombstonePill.tsx:53
+  deals_contact_deleted: {
+    id: 'DEALS-68',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (pill)',
+    text: 'Deleted contact',
+    approved: true,
+  },
+  // desktop: src/utils/contactDisplayLabel.ts:25
+  deals_contact_no_name: {
+    id: 'DEALS-69',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Overview (no name, company, phone or email)',
+    text: 'No name',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/cloud/cloudTodoCopy.ts:12
+  deals_item_due: {
+    id: 'DEALS-78',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab ({day} like Nov 20)',
+    text: 'Due {day}',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/checklist/MyItemsSection.tsx:47
+  deals_my_items_line: {
+    id: 'DEALS-79',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Checklist tab (under My items)',
+    text: 'Only you see this. Not sent to the broker, not exported.',
+    approved: true,
+  },
+  // desktop: src/utils/transactionRoleUtils.ts:257
+  deals_role_client_purchase: {
+    id: 'DEALS-85',
+    servedAt: 'contact role',
+    text: 'Seller (Client)',
+    approved: true,
+  },
+  // desktop: src/utils/transactionRoleUtils.ts:258
+  deals_role_client_sale: {
+    id: 'DEALS-86',
+    servedAt: 'contact role',
+    text: 'Buyer (Client)',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:107
+  deals_role_client: {
+    id: 'DEALS-87',
+    servedAt: 'contact role',
+    text: 'Client (Buyer/Seller)',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:108
+  deals_role_agent: {
+    id: 'DEALS-88',
+    servedAt: 'contact role',
+    text: 'Agent',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:121
+  deals_role_buyers_agent: {
+    id: 'DEALS-89',
+    servedAt: 'contact role',
+    text: 'Buyer\'s Agent',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:122
+  deals_role_listing_agent: {
+    id: 'DEALS-90',
+    servedAt: 'contact role',
+    text: 'Listing Agent',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:113
+  deals_role_co_agent: {
+    id: 'DEALS-91',
+    servedAt: 'contact role',
+    text: 'Co-Agent',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:130
+  deals_role_mortgage_broker: {
+    id: 'DEALS-92',
+    servedAt: 'contact role',
+    text: 'Lender (Mortgage Broker)',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:133
+  deals_role_transaction_coordinator: {
+    id: 'DEALS-93',
+    servedAt: 'contact role',
+    text: 'Transaction Coordinator (TC)',
+    approved: true,
+  },
+  // desktop: src/constants/contactRoles.ts:135
+  deals_role_hoa_management: {
+    id: 'DEALS-94',
+    servedAt: 'contact role',
+    text: 'HOA Management',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionDetailsTab.tsx:819
+  deals_role_unknown: {
+    id: 'DEALS-95',
+    servedAt: 'a contact with no role',
+    text: 'Unknown Role',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/TransactionHeader.tsx:229
+  deals_message_back: {
+    id: 'DEALS-49',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (link back to the deal)',
+    text: 'Back',
+    approved: true,
+  },
+  // No text says so on the page: attachments are not counted on the web. The web functions pass p_files false
+  // (migration 20261231100000), so a count needs a change to those readers when files are switched on.
+  deals_messages_more: {
+    id: 'DEALS-103',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (under Messages, when they do not fit on one page)',
+    text: 'More messages are on other pages.',
+    approved: true,
+  },
+  deals_messages_short: {
+    id: 'DEALS-104',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (in an open conversation)',
+    text: 'Long messages are shortened here. View Full shows the whole message.',
+    approved: true,
+  },
+  deals_messages_earlier: {
+    id: 'DEALS-105',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (before the first message of an open conversation, when there is a next page)',
+    text: 'Earlier messages of this conversation may be on the next page.',
+    approved: true,
+  },
+  deals_messages_later: {
+    id: 'DEALS-106',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx (after the last message of an open conversation, when there is a previous page)',
+    text: 'Later messages of this conversation may be on the previous page.',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/ReviewQueueSection.tsx:453
+  deals_label_needs_review: {
+    id: 'DEALS-45',
+    servedAt: 'messages (label pill)',
+    text: 'Needs review',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/ConversationViewModal.tsx:944
+  deals_label_hidden: {
+    id: 'DEALS-46',
+    servedAt: 'messages (label pill)',
+    text: 'Hidden from export',
+    approved: true,
+  },
+  deals_label_unknown: {
+    id: 'DEALS-47',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (this deal\'s labels were cut from the answer)',
+    text: 'Review labels are not shown for this message.',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/EmailThreadCard.tsx:202
+  deals_no_subject: {
+    id: 'DEALS-48',
+    servedAt: 'an email with no subject',
+    text: '(No Subject)',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:325
+  deals_message_from: {
+    id: 'DEALS-50',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
+    text: 'From:',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:334
+  deals_message_to: {
+    id: 'DEALS-51',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
+    text: 'To:',
+    approved: true,
+  },
+  // desktop: electron/services/folderExport/emailExportHelpers.ts:92
+  deals_message_cc: {
+    id: 'DEALS-52',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (label)',
+    text: 'CC:',
+    approved: true,
+  },
+  deals_message_part: {
+    id: 'DEALS-55',
+    servedAt: 'app/dashboard/deals/[id]/messages/[messageId]/page.tsx (long body; {n} and {total} numbers)',
+    text: 'Part {n} of {total}',
+    approved: true,
+  },
+  deals_messages_hidden: {
+    id: 'DEALS-59',
+    servedAt: 'app/dashboard/deals/[id]/page.tsx Texts and Emails tabs (messages_hidden true)',
+    text: 'Emails and texts are not shown: this deal was not saved from your Keepr Cloud computer, or none is chosen yet.',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:328
+  deals_unknown_sender: {
+    id: 'DEALS-97',
+    servedAt: 'a message with no sender',
+    text: 'Unknown',
+    approved: true,
+  },
+  // desktop: src/components/transactionDetailsModule/components/modals/EmailViewModal.tsx:304
+  deals_unknown_date: {
+    id: 'DEALS-98',
+    servedAt: 'a message with no date',
+    text: 'Unknown date',
+    approved: true,
+  },
+  // BACKLOG-4297: approved by the owner on 2026-12-25; not served anywhere yet (P2 wires them)
+  ai_conn_switch_title: {
+    id: 'CONN-S1',
+    servedAt: 'NOT SERVED YET: the brokerage settings card for the AI app connections switch (title)',
+    text: 'Allow AI app connections',
+    approved: true,
+  },
+  ai_conn_switch_line: {
+    id: 'CONN-S2',
+    servedAt: 'NOT SERVED YET: the brokerage settings card for the AI app connections switch (the line under the title)',
+    text: 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.',
+    approved: true,
+  },
+  ai_conn_refused_tool: {
+    id: 'CONN-R1',
+    servedAt: 'NOT SERVED YET: the answer an AI app gets to a tool call while the brokerage has the switch off',
+    text: 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.',
+    approved: true,
+  },
+  ai_conn_refused_connect: {
+    id: 'CONN-R2',
+    servedAt: 'NOT SERVED YET: the approval page, when someone tries to connect an AI app while the switch is off',
+    text: 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.',
+    approved: true,
+  },
+  ai_conn_desktop_off: {
+    id: 'CONN-D1',
+    servedAt: 'NOT SERVED YET: the desktop AI apps screen, while the brokerage has the switch off',
+    text: 'Your brokerage has turned off AI app connections.',
+    approved: true,
+  },
+  // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
+  // Read through lib/groups/texts.ts. Seen by a brokerage's admins and IT admins only.
+  groups_title: {
+    id: 'G-1',
+    servedAt: 'lib/groups/texts.ts; Settings: title of the new card, always there',
+    text: 'Groups',
+    approved: true,
+  },
+  groups_line: {
+    id: 'G-2',
+    servedAt: 'lib/groups/texts.ts; Settings: line under the card title',
+    text: 'Reviewers see the deals submitted by people in their groups. Admins see all deals.',
+    approved: true,
+  },
+  groups_empty: {
+    id: 'G-3',
+    servedAt: 'lib/groups/texts.ts; Settings: when the brokerage has no active group, above any archived ones',
+    text: 'There are no active groups. Brokers see the deals of every agent.',
+    approved: true,
+  },
+  groups_add: {
+    id: 'G-4',
+    servedAt: 'lib/groups/texts.ts; Settings: button on the card, and the title of the window it opens',
+    text: 'Add group',
+    approved: true,
+  },
+  groups_window_line: {
+    id: 'G-5',
+    servedAt: 'lib/groups/texts.ts; Add and Edit group window: line under the title',
+    text: 'Pick agents, and the brokers or admins who review their deals.',
+    approved: true,
+  },
+  groups_name_label: {
+    id: 'G-6',
+    servedAt: 'lib/groups/texts.ts; Add and Edit group window: label of the name field',
+    text: 'Group name',
+    approved: true,
+  },
+  groups_first_notice: {
+    id: 'G-7',
+    servedAt: 'lib/groups/texts.ts; Add group window, above the buttons, only while the brokerage has no active group',
+    text: 'When you save this group, brokers will see only the deals of people in their own groups. A broker in no group sees only their own deals. Agents in no group are seen only by admins.',
+    approved: true,
+  },
+  groups_edit: {
+    id: 'G-8',
+    servedAt: 'lib/groups/texts.ts; Title of the window for an existing group',
+    text: 'Edit group',
+    approved: true,
+  },
+  groups_part_reviewer: {
+    id: 'G-9',
+    servedAt: 'lib/groups/texts.ts; Group windows: the choice next to "Agent" for a broker or an admin',
+    text: 'Reviewer',
+    approved: true,
+  },
+  groups_not_listed: {
+    id: 'G-10',
+    servedAt: 'lib/groups/texts.ts; Add and Edit group window: line under "Add a person"',
+    text: 'Not listed? People appear here after they accept their invite.',
+    approved: true,
+  },
+  groups_agent_count: {
+    id: 'G-11',
+    servedAt: 'lib/groups/texts.ts; Settings: under each group name. For one: "1 agent"',
+    text: '{n} agents',
+    one: '1 agent',
+    approved: true,
+  },
+  groups_reviewers: {
+    id: 'G-12',
+    servedAt: 'lib/groups/texts.ts; Settings: beside each group. For one: "Reviewer: {name}". Three names, then "+2 more"',
+    text: 'Reviewers: {names}',
+    one: 'Reviewer: {name}',
+    approved: true,
+  },
+  groups_no_reviewer: {
+    id: 'G-13',
+    servedAt: 'lib/groups/texts.ts; Settings: beside a group that has no reviewer',
+    text: 'No reviewer yet',
+    approved: true,
+  },
+  groups_archive: {
+    id: 'G-14',
+    servedAt: 'lib/groups/texts.ts; Edit group window: button, and the confirm button of the question that follows',
+    text: 'Archive group',
+    approved: true,
+  },
+  groups_archive_title: {
+    id: 'G-15',
+    servedAt: 'lib/groups/texts.ts; Title of the archive question',
+    text: 'Archive {group}?',
+    approved: true,
+  },
+  groups_archive_line: {
+    id: 'G-16',
+    servedAt: 'lib/groups/texts.ts; Archive question, while another group stays active',
+    text: 'Its reviewers stop seeing deals through this group. You cannot restore it.',
+    approved: true,
+  },
+  groups_archive_last_line: {
+    id: 'G-17',
+    servedAt: 'lib/groups/texts.ts; Archive question, for the last active group',
+    text: 'This is your last group. Brokers will see the deals of every agent again. You cannot restore it.',
+    approved: true,
+  },
+  groups_column: {
+    id: 'G-18',
+    servedAt: 'lib/groups/texts.ts; Users: column title. On a phone: name of the filter',
+    text: 'Group',
+    approved: true,
+  },
+  groups_filter_all: {
+    id: 'G-19',
+    servedAt: 'lib/groups/texts.ts; Users: first choice of the Group filter',
+    text: 'All Groups',
+    approved: true,
+  },
+  groups_none: {
+    id: 'G-20',
+    servedAt: 'lib/groups/texts.ts; Users: badge on an agent or a broker who is in no active group, and a choice in the Group filter',
+    text: 'No group',
+    approved: true,
+  },
+  groups_name_reviewer: {
+    id: 'G-21',
+    servedAt: 'lib/groups/texts.ts; Users: in the Group column, when the person reviews that group',
+    text: '{group} (reviewer)',
+    approved: true,
+  },
+  groups_card_line: {
+    id: 'G-22',
+    servedAt: 'lib/groups/texts.ts; Users, card view and phone. For one: "Group: {name}"',
+    text: 'Groups: {names}',
+    one: 'Group: {name}',
+    approved: true,
+  },
+  groups_menu: {
+    id: 'G-23',
+    servedAt: 'lib/groups/texts.ts; Users: choice in a person\'s three-dot menu, once a group exists',
+    text: 'Edit Groups',
+    approved: true,
+  },
+  groups_person_title: {
+    id: 'G-24',
+    servedAt: 'lib/groups/texts.ts; Title of the window that choice opens',
+    text: 'Edit Groups for {name}',
+    approved: true,
+  },
+  groups_person_add: {
+    id: 'G-25',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window: label of the picker',
+    text: 'Add to a group',
+    approved: true,
+  },
+  groups_person_choose: {
+    id: 'G-26',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window: text inside the empty picker',
+    text: 'Choose a group',
+    approved: true,
+  },
+  groups_agent_ungrouped: {
+    id: 'G-27',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window, while an agent has no group',
+    text: 'Only admins see this agent\'s deals.',
+    approved: true,
+  },
+  groups_broker_ungrouped: {
+    id: 'G-28',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window, while a broker has no group',
+    text: 'This broker sees only their own deals.',
+    approved: true,
+  },
+  groups_err_name: {
+    id: 'G-29',
+    servedAt: 'lib/groups/texts.ts; Group windows: the name is empty or too long',
+    text: 'Enter a name of 1 to 80 characters.',
+    approved: true,
+  },
+  groups_err_name_taken: {
+    id: 'G-30',
+    servedAt: 'lib/groups/texts.ts; Group windows: another active group has this name',
+    text: 'A group with this name already exists.',
+    approved: true,
+  },
+  groups_err_people_not_saved: {
+    id: 'G-31',
+    servedAt: 'lib/groups/texts.ts; Add group window: the first step worked and the second failed',
+    text: 'The group was created, but its people were not saved. Try again.',
+    approved: true,
+  },
+  groups_err_member_gone: {
+    id: 'G-32',
+    servedAt: 'lib/groups/texts.ts; Group windows: a person was removed meanwhile',
+    text: 'Someone in this list is no longer in your brokerage. Reload the page.',
+    approved: true,
+  },
+  groups_err_archived: {
+    id: 'G-33',
+    servedAt: 'lib/groups/texts.ts; Group windows: another admin archived it meanwhile',
+    text: 'This group was archived. Reload the page.',
+    approved: true,
+  },
+  groups_err_not_allowed: {
+    id: 'G-34',
+    servedAt: 'lib/groups/texts.ts; Group windows: the person lost their admin role meanwhile',
+    text: 'You cannot change groups for this brokerage. Reload the page.',
+    approved: true,
+  },
+  groups_err_too_many: {
+    id: 'G-35',
+    servedAt: 'lib/groups/texts.ts; Group windows: more than 500 people chosen',
+    text: 'A group can have up to 500 people.',
+    approved: true,
+  },
+  groups_load_failed: {
+    id: 'G-36',
+    servedAt: 'lib/groups/texts.ts; Settings: inside the card. Users: above the list, and the Group column stays away',
+    text: 'Groups could not be loaded.',
+    approved: true,
+  },
+  groups_filter_label: {
+    id: 'G-37',
+    servedAt: 'lib/groups/texts.ts; Users: name of the desktop Group filter (screen reader only)',
+    text: 'Filter by group',
+    approved: true,
+  },
+  groups_part_label: {
+    id: 'G-38',
+    servedAt: 'lib/groups/texts.ts; Group windows: name of the Agent or Reviewer choice (screen reader only)',
+    text: 'Role for {name} in {group}',
+    approved: true,
+  },
+  // Not one of the 38 texts of the design: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77).
+  groups_err_changed: {
+    id: 'G-39',
+    servedAt: 'lib/groups/texts.ts; group windows: someone else changed the group while the window was open (nothing is overwritten)',
+    text: 'Someone changed this group while you were editing. Close this window and open it again.',
     approved: true,
   },
 };

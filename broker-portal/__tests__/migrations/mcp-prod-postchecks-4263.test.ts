@@ -30,10 +30,12 @@ const md5 = (s: string): string => createHash('md5').update(s, 'utf8').digest('h
 
 /**
  * The lane's migrations: every file in the version range, and every later migration that names an mcp_, _mcp_,
- * cloud_, _cloud_ or ai_app_ object (it needs its own post-check, or an entry in NOT_LANE with the reason).
+ * cloud_, _cloud_ or ai_app_ object, a brokerage-group object, or an object the groups migrations replaced or altered
+ * (BACKLOG-4293). It needs its own post-check, or an entry in NOT_LANE with the reason. gen.py holds the same pattern.
  */
 const NOT_LANE: Record<string, string> = {};
-const LANE_OBJECT = /\b_?(mcp|cloud)_\w+|\bai_app_\w+/;
+const LANE_OBJECT =
+  /\b_?(mcp|cloud)_\w+|\bai_app_\w+|organization_group|\b_org_group_\w+|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b/;
 const LANE = readdirSync(MIGRATIONS)
   .filter((f) => f.endsWith('.sql') && f.slice(0, 14) >= FIRST && !(f in NOT_LANE))
   .filter((f) => f.slice(0, 14) <= LAST || LANE_OBJECT.test(readFileSync(join(MIGRATIONS, f), 'utf8')))
@@ -178,6 +180,9 @@ const ALLOWED_FUNCTIONS = new Set<string>([
   // BACKLOG-4276 (postcheck-20261220150000.sql on, postcheck-final-4276t1.sql on): a function's return type and result
   // read without depending on search_path, a type outside pg_catalog as schema.name (catalogue only)
   'quote_ident',
+  // BACKLOG-4293 (postcheck-20261230100000.sql on): a policy's text as an md5, without 'public.' and with white space
+  // collapsed (text functions on what the catalogue prints)
+  'replace', 'regexp_replace',
 ]);
 const ALLOWED_KEYWORDS = new Set<string>(['all', 'and', 'as', 'else', 'exists', 'filter', 'from', 'in', 'lateral', 'select', 'then', 'values', 'where']);
 /**
@@ -260,6 +265,40 @@ describe('BACKLOG-4263 production post-checks', () => {
       .sort();
     expect(files).toEqual(VERSIONS);
     for (const [k] of FINALS) expect(existsSync(FILE(k))).toBe(true);
+  });
+
+  // BACKLOG-4293: the three groups migrations. Every object they create, replace or alter must match LANE_OBJECT by its own
+  // name, so a later migration that touches only that object is selected too.
+  const GROUPS = ['20261230100000', '20261230110000', '20270102100000'];
+  const groupsObjects = (sql: string): string[] =>
+    [
+      ...sql.replace(/--[^\n]*/g, '').matchAll(
+        /^(?:CREATE (?:OR REPLACE )?(?:UNIQUE )?(?:TABLE|FUNCTION|INDEX|TRIGGER|VIEW|TYPE|SEQUENCE)|ALTER (?:TABLE|FUNCTION)|DROP (?:TABLE|FUNCTION|INDEX)(?: IF EXISTS)?) (?:public\.)?(\w+)|^(?:CREATE|ALTER|DROP) (POLICY (?:IF EXISTS )?\w+ ON public\.\w+)/gm,
+      ),
+    ].map((m) => m[1] ?? m[2]);
+  it('every object the groups migrations create, replace or alter matches the lane pattern by its own name', () => {
+    const found = new Map(GROUPS.map((v) => [v, [...new Set(groupsObjects(MIG.get(v) ?? ''))].sort()]));
+    // P1: two tables, three indexes, eight functions, two policies; P2: seven functions, three policies; P2b: one function
+    expect(GROUPS.map((v) => found.get(v)!.length)).toEqual([15, 10, 1]);
+    for (const v of GROUPS) for (const o of found.get(v)!) expect(`${v} ${o} ${LANE_OBJECT.test(o)}`).toBe(`${v} ${o} true`);
+  });
+  it('gen.py selects migrations with the same pattern', () => {
+    const gen = read(join(DIR, 'gen.py'));
+    const at = gen.indexOf('LANE_OBJECT = re.compile(');
+    const parts = [...gen.slice(at, gen.indexOf('\nTEN = ', at)).matchAll(/r'([^'\n]*)'/g)].map((m) => m[1]);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join('')).toBe(LANE_OBJECT.source);
+  });
+
+  // BACKLOG-4276: which plans include ai_team_tools is a setting. Written out here, independently of gen.py's boundary.
+  it('every named final through 20261221100000 or later pins the default of ai_team_tools and reads no plan row', () => {
+    const later = NAMED.filter((f) => f.last >= '20261221100000');
+    expect(later.map((f) => f.name)).toEqual(expect.arrayContaining(['final-4275f1', 'final-4275f2', 'final-4275f3', 'final-4276t6', 'final-4295w1', 'final-4297p1', 'final-4293p2b']));
+    for (const f of later) {
+      const pc = read(FILE(f.name));
+      expect(`${f.name} ${pc.includes('plan_features')}`).toBe(`${f.name} false`);
+      expect(`${f.name} ${pc.split("('feature ai_team_tools default', 'false')").length - 1}`).toBe(`${f.name} 1`);
+    }
   });
 
   it('the named finals: the last covers the highest version, every final below it is frozen at its md5', () => {
@@ -472,7 +511,9 @@ describe('BACKLOG-4263 production post-checks', () => {
     // the readers: security definer, empty search_path, owned by mcp_reader, executable by mcp_reader and by no API role
     const fn = cte(pc, 'fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par)');
     const fx = cte(pc, 'fx(sig, role, want, kind)').map((r) => r.join(' | '));
-    for (const sig of ['_mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '_mcp_r_get_message(uuid,integer)']) {
+    // BACKLOG-4275 PR-1 (20261221100000) adds a last argument p_files boolean to both readers: a final at or after it pins them there
+    const pFiles = (NAMED.find((f) => f.name === k)?.last ?? k) >= '20261221100000' ? ',boolean' : '';
+    for (const sig of [`_mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid${pFiles})`, `_mcp_r_get_message(uuid,integer${pFiles})`]) {
       const r = fn.find((x) => x[0] === `public.${sig}`)!;
       expect(`${sig} ${r[2]} ${r[3]} ${r[6]}`).toBe(`${sig} mcp_reader true search_path=""`);
       for (const role of API) expect(fx).toContain(`public.${sig} | ${role} | ${role === 'mcp_reader'} | function execute api role`);

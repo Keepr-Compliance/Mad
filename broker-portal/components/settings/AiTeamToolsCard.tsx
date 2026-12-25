@@ -1,9 +1,13 @@
 'use client';
 
 /**
- * The brokerage switch for AI team tools (BACKLOG-4276 PR-4), on organization settings. Admins only: the page passes
- * a state only for role 'admin' (the getter and the setter refuse every other role), and OrgSettingsClient renders
- * nothing during a support session. The card also refuses to render during one, in case it is mounted elsewhere.
+ * The brokerage switch for AI team tools (BACKLOG-4276 PR-4), on organization settings. The page passes a state for
+ * role 'admin' and 'it_admin' only, and OrgSettingsClient renders nothing during a support session. The card also
+ * refuses to render during one, in case it is mounted elsewhere.
+ *
+ * canChange (q27): true for an admin only, set server-side; false by default. When false (an IT admin) the card shows
+ * the same title, line, state and last change, and the switch is disabled with no click handler: nothing on the card
+ * can call the action (which refuses an IT admin anyway, as does the database setter).
  *
  * No optimistic flip: a click disables the switch until the action answers, and the card then shows the database's
  * read (lib/actions/aiTeamTools.ts reads the switch back after writing it). A refused or failed change leaves the
@@ -31,7 +35,7 @@ function formatDay(at: string): string {
   return new Date(at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-export function AiTeamToolsCard({ initial }: { initial: AiTeamToolsState }) {
+export function AiTeamToolsCard({ initial, canChange = false }: { initial: AiTeamToolsState; canChange?: boolean }) {
   const { isImpersonating } = useImpersonation();
   const [state, setState] = useState<AiTeamToolsState>(initial);
   const [saving, setSaving] = useState(false);
@@ -41,9 +45,10 @@ export function AiTeamToolsCard({ initial }: { initial: AiTeamToolsState }) {
   // The plan does not allow the feature: no card at all (no admin sees unapproved text or a dead switch).
   if (!state.planAllows) return null;
 
-  const disabled = saving;
+  const disabled = saving || !canChange;
 
   async function toggle() {
+    if (!canChange) return;
     setSaving(true);
     setFailed(null);
     try {
@@ -84,15 +89,17 @@ export function AiTeamToolsCard({ initial }: { initial: AiTeamToolsState }) {
             </span>
             <button
               type="button"
-              onClick={toggle}
+              onClick={canChange ? toggle : undefined}
               disabled={disabled}
-              className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-                state.enabled ? 'bg-primary-600' : 'bg-gray-200'
-              }`}
+              className={`relative inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                canChange ? 'cursor-pointer' : ''
+              } ${state.enabled ? 'bg-primary-600' : 'bg-gray-200'}`}
               role="switch"
               aria-checked={state.enabled}
+              aria-readonly={canChange ? undefined : true}
               aria-busy={saving}
               aria-label={TITLE}
+              data-testid="ai-team-tools-switch"
             >
               <span
                 className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${

@@ -18,6 +18,7 @@ import { BottomSheet, PhoneClearFilters, PhoneFilterBar, PhoneResultsRow, PhoneS
 import ListFilterCard from '@/components/ui/ListFilterCard';
 import { headMatchesFilter } from '@/lib/submissions/dealList';
 import { DEFAULT_SORT, SORT_OPTIONS, sortLabel, type SortKey } from '@/lib/submissions/listSort';
+import { FILTER_WORDS } from '@/lib/submissions/listWords';
 import { buildListUrl, hasActiveFilters, parseSearchParam, type ListFilters } from '@/lib/submissions/listUrl';
 
 export interface AgentOption {
@@ -151,14 +152,14 @@ export function SubmissionDesktopFilters({
 
   const statusFilter = {
     id: 'submissions-status-desktop',
-    label: 'Filter by status',
+    label: FILTER_WORDS.filterByStatus,
     value: filters.status,
     // BACKLOG-3914: a status change always shows the list (drops view=board).
     onChange: (status: string) =>
       router.push(buildListUrl({ ...filters, status, view: undefined, closed: undefined })),
     options: withSelectedStatus(statuses, filters.status).map((s) => ({
       value: s.value,
-      label: s.value === 'all' ? 'All Statuses' : s.label,
+      label: s.value === 'all' ? FILTER_WORDS.allStatuses : s.label,
     })),
   };
 
@@ -289,7 +290,7 @@ export function SubmissionPhoneFilters({
       }}
       filters={[
         {
-          label: 'Status',
+          label: FILTER_WORDS.status,
           value: statusLabel,
           active: filters.status !== 'all',
           expanded: sheet === 'status',
@@ -359,7 +360,7 @@ export function SubmissionPhoneFilters({
       <BottomSheet
         open={sheet !== null}
         onOpenChange={(o) => !o && setSheet(null)}
-        title={sheet === 'agent' ? 'Agent' : 'Status'}
+        title={sheet === 'agent' ? 'Agent' : FILTER_WORDS.status}
         headerAction={
           <button
             type="button"

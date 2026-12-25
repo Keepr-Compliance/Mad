@@ -1648,7 +1648,7 @@ def _today_layout_in_text():
 def _apply_order_rows_at():
     """the file line numbers of apply-order.txt's data rows: "apply-order line N" means file line N"""
     t = open(os.path.join(REPO, M.APPLY_ORDER), encoding='utf-8').read()
-    return [n for n, l in enumerate(t.split('\n'), 1) if re.match(r'^\d{14} \| ', l)]
+    return [n for n, l in enumerate(t.split('\n'), 1) if re.match(r'^\d{14} \| ', l) and l[:14] <= M.LAST_LINE]
 
 
 def _independent_pins():

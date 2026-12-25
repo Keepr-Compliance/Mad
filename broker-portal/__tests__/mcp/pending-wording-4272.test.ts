@@ -23,6 +23,23 @@ import { buildCloudComputerMovedEmail } from '@/lib/email/templates/cloud-comput
 const ROOT = path.resolve(__dirname, '../..');
 const REGISTRY = 'lib/wording/pendingWording.ts';
 const ENTRIES = Object.entries(PENDING_WORDING) as Array<[string, PendingText]>;
+/**
+ * BACKLOG-4295 PR-2: the My deals labels that are single words or short phrases by design (tabs, field names, pills,
+ * links), each at most 20 characters. Named one by one: every other entry, every BACKLOG-4295 sentence included,
+ * keeps the normal length floor and must have a 15+ character fragment found only in the registry.
+ */
+const SHORT_LABELS = new Set([
+  'deals_title', 'deals_empty', 'deals_empty_filtered', 'deals_search',
+  'deals_back', 'deals_field_closing', 'deals_saved_online', 'deals_status_active',
+  'deals_status_pending', 'deals_status_closed', 'deals_key_contacts', 'deals_contacts_empty',
+  'deals_checklist_private', 'deals_sign_in', 'deals_type_listing', 'deals_type_sale',
+  'deals_type_other', 'deals_contact_primary', 'deals_contact_deleted', 'deals_contact_no_name',
+  'deals_item_due', 'deals_role_client_purchase', 'deals_role_client_sale', 'deals_role_agent',
+  'deals_role_buyers_agent', 'deals_role_listing_agent', 'deals_role_co_agent', 'deals_role_hoa_management',
+  'deals_role_unknown', 'deals_message_back', 'deals_label_needs_review', 'deals_label_hidden',
+  'deals_no_subject', 'deals_message_from', 'deals_message_to', 'deals_message_cc',
+  'deals_message_part', 'deals_unknown_sender', 'deals_unknown_date',
+]);
 
 const files: string[] = [];
 const walk = (dir: string) => {
@@ -49,7 +66,7 @@ describe('the pending-wording registry', () => {
     expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
   });
 
-  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284), CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5) and the BACKLOG-4276 PR-3 drafts (TEAM-*, CONSENT-4*)', () => {
+  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284), CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5) and the BACKLOG-4276 PR-3 drafts (TEAM-*, CONSENT-4*) and the BACKLOG-4293 groups screens (G-*)', () => {
     expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
       ['computer_not_active', 'P1'],
       ['connect_email_can_change_todos', 'P4'],
@@ -115,14 +132,126 @@ describe('the pending-wording registry', () => {
       ['apps_team_reconnect', 'APPS-TEAM-HINT'], // BACKLOG-4276, AI apps page hints
       ['refused_access', 'REFUSED-1'], // BACKLOG-4276, personal and team access in one connection
       ['refused_team', 'REFUSED-2'], // BACKLOG-4276, personal and team access in one connection
+      ['deals_title', 'DEALS-1'], // BACKLOG-4295
+      ['deals_subtitle', 'DEALS-2'], // BACKLOG-4295
+      ['deals_empty', 'DEALS-3'], // BACKLOG-4295
+      ['deals_empty_line', 'DEALS-99'], // BACKLOG-4295
+      ['deals_empty_filtered', 'DEALS-100'], // BACKLOG-4295
+      ['deals_search', 'DEALS-101'], // BACKLOG-4295
+      ['deals_back', 'DEALS-12'], // BACKLOG-4295
+      ['deals_field_closing', 'DEALS-23'], // BACKLOG-4295
+      ['deals_saved_online', 'DEALS-102'], // BACKLOG-4295
+      ['deals_status_active', 'DEALS-5'], // BACKLOG-4295
+      ['deals_status_pending', 'DEALS-6'], // BACKLOG-4295
+      ['deals_status_closed', 'DEALS-7'], // BACKLOG-4295
+      ['deals_open_todos', 'DEALS-10'], // BACKLOG-4295
+      ['deals_saved_at', 'DEALS-11'], // BACKLOG-4295
+      ['deals_key_contacts', 'DEALS-14'], // BACKLOG-4295
+      ['deals_contacts_empty', 'DEALS-24'], // BACKLOG-4295
+      ['deals_contact_withheld', 'DEALS-25'], // BACKLOG-4295
+      ['deals_contacts_more', 'DEALS-26'], // BACKLOG-4295
+      ['deals_checklist_empty', 'DEALS-27'], // BACKLOG-4295
+      ['deals_checklist_private', 'DEALS-30'], // BACKLOG-4295
+      ['deals_checklist_more', 'DEALS-31'], // BACKLOG-4295
+      ['deals_refused_not_signed_in', 'DEALS-32'], // BACKLOG-4295
+      ['deals_sign_in', 'DEALS-33'], // BACKLOG-4295
+      ['deals_refused_impersonating', 'DEALS-34'], // BACKLOG-4295
+      ['deals_refused_not_entitled', 'DEALS-35'], // BACKLOG-4295
+      ['deals_refused_rate_limited', 'DEALS-36'], // BACKLOG-4295
+      ['deals_refused_not_found', 'DEALS-37'], // BACKLOG-4295
+      ['deals_refused_busy', 'DEALS-38'], // BACKLOG-4295
+      ['deals_refused_error', 'DEALS-39'], // BACKLOG-4295
+      ['deals_saved_from', 'DEALS-58'], // BACKLOG-4295
+      ['deals_type_listing', 'DEALS-64'], // BACKLOG-4295
+      ['deals_type_sale', 'DEALS-65'], // BACKLOG-4295
+      ['deals_type_other', 'DEALS-66'], // BACKLOG-4295
+      ['deals_contact_primary', 'DEALS-67'], // BACKLOG-4295
+      ['deals_contact_deleted', 'DEALS-68'], // BACKLOG-4295
+      ['deals_contact_no_name', 'DEALS-69'], // BACKLOG-4295
+      ['deals_item_due', 'DEALS-78'], // BACKLOG-4295
+      ['deals_my_items_line', 'DEALS-79'], // BACKLOG-4295
+      ['deals_role_client_purchase', 'DEALS-85'], // BACKLOG-4295
+      ['deals_role_client_sale', 'DEALS-86'], // BACKLOG-4295
+      ['deals_role_client', 'DEALS-87'], // BACKLOG-4295
+      ['deals_role_agent', 'DEALS-88'], // BACKLOG-4295
+      ['deals_role_buyers_agent', 'DEALS-89'], // BACKLOG-4295
+      ['deals_role_listing_agent', 'DEALS-90'], // BACKLOG-4295
+      ['deals_role_co_agent', 'DEALS-91'], // BACKLOG-4295
+      ['deals_role_mortgage_broker', 'DEALS-92'], // BACKLOG-4295
+      ['deals_role_transaction_coordinator', 'DEALS-93'], // BACKLOG-4295
+      ['deals_role_hoa_management', 'DEALS-94'], // BACKLOG-4295
+      ['deals_role_unknown', 'DEALS-95'], // BACKLOG-4295
+      ['deals_message_back', 'DEALS-49'], // BACKLOG-4295
+      ['deals_messages_more', 'DEALS-103'], // BACKLOG-4295
+      ['deals_messages_short', 'DEALS-104'], // BACKLOG-4295
+      ['deals_messages_earlier', 'DEALS-105'], // BACKLOG-4295
+      ['deals_messages_later', 'DEALS-106'], // BACKLOG-4295
+      ['deals_label_needs_review', 'DEALS-45'], // BACKLOG-4295
+      ['deals_label_hidden', 'DEALS-46'], // BACKLOG-4295
+      ['deals_label_unknown', 'DEALS-47'], // BACKLOG-4295
+      ['deals_no_subject', 'DEALS-48'], // BACKLOG-4295
+      ['deals_message_from', 'DEALS-50'], // BACKLOG-4295
+      ['deals_message_to', 'DEALS-51'], // BACKLOG-4295
+      ['deals_message_cc', 'DEALS-52'], // BACKLOG-4295
+      ['deals_message_part', 'DEALS-55'], // BACKLOG-4295
+      ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
+      ['deals_unknown_sender', 'DEALS-97'], // BACKLOG-4295
+      ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
+      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297 (not served yet)
+      ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
+      ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
+      ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
+      ['groups_add', 'G-4'], // BACKLOG-4293 phase 5
+      ['groups_window_line', 'G-5'], // BACKLOG-4293 phase 5
+      ['groups_name_label', 'G-6'], // BACKLOG-4293 phase 5
+      ['groups_first_notice', 'G-7'], // BACKLOG-4293 phase 5
+      ['groups_edit', 'G-8'], // BACKLOG-4293 phase 5
+      ['groups_part_reviewer', 'G-9'], // BACKLOG-4293 phase 5
+      ['groups_not_listed', 'G-10'], // BACKLOG-4293 phase 5
+      ['groups_agent_count', 'G-11'], // BACKLOG-4293 phase 5
+      ['groups_reviewers', 'G-12'], // BACKLOG-4293 phase 5
+      ['groups_no_reviewer', 'G-13'], // BACKLOG-4293 phase 5
+      ['groups_archive', 'G-14'], // BACKLOG-4293 phase 5
+      ['groups_archive_title', 'G-15'], // BACKLOG-4293 phase 5
+      ['groups_archive_line', 'G-16'], // BACKLOG-4293 phase 5
+      ['groups_archive_last_line', 'G-17'], // BACKLOG-4293 phase 5
+      ['groups_column', 'G-18'], // BACKLOG-4293 phase 5
+      ['groups_filter_all', 'G-19'], // BACKLOG-4293 phase 5
+      ['groups_none', 'G-20'], // BACKLOG-4293 phase 5
+      ['groups_name_reviewer', 'G-21'], // BACKLOG-4293 phase 5
+      ['groups_card_line', 'G-22'], // BACKLOG-4293 phase 5
+      ['groups_menu', 'G-23'], // BACKLOG-4293 phase 5
+      ['groups_person_title', 'G-24'], // BACKLOG-4293 phase 5
+      ['groups_person_add', 'G-25'], // BACKLOG-4293 phase 5
+      ['groups_person_choose', 'G-26'], // BACKLOG-4293 phase 5
+      ['groups_agent_ungrouped', 'G-27'], // BACKLOG-4293 phase 5
+      ['groups_broker_ungrouped', 'G-28'], // BACKLOG-4293 phase 5
+      ['groups_err_name', 'G-29'], // BACKLOG-4293 phase 5
+      ['groups_err_name_taken', 'G-30'], // BACKLOG-4293 phase 5
+      ['groups_err_people_not_saved', 'G-31'], // BACKLOG-4293 phase 5
+      ['groups_err_member_gone', 'G-32'], // BACKLOG-4293 phase 5
+      ['groups_err_archived', 'G-33'], // BACKLOG-4293 phase 5
+      ['groups_err_not_allowed', 'G-34'], // BACKLOG-4293 phase 5
+      ['groups_err_too_many', 'G-35'], // BACKLOG-4293 phase 5
+      ['groups_load_failed', 'G-36'], // BACKLOG-4293 phase 5
+      ['groups_filter_label', 'G-37'], // BACKLOG-4293 phase 5
+      ['groups_part_label', 'G-38'], // BACKLOG-4293 phase 5
+      ['groups_err_changed', 'G-39'], // BACKLOG-4293 phase 5
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // So is the card's one-word saving text.
-    const floor = (k: string) => (k === 'ai_team_switch_saving' ? 5 : k === 'ai_team_switch_title' ? 10 : 20);
+    // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.
+    // The groups screens (BACKLOG-4293) register every label and button too, down to the one word "Group".
+    const floor = (k: string) => (SHORT_LABELS.has(k) ? 1 : k.startsWith('groups_') ? 4 : k === 'ai_team_switch_saving' ? 5 : k === 'ai_team_switch_title' ? 10 : 20);
     for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(floor(k));
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20, T-1..T-8 on 2026-12-23 (BACKLOG-4284), the first BACKLOG-4276 texts on 2026-12-23, and TEAM-S7 (the switch card's saving text) and the ten BOTH-*, APPS-* and REFUSED-* texts on 2026-12-24.
+  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25.
   // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
@@ -195,12 +324,139 @@ describe('the pending-wording registry', () => {
     ['apps_allowed_team', 'Allowed: read deals submitted to your brokerage.'],
     ['apps_templates_reconnect', 'To use checklist templates, connect this app again.'],
     ['apps_team_reconnect', 'To add team tools, connect this app again.'],
+    // BACKLOG-4293 G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b)
+    ['groups_title', 'Groups'],
+    ['groups_line', 'Reviewers see the deals submitted by people in their groups. Admins see all deals.'],
+    ['groups_empty', 'There are no active groups. Brokers see the deals of every agent.'],
+    ['groups_add', 'Add group'],
+    ['groups_window_line', 'Pick agents, and the brokers or admins who review their deals.'],
+    ['groups_name_label', 'Group name'],
+    ['groups_first_notice', 'When you save this group, brokers will see only the deals of people in their own groups. A broker in no group sees only their own deals. Agents in no group are seen only by admins.'],
+    ['groups_edit', 'Edit group'],
+    ['groups_part_reviewer', 'Reviewer'],
+    ['groups_not_listed', 'Not listed? People appear here after they accept their invite.'],
+    ['groups_agent_count', '{n} agents'],
+    ['groups_reviewers', 'Reviewers: {names}'],
+    ['groups_no_reviewer', 'No reviewer yet'],
+    ['groups_archive', 'Archive group'],
+    ['groups_archive_title', 'Archive {group}?'],
+    ['groups_archive_line', 'Its reviewers stop seeing deals through this group. You cannot restore it.'],
+    ['groups_archive_last_line', 'This is your last group. Brokers will see the deals of every agent again. You cannot restore it.'],
+    ['groups_column', 'Group'],
+    ['groups_filter_all', 'All Groups'],
+    ['groups_none', 'No group'],
+    ['groups_name_reviewer', '{group} (reviewer)'],
+    ['groups_card_line', 'Groups: {names}'],
+    ['groups_menu', 'Edit Groups'],
+    ['groups_person_title', 'Edit Groups for {name}'],
+    ['groups_person_add', 'Add to a group'],
+    ['groups_person_choose', 'Choose a group'],
+    ['groups_agent_ungrouped', 'Only admins see this agent\'s deals.'],
+    ['groups_broker_ungrouped', 'This broker sees only their own deals.'],
+    ['groups_err_name', 'Enter a name of 1 to 80 characters.'],
+    ['groups_err_name_taken', 'A group with this name already exists.'],
+    ['groups_err_people_not_saved', 'The group was created, but its people were not saved. Try again.'],
+    ['groups_err_member_gone', 'Someone in this list is no longer in your brokerage. Reload the page.'],
+    ['groups_err_archived', 'This group was archived. Reload the page.'],
+    ['groups_err_not_allowed', 'You cannot change groups for this brokerage. Reload the page.'],
+    ['groups_err_too_many', 'A group can have up to 500 people.'],
+    ['groups_load_failed', 'Groups could not be loaded.'],
+    ['groups_filter_label', 'Filter by group'],
+    ['groups_part_label', 'Role for {name} in {group}'],
+    // BACKLOG-4293 G-39: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77)
+    ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
+    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-*: approved by the owner on 2026-12-25 (pm_comments 3eea3b15)
+    ['deals_title', 'My deals'],
+    ['deals_subtitle', 'Your Keepr Cloud deals. To make changes, use the Keepr app.'],
+    ['deals_empty', 'No deals yet'],
+    ['deals_empty_line', 'Deals you save to Keepr Cloud show up here.'],
+    ['deals_empty_filtered', 'No matching deals'],
+    ['deals_search', 'Search by address...'],
+    ['deals_back', 'Back to My deals'],
+    ['deals_field_closing', 'Closing Date'],
+    ['deals_saved_online', 'Saved online'],
+    ['deals_status_active', 'Active'],
+    ['deals_status_pending', 'Pending'],
+    ['deals_status_closed', 'Closed'],
+    ['deals_open_todos', 'Required todos open: {n}'],
+    ['deals_saved_at', 'Saved online · last saved {when}'],
+    ['deals_key_contacts', 'Key Contacts'],
+    ['deals_contacts_empty', 'No contacts assigned'],
+    ['deals_contact_withheld', 'Contact details not shown.'],
+    ['deals_contacts_more', 'Some contacts are not shown. See them all in the Keepr app.'],
+    ['deals_checklist_empty', 'No checklist added yet.'],
+    ['deals_checklist_private', 'Private'],
+    ['deals_checklist_more', 'Some todos are not shown. See them all in the Keepr app.'],
+    ['deals_refused_not_signed_in', 'You are signed out. Sign in again to see your deals.'],
+    ['deals_sign_in', 'Sign in'],
+    ['deals_refused_impersonating', 'My deals is not available during a support session.'],
+    ['deals_refused_not_entitled', 'Not available. Keepr Cloud, or saving emails and texts, is off for this account.'],
+    ['deals_refused_rate_limited', 'Too many requests. Wait a minute, then reload the page.'],
+    ['deals_refused_not_found', 'Not found. It may have been removed, or the link is wrong.'],
+    ['deals_refused_busy', 'Keepr is busy right now. Reload the page in a moment.'],
+    ['deals_refused_error', 'This page could not be loaded. Reload to try again.'],
+    ['deals_saved_from', 'Saved from computer {n}'],
+    ['deals_type_listing', 'Listing'],
+    ['deals_type_sale', 'Sale'],
+    ['deals_type_other', 'Other'],
+    ['deals_contact_primary', 'Primary'],
+    ['deals_contact_deleted', 'Deleted contact'],
+    ['deals_contact_no_name', 'No name'],
+    ['deals_item_due', 'Due {day}'],
+    ['deals_my_items_line', 'Only you see this. Not sent to the broker, not exported.'],
+    ['deals_role_client_purchase', 'Seller (Client)'],
+    ['deals_role_client_sale', 'Buyer (Client)'],
+    ['deals_role_client', 'Client (Buyer/Seller)'],
+    ['deals_role_agent', 'Agent'],
+    ['deals_role_buyers_agent', 'Buyer\'s Agent'],
+    ['deals_role_listing_agent', 'Listing Agent'],
+    ['deals_role_co_agent', 'Co-Agent'],
+    ['deals_role_mortgage_broker', 'Lender (Mortgage Broker)'],
+    ['deals_role_transaction_coordinator', 'Transaction Coordinator (TC)'],
+    ['deals_role_hoa_management', 'HOA Management'],
+    ['deals_role_unknown', 'Unknown Role'],
+    ['deals_message_back', 'Back'],
+    ['deals_messages_more', 'More messages are on other pages.'],
+    ['deals_messages_short', 'Long messages are shortened here. View Full shows the whole message.'],
+    ['deals_messages_earlier', 'Earlier messages of this conversation may be on the next page.'],
+    ['deals_messages_later', 'Later messages of this conversation may be on the previous page.'],
+    ['deals_label_needs_review', 'Needs review'],
+    ['deals_label_hidden', 'Hidden from export'],
+    ['deals_label_unknown', 'Review labels are not shown for this message.'],
+    ['deals_no_subject', '(No Subject)'],
+    ['deals_message_from', 'From:'],
+    ['deals_message_to', 'To:'],
+    ['deals_message_cc', 'CC:'],
+    ['deals_message_part', 'Part {n} of {total}'],
+    ['deals_messages_hidden', 'Emails and texts are not shown: this deal was not saved from your Keepr Cloud computer, or none is chosen yet.'],
+    ['deals_unknown_sender', 'Unknown'],
+    ['deals_unknown_date', 'Unknown date'],
+    ['ai_conn_switch_title', 'Allow AI app connections'],
+    ['ai_conn_switch_line', 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.'],
+    ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
+    ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
+    ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
     const e = (PENDING_WORDING as Record<string, PendingText>)[key];
     expect(e.text).toBe(text);
     expect(e.approved).toBe(true);
+  });
+
+  /** Labels and buttons of the groups screens: too short to be unique in the source tree. */
+  const isShortLabel = ([k, e]: [string, PendingText]) => k.startsWith('groups_') && e.text.split("'").every((f) => f.trim().length < 15);
+
+  it('the short labels of the groups screens are written in none of the files that show groups texts', () => {
+    const labels = ENTRIES.filter(isShortLabel);
+    expect(labels.map(([, e]) => e.id)).toEqual(['G-1', 'G-4', 'G-6', 'G-8', 'G-9', 'G-11', 'G-14', 'G-18', 'G-19', 'G-20', 'G-23', 'G-25', 'G-26']);
+    const screens = SOURCES.filter(([f, src]) => src.includes('@/lib/groups/texts') || f.startsWith('lib/groups/'));
+    expect(screens.length).toBeGreaterThan(6);
+    for (const [, e] of labels) {
+      for (const [f, src] of screens) {
+        for (const copy of [`'${e.text}'`, `"${e.text}"`, `>${e.text}<`]) expect([f, copy, src.includes(copy)]).toEqual([f, copy, false]);
+      }
+    }
   });
 
   // TEAM-S7 is one common word that other portal screens already show on their own save buttons, so it cannot be unique
@@ -210,9 +466,11 @@ describe('the pending-wording registry', () => {
     expect(card).not.toMatch(/Saving(…|\.\.\.)/);
   });
 
-  it.each(ENTRIES.filter(([k]) => k !== 'ai_team_switch_saving'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (_k, e) => {
+  it.each(ENTRIES.filter((e) => !isShortLabel(e) && e[0] !== 'ai_team_switch_saving'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
     const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
-    expect(fragments.length).toBeGreaterThan(0);
+    // BACKLOG-4295 PR-2: a named short label under 15 characters has no fragment to look for; its one reader is
+    // checked below (lib/deals/text.ts) instead.
+    if (!SHORT_LABELS.has(k)) expect(fragments.length).toBeGreaterThan(0);
     for (const f of fragments) expect([f, filesWith(f)]).toEqual([f, [REGISTRY]]);
   });
 
@@ -279,9 +537,26 @@ describe('the pending-wording registry', () => {
     ['apps_team_reconnect', 'lib/mcp/account/messages.ts'],
     ['refused_access', 'lib/mcp/account/messages.ts'],
     ['refused_team', 'lib/mcp/account/messages.ts'],
+    ...ENTRIES.filter(([k]) => k.startsWith('groups_')).map(([k]) => [k, 'lib/groups/texts.ts']),
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
+
+  it('the short-label list names only registry entries of at most 20 characters', () => {
+    for (const k of SHORT_LABELS) {
+      const e = (PENDING_WORDING as Record<string, PendingText | undefined>)[k];
+      expect([k, e !== undefined && e.text.length <= 20]).toEqual([k, true]);
+    }
+  });
+
+  it.each(ENTRIES.filter(([k]) => k.startsWith('deals_')).map(([k]) => [k]))(
+    '%s (BACKLOG-4295 PR-2) is read from the registry in exactly one place: lib/deals/text.ts, and is approved',
+    (key) => {
+      expect(filesWith(`W.${key}.text`)).toEqual(['lib/deals/text.ts']);
+      expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([]);
+      expect((PENDING_WORDING as Record<string, PendingText>)[key].approved).toBe(true);
+    }
+  );
 
   it('the BACKLOG-4284 tool texts (T-1..T-8) are approved', () => {
     for (const k of ["reconnect_needed", "template_list_invalid_input", "template_list_too_large", "template_attach_invalid_input", "template_attach_not_found", "template_attach_too_large", "template_read_only", "template_busy"]) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(true);
@@ -308,9 +583,30 @@ describe('the pending-wording registry', () => {
     for (const k of keys) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(true);
   });
 
+  it('the BACKLOG-4293 groups texts: all 39 are approved', () => {
+    const groups = ENTRIES.filter(([k]) => k.startsWith('groups_'));
+    expect(groups).toHaveLength(39);
+    expect(groups.filter(([, e]) => !e.approved).map(([k]) => k)).toEqual([]);
+    // The forms for exactly one, as the approved design gives them.
+    expect(groups.filter(([, e]) => e.one !== undefined).map(([, e]) => [e.id, e.one])).toEqual([
+      ['G-11', '1 agent'],
+      ['G-12', 'Reviewer: {name}'],
+      ['G-22', 'Group: {name}'],
+    ]);
+  });
+
   it('TEAM-S4 (plan off) is registered but not served: the card renders nothing while the plan does not allow the feature', () => {
     expect(filesWith('PENDING_WORDING.ai_team_switch_plan_off')).toEqual([]);
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
+  });
+
+  it('the BACKLOG-4297 texts (CONN-*) are approved and not served anywhere yet', () => {
+    const keys = Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'));
+    expect(keys).toEqual(['ai_conn_switch_title', 'ai_conn_switch_line', 'ai_conn_refused_tool', 'ai_conn_refused_connect', 'ai_conn_desktop_off']);
+    for (const k of keys) {
+      const e = (PENDING_WORDING as Record<string, PendingText>)[k];
+      expect([k, e.approved, e.servedAt.startsWith('NOT SERVED YET'), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, []]);
+    }
   });
 
   it('TEAM-N1 (the agents\' notice) is not served anywhere yet: no notice queue or sender exists for it (a later PR)', () => {

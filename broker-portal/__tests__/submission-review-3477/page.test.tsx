@@ -22,8 +22,10 @@
  *                 own row only;
  *       users     users_select_public -> every member of an organization the
  *                 viewer belongs to; a removed member is absent.
- *   - can_review_submission: §3 of the same migration (member of the org with
- *     role broker / admin / it_admin).
+ *   - can_review_submission_of: 20261230100000_backlog_4293_groups.sql. No
+ *     organization here has groups, so it answers as can_review_submission, §3
+ *     of the same migration (member of the org with role broker / admin /
+ *     it_admin).
  *   - broker_get_org_features payload: __tests__/fixtures/orgFeatures.ts
  *     (transcribed), with keys switched on through withFeature.
  */
@@ -44,13 +46,13 @@ const mockGetUser = jest.fn();
 let mockFeaturePayload: { data: unknown; error: unknown } = { data: null, error: null };
 
 const REVIEWER_ROLES = ['broker', 'admin', 'it_admin'];
-/** F4: how can_review_submission answers. 'live' evaluates the membership. */
+/** F4: how can_review_submission_of answers. 'live' evaluates the membership. */
 let mockReviewRpc: 'live' | 'error' | 'null' = 'live';
 /** F3: the users read fails (a PostgREST error). */
 let mockUsersReadFails = false;
 const mockRpc = jest.fn(async (name: string, args?: Record<string, unknown>) => {
   if (name === 'broker_get_org_features') return mockFeaturePayload;
-  if (name === 'can_review_submission') {
+  if (name === 'can_review_submission_of') {
     if (mockReviewRpc === 'error') return { data: null, error: { code: 'XX000', message: 'fixture: rpc failed' } };
     if (mockReviewRpc === 'null') return { data: null, error: null };
     const ok = (mockEmulator.state.rows.organization_members ?? []).some(
@@ -355,7 +357,7 @@ describe('Checklists area gate (fail-closed)', () => {
   });
 });
 
-describe('F4: can_review_submission fails closed', () => {
+describe('F4: can_review_submission_of fails closed', () => {
   it.each([
     ['errors', 'error'],
     ['returns null', 'null'],

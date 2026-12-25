@@ -34,7 +34,12 @@ const mockPayload = {
 };
 const mockRpc = jest.fn(async (name: string) => {
   if (name === 'broker_get_org_features') return mockPayload;
-  if (name === 'can_review_submission') return { data: true, error: null };
+  // The support session's scope (BACKLOG-4293): a brokerage without groups. Keys
+  // from the "P2b CONTRACT" row on that item.
+  if (name === 'group_review_scope_for') {
+    return { data: { ok: true, has_groups: false, whole_org: true, submitters: [] }, error: null };
+  }
+  if (name === 'can_review_submission_of') return { data: true, error: null };
   return { data: null, error: null };
 });
 

@@ -216,6 +216,7 @@ import { databaseEncryptionService } from "./databaseEncryptionService";
 import { initializationBroadcaster } from "./initializationBroadcaster";
 import type { AuditLogEntry } from "./auditService";
 import type { SelectedTextIds } from "./exportPlan";
+import type { EmailIdsInReview } from "./reviewStateService";
 
 // Import domain services for delegation
 import * as userDb from "./db/userDbService";
@@ -3488,17 +3489,32 @@ class DatabaseService implements IDatabaseService {
     return submissionDb.getTransactionMessages(transactionId, auditStartDate, auditEndDate, selected);
   }
 
-  getTransactionEmails(transactionId: string, auditStartDate?: Date | null, auditEndDate?: Date | null) {
-    return submissionDb.getTransactionEmails(transactionId, auditStartDate, auditEndDate);
+  getTransactionEmails(
+    transactionId: string,
+    auditStartDate: Date | null | undefined,
+    auditEndDate: Date | null | undefined,
+    inReview: EmailIdsInReview,
+    onHeldBack?: (ids: string[]) => void
+  ) {
+    return submissionDb.getTransactionEmails(transactionId, auditStartDate, auditEndDate, inReview, onHeldBack);
   }
 
   getTransactionAttachments(
     transactionId: string,
     auditStartDate: Date | null | undefined,
     auditEndDate: Date | null | undefined,
-    selected: SelectedTextIds
+    selected: SelectedTextIds,
+    inReview: EmailIdsInReview,
+    onHeldBack?: (ids: string[]) => void
   ) {
-    return submissionDb.getTransactionAttachments(transactionId, auditStartDate, auditEndDate, selected);
+    return submissionDb.getTransactionAttachments(
+      transactionId,
+      auditStartDate,
+      auditEndDate,
+      selected,
+      inReview,
+      onHeldBack
+    );
   }
 
   /** BACKLOG-3403: email attachment rows the on-demand download could not fill. */
