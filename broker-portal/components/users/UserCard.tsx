@@ -22,6 +22,8 @@ import { ROLE_LABELS, memberStatusLabel } from '@/lib/types/users';
 import { formatUserDisplayName, getUserInitials, memberNameFields } from '@/lib/utils/userDisplay';
 import { formatDate } from '@/lib/utils';
 import type { MemberLicenseAction } from '@/lib/users/memberLicenseActions';
+import { GROUP_TEXT, cardLineText, nameAsReviewerText } from '@/lib/groups/texts';
+import type { MemberGroups } from '@/lib/groups/model';
 
 interface UserCardProps {
   member: OrganizationMember;
@@ -33,6 +35,9 @@ interface UserCardProps {
   onRemove?: (member: OrganizationMember) => void;
   callerRole?: string;
   onLicenseAction?: (member: OrganizationMember, action: MemberLicenseAction) => void;
+  /** BACKLOG-4293: present when the brokerage has an active group. */
+  groups?: MemberGroups;
+  onEditGroups?: () => void;
 }
 
 const ROLE_HUES: Record<Role, BadgeHue> = {
@@ -60,6 +65,8 @@ export default function UserCard({
   onRemove,
   callerRole,
   onLicenseAction,
+  groups,
+  onEditGroups,
 }: UserCardProps) {
   // Convert undefined to null for utility functions
   const displayName = formatUserDisplayName(memberNameFields(member), member.invited_email);
@@ -113,6 +120,7 @@ export default function UserCard({
             isCurrentUser={isCurrentUser}
             invitationToken={member.invitation_token}
             onEditRole={() => onEditRole?.(member)}
+            onEditGroups={onEditGroups}
             onResendInvite={() => onResendInvite?.(member)}
             onDeactivate={() => onDeactivate?.(member)}
             onRemove={() => onRemove?.(member)}
@@ -133,7 +141,15 @@ export default function UserCard({
         <Badge hue={STATUS_HUES[member.license_status]}>
           {memberStatusLabel(member)}
         </Badge>
+
+        {groups?.ungrouped && <Badge hue="amber">{GROUP_TEXT.noGroup}</Badge>}
       </div>
+
+      {groups && groups.list.length > 0 && (
+        <p className="mt-3 text-xs text-gray-500" data-testid="group-line">
+          {cardLineText(groups.list.map((g) => (g.part === 'reviewer' ? nameAsReviewerText(g.name) : g.name)))}
+        </p>
+      )}
 
       {/* Dates */}
       <div className="mt-3 text-xs text-gray-500">

@@ -11,6 +11,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { MoreVertical } from 'lucide-react';
+import { GROUP_TEXT } from '@/lib/groups/texts';
 import {
   MEMBER_LICENSE_ACTION_LABELS,
   memberRowActions,
@@ -24,6 +25,8 @@ interface UserActionsDropdownProps {
   isCurrentUser: boolean;
   invitationToken?: string | null;
   onEditRole?: () => void;
+  /** BACKLOG-4293: absent when the brokerage has no active group. */
+  onEditGroups?: () => void;
   onResendInvite?: () => void;
   onDeactivate: () => void;
   onRemove: () => void;
@@ -41,6 +44,7 @@ export default function UserActionsDropdown({
   isCurrentUser,
   invitationToken,
   onEditRole,
+  onEditGroups,
   onResendInvite,
   onDeactivate,
   onRemove,
@@ -152,6 +156,19 @@ export default function UserActionsDropdown({
               role="menuitem"
             >
               Edit Role
+            </button>
+          )}
+          {/* BACKLOG-4293 */}
+          {onEditGroups && !isPending && (
+            <button
+              onClick={() => {
+                setIsOpen(false);
+                onEditGroups();
+              }}
+              className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none max-md:min-h-11"
+              role="menuitem"
+            >
+              {GROUP_TEXT.menu}
             </button>
           )}
           {/* BACKLOG-3851: Assign / Unassign / Reactivate, from memberRowActions */}
