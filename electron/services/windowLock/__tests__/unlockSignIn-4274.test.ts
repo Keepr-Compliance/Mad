@@ -52,7 +52,9 @@ import {
   signOutFromLockScreen,
   snapshotLockedSdkSession,
   LOCK_SCREEN_SHOWS_ACCOUNT,
+  LOCK_ACCOUNT_READ_TIMEOUT_MS,
 } from "../unlockSignIn";
+import { setSessionFileAwaitingWrite } from "../../sessionFileState";
 import { isWindowLocked, setWindowLocked } from "../lockState";
 import * as gate from "../ipcLockGate";
 import * as guards from "../mainWindowGuards";
@@ -245,5 +247,77 @@ describe("lockStateForWindow (lock:get-state)", () => {
     mockPeek.mockResolvedValue({ status });
     setWindowLocked(true);
     expect(await lockStateForWindow()).toEqual({ locked: true });
+  });
+
+  it("a session read that rejects: still locked, no account", async () => {
+    mockPeek.mockRejectedValue(new Error("read failed"));
+    setWindowLocked(true);
+    await expect(lockStateForWindow()).resolves.toEqual({ locked: true });
+  });
+
+  it("a session read that throws synchronously: still locked, no account", async () => {
+    mockPeek.mockImplementation(() => {
+      throw new Error("read threw");
+    });
+    setWindowLocked(true);
+    await expect(lockStateForWindow()).resolves.toEqual({ locked: true });
+  });
+});
+
+describe("lockStateForWindow: the bound on the session read", () => {
+  const PENDING = "no answer yet";
+  const ACCOUNT = { name: "a***@example.com" };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    setSessionFileAwaitingWrite(false);
+    jest.useRealTimers();
+  });
+
+  /** A locked get-state call whose session read is settled by the test. */
+  function ask() {
+    let settle!: { resolve: (v: unknown) => void; reject: (e: Error) => void };
+    mockPeek.mockReturnValue(new Promise((resolve, reject) => (settle = { resolve, reject })));
+    setWindowLocked(true);
+    const seen: { answer: unknown; answers: number } = { answer: PENDING, answers: 0 };
+    void lockStateForWindow().then((answer) => {
+      seen.answer = answer;
+      seen.answers += 1;
+    });
+    return { seen, settle };
+  }
+
+  it("a read that never settles: answers at the bound, locked, no account", async () => {
+    const { seen } = ask();
+    await jest.advanceTimersByTimeAsync(LOCK_ACCOUNT_READ_TIMEOUT_MS - 1);
+    expect(seen.answer).toBe(PENDING);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(seen.answer).toEqual({ locked: true });
+    expect(LOCK_ACCOUNT_READ_TIMEOUT_MS).toBe(1000);
+  });
+
+  it("the bounded answer keeps signOutOnly", async () => {
+    setSessionFileAwaitingWrite(true);
+    const { seen } = ask();
+    await jest.advanceTimersByTimeAsync(LOCK_ACCOUNT_READ_TIMEOUT_MS);
+    expect(seen.answer).toEqual({ locked: true, signOutOnly: true });
+  });
+
+  it.each(["resolves", "rejects"])("a read that %s after the bound is ignored", async (how) => {
+    const { seen, settle } = ask();
+    await jest.advanceTimersByTimeAsync(LOCK_ACCOUNT_READ_TIMEOUT_MS);
+    if (how === "resolves") settle.resolve({ status: "ok", session: SESSION_A });
+    else settle.reject(new Error("late failure"));
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(seen).toEqual({ answer: { locked: true }, answers: 1 });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("a fast read: the account is named at once and no timer is left", async () => {
+    const { seen, settle } = ask();
+    settle.resolve({ status: "ok", session: SESSION_A });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(seen.answer).toEqual({ locked: true, account: ACCOUNT });
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

@@ -276,15 +276,38 @@ function maskedAccountEmail(stored: User | null): string | null {
   return redactEmail(email);
 }
 
+/** How long `lock:get-state` waits for the stored account before answering without it. */
+export const LOCK_ACCOUNT_READ_TIMEOUT_MS = 1_000;
+
+/**
+ * `lockedAccount()`, waiting at most `LOCK_ACCOUNT_READ_TIMEOUT_MS`; null after
+ * that. The read waits behind every session.json write, so it can be slow. A
+ * late result is ignored (`Promise.race` also handles a late rejection).
+ */
+async function lockedAccountBounded(): Promise<User | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lockedAccount(),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), LOCK_ACCOUNT_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * `lock:get-state`. The only account data is the stored account's masked
- * e-mail (`account.name`), and only while locked.
+ * e-mail (`account.name`), and only while locked. `locked` and `signOutOnly`
+ * are decided before the session read and do not depend on it.
  */
 export async function lockStateForWindow(showAccount: boolean = LOCK_SCREEN_SHOWS_ACCOUNT): Promise<WindowLockView> {
   const locked = isWindowLocked();
   if (!locked) return { locked };
   const base: WindowLockView = lockedSignOutOnly() ? { locked, signOutOnly: true } : { locked };
   if (!showAccount) return base;
-  const name = maskedAccountEmail(await lockedAccount());
+  const name = maskedAccountEmail(await lockedAccountBounded());
   return name ? { ...base, account: { name } } : base;
 }

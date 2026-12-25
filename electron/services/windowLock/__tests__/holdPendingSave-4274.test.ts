@@ -164,7 +164,7 @@ it("P1 31 min without input while the sign-in is unsaved: locked, sign-out only"
   expect(await tick()).toBe("locked");
   expect(isWindowLocked()).toBe(true);
   expect(mockSignOut).not.toHaveBeenCalled();
-  expect(await lockStateForWindow(false)).toEqual({ locked: true, signOutOnly: true });
+  expect(await lockStateForWindow()).toEqual({ locked: true, signOutOnly: true });
 });
 
 it("P2 input keeps it open", async () => {
