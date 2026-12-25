@@ -203,7 +203,7 @@ export const ARG_TEXT = {
 
 /** Descriptions of result properties (in the declared output schemas). */
 /**
- * The team tools (BACKLOG-4276): listed only for a connection granted 'mcp:team' (mcp_team_access answers team true).
+ * The team tools (BACKLOG-4276): listed only for a connection with team access (mcp_team_access answers team true).
  * Every text here is a draft waiting for the owner's approval (lib/wording/pendingWording.ts, TEAM-*).
  */
 export const TEAM_TOOL_TEXT = {
@@ -236,8 +236,10 @@ export const TEAM_TOOL_MESSAGES = {
   choose_brokerage: PENDING_WORDING.team_msg_choose_brokerage.text,
 } as const;
 
-/** The instructions of a team connection: replaces every personal paragraph (it lists no personal tool). */
+/** The instructions of a connection with team access only: replaces every personal paragraph (it lists no personal tool). */
 export const TEAM_INSTRUCTIONS = PENDING_WORDING.team_instructions.text;
+/** Added last, after the personal paragraphs, for a connection that has both. */
+export const INSTRUCTIONS_BOTH_TEAM = PENDING_WORDING.both_instructions_team.text;
 
 export const RESULT_TEXT = {
   checklists: 'At most 30 checklists, in their order on the deal.',
@@ -307,6 +309,22 @@ export function instructionsFor(canWrite: boolean, canReadMessages: boolean, can
   const base = canWrite ? SERVER_INSTRUCTIONS_WRITE : SERVER_INSTRUCTIONS;
   const withMessages = canReadMessages ? `${base}\n\n${INSTRUCTIONS_MESSAGES}` : base;
   return canUseTemplates ? `${withMessages}\n\n${INSTRUCTIONS_TEMPLATES}` : withMessages;
+}
+
+/**
+ * The instructions by what the connection was granted (BACKLOG-4276). Personal only: exactly instructionsFor. Both: that,
+ * plus the team paragraph. Team only: the team text. Neither (a team grant approved before the team wording): how to fix it.
+ */
+export function instructionsForGrant(
+  personal: boolean,
+  team: boolean,
+  canWrite: boolean,
+  canReadMessages: boolean,
+  canUseTemplates: boolean,
+): string {
+  if (!personal) return team ? TEAM_INSTRUCTIONS : TEAM_TOOL_MESSAGES.reconnect_needed;
+  const own = instructionsFor(canWrite, canReadMessages, canUseTemplates);
+  return team ? `${own}\n\n${INSTRUCTIONS_BOTH_TEAM}` : own;
 }
 
 

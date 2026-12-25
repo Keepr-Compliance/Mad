@@ -42,6 +42,16 @@ function refuse(log: LogFields, outcome: string, error: string, status = 400, ex
   return oauthError(status, error, extra);
 }
 
+/**
+ * The scope the AI app is told, for both grants. The database stores 'mcp:team' for a connection with team access only
+ * (mcp_exchange_code and mcp_refresh both answer the stored scope). That value is not advertised and a client did not ask
+ * for it, so it is answered as 'mcp:read'; every other value is passed through. What the connection may read is decided
+ * by the database on every call, never by this text.
+ */
+function publicScope(scope: string): string {
+  return scope.split(' ').includes('mcp:team') ? 'mcp:read' : scope;
+}
+
 function answer(log: LogFields, grant: Grant, result: TokenResult, accessToken: string, refreshToken: string): Response {
   switch (result.kind) {
     case 'ok':
@@ -51,7 +61,7 @@ function answer(log: LogFields, grant: Grant, result: TokenResult, accessToken: 
         token_type: result.tokenType,
         expires_in: result.expiresIn,
         refresh_token: refreshToken,
-        scope: result.scope,
+        scope: publicScope(result.scope),
       });
     case 'error':
       if (result.error === 'rate_limited') return refuse(log, 'rate_limited', 'invalid_request', 429, { 'Retry-After': '60' });

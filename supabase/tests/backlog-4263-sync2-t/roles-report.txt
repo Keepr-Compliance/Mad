@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261231100000
-files 976
+files 999
 statements 1259
 wrong_role 0
 migration_wrong_role 0
@@ -1415,6 +1415,7 @@ input bcd4a063c4edf76c822e0743dcba7049 supabase/tests/backlog-4263-prod/postchec
 input c37ee7c930d139f526fb1957ba1d5fb2 supabase/tests/backlog-4263-prod/postcheck-20261220170000.sql
 input 8f4fccaf3b55b87f1594397bcd8a86c2 supabase/tests/backlog-4263-prod/postcheck-20261220180000.sql
 input 184c4f664438eb791a2b6fff34f4d3ea supabase/tests/backlog-4263-prod/postcheck-20261220190000.sql
+input 89c72efc6a61bbfeff108183216fdc38 supabase/tests/backlog-4263-prod/postcheck-20261220200000.sql
 input 097ede6ee632a7b744c3511bf6aa0d56 supabase/tests/backlog-4263-prod/postcheck-20261221100000.sql
 input e5b325f0370458b667feaa3f8431a175 supabase/tests/backlog-4263-prod/postcheck-20261221110000.sql
 input 25734e56ee60f68c5c6b8f12f4f19130 supabase/tests/backlog-4263-prod/postcheck-20261221115000.sql
@@ -1425,20 +1426,21 @@ input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postchec
 input 5d92fe7a58188dc60198d71af9fb3e16 supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
 input a9f1301c4323db4afd2be9a7b96c4c0a supabase/tests/backlog-4263-prod/postcheck-final-4271sw.sql
 input 56a66fc967dd610b9b32d32f069efddf supabase/tests/backlog-4263-prod/postcheck-final-4273r.sql
-input 6eac8f2f66e716c9b19187963a241a4d supabase/tests/backlog-4263-prod/postcheck-final-4275f1.sql
-input e3855b9d357a1184ebc61c19ce89074e supabase/tests/backlog-4263-prod/postcheck-final-4275f2.sql
-input 0ac48323ec256ddce2cabb8c59d17c16 supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql
+input cc92b129553148113dbda34c09fdd483 supabase/tests/backlog-4263-prod/postcheck-final-4275f1.sql
+input f7a1534e0a28e46d10fff7a9aa5ebb4d supabase/tests/backlog-4263-prod/postcheck-final-4275f2.sql
+input e2b5839b46cd11e1d57f3462aebc1c29 supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql
 input a6afccbbe18fbb5c92355c0e40f3c091 supabase/tests/backlog-4263-prod/postcheck-final-4276t1.sql
 input 7152fe365578ec1761e32402c23ba796 supabase/tests/backlog-4263-prod/postcheck-final-4276t2.sql
 input cdb8dc1c4a59f4247ada808611b9d97b supabase/tests/backlog-4263-prod/postcheck-final-4276t3.sql
 input 02944728f7c6769cdbeca7a64269b60f supabase/tests/backlog-4263-prod/postcheck-final-4276t4.sql
 input c9f541d685db2081ae81e29be1526e92 supabase/tests/backlog-4263-prod/postcheck-final-4276t5.sql
-input 5fe7cc7d51a12b0cee496e66c9c2175e supabase/tests/backlog-4263-prod/postcheck-final-4276t6.sql
+input 5f554cd7e5f7e0ce47c935dd2594c0b4 supabase/tests/backlog-4263-prod/postcheck-final-4276t6.sql
+input 6bc4cdb0f60960467ca39383967b2781 supabase/tests/backlog-4263-prod/postcheck-final-4276tc.sql
 input 8fcb3adee2d2a785b05a5fc7beee9e21 supabase/tests/backlog-4263-prod/postcheck-final-4284c.sql
 input 50ff3f8bb80d3f58691f5a6e9931310f supabase/tests/backlog-4263-prod/postcheck-final-4284r.sql
 input c3a31ac91dcfbf3058a15c5816c3f1c0 supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql
-input 48046c937ebb3ee482f8f3214ce8d639 supabase/tests/backlog-4263-prod/postcheck-final-4295w1.sql
-input 120ba95346b99e93105ad0f24d5093d0 supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql
+input fab7d06ab75be8d02cca72986118d286 supabase/tests/backlog-4263-prod/postcheck-final-4295w1.sql
+input 5035989192e12d8a6dff2788d06368bf supabase/tests/backlog-4263-prod/postcheck-final-4297p1.sql
 input 53e349bb6303df75e7f900291de287b6 supabase/tests/backlog-4263-prod/postcheck-final-m1.sql
 input a57eb4d59ec1b591e9e79f00b247188f supabase/tests/backlog-4263-prod/postcheck-final-m2.sql
 input 4099e0084fa460f38d8e52c3dc2f5716 supabase/tests/backlog-4263-prod/postcheck-final-s3a1.sql
@@ -1527,7 +1529,7 @@ input 978139c74773915298bb4cacf4623abf supabase/tests/backlog-4263-sync2-t/harne
 input 8994df1f09f5807a65a0c6f9f01351bb supabase/tests/backlog-4263-sync2-t/lib/controls.sql
 input aa730c67c67fe7a2209af7b5286838c9 supabase/tests/backlog-4263-sync2-t/lib/fixtures.sql
 input a0cae17c45c61bdcf1198c84f3c4dd61 supabase/tests/backlog-4263-sync2-t/lib/helpers.sql
-input 5b0a673f69a53f188a94cc4fa3bd2c7d supabase/tests/backlog-4263-sync2-t/roles.py
+input f9f99a95e1c0aad1113d852c75a774bb supabase/tests/backlog-4263-sync2-t/roles.py
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
@@ -1643,6 +1645,14 @@ input 3514e0c857fb14e7953c79866c093eb5 supabase/tests/backlog-4268/two-session/t
 input e7c05605e0ecc26932a83626554d95ae supabase/tests/backlog-4268/two-session/ts-reset.sql
 input 408ece850261633663a418ffbf908a7b supabase/tests/backlog-4268/two-session/ts-setup.sql
 input f79fa8ac58638fc5df454edf3b04e9b4 supabase/tests/backlog-4268/two-session/ts-teardown.sql
+input ef135e62c3349c0a03c2b59f1cd27908 supabase/tests/backlog-4271-chunk/cc-d1.sql
+input e7d7a667ce2477c4ea22452b653c510d supabase/tests/backlog-4271-chunk/cc-h1.sql
+input 95f80204a1d50e156894b0b533d9e73c supabase/tests/backlog-4271-chunk/cc-k1.sql
+input 45682c089c855f1d3bc0c8aec1d80891 supabase/tests/backlog-4271-chunk/cc-k2.sql
+input 0ab2d95a49a566680319f99611ef0fda supabase/tests/backlog-4271-chunk/cc-k3.sql
+input de3deabf5c377f88c05dc13946517ba0 supabase/tests/backlog-4271-chunk/cc-k4.sql
+input 72c3a3a9102e0cdf3fb85d31e882489c supabase/tests/backlog-4271-chunk/cc-s0.sql
+input 08505965a654955c8bcb93b3f424daac supabase/tests/backlog-4271-chunk/cc-x1.sql
 input 568ca2ba5c256ae7c71f0add3f85c03b supabase/tests/backlog-4271-idx/probe-idx-b1-backfill-30k.sql
 input 4793d5f1a5a47c45ebd720b32044fb35 supabase/tests/backlog-4271-idx/probe-idx-b2-backfill-60k.sql
 input 7b0bff77a0c65e1134715311a4664cdb supabase/tests/backlog-4271-idx/probe-idx-c1-chunk-90k.sql
@@ -1959,6 +1969,7 @@ input c53a7405ab3ceafc65ff9ce088752d85 supabase/tests/backlog-4271-sw/apply-2026
 input 6c220124b71f1553786062049802d501 supabase/tests/backlog-4271-sw/apply-20261220130000.sql
 input cd94e595b51088a8c6830fe75527423d supabase/tests/backlog-4271-sw/chunk-1250.sql
 input aeb97656573fe85741c3553630bd1156 supabase/tests/backlog-4271-sw/chunk-2500.sql
+input bba1453dc68a5607392c50074f74b040 supabase/tests/backlog-4271-sw/chunk-500-pre.sql
 input 64e5575d5fcbd824af76d4b181d06c1d supabase/tests/backlog-4271-sw/final-20261220120000.sql
 input f54ea87be3332b2783d8a2c76f085363 supabase/tests/backlog-4271-sw/harness-sw-backfill-timing.sql
 input cd6f5b07417320c2319b450b0a83fc57 supabase/tests/backlog-4271-sw/harness-sw-controls.sql
@@ -2143,6 +2154,18 @@ input 13fe714acb2ce9e0daac48f246883a6e supabase/tests/backlog-4275/race-4275f2-b
 input 810f8eb6f61abced25d4cc7fe6bc6db4 supabase/tests/backlog-4275/rollback-20261221100000.sql
 input 7822d051650fd7116da1f7d3ee80a076 supabase/tests/backlog-4275/rollback-20261221110000.sql
 input 84cd0d32df948c69c88d741852e7e126 supabase/tests/backlog-4275/rollback-20261221115000.sql
+input 1a9077982198eae7b19410900438fe08 supabase/tests/backlog-4276-tc/apply-20261220200000.sql
+input f4937a2a5da266f5e4878973a2c9b8f9 supabase/tests/backlog-4276-tc/harness-4276tc-controls-1.sql
+input d3c7e0fcc9e25b19c4f693e0d0033010 supabase/tests/backlog-4276-tc/harness-4276tc-controls-2.sql
+input 772a22b096cd8b09302430582e750e12 supabase/tests/backlog-4276-tc/harness-4276tc-controls-3.sql
+input f15e05f3ded6e53765bcc8ff7d16d190 supabase/tests/backlog-4276-tc/harness-4276tc-controls-4.sql
+input ee8c176342c57fb814a4b049958cfe78 supabase/tests/backlog-4276-tc/harness-4276tc-controls-5.sql
+input 19ff1068ea8a52562fd99046e88b8e59 supabase/tests/backlog-4276-tc/harness-4276tc-controls-6.sql
+input ffbba08bc04d8634dcf6b69758fac08e supabase/tests/backlog-4276-tc/harness-4276tc-controls-7.sql
+input 2b7e612b6502a6d5a77a96d5a5c68d9d supabase/tests/backlog-4276-tc/harness-4276tc-r-rehearsal.sql
+input fe2c24f9b1ae194a4a536fda06f68161 supabase/tests/backlog-4276-tc/harness-4276tc-s0-structure.sql
+input a4bbe1822c44c00bb4b7bdc2494d2b91 supabase/tests/backlog-4276-tc/postcheck-20261220200000.sql
+input 1d6e7ba9dcf972b111769c57f68bd7d5 supabase/tests/backlog-4276-tc/rollback-20261220200000.sql
 input 7cbaab3b5ffdce189691f3f8675e6ee8 supabase/tests/backlog-4276/apply-20261220150000.sql
 input 46ab1ed5507aba707adb9fd581919ff5 supabase/tests/backlog-4276/apply-20261220160000.sql
 input 926613447dec46d13a5a63bc32395bd6 supabase/tests/backlog-4276/apply-20261220170000.sql
