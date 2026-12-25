@@ -3,8 +3,8 @@
 `gen.py` writes `supabase/migrations/20270105100000_backlog_4297_ai_connections_enforce.sql` and every `.sql` file here, from
 `migration.py` (texts) and `harness.py` (calls, mutations). Do not hand-edit them. Phase 1 is `../backlog-4297/`.
 
-**No PostgreSQL has parsed any of these files.** What has run is offline: `gen.py check` (text rules) and `gen.py selftest`, which runs the
-kit's own SQL text through SQLite and a small reader (`model.py`). The first send of s0 is the first time a database reads them.
+The six calls ran on the hosted test database on 2026-12-25, rolled back: `all calls: OK`. The committed apply has not run. Offline:
+`gen.py check` (text rules) and `gen.py selftest`, which runs the kit's own SQL text through SQLite and a small reader (`model.py`).
 
 ## What changes
 
@@ -84,7 +84,9 @@ Everything in the calls is rolled back.
 4. Right after it, `postcheck-20270105100000.sql`: one row, `ok`; it raises when a term is red. It pins no plan row and no switch, so also read
    `reported.brokerages_off` in the row and **expect 0**. A turn-off that was already running during the apply waits for the lock, then finishes
    with the old body, which has no plan rule: the number is then not 0. Stop and report it; do not turn a switch by hand.
-5. The plan key is turned on per plan or organization afterwards. Until then nobody can turn connections off.
+5. Then the cumulative checks: `../backlog-4263-prod/postcheck-20270105100000.sql` and `../backlog-4263-prod/postcheck-final-4297p2.sql` (the
+   state through this version). After a rollback of this version alone the matching final is `postcheck-final-4275trim.sql`.
+6. The plan key is turned on per plan or organization afterwards. Until then nobody can turn connections off.
 
 The pre-check refuses when a later version is in the ledger. If another version block reaches a database first, renumber this one
 before it is applied anywhere (`V` in `migration.py`, the case in `apply-wrappers-4263.test.ts`), delete the old files, run `gen.py`.

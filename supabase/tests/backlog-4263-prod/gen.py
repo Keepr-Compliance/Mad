@@ -643,7 +643,10 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20270102100000': ('$pre4293p2b$', '$post4293p2b$'),
            # 20270103100000 (BACKLOG-4275 quota trim): pre-check (20261221115000 in the ledger, no version from this one on, the
            # claim and the four functions the new ones call at their pinned bodies, objects absent), post-check
-           '20270103100000': ('$pre4275trim$', '$post4275trim$')}
+           '20270103100000': ('$pre4275trim$', '$post4275trim$'),
+           # 20270105100000 (BACKLOG-4297 phase 2): pre-check (20270101100000 in the ledger, no later version, no brokerage off,
+           # the six replaced bodies and four helpers at their pinned bodies, the new objects absent), post-check
+           '20270105100000': ('$pre4297p2$', '$post4297p2$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -657,13 +660,18 @@ DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4276 PR-3: approval page version 4, the team wording (claims 007dc7dc, 3b820590)
             '20261220170000': [('mcp_settings.notice_version', '4')],
             # BACKLOG-4276 T1: the plan key ai_team_tools exists, default 'false', with no plan row (off everywhere)
-            '20261220150000': [('feature ai_team_tools default and plan rows', 'false/false')]}
+            '20261220150000': [('feature ai_team_tools default and plan rows', 'false/false')],
+            # BACKLOG-4297 phase 2: the plan key ai_connections_switch exists: off by default, from tier team. Which plans
+            # include it is a setting: no plan row is read
+            '20270105100000': [('feature ai_connections_switch default and tier', 'false/team')]}
 _PROVIDER_CHECK = lambda t: (f"(SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) "
                              f"FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.{t}'::regclass AND k.contype = 'c' "
                              f"AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[])")
 DATA_EXPR = {'mcp_settings.notice_version': '(SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id)',
              'feature ai_team_tools default and plan rows': ("(SELECT f.default_value || '/' || (EXISTS (SELECT 1 FROM public.plan_features pf "
                                                             "WHERE pf.feature_id = f.id))::text FROM public.feature_definitions f WHERE f.key = 'ai_team_tools')"),
+             'feature ai_connections_switch default and tier': ("coalesce((SELECT f.default_value || '/' || f.min_tier FROM public.feature_definitions f "
+                                                                "WHERE f.key = 'ai_connections_switch'), '(no such feature, or no tier)')"),
              'turn-off byte threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p "
                                              "WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'))"),
              'turn-off row threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 48685::bigint') > 0)::text FROM pg_catalog.pg_proc p "
@@ -720,17 +728,19 @@ FEATURE_TERM_FROM = '20261221100000'
 FEATURE_TERM_OLD, FEATURE_TERM_NEW = 'feature ai_team_tools default and plan rows', 'feature ai_team_tools default'
 FEATURE_TERM_WANT = 'false'
 DATA_EXPR[FEATURE_TERM_NEW] = "coalesce((SELECT f.default_value FROM public.feature_definitions f WHERE f.key = 'ai_team_tools'), '(no such feature)')"
-# BACKLOG-4293: functions the groups migrations (and 20270103100000) rely on and no selected migration writes. Their own pre-
+# BACKLOG-4293: functions the groups migrations (and 20270103100000, 20270105100000) rely on and no selected migration writes. Their own pre-
 # and post-checks pin these bodies, so the files of those versions and the later finals do too. The md5 is that of the last migration that writes the function.
 _ROWS_MULTI = 'broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamp with time zone,timestamp with time zone,text,integer,integer)'
 RELIED_BODIES = {'20261230100000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
                  '20261230110000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
                  '20270102100000': ('can_review_submission(uuid)',),
-                 '20270103100000': ('_cloud_autosave_license(uuid)', '_override_effective(jsonb)')}
+                 '20270103100000': ('_cloud_autosave_license(uuid)', '_override_effective(jsonb)'),
+                 '20270105100000': ('_mcp_impersonating(uuid)', '_mcp_refuse(text)', '_org_feature_allowed(uuid,text)', 'member_status_is_deactivated(text)')}
 KIT_POSTCHECKS = {'20261230100000': 'supabase/tests/backlog-4293/postcheck-20261230100000.sql',
                   '20261230110000': 'supabase/tests/backlog-4293/postcheck-20261230110000.sql',
                   '20270102100000': 'supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql',
-                  '20270103100000': 'supabase/tests/backlog-4275-trim/postcheck-20270103100000.sql'}
+                  '20270103100000': 'supabase/tests/backlog-4275-trim/postcheck-20270103100000.sql',
+                  '20270105100000': 'supabase/tests/backlog-4297-p2/postcheck-20270105100000.sql'}
 
 
 def last_body(name, upto):
@@ -752,7 +762,7 @@ for _v, _sigs in RELIED_BODIES.items():
         _name, _dn = _sig.split('(')[0], f'body md5 of {_sig}'
         _w = last_body(_name, _v)
         assert last_body(_name, VERSIONS[-1]) == _w, ('a function a file relies on is written again later: pin it at that version too', _v, _sig)
-        assert re.search(f"'(pinned {_name}|{_name} unchanged)'", rd(KIT_POSTCHECKS[_v])) and lit(_w[1]) in rd(KIT_POSTCHECKS[_v]), ("the kit's own post-check pins another body", _v, _sig)
+        assert re.search(f"'(pinned {_name}|{_name} unchanged|{re.escape('public.' + _sig)} unchanged)'", rd(KIT_POSTCHECKS[_v])) and lit(_w[1]) in rd(KIT_POSTCHECKS[_v]), ("the kit's own post-check pins another body", _v, _sig)
         DATA_SET.setdefault(_v, []).append((_dn, _w[1]))
         DATA_EXPR[_dn] = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({lit('public.' + _sig)}))"
 # the two tables of the policies 20261230110000 alters: every policy by name (a second one could open the table), and RLS on
@@ -1811,7 +1821,7 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4275f3', '20261221115000'), ('final-4276t6', '20261229110000'),
                 ('final-4295w1', '20261231100000'),
                 ('final-4297p1', '20270101100000'), ('final-4293p2b', '20270102100000'),
-                ('final-4275trim', '20270103100000')]
+                ('final-4275trim', '20270103100000'), ('final-4297p2', '20270105100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
@@ -1825,7 +1835,7 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4275f1': '92e7449c6ce5ceb7a7168121bbc1bf92', 'final-4275f2': '57ae47036ca297fdb8bd9fbbb8fdaa7e',
           'final-4275f3': '6cd4a1863b1915a91ae19bcdbaa76a23', 'final-4276t6': 'a18cf43f75637f9196875ba089fa2339',
           'final-4295w1': 'b7bd455d295f977c04b737151ccf8ae1', 'final-4297p1': 'b65d9afe83ffc0d86ec7964acf72fefc',
-          'final-4293p2b': 'c0f8be9fed74b8769393ab2b60e8065e'}
+          'final-4293p2b': 'c0f8be9fed74b8769393ab2b60e8065e', 'final-4275trim': 'c74a4a8def212ed493885ef489acabd8'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -1840,7 +1850,7 @@ FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final
               'final-4276t6': 'the named final final-4276t6.',
               'final-4295w1': 'the named final final-4295w1.',
               'final-4297p1': 'the named final final-4297p1.', 'final-4293p2b': 'the named final final-4293p2b.',
-              'final-4275trim': 'the named final final-4275trim.'}
+              'final-4275trim': 'the named final final-4275trim.', 'final-4297p2': 'the named final final-4297p2.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1903,19 +1913,20 @@ for _v, _p in KIT_POSTCHECKS.items():
             got = ('PUBLIC' in x['execute'], 'anon' in x['execute'], 'authenticated' in x['execute'])
             assert got == (False, False, m.group(3) == 'true'), ("grants of the model differ from the kit's post-check", _v, m.group(1), got)
             _kit['mode'] += 1
-        # the 20270103100000 kit: one line per function and role, and the body md5 of each function it writes
+        # the kit of 20270103100000 has one line per function and role; every kit pins the body md5 of each function it writes
         m = re.match(r"\s*\('public\.(\S+\)) execute (\w+)', has_function_privilege\(.*'EXECUTE'\) = (true|false)\)", _l)
         if m:
             got = ('PUBLIC' if m.group(2) == 'public' else m.group(2)) in _LAST_ST['fn'][m.group(1)]['execute']
             assert got == (m.group(3) == 'true'), ("grants of the model differ from the kit's post-check", _v, m.group(1), m.group(2), got)
             _kit['execute'] += 1
         for _rx in (r"\s*\('claim body', .*to_regprocedure\('public\.(?P<sig>[^']+)'\)\) = '(?P<md5>[0-9a-f]{32})'\)",
-                    r"\s*\('\w+ body owner invoker config', .*?'(?P<md5>[0-9a-f]{32})'.*?to_regprocedure\('public\.(?P<sig>[^']+)'\)"):
+                    r"\s*\('\w+ body owner invoker config', .*?'(?P<md5>[0-9a-f]{32})'.*?to_regprocedure\('public\.(?P<sig>[^']+)'\)",
+                    r"\s*\('\w+ body', .*to_regprocedure\('public\.(?P<sig>[^']+)'\)\) IS NOT DISTINCT FROM '(?P<md5>[0-9a-f]{32})'\)"):
             m = re.match(_rx, _l)
             if m:
                 assert _LAST_ST['fn'][m.group('sig')]['md5'] == m.group('md5'), ("a body of the model differs from the kit's post-check", _v, m.group('sig'))
                 _kit['body'] += 1
-assert _kit == {'exact': 11, 'table': 2, 'mode': 5, 'execute': 20, 'body': 4}, ('the kit post-checks no longer read as expected', _kit)
+assert _kit == {'exact': 18, 'table': 2, 'mode': 5, 'execute': 20, 'body': 27}, ('the kit post-checks no longer read as expected', _kit)
 for k, x in MEASURED_POLICY_DRYRUN.items():
     # the transcription matches the migration: the USING text the parser read is the text the catalogue deparsed, and
     # that deparse is the measured text (whitespace collapsed; both PostgreSQL 17)
@@ -2429,7 +2440,7 @@ for _k in RUN_ORDER:
         assert _old[0] and not _old[2], ('a file before QUALIFIED_FROM lost the old returns reader', _k)
         _dotted = [i for i, (kind, w) in WANT[_k].items() if kind in ('function returns', 'function result') and '.' in w]
         assert not _dotted, ('a file before QUALIFIED_FROM pins a schema-qualified result; move the boundary', _k, _dotted)
-assert len(QUALIFIED_FILES) == 30, QUALIFIED_FILES
+assert len(QUALIFIED_FILES) == 32, QUALIFIED_FILES
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files
@@ -2703,6 +2714,11 @@ texts are pinned as the md5 of the catalogue's text without `public.` and with w
 Quota trim (`20270103100000`): it replaces `cloud_blob_erase_claim`, so its files pin the new body and the earlier finals stay as
 they are. They also pin the bodies of `_cloud_autosave_license` and `_override_effective`, which the new functions call. The
 kit's own post-check is `../backlog-4275-trim/postcheck-20270103100000.sql`.
+AI connections switch, phase 2 (`20270105100000`): it replaces six functions (`_mcp_enter` among them), so its files pin the new
+bodies and the earlier finals stay as they are. They also pin the plan key `ai_connections_switch` (default and tier, no plan
+row) and the bodies of the four functions the new ones call: `_mcp_impersonating`, `_mcp_refuse`, `_org_feature_allowed`,
+`member_status_is_deactivated`. The kit's own post-check is
+`../backlog-4297-p2/postcheck-20270105100000.sql`.
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 
