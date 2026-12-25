@@ -44,6 +44,8 @@ import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import { AiTeamToolsCard } from '@/components/settings/AiTeamToolsCard';
 import type { AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
+import { GroupsCard } from '@/components/settings/GroupsCard';
+import type { GroupsWithPeople } from '@/lib/groups/read';
 
 interface ConsentInfo {
   organizationId: string;
@@ -81,6 +83,8 @@ export interface OrgSettingsClientProps {
   aiTeamTools?: AiTeamToolsState | null;
   /** BACKLOG-4276 q27: true for an admin only (set server-side). Absent or false: the card is read-only. */
   aiTeamToolsCanChange?: boolean;
+  /** BACKLOG-4293: the brokerage's groups, read server-side for an admin or IT admin. Absent: no card. */
+  groups?: GroupsWithPeople;
 }
 
 export default function OrgSettingsClient({
@@ -89,6 +93,7 @@ export default function OrgSettingsClient({
   verifiedDomains = [],
   aiTeamTools = null,
   aiTeamToolsCanChange = false,
+  groups = { status: 'absent' },
 }: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
   const [consent, setConsent] = useState<ConsentInfo | null>(null);
@@ -450,6 +455,9 @@ export default function OrgSettingsClient({
       {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,
           q27); never during a support session (the switch's functions refuse one, and the action blocks writes). */}
       {aiTeamTools && !isImpersonating && <AiTeamToolsCard initial={aiTeamTools} canChange={aiTeamToolsCanChange} />}
+
+      {/* Groups — BACKLOG-4293. Never in a support session (its client has no grant on the group tables). */}
+      {groups.status !== 'absent' && !isImpersonating && <GroupsCard data={groups} />}
 
       {/* People — BACKLOG-4007. Admin and IT admin here; a broker gets a People-only page. */}
       {peopleOrganizationId && <PeopleCard organizationId={peopleOrganizationId} linkUsers />}
