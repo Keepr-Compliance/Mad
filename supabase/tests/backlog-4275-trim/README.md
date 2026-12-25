@@ -105,7 +105,9 @@ Cost to watch as people are added: each live run resolves the limit of every per
    the forgiving reader's 5120 MB would hide a trim that uses it.
 4. Two product functions replaced by raising copies inside two checks, and the trim's time budget set to 0 inside one, undone.
 5. The attachment-limit row of the team plan (`plan_features.value`, a shared row) changed inside two checks, undone.
-6. A second assignment for the fixture person, and their first membership suspended with triggers off, inside one check, undone.
+   Both fixture brokerages are on that plan, so the change reaches both.
+6. The fixture person U is a member of both brokerages in every unit, licensed in O only. Inside one check U gets a second
+   assignment in O2 and U's membership in O is suspended with triggers off, undone.
 
 ## Checks (31 per unit) and mutants
 
