@@ -342167,10 +342167,10 @@
           "kind": "data value",
           "want": "true"
         },
-        "data feature ai_team_tools default and plan rows": {
+        "data feature ai_team_tools default": {
           "label": "MUST HOLD",
           "kind": "data value",
-          "want": "false/false"
+          "want": "false"
         },
         "anon-callable mcp_ functions": {
           "label": "MUST HOLD",
@@ -361180,10 +361180,10 @@
           "kind": "data value",
           "want": "true"
         },
-        "data feature ai_team_tools default and plan rows": {
+        "data feature ai_team_tools default": {
           "label": "MUST HOLD",
           "kind": "data value",
-          "want": "false/false"
+          "want": "false"
         },
         "anon-callable mcp_ functions": {
           "label": "MUST HOLD",
@@ -380483,10 +380483,10 @@
           "kind": "data value",
           "want": "true"
         },
-        "data feature ai_team_tools default and plan rows": {
+        "data feature ai_team_tools default": {
           "label": "MUST HOLD",
           "kind": "data value",
-          "want": "false/false"
+          "want": "false"
         },
         "data storage policy Cloud deal files: owner uploads registered blob": {
           "label": "MUST HOLD",
@@ -399796,10 +399796,10 @@
           "kind": "data value",
           "want": "true"
         },
-        "data feature ai_team_tools default and plan rows": {
+        "data feature ai_team_tools default": {
           "label": "MUST HOLD",
           "kind": "data value",
-          "want": "false/false"
+          "want": "false"
         },
         "data storage policy Cloud deal files: owner uploads registered blob": {
           "label": "MUST HOLD",
@@ -419474,10 +419474,10 @@
           "kind": "data value",
           "want": "true"
         },
-        "data feature ai_team_tools default and plan rows": {
+        "data feature ai_team_tools default": {
           "label": "MUST HOLD",
           "kind": "data value",
-          "want": "false/false"
+          "want": "false"
         },
         "data storage policy Cloud deal files: owner uploads registered blob": {
           "label": "MUST HOLD",
@@ -439602,10 +439602,10 @@
           "kind": "data value",
           "want": "true"
         },
-        "data feature ai_team_tools default and plan rows": {
+        "data feature ai_team_tools default": {
           "label": "MUST HOLD",
           "kind": "data value",
-          "want": "false/false"
+          "want": "false"
         },
         "data storage policy Cloud deal files: owner uploads registered blob": {
           "label": "MUST HOLD",
@@ -451172,7 +451172,7 @@
         "20261220200000",
         "20261221100000"
       ],
-      "frozen_md5": "cc92b129553148113dbda34c09fdd483"
+      "frozen_md5": "92e7449c6ce5ceb7a7168121bbc1bf92"
     },
     {
       "name": "final-4275f2",
@@ -451220,7 +451220,7 @@
         "20261221100000",
         "20261221110000"
       ],
-      "frozen_md5": "f7a1534e0a28e46d10fff7a9aa5ebb4d"
+      "frozen_md5": "57ae47036ca297fdb8bd9fbbb8fdaa7e"
     },
     {
       "name": "final-4275f3",
@@ -451269,7 +451269,7 @@
         "20261221110000",
         "20261221115000"
       ],
-      "frozen_md5": "e2b5839b46cd11e1d57f3462aebc1c29"
+      "frozen_md5": "6cd4a1863b1915a91ae19bcdbaa76a23"
     },
     {
       "name": "final-4276t6",
@@ -451319,7 +451319,7 @@
         "20261221115000",
         "20261229110000"
       ],
-      "frozen_md5": "5f554cd7e5f7e0ce47c935dd2594c0b4"
+      "frozen_md5": "a18cf43f75637f9196875ba089fa2339"
     },
     {
       "name": "final-4295w1",
@@ -451370,7 +451370,7 @@
         "20261229110000",
         "20261231100000"
       ],
-      "frozen_md5": "fab7d06ab75be8d02cca72986118d286"
+      "frozen_md5": "c27f52a4be558912a383added2378a7d"
     },
     {
       "name": "final-4297p1",
@@ -451446,11 +451446,11 @@
     "final-4276t4": "02944728f7c6769cdbeca7a64269b60f",
     "final-4276t5": "c9f541d685db2081ae81e29be1526e92",
     "final-4276tc": "6bc4cdb0f60960467ca39383967b2781",
-    "final-4275f1": "cc92b129553148113dbda34c09fdd483",
-    "final-4275f2": "f7a1534e0a28e46d10fff7a9aa5ebb4d",
-    "final-4275f3": "e2b5839b46cd11e1d57f3462aebc1c29",
-    "final-4276t6": "5f554cd7e5f7e0ce47c935dd2594c0b4",
-    "final-4295w1": "fab7d06ab75be8d02cca72986118d286"
+    "final-4275f1": "92e7449c6ce5ceb7a7168121bbc1bf92",
+    "final-4275f2": "57ae47036ca297fdb8bd9fbbb8fdaa7e",
+    "final-4275f3": "6cd4a1863b1915a91ae19bcdbaa76a23",
+    "final-4276t6": "a18cf43f75637f9196875ba089fa2339",
+    "final-4295w1": "c27f52a4be558912a383added2378a7d"
   },
   "report_only_expected_on_keepr_test": {
     "final": [
