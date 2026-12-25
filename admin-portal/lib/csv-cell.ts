@@ -2,8 +2,8 @@
  * One CSV cell. Every CSV this portal writes builds its cells here.
  *
  * - null / undefined: an empty cell.
- * - string: text. A value whose first character is `=`, `+`, `-`, `@`, a tab or
- *   a carriage return gets a leading apostrophe, so it opens as text.
+ * - string: text. A value whose first character is `=`, `+`, `-`, `@`, a tab, a
+ *   carriage return or a line feed gets a leading apostrophe, so it opens as text.
  * - number / bigint / boolean: written as is. The JS type decides, not the
  *   characters: the string "-5" is text, the number -5 stays a number.
  * - object: its JSON, always quoted.
@@ -12,7 +12,7 @@
  * unchanged.
  */
 
-const LEADING_CHARACTERS = new Set(['=', '+', '-', '@', '\t', '\r']);
+const LEADING_CHARACTERS = new Set(['=', '+', '-', '@', '\t', '\r', '\n']);
 
 function asText(value: string): string {
   return LEADING_CHARACTERS.has(value.charAt(0)) ? `'${value}` : value;

@@ -11,6 +11,7 @@ const LEADING: Array<[string, string, boolean]> = [
   ['at', '@', false],
   ['tab', '\t', false],
   ['carriage return', '\r', true],
+  ['line feed', '\n', true],
 ];
 
 const wrap = (value: string, quoted: boolean) => (quoted ? `"${value}"` : value);

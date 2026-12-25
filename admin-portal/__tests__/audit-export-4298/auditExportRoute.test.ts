@@ -36,6 +36,7 @@ const LEADING: Array<[string, string]> = [
   ['at', '@'],
   ['tab', '\t'],
   ['carriage return', '\r'],
+  ['line feed', '\n'],
 ];
 
 /** Columns whose value is text that did not come from this code. */
