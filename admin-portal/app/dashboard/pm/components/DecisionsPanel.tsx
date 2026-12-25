@@ -15,10 +15,11 @@ import Link from 'next/link';
 import { CircleHelp, Loader2 } from 'lucide-react';
 import { listItemDecisions } from '@/lib/pm-queries';
 import type { ItemDecisionsResponse } from '@/lib/pm-types';
-import { errorMessage } from '@/lib/pm-decision-display';
+import { loadFailure, type LoadFailure } from '@/lib/pm-decisions/load-failure';
 import { waitingCountPhrase, waitingPhrase } from '@/lib/pm-decision-wording';
 import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { DecisionLoadError } from '../decisions/components/DecisionLoadError';
 import { DecisionStatusBadge } from '../decisions/components/DecisionStatusBadge';
 
 interface DecisionsPanelProps {
@@ -28,7 +29,7 @@ interface DecisionsPanelProps {
 export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
   const [expanded, setExpanded] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadFailure | null>(null);
   const [data, setData] = useState<ItemDecisionsResponse | null>(null);
   const { user } = useAuth();
   const viewerId = user?.id ?? null;
@@ -40,7 +41,7 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
     try {
       setData(await listItemDecisions(itemId));
     } catch (err) {
-      setError(errorMessage(err, 'Failed to load decisions'));
+      setError(loadFailure(err));
     } finally {
       setLoading(false);
     }
@@ -79,7 +80,7 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
               Loading...
             </div>
           ) : error ? (
-            <p className="text-xs text-red-600 py-1">{error}</p>
+            <DecisionLoadError failure={error} onRetry={fetchDecisions} layout="panel" />
           ) : decisions.length === 0 ? (
             <p className="text-xs text-gray-400 py-1">No decisions</p>
           ) : (

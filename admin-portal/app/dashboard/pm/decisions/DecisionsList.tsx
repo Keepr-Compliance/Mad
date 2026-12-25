@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, PageHeader } from '@keepr/design-system';
 import { SegmentedTabs } from '@keepr/ui';
 import { listAssignableUsers, listDecisions } from '@/lib/pm-queries';
+import { readWhenSignedIn } from '@/lib/supabase/signedInCall';
 import type {
   DecisionActorKind,
   DecisionListResponse,
@@ -30,14 +31,16 @@ import type {
   PmDecision,
 } from '@/lib/pm-types';
 import { useAuth } from '@/components/providers/AuthProvider';
-import { errorMessage, itemRef } from '@/lib/pm-decision-display';
+import { itemRef } from '@/lib/pm-decision-display';
 import { waitingCountPhrase } from '@/lib/pm-decision-wording';
+import { loadFailure, type LoadFailure } from '@/lib/pm-decisions/load-failure';
 import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
 import type { MultiSelectOption } from '@/components/shared/MultiSelectDropdown';
 import { TaskSearchBar } from '../components/TaskSearchBar';
 import { DecisionCard } from './components/DecisionCard';
 import { DecisionTable } from './components/DecisionTable';
 import { DecisionFilters } from './components/DecisionFilters';
+import { DecisionLoadError } from './components/DecisionLoadError';
 import { DecisionPhoneFilters } from './components/DecisionPhoneFilters';
 import { DecisionUsersContext, type DecisionUserMap } from './components/DecisionUsers';
 import { DecisionSavedViews } from './components/DecisionSavedViews';
@@ -85,7 +88,9 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
 
   const [data, setData] = useState<DecisionListResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadFailure | null>(null);
+  /** Bumped by "Try again": every read of the page runs again. */
+  const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [allTotal, setAllTotal] = useState<number | null>(null);
   const [itemOptions, setItemOptions] = useState<MultiSelectOption[]>([]);
@@ -118,7 +123,7 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
       setError(null);
     } catch (err) {
       if (seq !== requestSeq.current) return;
-      setError(errorMessage(err, 'Failed to load decisions'));
+      setError(loadFailure(err));
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
@@ -126,9 +131,15 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, attempt]);
 
-  // Item filter options and the unfiltered total, once.
+  const retry = () => {
+    setLoading(true);
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
+
+  // Item filter options and the unfiltered total, once (and again on "Try again").
   useEffect(() => {
     let live = true;
     listDecisions({ sort: 'item', limit: ITEM_OPTIONS_LIMIT })
@@ -144,12 +155,12 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
   // Names for internal users; a miss renders as "unknown user".
   useEffect(() => {
     let live = true;
-    listAssignableUsers()
+    readWhenSignedIn(listAssignableUsers)
       .then((rows) => {
         if (live) setUsers(new Map(rows.map((u) => [u.id, { display_name: u.display_name, email: u.email }])));
       })
@@ -157,7 +168,7 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
   const resetPage = () => setPage(1);
 
@@ -353,16 +364,10 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
               <p className="text-gray-500 text-sm">Loading...</p>
             </div>
           ) : error && !data ? (
-            <div className="bg-white rounded-lg border border-red-200 p-8 text-center">
-              <p className="text-red-600 text-sm">{error}</p>
-            </div>
+            <DecisionLoadError failure={error} onRetry={retry} layout="page" />
           ) : (
             <>
-              {error && (
-                <div role="alert" className="mb-4 bg-red-50 border border-red-200 rounded-md px-3 py-2 text-sm text-red-700">
-                  Could not refresh the list: {error}
-                </div>
-              )}
+              {error && <DecisionLoadError failure={error} onRetry={retry} layout="banner" />}
               {decisions.length === 0 ? (
                 <div className="bg-white rounded-lg border border-gray-200 p-12 text-center">
                   <p className="text-gray-500 text-sm">No decisions found.</p>
