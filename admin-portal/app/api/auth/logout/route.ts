@@ -14,6 +14,7 @@ import { createClient } from '@/lib/supabase/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { isAuthError } from '@supabase/supabase-js';
 import { clearAuthCookies, signOutLocal } from '@/lib/auth/signOutLocal';
+import { writeSignInAuditEvent } from '@/lib/auth/signInAudit';
 
 /** Body text for a sign-out failure that is not a Supabase auth error. */
 const SIGN_OUT_FAILED = 'Sign-out failed';
@@ -27,29 +28,16 @@ export async function POST(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   if (user) {
-    // Extract IP and user-agent for SOC 2 CC6.1 audit trail
-    const forwarded = request.headers.get('x-forwarded-for');
-    const ip = forwarded
-      ? forwarded.split(',')[0].trim()
-      : request.headers.get('x-real-ip') || 'unknown';
-    const userAgent = request.headers.get('user-agent') || null;
-
-    // Log the logout event - never block signOut if this fails
-    try {
-      await supabase.rpc('log_admin_action', {
-        p_action: 'auth.logout',
-        p_target_type: 'user',
-        p_target_id: user.id,
-        p_metadata: {
-          email: user.email,
-          source: 'admin_portal',
-        },
-        p_ip_address: ip,
-        p_user_agent: userAgent,
-      });
-    } catch (err) {
-      console.error('[auth-logout] Failed to log logout event:', err);
-    }
+    // Log the logout event (never throws, so it cannot block signOut)
+    await writeSignInAuditEvent({
+      action: 'auth.logout',
+      userId: user.id,
+      metadata: {
+        email: user.email,
+        source: 'admin_portal',
+      },
+      request,
+    });
   }
 
   // Sign out regardless of audit log success

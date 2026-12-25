@@ -12,7 +12,7 @@ import { NextRequest } from 'next/server';
 
 const mockGetUser = vi.fn();
 const mockSignOut = vi.fn();
-const mockRpc = vi.fn();
+const mockAuditInsert = vi.fn();
 const mockExchangeCodeForSession = vi.fn();
 
 /** Every query in the callback ends in `.single()` / `.maybeSingle()`: no row. */
@@ -31,10 +31,11 @@ vi.mock('@/lib/supabase/server', () => ({
       signOut: mockSignOut,
       exchangeCodeForSession: mockExchangeCodeForSession,
     },
-    rpc: mockRpc,
     from: () => emptyQuery(),
   })),
-  createServiceClient: vi.fn(() => ({ from: () => emptyQuery() })),
+  createServiceClient: vi.fn(() => ({
+    from: (table: string) => (table === 'admin_audit_logs' ? { insert: mockAuditInsert } : emptyQuery()),
+  })),
 }));
 
 import { POST as logout } from '@/app/api/auth/logout/route';
@@ -55,14 +56,15 @@ function logoutRequest(): NextRequest {
   return new NextRequest(`${ORIGIN}/api/auth/logout`, { method: 'POST', headers: { cookie: COOKIE } });
 }
 
-function auditCalls(): unknown[][] {
-  return mockRpc.mock.calls.filter((c) => c[0] === 'log_admin_action');
+/** Rows written to admin_audit_logs through the service client. */
+function auditRows(): Array<Record<string, unknown>> {
+  return mockAuditInsert.mock.calls.map((c) => c[0] as Record<string, unknown>);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetUser.mockResolvedValue({ data: { user: USER } });
-  mockRpc.mockResolvedValue({ data: null, error: null });
+  mockAuditInsert.mockResolvedValue({ error: null });
   mockSignOut.mockResolvedValue({ error: null });
 });
 
@@ -74,9 +76,10 @@ describe('POST /api/auth/logout', () => {
     expect(await response.json()).toEqual({ success: true });
     expect(mockSignOut.mock.calls).toEqual([[{ scope: 'local' }]]);
 
-    expect(auditCalls()).toHaveLength(1);
-    expect(auditCalls()[0][1]).toMatchObject({ p_action: 'auth.logout', p_target_id: USER.id });
-    expect(mockRpc.mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0]);
+    expect(auditRows()).toEqual([
+      expect.objectContaining({ action: 'auth.logout', actor_id: USER.id, target_id: USER.id, ip_address: null }),
+    ]);
+    expect(mockAuditInsert.mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0]);
 
     expect(clearedCookies(response)).toEqual(['sb-fixture-auth-token', 'sb-fixture-auth-token.1']);
   });
@@ -88,9 +91,8 @@ describe('POST /api/auth/logout', () => {
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'fixture sign-out failure' });
-    expect(auditCalls()).toHaveLength(1);
-    expect(auditCalls()[0][1]).toMatchObject({ p_action: 'auth.logout' });
-    expect(mockRpc.mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0]);
+    expect(auditRows()).toEqual([expect.objectContaining({ action: 'auth.logout', actor_id: USER.id })]);
+    expect(mockAuditInsert.mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0]);
     expect(clearedCookies(response)).toEqual(['sb-fixture-auth-token', 'sb-fixture-auth-token.1']);
   });
 
@@ -101,12 +103,12 @@ describe('POST /api/auth/logout', () => {
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'Sign-out failed' });
-    expect(auditCalls()).toHaveLength(1);
+    expect(auditRows()).toHaveLength(1);
     expect(clearedCookies(response)).toEqual(['sb-fixture-auth-token', 'sb-fixture-auth-token.1']);
   });
 
   it('still signs out when the audit write throws', async () => {
-    mockRpc.mockRejectedValue(new Error('fixture audit failure'));
+    mockAuditInsert.mockRejectedValue(new Error('fixture audit failure'));
     const response = await logout(logoutRequest());
     expect(response.status).toBe(200);
     expect(mockSignOut.mock.calls).toEqual([[{ scope: 'local' }]]);
@@ -123,8 +125,10 @@ describe('GET /auth/callback — signed in without an internal role', () => {
 
     expect(response.headers.get('location')).toBe(`${ORIGIN}/login?error=not_authorized`);
     expect(mockSignOut.mock.calls).toEqual([[{ scope: 'local' }]]);
-    const denied = mockRpc.mock.calls.filter((c) => (c[1] as { p_action?: string })?.p_action === 'auth.login_denied');
-    expect(denied).toHaveLength(1);
+    expect(auditRows().map((r) => [r.action, r.actor_id])).toEqual([
+      ['auth.login', USER.id],
+      ['auth.login_denied', USER.id],
+    ]);
     expect(clearedCookies(response)).toEqual(['sb-fixture-auth-token', 'sb-fixture-auth-token.1']);
   });
 });

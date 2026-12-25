@@ -49,7 +49,6 @@ AFTER INSERT trigger (notify_high_risk_audit_action)
 | `role.create` | New role was created | MEDIUM |
 | `role.delete` | Role was deleted | HIGH |
 | `role.update_permissions` | Role permissions were modified | CRITICAL |
-| `auth.login_failed` | Authentication login failed | MEDIUM |
 
 ### Severity Levels
 
@@ -178,8 +177,7 @@ FROM admin_audit_logs
 WHERE action IN (
   'user.impersonate.start', 'user.suspend',
   'internal_user.add', 'internal_user.remove', 'internal_user.role_change',
-  'role.create', 'role.delete', 'role.update_permissions',
-  'auth.login_failed'
+  'role.create', 'role.delete', 'role.update_permissions'
 )
 ORDER BY created_at DESC
 LIMIT 20;
