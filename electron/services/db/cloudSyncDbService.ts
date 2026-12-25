@@ -474,15 +474,40 @@ export function countPendingDeals(db: SqlDb, userId: string): number {
   return r?.n ?? 0;
 }
 
+/** BACKLOG-4274: pending deals whose last try failed (a new change starts the count again). Parked deals excluded. */
+export function countDealsWaitingToRetry(db: SqlDb, userId: string): number {
+  const r = db.prepare(`${COUNT_PENDING_FOR_USER_SQL} AND d.attempts > 0`).get(userId) as { n: number } | undefined;
+  return r?.n ?? 0;
+}
+
 export function countParkedDeals(db: SqlDb, userId: string): number {
   const r = db.prepare(COUNT_PARKED_FOR_USER_SQL).get(userId) as { n: number } | undefined;
   return r?.n ?? 0;
 }
 
-export function lastSavedAt(db: SqlDb, projectRef: string): string | null {
+/**
+ * BACKLOG-4274: cloud_sync_runs names no user, so its times are this user's only while no other user ever had Keepr
+ * Cloud settings on this profile (a settings row outlives a turn-off). Otherwise nothing is read from it.
+ */
+const RUNS_ARE_THIS_USERS =
+  "NOT EXISTS (SELECT 1 FROM cloud_sync_settings s WHERE s.project_ref = cloud_sync_runs.project_ref AND s.user_id <> ?)";
+
+export function lastSavedAt(db: SqlDb, projectRef: string, userId: string): string | null {
   const r = db
-    .prepare("SELECT MAX(finished_at) AS at FROM cloud_sync_runs WHERE project_ref = ? AND outcome = 'done' AND deals_done > 0")
-    .get(projectRef) as { at: string | null } | undefined;
+    .prepare(
+      `SELECT MAX(finished_at) AS at FROM cloud_sync_runs WHERE project_ref = ? AND outcome = 'done' AND deals_done > 0 AND ${RUNS_ARE_THIS_USERS}`,
+    )
+    .get(projectRef, userId) as { at: string | null } | undefined;
+  return r?.at ?? null;
+}
+
+/** BACKLOG-4274: the last pass since `since` that saved something and had no failed deal; null when it is not known to be this user's. */
+export function lastCleanRunAt(db: SqlDb, projectRef: string, userId: string, since: string): string | null {
+  const r = db
+    .prepare(
+      `SELECT MAX(finished_at) AS at FROM cloud_sync_runs WHERE project_ref = ? AND outcome = 'done' AND deals_done > 0 AND deals_failed = 0 AND finished_at >= ? AND ${RUNS_ARE_THIS_USERS}`,
+    )
+    .get(projectRef, since, userId) as { at: string | null } | undefined;
   return r?.at ?? null;
 }
 
