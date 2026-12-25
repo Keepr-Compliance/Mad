@@ -18,7 +18,7 @@ BLOCKING = [('20270102100000', 'supabase/tests/backlog-4293-p2b/rollback-2027010
             ('20261231100000', 'supabase/tests/backlog-4295/rollback-20261231100000.sql')]
 GONE = ['ai_connections_allowed(uuid)', 'get_org_ai_connections(uuid)', 'group_review_scope_for(uuid,uuid)', 'set_org_ai_connections(uuid,boolean)', 'web_get_deal(text,text)',
         'web_get_message(text,integer)', 'web_list_deal_messages(text,text,text,integer,text)', 'web_list_deals(text,text,integer,text)']
-SKIP_AFTER_S = 30
+SKIP_AFTER_S = 20
 
 
 def bind(g):
@@ -267,8 +267,8 @@ def text(reads):
             "-- Not shown here: the cumulative post-checks, the row counts, production's timing, supautils on production.\n"
             "-- Locks: from step 1 or 2 until the end of the call ACCESS EXCLUSIVE on storage.objects, auth.users, organizations, the three\n"
             "-- cloud_ tables and the tables of 20270101100000: every sign-in and Storage call on that database waits.\n"
-            "SET LOCAL statement_timeout = '45s';\nSET LOCAL lock_timeout = '3s';\nSET LOCAL idle_in_transaction_session_timeout = '60s';\n"
-            "DO $cap$\nBEGIN\n  IF current_setting('server_version_num')::integer >= 170000 THEN\n    PERFORM set_config('transaction_timeout', '50s', true);\n  END IF;\nEND\n$cap$;\n"
+            "SET LOCAL statement_timeout = '25s';\nSET LOCAL lock_timeout = '3s';\nSET LOCAL idle_in_transaction_session_timeout = '60s';\n"
+            "DO $cap$\nBEGIN\n  IF current_setting('server_version_num')::integer >= 170000 THEN\n    PERFORM set_config('transaction_timeout', '30s', true);\n  END IF;\nEND\n$cap$;\n"
             + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, m text, v text[]) ON COMMIT DROP;\n" + HELPERS + "INSERT INTO pg_temp.t_sql (k, m, v) VALUES\n" + files + ';\n' + '\n'.join(out) + '\n')
 
 

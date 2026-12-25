@@ -19,13 +19,13 @@
 -- Not shown here: the cumulative post-checks, the row counts, production's timing, supautils on production.
 -- Locks: from step 1 or 2 until the end of the call ACCESS EXCLUSIVE on storage.objects, auth.users, organizations, the three
 -- cloud_ tables and the tables of 20270101100000: every sign-in and Storage call on that database waits.
-SET LOCAL statement_timeout = '45s';
+SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 DO $cap$
 BEGIN
   IF current_setting('server_version_num')::integer >= 170000 THEN
-    PERFORM set_config('transaction_timeout', '50s', true);
+    PERFORM set_config('transaction_timeout', '30s', true);
   END IF;
 END
 $cap$;
@@ -4967,7 +4967,7 @@ BEGIN
   END IF;
   t1 := clock_timestamp();
   inv0 := pg_temp.inventory();
-  IF clock_timestamp() - now() > interval '30 seconds' THEN
+  IF clock_timestamp() - now() > interval '20 seconds' THEN
     res := res || jsonb_build_object('skipped_guard', true);
   ELSE
     BEGIN
@@ -5047,7 +5047,7 @@ BEGIN
   res := res || jsonb_build_object('d_ledger', n || ' removed, ends at ' || (SELECT max(m.version) FROM supabase_migrations.schema_migrations m));
   meta := meta || jsonb_build_object('ledger_rows_before_the_card', (SELECT count(*) FROM supabase_migrations.schema_migrations m));
   inv1 := pg_temp.inventory();
-  IF clock_timestamp() - now() > interval '30 seconds' THEN
+  IF clock_timestamp() - now() > interval '20 seconds' THEN
     res := res || jsonb_build_object('skipped_card', true);
   ELSE
     BEGIN
@@ -5134,7 +5134,7 @@ BEGIN
       IF SQLERRM <> 'undo-card' THEN res := res || jsonb_build_object('error_card', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
   END IF;
-  IF clock_timestamp() - now() > interval '30 seconds' THEN
+  IF clock_timestamp() - now() > interval '20 seconds' THEN
     res := res || jsonb_build_object('skipped_m_body', true);
   ELSE
     BEGIN
@@ -5163,7 +5163,7 @@ BEGIN
       IF SQLERRM <> 'undo-m_body' THEN res := res || jsonb_build_object('error_m_body', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
   END IF;
-  IF clock_timestamp() - now() > interval '30 seconds' THEN
+  IF clock_timestamp() - now() > interval '20 seconds' THEN
     res := res || jsonb_build_object('skipped_m_row', true);
   ELSE
     BEGIN
@@ -5188,7 +5188,7 @@ BEGIN
       IF SQLERRM <> 'undo-m_row' THEN res := res || jsonb_build_object('error_m_row', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
   END IF;
-  IF clock_timestamp() - now() > interval '30 seconds' THEN
+  IF clock_timestamp() - now() > interval '20 seconds' THEN
     res := res || jsonb_build_object('skipped_m_policy', true);
   ELSE
     BEGIN
@@ -5221,7 +5221,7 @@ BEGIN
       IF SQLERRM <> 'undo-m_policy' THEN res := res || jsonb_build_object('error_m_policy', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
   END IF;
-  IF clock_timestamp() - now() > interval '30 seconds' THEN
+  IF clock_timestamp() - now() > interval '20 seconds' THEN
     res := res || jsonb_build_object('skipped_m_grant', true);
   ELSE
     BEGIN
@@ -5242,7 +5242,7 @@ BEGIN
       IF SQLERRM <> 'undo-m_grant' THEN res := res || jsonb_build_object('error_m_grant', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
   END IF;
-  IF clock_timestamp() - now() > interval '30 seconds' THEN
+  IF clock_timestamp() - now() > interval '20 seconds' THEN
     res := res || jsonb_build_object('skipped_m_ledger', true);
   ELSE
     BEGIN
