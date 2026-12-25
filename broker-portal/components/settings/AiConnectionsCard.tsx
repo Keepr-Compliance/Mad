@@ -11,7 +11,7 @@
  *
  * No optimistic flip: a change disables the switch until the action answers, and the card then shows the database's read
  * (lib/actions/aiConnections.ts reads the switch back after writing it). A refused or failed change leaves the previous
- * state and says so. Never rendered in a support session.
+ * state and says so; a refusal because of the plan shows the state read after it. Never rendered in a support session.
  */
 
 import { useState } from 'react';
@@ -50,8 +50,8 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
     setFailed(null);
     try {
       const res = await setAiConnectionsEnabled(enabled);
-      if (res.ok) setState(res.state);
-      else setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : res.error === 'not_in_plan' ? 'plan' : 'failed');
+      if (res.state) setState(res.state);
+      if (!res.ok) setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : res.error === 'not_in_plan' ? 'plan' : 'failed');
     } catch {
       setFailed('failed');
     } finally {

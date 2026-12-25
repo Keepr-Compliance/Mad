@@ -35,7 +35,8 @@ export interface AiConnectionsState {
   changedAt: string | null;
 }
 
-export type WriteResult = { ok: true; state: AiConnectionsState } | { ok: false; error: string };
+/** `state` beside a refusal: the getter's answer read after a `not_in_plan`; absent when it could not be read. */
+export type WriteResult = { ok: true; state: AiConnectionsState } | { ok: false; error: string; state?: AiConnectionsState };
 
 interface RawState {
   enabled: boolean;
@@ -72,19 +73,28 @@ export async function readAiConnectionsState(supabase: SwitchClient, organizatio
   return { enabled: raw.enabled, planAllows: raw.planAllows, changedBy: auditName(raw.updatedBy, names), changedAt: raw.updatedAt };
 }
 
-/** Sets the switch, then reads it back: the caller shows the read, never the value it asked for. */
+/** The read after a write attempt: null for a failure, thrown or returned. */
+async function readAgain(supabase: SwitchClient, organizationId: string): Promise<AiConnectionsState | null> {
+  try {
+    return await readAiConnectionsState(supabase, organizationId);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sets the switch, then reads it back: the caller shows the read, never the value it asked for. A `not_in_plan` refusal
+ * is read back too, so the card shows the plan and the switch as they are now.
+ */
 export async function writeAiConnections(supabase: SwitchClient, organizationId: string, enabled: boolean): Promise<WriteResult> {
   const { data, error } = await supabase.rpc(SET_FN, { p_org: organizationId, p_enabled: enabled });
   const answer = (data ?? null) as { ok?: unknown; error?: unknown } | null;
   if (error || !answer || answer.ok !== true) {
-    return { ok: false, error: typeof answer?.error === 'string' ? answer.error : 'failed' };
+    const code = typeof answer?.error === 'string' ? answer.error : 'failed';
+    const now = !error && code === 'not_in_plan' ? await readAgain(supabase, organizationId) : null;
+    return now ? { ok: false, error: code, state: now } : { ok: false, error: code };
   }
   // the setter answered ok, so the change is saved: a failed read-back says so, never 'failed'
-  let state: AiConnectionsState | null = null;
-  try {
-    state = await readAiConnectionsState(supabase, organizationId);
-  } catch {
-    state = null;
-  }
+  const state = await readAgain(supabase, organizationId);
   return state ? { ok: true, state } : { ok: false, error: SAVED_UNCONFIRMED };
 }

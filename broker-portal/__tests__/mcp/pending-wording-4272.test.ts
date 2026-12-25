@@ -206,7 +206,7 @@ describe('the pending-wording registry', () => {
       ['ai_conn_switch_off_title', 'CONN-S3'], // BACKLOG-4297
       ['ai_conn_switch_off_line', 'CONN-S4'], // BACKLOG-4297
       ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
-      ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297, not approved yet
+      ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -256,7 +256,7 @@ describe('the pending-wording registry', () => {
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20, T-1..T-8 on 2026-12-23 (BACKLOG-4284), the first BACKLOG-4276 texts on 2026-12-23, and TEAM-S7 (the switch card's saving text) and the ten BOTH-*, APPS-* and REFUSED-* texts on 2026-12-24.
-  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25 (CONN-P1 and CONN-S3..S5 by the lane, see their lines).
+  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25 (CONN-P1 and CONN-S3..S6 by the lane, see their lines).
   // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
@@ -449,6 +449,8 @@ describe('the pending-wording registry', () => {
     ['ai_conn_switch_off_title', 'Turn off AI app connections?'],
     ['ai_conn_switch_off_line', 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.'],
     ['ai_conn_switch_off_confirm', 'Turn off AI connections'],
+    // BACKLOG-4297 CONN-S6: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 6eec0ea9)
+    ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
@@ -613,7 +615,7 @@ describe('the pending-wording registry', () => {
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
   });
 
-  it('the BACKLOG-4297 texts (CONN-*) are approved except CONN-S6; each is served from the one file its entry names', () => {
+  it('the BACKLOG-4297 texts (CONN-*) are approved; each is served from the one file its entry names', () => {
     const files: Record<string, string[]> = {
       ai_conn_switch_title: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_line: ['components/settings/AiConnectionsCard.tsx'],
@@ -630,7 +632,7 @@ describe('the pending-wording registry', () => {
     for (const [k, places] of Object.entries(files)) {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
       const says = e.servedAt.startsWith(`${places[0]};`);
-      expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, k !== 'ai_conn_switch_not_in_plan', true, places]);
+      expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
     }
   });
 

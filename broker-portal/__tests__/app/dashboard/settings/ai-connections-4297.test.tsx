@@ -235,7 +235,36 @@ describe('a change', () => {
 describe('turning it off, refused by the plan', () => {
   // the setter refuses `not_in_plan` only when turning OFF; a fresh page disables that click, so this is a page that was
   // loaded before the plan changed
-  it('the switch stays on and the card says the plan does not include it; the next change clears it', async () => {
+  it('read after the refusal, still on: the switch locks and the card says the plan does not include it', async () => {
+    mockSet.mockResolvedValue({ ok: false, error: 'not_in_plan', state: { ...ON, planAllows: false } });
+    render(<AiConnectionsCard initial={ON} />);
+    await userEvent.click(theSwitch());
+    await userEvent.click(confirmButton());
+    expect((await screen.findByRole('alert')).textContent).toBe('Your plan does not include turning AI app connections off.');
+    expect(theSwitch()).toHaveAttribute('aria-checked', 'true');
+    expect(theSwitch()).toBeDisabled();
+    await userEvent.click(theSwitch());
+    expect(question()).toBeNull();
+    expect(mockSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('read after the refusal, already turned off by another admin: shows off, and it can be turned on', async () => {
+    mockSet.mockResolvedValue({ ok: false, error: 'not_in_plan', state: { ...OFF, planAllows: false } });
+    render(<AiConnectionsCard initial={ON} />);
+    await userEvent.click(theSwitch());
+    await userEvent.click(confirmButton());
+    expect((await screen.findByRole('alert')).textContent).toBe('Your plan does not include turning AI app connections off.');
+    expect(theSwitch()).toHaveAttribute('aria-checked', 'false');
+    expect(theSwitch()).toBeEnabled();
+    expect(screen.getByTestId('ai-connections-last-change').textContent).toBe('Last changed by Morgan Moved on Dec 21, 2026.');
+    mockSet.mockResolvedValue({ ok: true, state: { ...ON, planAllows: false } });
+    await userEvent.click(theSwitch());
+    expect(mockSet.mock.calls).toEqual([[false], [true]]);
+    await waitFor(() => expect(theSwitch()).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('not read after the refusal: the previous state stays, the switch stays enabled; the next change clears the sentence', async () => {
     mockSet.mockResolvedValue({ ok: false, error: 'not_in_plan' });
     render(<AiConnectionsCard initial={ON} />);
     await userEvent.click(theSwitch());
@@ -337,13 +366,43 @@ describe('the database answers', () => {
   });
 
   it.each<[string, { data: unknown; error: unknown }, string]>([
-    ['a refusal', { data: { ok: false, error: 'not_in_plan' }, error: null }, 'not_in_plan'],
+    ['a refusal other than the plan', { data: { ok: false, error: 'not_allowed' }, error: null }, 'not_allowed'],
     ['a missing function', { data: null, error: { code: 'PGRST202' } }, 'failed'],
     ['no answer', { data: null, error: null }, 'failed'],
   ])('write, %s from the setter: an error, and no read', async (_w, answer, error) => {
     const rpc = jest.fn(async () => answer);
     expect(await writeAiConnections({ rpc }, 'org-1', false)).toEqual({ ok: false, error });
     expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  // the setter refuses with not_in_plan; the getter then answers with the plan as it is now
+  const REFUSED = { data: { ok: false, error: 'not_in_plan' }, error: null };
+  it.each<[string, boolean, string | null]>([
+    ['still on', true, null],
+    ['turned off meanwhile', false, ANSWER.updated_at],
+  ])('write, refused by the plan, %s: one read, returned beside the refusal', async (_w, enabled, at) => {
+    const rpc = jest
+      .fn()
+      .mockResolvedValueOnce(REFUSED)
+      .mockResolvedValueOnce({ data: { ...ANSWER, connections_enabled: enabled, plan_allows: false, updated_by: null, updated_at: at }, error: null });
+    expect(await writeAiConnections({ rpc }, 'org-1', false)).toEqual({
+      ok: false,
+      error: 'not_in_plan',
+      state: { enabled, planAllows: false, changedBy: null, changedAt: at },
+    });
+    expect(rpc.mock.calls).toEqual([
+      ['set_org_ai_connections', { p_org: 'org-1', p_enabled: false }],
+      ['get_org_ai_connections', { p_org: 'org-1' }],
+    ]);
+  });
+
+  it.each<[string, () => Promise<{ data: unknown; error: unknown }>]>([
+    ['fails', async () => ({ data: null, error: { message: 'boom' } })],
+    ['throws', async () => { throw new Error('network'); }],
+  ])('write, refused by the plan and the read %s: the refusal alone', async (_w, second) => {
+    const rpc = jest.fn().mockResolvedValueOnce(REFUSED).mockImplementationOnce(second);
+    expect(await writeAiConnections({ rpc }, 'org-1', false)).toStrictEqual({ ok: false, error: 'not_in_plan' });
+    expect(rpc).toHaveBeenCalledTimes(2);
   });
 
   it.each<[string, () => Promise<{ data: unknown; error: unknown }>]>([

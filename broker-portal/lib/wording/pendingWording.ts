@@ -11,7 +11,8 @@
  * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and five BACKLOG-4297 entries (CONN-S1, CONN-S2, CONN-R1,
  * CONN-R2, CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
  * 3eea3b15). CONN-P1 (pm_comments 76adb553) and CONN-S3, CONN-S4, CONN-S5 (pm_comments fa0131a1) were approved by the
- * lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+ * lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276). So was CONN-S6 (pm_comments
+ * 6eec0ea9).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -171,10 +172,10 @@ export const PENDING_WORDING: {
   readonly deals_unknown_sender: PendingText;
   readonly deals_unknown_date: PendingText;
   // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, S2, R1, R2, D1 approved by the
-  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553) and CONN-S3, S4, S5 (pm_comments fa0131a1) by the lane
-  // under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553), CONN-S3, S4, S5 (pm_comments fa0131a1) and CONN-S6
+  // (pm_comments 6eec0ea9) by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
   // Served today: CONN-R1 to the AI app, CONN-R2 on the approval page, CONN-D1 and CONN-P1 on the AI apps page and the
-  // My Account card, CONN-S1 to CONN-S5 on the organization settings card.
+  // My Account card, CONN-S1 to CONN-S6 on the organization settings card.
   readonly ai_conn_switch_title: PendingText;
   readonly ai_conn_switch_line: PendingText;
   readonly ai_conn_refused_tool: PendingText;
@@ -1081,7 +1082,7 @@ export const PENDING_WORDING: {
   },
   ai_conn_desktop_off: {
     id: 'CONN-D1',
-    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal and the AI apps card of My Account, first line, while the switch is off. Not yet on the desktop AI apps screen',
+    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal and the AI apps card of My Account, first line, while the switch is off. The desktop AI apps screen says the same sentence from its own copy (src/components/settings/cloudSync/keeprCloudCopy.ts)',
     text: 'Your brokerage has turned off AI app connections.',
     approved: true,
   },
@@ -1112,11 +1113,12 @@ export const PENDING_WORDING: {
     text: 'Turn off AI connections',
     approved: true,
   },
+  // BACKLOG-4297: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 6eec0ea9)
   ai_conn_switch_not_in_plan: {
     id: 'CONN-S6',
     servedAt: 'components/settings/AiConnectionsCard.tsx; turning the switch off was refused because the plan does not include it (database code not_in_plan)',
     text: 'Your plan does not include turning AI app connections off.',
-    approved: false,
+    approved: true,
   },
   // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
   // Read through lib/groups/texts.ts. Seen by a brokerage's admins and IT admins only.
