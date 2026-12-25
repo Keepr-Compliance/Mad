@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * BACKLOG-4274: pins every owner-approved desktop sentence (28), the three Troubleshooting headers and the line added
+ * BACKLOG-4274: pins every owner-approved desktop sentence (29), the three Troubleshooting headers and the line added
  * to the Keepr Cloud card on a second computer. The expected text is TYPED HERE, not imported, so a later edit of an
  * approved sentence must change this file too, on purpose. The four handler constants are read from source text so the
  * handler modules (and their imports) do not load.
@@ -39,11 +39,13 @@ describe("approved desktop wording (BACKLOG-4274)", () => {
     });
   });
 
-  it("lock screen: 7 sentences", () => {
+  it("lock screen: 8 sentences", () => {
     expect({ ...LOCK_SCREEN_TEXT }).toEqual({
       heading: "Keepr is locked",
       reason: "Sign in again to see your deals. Keepr Cloud keeps saving in the background.",
       signOut: "Sign out",
+      // Approved 2026-12-25 (decision F-L8, pm_comments 292a1dab).
+      lockedAccount: "This Mac is locked on {account}.",
       otherAccount: "That is a different account. Sign in with the account this Mac is locked on, or sign out.",
       unlockFailed: "Sign-in did not finish. Try again.",
       signOutFailed: "Sign-out did not finish. Try again.",
