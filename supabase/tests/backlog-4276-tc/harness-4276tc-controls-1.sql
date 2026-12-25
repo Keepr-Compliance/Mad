@@ -3,8 +3,17 @@
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
+-- statement_timeout can be caught by a tool under test (it answers 'timeout' and the call goes on with no timer).
+-- transaction_timeout cannot: it ends the session. PostgreSQL 17 and later have it; the answer's meta says what is in force.
+DO $cap$
+BEGIN
+  IF current_setting('server_version_num')::integer >= 170000 THEN
+    PERFORM set_config('transaction_timeout', '50s', true);
+  END IF;
+END
+$cap$;
 -- BACKLOG-4276 team connect, call c1 (send order s0, r, c1, c2, c3, c4, c5, c6, c7; stop unless s0 is OK). Test database only, never production.
--- Migration 20261220200000 (md5 0222a92d386cb23d2d7d786596ccd009) as committed or with one named mutation on top. Units: clean, M_team_access_raisable, M_approve_no_team_check, M_approve_loose_rule, M_view_loose_rule, M_view_single_org.
+-- Migration 20261220200000 (md5 0222a92d386cb23d2d7d786596ccd009) as committed or with one named mutation on top. Units: clean, M_backfill_connection, M_team_access_raisable, M_approve_no_team_check, M_approve_loose_rule, M_view_loose_rule, M_view_single_org.
 -- Answer: ERROR P0001 TEAMCONNECT-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4276-tc/gen.py judge <saved answers> c1
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
@@ -157,6 +166,13 @@ BEGIN
   SELECT count(*) INTO n FROM public.mcp_connections c WHERE c.user_id = pg_temp.f(u) AND c.redirect_uri = pg_temp.redir();
   RETURN n;
 END $h$;
+-- the connect notices of user u: [[personal, team], ...] (plpgsql: personal is added by the migration later in the call)
+CREATE FUNCTION pg_temp.notes(u text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE v jsonb;
+BEGIN
+  SELECT jsonb_agg(jsonb_build_array(n.personal, n.team)) INTO v FROM public.ai_app_connect_notices n WHERE n.user_id = pg_temp.f(u);
+  RETURN v;
+END $h$;
 CREATE FUNCTION pg_temp.is_err(a jsonb, e text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $h$
   SELECT a = jsonb_build_object('ok', false, 'error', e)
 $h$;
@@ -225,6 +241,39 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-hints' THEN r := jsonb_build_object('set', 'PROBE ' || SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
   END;
+  RETURN r;
+END $h$;
+-- hints() in a READ ONLY transaction, as PostgREST runs a STABLE function (undone before it returns)
+CREATE FUNCTION pg_temp.hints_ro(u text, ks text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('transaction_read_only', 'on', true);
+    r := pg_temp.hints(u, ks);
+    RAISE EXCEPTION 'undo-hints';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-hints' THEN r := jsonb_build_object('set', 'PROBE ' || SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
+  END;
+  RETURN r;
+END $h$;
+-- what the offer helper answers user u for each reason Keepr Cloud can be off, while stmts (an entitlement that answers
+-- fx.reason) are in force; undone before it returns
+CREATE FUNCTION pg_temp.reasons(stmts text[], u text, rs text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE t text; r jsonb := '{}'; x text;
+BEGIN
+  BEGIN
+    t := pg_temp.run(stmts);
+    PERFORM pg_temp.claims(pg_temp.f(u));
+    FOREACH x IN ARRAY rs LOOP
+      PERFORM set_config('fx.reason', x, true);
+      r := r || jsonb_build_object(x, public._mcp_connect_offer('mcp:read') -> 'access');
+    END LOOP;
+    r := r || jsonb_build_object('set', t);
+    RAISE EXCEPTION 'undo-reasons';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-reasons' THEN r := jsonb_build_object('set', 'PROBE ' || SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
+  END;
+  PERFORM pg_temp.claims(NULL);
   RETURN r;
 END $h$;
 CREATE FUNCTION pg_temp.writes(on_ boolean) RETURNS void LANGUAGE sql AS $h$
@@ -1532,6 +1581,710 @@ BEGIN
   END IF;
 END
 $post4276tcrb$;$r$]::text[]),
+('mig:M_backfill_connection', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$DO $pre4276tc$
+DECLARE bad text[] := '{}'; v text; r record;
+BEGIN
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220200000') THEN
+    bad := bad || 'ledger 20261220200000 already present'::text;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220190000') THEN
+    bad := bad || 'ledger 20261220190000 missing'::text;
+  END IF;
+  FOR r IN SELECT * FROM (VALUES
+      ('public._mcp_enter(bytea,text,text)', 'b5642ed5a3013cdab86fc092ad98954d'),
+      ('public._mcp_conn_team(uuid)', '7ed1cd8f6448ad60aab4d2b419c87768'),
+      ('public.mcp_team_access(text,bytea,text)', 'a3cc7765e486724561ae1fca5d91e2d6'),
+      ('public.mcp_authorize_view(text,bytea)', 'a177bc0b4602a32912d5db11d979f07c'),
+      ('public.mcp_authorize_approve(text,bytea,text,bytea)', '9a3c5583584902b3115fcbd3f64ae64d'),
+      ('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)', 'c68ef3eec0c16c298d46db3508ba2686'),
+      ('public.ai_app_notice_claim(integer)', '912bf44d97f62792edd08b5344b6e2fe'),
+      ('public.mcp_list_my_connection_access()', '2abce2b1842a3fe93294e8f5f0e53d95'),
+      ('public._mcp_team_org(uuid,uuid)', '4a7faca83902de141ef609634c368ac8'),
+      ('public._mcp_team_min_notice()', '461c5d2da0eff2e7b0b03529eba14b5d'),
+      ('public._mcp_granted_scope(text)', 'c82560997ffd376ccef7b39c722d48d2'),
+      ('public._mcp_entitlement_now()', '0e15de585e7f0deeeb299b8d9f30ac5c'),
+      ('public._mcp_impersonating(uuid)', '4acea2daf391be7e3d2e5d7cca11c069'),
+      ('public._mcp_refuse(text)', '7405e2d7da7678ee28bf5fc298ec407d'),
+      ('public._mcp_connection_scope_fixed()', '798722e209532bfdf6c0d4e09272cdea'),
+      ('public._mcp_templates_org(uuid)', 'e7b47a56e66dfc593b69a71b28350d46'),
+      ('public._mcp_templates_min_notice()', '60f91f4ae99b4d0fd5f6aab4fd3eba67'),
+      ('public._mcp_conn_can_write(uuid)', 'b5ca801bf23e9cc20046c36b82efe416')) x(fn, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
+    IF v IS DISTINCT FROM r.want THEN
+      bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
+    END IF;
+  END LOOP;
+  FOR r IN SELECT * FROM (VALUES ('public.mcp_connections', 'team_access'), ('public.mcp_authorization_requests', 'access_shown'),
+                                 ('public.ai_app_connect_notices', 'personal')) x(tab, col) LOOP
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass(r.tab) AND a.attname = r.col AND NOT a.attisdropped) THEN
+      bad := bad || (r.tab || '.' || r.col || ' already present');
+    END IF;
+  END LOOP;
+  IF pg_catalog.to_regprocedure('public._mcp_connect_offer(text)') IS NOT NULL
+     OR pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()') IS NOT NULL THEN
+    bad := bad || 'a function of 20261220200000 already exists'::text;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'mcp_connections_scope_fixed' AND NOT t.tgisinternal AND t.tgenabled = 'O'
+                  AND t.tgrelid = pg_catalog.to_regclass('public.mcp_connections')) THEN
+    bad := bad || 'trigger mcp_connections_scope_fixed missing or disabled'::text;
+  END IF;
+  IF ((SELECT s.notice_version FROM public.mcp_settings s WHERE s.id) >= public._mcp_team_min_notice()) IS NOT TRUE THEN
+    bad := bad || 'mcp_settings.notice_version is below the version team access needs'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'MIGRATION 20261220200000 REFUSED, nothing changed: %', bad;
+  END IF;
+END
+$pre4276tc$;$m$, $m$LOCK TABLE public.mcp_authorization_requests IN ACCESS EXCLUSIVE MODE;$m$, $m$LOCK TABLE public.mcp_connections IN ACCESS EXCLUSIVE MODE;$m$, $m$LOCK TABLE public.ai_app_connect_notices IN ACCESS EXCLUSIVE MODE;$m$, $m$ALTER TABLE public.mcp_authorization_requests ADD COLUMN access_shown text NULL
+  CONSTRAINT mcp_authorization_requests_access_shown_ck CHECK (access_shown IN ('personal', 'both', 'team'));$m$, $m$ALTER TABLE public.mcp_connections ADD COLUMN team_access boolean NOT NULL DEFAULT false;$m$, $m$ALTER TABLE public.ai_app_connect_notices ADD COLUMN personal boolean NOT NULL DEFAULT true;$m$, $m$DO $backfill4276tc$
+BEGIN
+  UPDATE public.ai_app_connect_notices SET personal = false WHERE team;                          /*BACKFILL:notices*/
+END
+$backfill4276tc$;$m$, $m$ALTER TABLE public.ai_app_connect_notices ADD CONSTRAINT ai_app_connect_notices_access_ck CHECK (personal OR team);$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_connection_team_access_fixed()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+BEGIN
+  IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
+      AND TG_TABLE_NAME = 'mcp_connections') IS NOT TRUE THEN
+    RAISE EXCEPTION '_mcp_connection_team_access_fixed runs only as the mcp_connections trigger';
+  END IF;
+  IF NEW.team_access IS DISTINCT FROM OLD.team_access THEN
+    RAISE EXCEPTION 'mcp_connections.team_access cannot be changed (connection %)', OLD.id;    /*FIXED:team_access*/
+  END IF;
+  RETURN NEW;
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connection_team_access_fixed() FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE TRIGGER mcp_connections_team_access_fixed
+  BEFORE UPDATE ON public.mcp_connections
+  FOR EACH ROW WHEN (OLD.team_access IS DISTINCT FROM NEW.team_access)
+  EXECUTE FUNCTION public._mcp_connection_team_access_fixed();$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_connect_offer(p_scope text)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  v_uid      uuid := auth.uid();
+  v_ent      jsonb;
+  v_personal boolean := false;
+  v_off      boolean := false;
+  v_team     boolean := false;
+BEGIN
+  -- personal access: the Keepr Cloud rule approve has had since 20261112170000. Not read for a team-only request
+  IF p_scope IS DISTINCT FROM 'mcp:team' THEN
+    IF (SELECT s.connect_requires_cloud FROM public.mcp_settings s WHERE s.id) IS NOT FALSE THEN   /*OFFER:cloud*/
+      v_ent := public._mcp_entitlement_now();
+      v_personal := (v_ent -> 'entitled') IS NOT DISTINCT FROM to_jsonb(true);
+    ELSE
+      v_personal := true;
+    END IF;
+  END IF;
+  -- team access: the rule the team tools apply on every call (_mcp_team_org), with one brokerage or several. An error
+  -- while reading it is no team access, so it cannot stop a personal connection
+  BEGIN
+    v_team := coalesce(jsonb_array_length(public._mcp_team_org(v_uid, NULL::uuid) -> 'brokerages') > 0, false);   /*OFFER:team_rule*/
+  EXCEPTION WHEN OTHERS THEN
+    v_team := false;
+  END;
+  -- team only is offered in place of personal access only when Keepr Cloud is certainly off for the person: otherwise the
+  -- page is the personal one and approve refuses (not_entitled), so no working personal connection is replaced
+  v_off := NOT v_personal AND coalesce(v_ent ->> 'reason', '') IN ('no_license', 'assignment_lapsed', 'member_inactive', 'billing_off',
+                                                                  'plan_disallows', 'not_enabled');   /*OFFER:cloud_off*/
+  RETURN jsonb_build_object('personal', v_personal, 'team', v_team, 'access',
+    CASE WHEN p_scope = 'mcp:team' THEN CASE WHEN v_team THEN 'team' END
+         WHEN v_personal AND v_team THEN 'both'
+         WHEN v_team AND v_off THEN 'team'
+         ELSE 'personal' END);                                                                   /*OFFER:access*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_conn_team(p_connection_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
+  SELECT EXISTS (SELECT 1 FROM public.mcp_connections c
+                  WHERE c.id = p_connection_id AND c.status = 'active'
+                    AND c.team_access                                                              /*TEAMCONN:access*/
+                    AND c.notice_version >= public._mcp_team_min_notice())                         /*TEAMCONN:version*/
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_conn_team(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_enter(p_at_digest bytea, p_resource text, p_tool text)
+RETURNS public.mcp_gate LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  g   public.mcp_gate;
+  v_b text;
+BEGIN
+  SELECT c.id, c.user_id, c.provider INTO g.connection_id, g.user_id, g.provider
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND c.status = 'active'
+     AND c.resource = p_resource
+     -- BACKLOG-4276 T1: a connection granted 'mcp:team' reads no personal data: every tool that enters here
+     -- answers it as not connected, except get_status (which returns no personal data)
+     -- BACKLOG-4276: a team tool needs a connection with team access; every other tool keeps the T1 rule
+     AND CASE WHEN p_tool IN ('list_team_brokerages', 'list_team_submissions', 'get_team_submission', 'list_missing_items', 'team_report')
+              THEN c.team_access                                                              /*TEAM:team_tools*/
+              ELSE (c.scope IN ('mcp:read', 'mcp:todos') OR p_tool = 'get_status') END;      /*TEAM:personal*/
+  IF g.connection_id IS NULL OR g.user_id IS NULL THEN
+    g.connection_id := NULL;
+    g.user_id := NULL;
+    g.outcome := 'not_connected';
+    RETURN g;
+  END IF;
+
+  IF (SELECT s.enabled FROM public.mcp_settings s WHERE s.id) IS NOT TRUE THEN
+    g.outcome := 'disabled';
+  ELSE
+    v_b := public._mcp_bump('call_conn:' || g.connection_id::text, interval '1 minute', 30);
+    IF v_b IS NOT DISTINCT FROM 'ok' THEN
+      v_b := public._mcp_bump('call_user:' || g.user_id::text, interval '1 minute', 60);
+    END IF;
+    g.outcome := coalesce(v_b, 'busy');
+  END IF;
+
+  IF g.outcome = 'ok' THEN
+    UPDATE public.mcp_connections SET last_used_at = now() WHERE id = g.connection_id;
+  END IF;
+
+  INSERT INTO public.mcp_call_log (user_id, connection_id, provider, event, tool, outcome, ended_at)
+  VALUES (g.user_id, g.connection_id, g.provider, 'call', p_tool,
+          CASE WHEN g.outcome = 'ok' THEN 'pending' ELSE g.outcome END,
+          CASE WHEN g.outcome = 'ok' THEN NULL ELSE now() END)
+  RETURNING id INTO g.call_id;
+  RETURN g;
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_enter(bytea, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE FUNCTION public.mcp_team_access(p_secret text, p_at_digest bytea, p_resource text)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_conn uuid;
+BEGIN
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  SELECT c.id INTO v_conn
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND s.enabled
+     AND c.status = 'active'
+     AND c.resource = p_resource;
+  IF v_conn IS NULL THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'team', public._mcp_conn_team(v_conn) IS TRUE,           /*ACCESS:team*/
+    'personal', (SELECT c.scope IN ('mcp:read', 'mcp:todos') FROM public.mcp_connections c WHERE c.id = v_conn) IS TRUE);   /*ACCESS:personal*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_team_access(text, bytea, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.mcp_team_access(text, bytea, text) TO anon;$m$, $m$CREATE OR REPLACE FUNCTION public.mcp_authorize_view(p_request_id text, p_browser_binding_sha256 bytea)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid   uuid := auth.uid();
+  v_nonce text;
+  v_req   public.mcp_authorization_requests%ROWTYPE;
+  v_r     jsonb;
+  v_lvl   text;
+  v_shown text;
+  v_td    integer;
+  v_ed    integer;
+  v_gen   bigint;
+  v_lt    text;
+  v_access text;
+BEGIN
+  /*BODY:4271-s3b*/
+  IF v_uid IS NULL THEN
+    RETURN public._mcp_refuse('not_signed_in');
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN
+    RETURN public._mcp_refuse('impersonating');
+  END IF;
+  IF (SELECT s.enabled FROM public.mcp_settings s WHERE s.id) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('disabled');
+  END IF;
+  -- BACKLOG-4271 S3-B: the person's settings row FOR SHARE before the request row (the level setter and the turn-off
+  -- take it FOR UPDATE first: settings first everywhere, so no cycle). The wait is bounded (1 s) and answers 'busy'. The
+  -- level, windows and generation are read from this statement's own row (the latest version after a wait). The 1 s
+  -- limit covers this lock only: the caller's lock_timeout is put back right after it (and in the handler), so the
+  -- request row and everything after wait as they did before this migration.
+  v_lt := current_setting('lock_timeout');                                                       /*LOCK:save*/
+  SET LOCAL lock_timeout = '1000ms';                                                             /*LOCK:timeout*/
+  BEGIN
+    SELECT x.message_scope, x.scope_text_days, x.scope_email_days, x.scope_generation
+      INTO v_lvl, v_td, v_ed, v_gen
+      FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;                   /*LOCK:settings*/
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore*/
+  EXCEPTION WHEN lock_not_available THEN
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore_busy*/
+    RETURN public._mcp_refuse('busy');                                                           /*LOCK:busy*/
+  END;
+  -- no settings row: level 'deal', generation 0
+  v_shown := CASE WHEN v_lvl = 'all' THEN 'all' ELSE 'deal' END;                                 /*CONSENT:shown*/
+  v_gen := coalesce(v_gen, 0);
+  IF v_shown <> 'all' THEN v_td := NULL; v_ed := NULL; END IF;
+  -- BACKLOG-4276: what this person may have now (_mcp_connect_offer) decides what the page shows; it is stamped on the
+  -- request and approve grants exactly that. NULL: a request for 'mcp:team' by a person without team tools.
+  v_access := public._mcp_connect_offer((SELECT r.scope FROM public.mcp_authorization_requests r WHERE r.id = p_request_id)) ->> 'access';   /*OFFER:view*/
+  IF v_access IS NULL THEN
+    RETURN public._mcp_refuse('not_entitled');
+  END IF;
+  v_nonce := public._mcp_b64url(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()));
+  UPDATE public.mcp_authorization_requests r
+     SET claimed_by = v_uid,
+         consent_nonce_sha256 = sha256(convert_to(v_nonce, 'UTF8')),
+         scope = public._mcp_granted_scope(r.scope),                                             /*SCOPE:view_store*/
+         access_shown = v_access,                                                                /*OFFER:stamp*/
+         message_scope_shown = v_shown, message_text_days_shown = v_td,                           /*CONSENT:stamp*/
+         message_email_days_shown = v_ed, message_scope_generation_shown = v_gen
+   WHERE r.id = p_request_id
+     AND r.status = 'pending'
+     AND r.expires_at > now()
+     AND r.browser_binding_sha256 = p_browser_binding_sha256
+     AND (r.claimed_by IS NULL OR r.claimed_by = v_uid)
+  RETURNING r.* INTO v_req;
+  IF v_req.id IS NULL THEN
+    RETURN public._mcp_refuse('request_invalid');
+  END IF;
+  SELECT jsonb_build_object(
+           'ok', true,
+           'request_id', v_req.id,
+           'client_name', c.client_name,
+           'provider', a.provider,
+           'redirect_host', substring(v_req.redirect_uri FROM '^https://([^/]+)'),
+           'scope', CASE WHEN v_req.access_shown = 'team' THEN 'mcp:team' ELSE v_req.scope END,   /*SCOPE:view*/
+           'team', v_req.access_shown IN ('both', 'team'),                                        /*OFFER:shown*/
+           'message_scope', v_req.message_scope_shown,                                            /*CONSENT:view*/
+           'message_text_days', v_req.message_text_days_shown,
+           'message_email_days', v_req.message_email_days_shown,
+           'notice_version', s.notice_version,
+           'nonce', v_nonce,
+           'age_seconds', greatest(0, floor(extract(epoch FROM now() - v_req.created_at)))::int,
+           'replaces_existing', EXISTS (SELECT 1 FROM public.mcp_connections x
+                                         WHERE x.user_id = v_uid
+                                           AND x.redirect_uri = v_req.redirect_uri
+                                           AND x.status = 'active'))
+    INTO v_r
+    FROM public.mcp_oauth_clients c
+    JOIN public.mcp_redirect_allowlist a ON a.redirect_uri = v_req.redirect_uri
+    JOIN public.mcp_settings s ON s.id
+   WHERE c.client_id = v_req.client_id;
+  RETURN coalesce(v_r, public._mcp_refuse('request_invalid'));
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_view(text, bytea) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.mcp_authorize_view(text, bytea) TO authenticated;$m$, $m$CREATE OR REPLACE FUNCTION public.mcp_authorize_approve(p_request_id text, p_browser_binding_sha256 bytea, p_nonce text, p_code_digest bytea)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid  uuid := auth.uid();
+  v_req  public.mcp_authorization_requests%ROWTYPE;
+  v_conn uuid;
+  v_lvl  text;
+  v_shown text;
+  v_td   integer;
+  v_ed   integer;
+  v_gen  bigint;
+  v_lt   text;
+  v_access text;
+  v_offer jsonb;
+  v_lost_personal boolean;
+  v_lost_team boolean;
+BEGIN
+  /*BODY:4271-s3b*/
+  IF v_uid IS NULL THEN
+    RETURN public._mcp_refuse('not_signed_in');
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN
+    RETURN public._mcp_refuse('impersonating');
+  END IF;
+  IF (SELECT s.enabled FROM public.mcp_settings s WHERE s.id) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('disabled');
+  END IF;
+  IF (octet_length(p_code_digest) = 32) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('invalid_request');
+  END IF;
+  -- BACKLOG-4276: what the page showed this person (stamped by view) must still be theirs; all of it is granted. A
+  -- request no one was shown is refused. Shown both and one part lost: request_invalid, so the next page shows what
+  -- is left; nothing left: not_entitled. Read without a lock; the UPDATE below requires the same stamp.
+  v_access := (SELECT r.access_shown FROM public.mcp_authorization_requests r WHERE r.id = p_request_id AND r.claimed_by = v_uid);   /*OFFER:read*/
+  IF v_access IS NULL THEN                                                                      /*OFFER:stamped*/
+    RETURN public._mcp_refuse('request_invalid');
+  END IF;
+  v_offer := public._mcp_connect_offer(CASE WHEN v_access = 'team' THEN 'mcp:team' ELSE 'mcp:read' END);   /*OFFER:recheck*/
+  v_lost_personal := v_access IN ('personal', 'both') AND (v_offer -> 'personal') IS DISTINCT FROM to_jsonb(true);   /*OFFER:personal*/
+  v_lost_team := v_access IN ('both', 'team') AND (v_offer -> 'team') IS DISTINCT FROM to_jsonb(true);   /*OFFER:team*/
+  IF v_access = 'both' AND v_lost_personal <> v_lost_team THEN                                  /*OFFER:half*/
+    RETURN public._mcp_refuse('request_invalid');
+  END IF;
+  IF v_lost_personal OR v_lost_team THEN                                                        /*OFFER:lost*/
+    RETURN public._mcp_refuse('not_entitled');
+  END IF;
+
+  -- BACKLOG-4271 S3-B: the person's settings row FOR SHARE before the request row (the level setter and the turn-off
+  -- take it FOR UPDATE first: settings first everywhere, so no cycle). The wait is bounded (1 s) and answers 'busy'. The
+  -- level, windows and generation are read from this statement's own row (the latest version after a wait). The 1 s
+  -- limit covers this lock only: the caller's lock_timeout is put back right after it (and in the handler), so the
+  -- request row and everything after wait as they did before this migration.
+  v_lt := current_setting('lock_timeout');                                                       /*LOCK:save*/
+  SET LOCAL lock_timeout = '1000ms';                                                             /*LOCK:timeout*/
+  BEGIN
+    SELECT x.message_scope, x.scope_text_days, x.scope_email_days, x.scope_generation
+      INTO v_lvl, v_td, v_ed, v_gen
+      FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;                   /*LOCK:settings*/
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore*/
+  EXCEPTION WHEN lock_not_available THEN
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore_busy*/
+    RETURN public._mcp_refuse('busy');                                                           /*LOCK:busy*/
+  END;
+  -- no settings row: level 'deal', generation 0
+  v_shown := CASE WHEN v_lvl = 'all' THEN 'all' ELSE 'deal' END;                                 /*CONSENT:shown*/
+  v_gen := coalesce(v_gen, 0);
+  IF v_shown <> 'all' THEN v_td := NULL; v_ed := NULL; END IF;
+  UPDATE public.mcp_authorization_requests r
+     SET status = 'approved', consent_nonce_sha256 = NULL
+   WHERE r.id = p_request_id
+     AND r.status = 'pending'
+     AND r.expires_at > now()
+     AND r.browser_binding_sha256 = p_browser_binding_sha256
+     AND r.claimed_by = v_uid
+     AND r.consent_nonce_sha256 = sha256(convert_to(p_nonce, 'UTF8'))
+     -- what the page showed must still be the account's: stamped, same generation, level and both windows
+     AND r.message_scope_generation_shown IS NOT NULL                                            /*CONSENT:stamped*/
+     AND r.message_scope_generation_shown = v_gen                                                /*CONSENT:generation*/
+     AND r.message_scope_shown = v_shown                                                         /*CONSENT:level*/
+     AND r.message_text_days_shown IS NOT DISTINCT FROM v_td                                     /*CONSENT:text*/
+     AND r.message_email_days_shown IS NOT DISTINCT FROM v_ed                                    /*CONSENT:email*/
+     AND r.access_shown = v_access                                                               /*OFFER:same*/
+  RETURNING r.* INTO v_req;
+  IF v_req.id IS NULL THEN
+    RETURN public._mcp_refuse('request_invalid');
+  END IF;
+
+  DELETE FROM public.mcp_connections c
+   WHERE c.user_id = v_uid AND c.status = 'pending' AND c.consented_at < now() - interval '15 minutes';
+
+  INSERT INTO public.mcp_connections (user_id, client_id, provider, client_name, redirect_uri, resource, scope, notice_version, status,
+                                     message_scope_max, message_text_days_max, message_email_days_max, team_access)
+  SELECT v_uid, c.client_id, a.provider, c.client_name, v_req.redirect_uri, v_req.resource,
+         CASE WHEN v_access = 'team' THEN 'mcp:team' ELSE public._mcp_granted_scope(v_req.scope) END /*SCOPE:approve*/, s.notice_version, 'pending',
+         v_req.message_scope_shown, v_req.message_text_days_shown, v_req.message_email_days_shown,   /*CONSENT:ceiling*/
+         v_access IN ('both', 'team')                                                            /*OFFER:grant*/
+    FROM public.mcp_oauth_clients c
+    JOIN public.mcp_redirect_allowlist a ON a.redirect_uri = v_req.redirect_uri
+    JOIN public.mcp_settings s ON s.id
+   WHERE c.client_id = v_req.client_id
+     AND v_req.redirect_uri = ANY (c.redirect_uris)
+  RETURNING id INTO v_conn;
+  IF v_conn IS NULL THEN
+    RETURN public._mcp_refuse('request_invalid');
+  END IF;
+
+  INSERT INTO public.mcp_authorization_codes (code_sha256, connection_id, client_id, redirect_uri, code_challenge, resource, expires_at)
+  VALUES (sha256(p_code_digest), v_conn, v_req.client_id, v_req.redirect_uri, v_req.code_challenge, v_req.resource, now() + interval '60 seconds');
+
+  RETURN jsonb_build_object('ok', true, 'redirect_uri', v_req.redirect_uri, 'state', v_req.state);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, text, bytea) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.mcp_authorize_approve(text, bytea, text, bytea) TO authenticated;$m$, $m$CREATE OR REPLACE FUNCTION public.mcp_exchange_code(p_secret text, p_code_digest bytea, p_code_verifier text, p_client_id text, p_redirect_uri text,
+                                                    p_resource text, p_at_digest bytea, p_rt_digest bytea)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_code   public.mcp_authorization_codes%ROWTYPE;
+  v_used   public.mcp_authorization_codes%ROWTYPE;
+  v_user   uuid;
+  v_redir  text;
+  v_pepper smallint;
+  v_n      integer;
+  v_scope  text;
+  v_k      integer;
+BEGIN
+  /*BODY:4271-s3b*/
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('invalid_grant');
+  END IF;
+  IF (octet_length(p_code_digest) = 32 AND octet_length(p_at_digest) = 32 AND octet_length(p_rt_digest) = 32
+      AND p_at_digest IS DISTINCT FROM p_rt_digest) IS NOT TRUE THEN
+    RETURN public._mcp_token_fail(p_client_id, 'invalid_request');
+  END IF;
+
+  -- token insert failure: everything in this block is rolled back (code not used up)
+  BEGIN
+  UPDATE public.mcp_authorization_codes k
+     SET used_at = now()
+   WHERE k.code_sha256 = sha256(p_code_digest)
+     AND k.used_at IS NULL
+     AND k.expires_at > now()
+  RETURNING k.* INTO v_code;
+
+  IF v_code.code_sha256 IS NULL THEN
+    -- a used code presented again: the connection is removed only when the request is otherwise
+    -- valid for that code (client, verifier, and redirect address when sent)
+    SELECT k.* INTO v_used
+      FROM public.mcp_authorization_codes k
+     WHERE k.code_sha256 = sha256(p_code_digest)
+       AND k.used_at IS NOT NULL;
+    IF v_used.code_sha256 IS NOT NULL THEN
+      SELECT c.user_id INTO v_user FROM public.mcp_connections c WHERE c.id = v_used.connection_id;
+      IF (v_used.client_id = p_client_id
+          AND (p_redirect_uri IS NULL OR v_used.redirect_uri = p_redirect_uri)
+          AND p_code_verifier ~ '^[A-Za-z0-9._~-]{43,128}$'
+          AND public._mcp_b64url(sha256(convert_to(p_code_verifier, 'UTF8'))) = v_used.code_challenge) IS TRUE THEN
+        DELETE FROM public.mcp_connections c WHERE c.id = v_used.connection_id;
+        INSERT INTO public.mcp_call_log (user_id, connection_id, event, outcome, ended_at)
+        VALUES (v_user, v_used.connection_id, 'code_replay', 'ok', now());
+      ELSIF public._mcp_bump('replay_refused:' || v_used.connection_id::text, interval '1 hour', 5) IS NOT DISTINCT FROM 'ok' THEN
+        -- at most 5 refused-replay events per connection per hour; the response is the same either way
+        INSERT INTO public.mcp_call_log (user_id, connection_id, event, outcome, ended_at)
+        VALUES (v_user, v_used.connection_id, 'code_replay_refused', 'ok', now());
+      END IF;
+    END IF;
+    RETURN public._mcp_token_fail(p_client_id, 'invalid_grant');
+  END IF;
+
+  -- a rejected redemption uses up the code and removes its pending connection
+  IF (v_code.client_id = p_client_id
+      AND (p_redirect_uri IS NULL OR v_code.redirect_uri = p_redirect_uri)
+      AND v_code.resource = p_resource
+      AND EXISTS (SELECT 1 FROM public.mcp_redirect_allowlist a WHERE a.redirect_uri = v_code.redirect_uri)
+      AND p_code_verifier ~ '^[A-Za-z0-9._~-]{43,128}$'
+      AND public._mcp_b64url(sha256(convert_to(p_code_verifier, 'UTF8'))) = v_code.code_challenge) IS NOT TRUE THEN
+    DELETE FROM public.mcp_connections c
+     WHERE c.id = v_code.connection_id AND c.status = 'pending'
+    RETURNING c.user_id INTO v_user;
+    INSERT INTO public.mcp_call_log (user_id, connection_id, event, outcome, ended_at)
+    VALUES (v_user, v_code.connection_id, 'code_rejected', 'ok', now());
+    RETURN public._mcp_token_fail(p_client_id, 'invalid_grant');
+  END IF;
+
+  UPDATE public.mcp_connections c
+     SET status = 'active', activated_at = now()
+   WHERE c.id = v_code.connection_id
+     AND c.status = 'pending'
+  RETURNING c.user_id, c.redirect_uri, c.scope INTO v_user, v_redir, v_scope;
+  IF v_user IS NULL THEN
+    RETURN public._mcp_refuse('invalid_grant');
+  END IF;
+
+  DELETE FROM public.mcp_connections c
+   WHERE c.user_id = v_user AND c.redirect_uri = v_redir AND c.id <> v_code.connection_id AND c.status = 'active';
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  IF v_n > 0 THEN
+    INSERT INTO public.mcp_call_log (user_id, connection_id, event, outcome, ended_at, rows_returned)
+    VALUES (v_user, v_code.connection_id, 'reconnect_replaced', 'ok', now(), v_n);
+  END IF;
+
+  SELECT s.pepper_version INTO v_pepper FROM public.mcp_settings s WHERE s.id;
+  BEGIN
+    INSERT INTO public.mcp_tokens (token_sha256, connection_id, kind, pepper_version, expires_at) VALUES
+      (sha256(p_at_digest), v_code.connection_id, 'access', v_pepper, now() + interval '1 hour'),
+      (sha256(p_rt_digest), v_code.connection_id, 'refresh', v_pepper, now() + interval '30 days');
+  EXCEPTION WHEN unique_violation OR not_null_violation THEN
+    RAISE EXCEPTION USING ERRCODE = 'MC001', MESSAGE = 'mcp token insert failed';
+  END;
+  -- 4266: one notice for the connection that just turned active, read later by the email job. Written in the same
+  -- transaction as the tokens; exactly one row or the exchange raises MC004 and nothing of it is kept.
+  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced, can_change_todos, message_scope_max, message_text_days, message_email_days, team, personal)
+  SELECT c.user_id, c.provider, v_n > 0, c.scope = 'mcp:todos',
+         c.message_scope_max, c.message_text_days_max, c.message_email_days_max,                 /*NOTICE:ceiling*/
+         c.team_access,                                                                           /*NOTICE:team*/
+         c.scope IN ('mcp:read', 'mcp:todos')                                                     /*NOTICE:personal*/
+    FROM public.mcp_connections c WHERE c.id = v_code.connection_id;   /*NOTICE:exchange*/
+  GET DIAGNOSTICS v_k = ROW_COUNT;
+  IF v_k IS DISTINCT FROM 1 THEN   /*NOTICE:count*/
+    RAISE EXCEPTION USING ERRCODE = 'MC004', MESSAGE = 'mcp connect notice not written';
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'token_type', 'Bearer', 'expires_in', 3600, 'scope', v_scope);   /*SCOPE:exchange*/
+  EXCEPTION WHEN SQLSTATE 'MC001' THEN
+    RETURN public._mcp_token_fail(p_client_id, 'invalid_request');
+  END;
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_exchange_code(text, bytea, text, text, text, text, bytea, bytea) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.mcp_exchange_code(text, bytea, text, text, text, text, bytea, bytea) TO anon;$m$, $m$CREATE OR REPLACE FUNCTION public.ai_app_notice_claim(p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_rows jsonb;
+  v_after interval;
+  v_min integer;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
+  END IF;
+  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
+  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
+  UPDATE public.ai_app_connect_notices n
+     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
+   WHERE n.id IN (SELECT x.id FROM public.ai_app_connect_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
+                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
+                     AND x.attempts >= v_min   /*GIVEUP:count*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
+  DELETE FROM public.ai_app_connect_notices n
+   WHERE n.id IN (SELECT x.id FROM public.ai_app_connect_notices x
+                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.connected_at < now() - interval '30 days')   /*KEEP:finished*/
+                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.connected_at < now() - interval '90 days')   /*KEEP:failed*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  WITH c AS (
+    SELECT x.id FROM public.ai_app_connect_notices x
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
+     ORDER BY x.connected_at, x.id
+     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
+     FOR UPDATE SKIP LOCKED),
+  u AS (
+    UPDATE public.ai_app_connect_notices n
+       SET attempts = n.attempts + 1, lease_until = now() + interval '5 minutes',
+           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
+           next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)   /*NEXT:claim*/
+      FROM c
+     WHERE n.id = c.id
+    RETURNING n.id, n.user_id, n.provider, n.replaced, n.connected_at, n.attempts, n.can_change_todos,
+              n.message_scope_max, n.message_text_days, n.message_email_days, n.team, n.personal)
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'provider', u.provider, 'replaced', u.replaced,
+                                               'connected_at', u.connected_at, 'attempts', u.attempts,
+                                               'can_change_todos', u.can_change_todos,
+                                               'message_scope_max', u.message_scope_max, 'message_text_days', u.message_text_days,
+                                               'message_email_days', u.message_email_days,
+                                               'team', u.team, 'personal', u.personal) ORDER BY u.connected_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
+    INTO v_rows
+    FROM u;
+  RETURN v_rows;
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.ai_app_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.ai_app_notice_claim(integer) TO service_role;$m$, $m$CREATE OR REPLACE FUNCTION public.mcp_list_my_connection_access()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_templates uuid[] := '{}';
+  v_team uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN public._mcp_refuse('not_signed_in');
+  END IF;
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                        /*ACCESSLIST:support*/
+    RETURN public._mcp_refuse('impersonating');
+  END IF;
+  -- the caller's own connections that would get checklist templates, or team tools, if the app were connected again
+  BEGIN
+    IF public._mcp_templates_org(v_uid) IS NOT NULL THEN                                        /*RECONNECT:feature*/
+      v_templates := ARRAY(SELECT c.id FROM public.mcp_connections c
+                   WHERE c.user_id = v_uid AND c.status = 'active'
+                     AND c.notice_version < public._mcp_templates_min_notice()                  /*RECONNECT:version*/
+                     AND public._mcp_conn_can_write(c.id) IS TRUE);                             /*RECONNECT:todos*/
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    v_templates := '{}';                                                                       /*RECONNECT:closed*/
+  END;
+  BEGIN
+    IF (public._mcp_connect_offer('mcp:read') ->> 'access') IN ('both', 'team') THEN             /*RECONNECT:offer*/
+      v_team := ARRAY(SELECT c.id FROM public.mcp_connections c
+                   WHERE c.user_id = v_uid AND c.status = 'active'
+                     AND NOT c.team_access);                                                    /*RECONNECT:granted*/
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    v_team := '{}';                                                                       /*RECONNECT:closed*/
+  END;
+  RETURN jsonb_build_object('ok', true, 'connections', coalesce((
+    SELECT jsonb_agg(jsonb_build_object(
+             'id', c.id,
+             'messages', public._mcp_conn_reads_messages(c.id) IS TRUE,                        /*ACCESSLIST:permission*/
+             'message_scope_max', c.message_scope_max, 'text_days', c.message_text_days_max,     /*ACCESSLIST:ceiling*/
+             'email_days', c.message_email_days_max,
+             'team', public._mcp_conn_team(c.id) IS TRUE,                                      /*ACCESSLIST:team*/
+             'templates_reconnect', c.id = ANY (v_templates), 'team_reconnect', c.id = ANY (v_team))   /*ACCESSLIST:reconnect*/
+             ORDER BY c.consented_at DESC, c.id)
+      FROM public.mcp_connections c
+     WHERE c.user_id = v_uid AND c.status = 'active'), '[]'::jsonb));                          /*ACCESSLIST:own*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_list_my_connection_access() FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.mcp_list_my_connection_access() TO authenticated;$m$, $m$DO $post4276tc$
+DECLARE bad text[];
+BEGIN
+  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
+    ('_mcp_enter body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)')) IS NOT DISTINCT FROM 'e32468726af56717140dd8ed362e32e4'),
+    ('_mcp_enter owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = false AND p.provolatile = 'v' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)')) IS TRUE),
+    ('_mcp_enter execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)'), 'EXECUTE') = false),
+    ('_mcp_enter execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)'), 'EXECUTE') = false),
+    ('_mcp_enter execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)'), 'EXECUTE') = false),
+    ('_mcp_enter execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)'), 'EXECUTE') = false),
+    ('_mcp_conn_team body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_team(uuid)')) IS NOT DISTINCT FROM '5184b3ff30dfc4dfad111c7b32754cc7'),
+    ('_mcp_conn_team owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = false AND p.provolatile = 's' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_team(uuid)')) IS TRUE),
+    ('_mcp_conn_team execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_conn_team(uuid)'), 'EXECUTE') = false),
+    ('_mcp_conn_team execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_conn_team(uuid)'), 'EXECUTE') = false),
+    ('_mcp_conn_team execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_conn_team(uuid)'), 'EXECUTE') = false),
+    ('_mcp_conn_team execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_conn_team(uuid)'), 'EXECUTE') = false),
+    ('mcp_team_access body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_team_access(text,bytea,text)')) IS NOT DISTINCT FROM '1cfa07092c007c883a21f4fa6d0eea75'),
+    ('mcp_team_access owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = true AND p.provolatile = 's' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_team_access(text,bytea,text)')) IS TRUE),
+    ('mcp_team_access execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_team_access(text,bytea,text)'), 'EXECUTE') = false),
+    ('mcp_team_access execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_team_access(text,bytea,text)'), 'EXECUTE') = true),
+    ('mcp_team_access execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.mcp_team_access(text,bytea,text)'), 'EXECUTE') = false),
+    ('mcp_team_access execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.mcp_team_access(text,bytea,text)'), 'EXECUTE') = false),
+    ('mcp_authorize_view body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS NOT DISTINCT FROM '421a6f64a944a358b78e3b4c4575fecf'),
+    ('mcp_authorize_view owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = true AND p.provolatile = 'v' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS TRUE),
+    ('mcp_authorize_view execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = false),
+    ('mcp_authorize_view execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = false),
+    ('mcp_authorize_view execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = true),
+    ('mcp_authorize_view execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = false),
+    ('mcp_authorize_approve body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)')) IS NOT DISTINCT FROM 'b06570a9db4b4cde2a22df0e1a4e7d5d'),
+    ('mcp_authorize_approve owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = true AND p.provolatile = 'v' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)')) IS TRUE),
+    ('mcp_authorize_approve execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = false),
+    ('mcp_authorize_approve execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = false),
+    ('mcp_authorize_approve execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = true),
+    ('mcp_authorize_approve execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = false),
+    ('mcp_exchange_code body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS NOT DISTINCT FROM '4d1c4131b9de82ba5d4d290f81e6b0c0'),
+    ('mcp_exchange_code owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = true AND p.provolatile = 'v' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS TRUE),
+    ('mcp_exchange_code execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'), 'EXECUTE') = false),
+    ('mcp_exchange_code execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'), 'EXECUTE') = true),
+    ('mcp_exchange_code execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'), 'EXECUTE') = false),
+    ('mcp_exchange_code execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'), 'EXECUTE') = false),
+    ('ai_app_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)')) IS NOT DISTINCT FROM '1f048d3f804b5af1159e65d3a493624c'),
+    ('ai_app_notice_claim owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = true AND p.provolatile = 'v' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)')) IS TRUE),
+    ('ai_app_notice_claim execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)'), 'EXECUTE') = false),
+    ('ai_app_notice_claim execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)'), 'EXECUTE') = false),
+    ('ai_app_notice_claim execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)'), 'EXECUTE') = false),
+    ('ai_app_notice_claim execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)'), 'EXECUTE') = true),
+    ('mcp_list_my_connection_access body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_list_my_connection_access()')) IS NOT DISTINCT FROM '4f350d99f27b910f10cbb4f1cf7d42e0'),
+    ('mcp_list_my_connection_access owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = true AND p.provolatile = 's' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_list_my_connection_access()')) IS TRUE),
+    ('mcp_list_my_connection_access execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_list_my_connection_access()'), 'EXECUTE') = false),
+    ('mcp_list_my_connection_access execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_list_my_connection_access()'), 'EXECUTE') = false),
+    ('mcp_list_my_connection_access execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.mcp_list_my_connection_access()'), 'EXECUTE') = true),
+    ('mcp_list_my_connection_access execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.mcp_list_my_connection_access()'), 'EXECUTE') = false),
+    ('_mcp_connect_offer body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connect_offer(text)')) IS NOT DISTINCT FROM '410cff0d85ffbc89a0bb97c5a8c7a9e9'),
+    ('_mcp_connect_offer owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = false AND p.provolatile = 'v' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connect_offer(text)')) IS TRUE),
+    ('_mcp_connect_offer execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_connect_offer(text)'), 'EXECUTE') = false),
+    ('_mcp_connect_offer execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_connect_offer(text)'), 'EXECUTE') = false),
+    ('_mcp_connect_offer execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_connect_offer(text)'), 'EXECUTE') = false),
+    ('_mcp_connect_offer execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_connect_offer(text)'), 'EXECUTE') = false),
+    ('_mcp_connection_team_access_fixed body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()')) IS NOT DISTINCT FROM 'a90375341908c865d50b2733edc43f2f'),
+    ('_mcp_connection_team_access_fixed owner mode config', (SELECT pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef = false AND p.provolatile = 'v' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()')) IS TRUE),
+    ('_mcp_connection_team_access_fixed execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()'), 'EXECUTE') = false),
+    ('_mcp_connection_team_access_fixed execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()'), 'EXECUTE') = false),
+    ('_mcp_connection_team_access_fixed execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()'), 'EXECUTE') = false),
+    ('_mcp_connection_team_access_fixed execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()'), 'EXECUTE') = false),
+    ('mcp_connections.team_access', (SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) = 'boolean' AND a.attnotnull = true AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) IS NOT DISTINCT FROM 'false' FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.mcp_connections') AND a.attname = 'team_access' AND NOT a.attisdropped) IS TRUE),
+    ('mcp_authorization_requests.access_shown', (SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) = 'text' AND a.attnotnull = false AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) IS NOT DISTINCT FROM NULL FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.mcp_authorization_requests') AND a.attname = 'access_shown' AND NOT a.attisdropped) IS TRUE),
+    ('ai_app_connect_notices.personal', (SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) = 'boolean' AND a.attnotnull = true AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) IS NOT DISTINCT FROM 'true' FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = pg_catalog.to_regclass('public.ai_app_connect_notices') AND a.attname = 'personal' AND NOT a.attisdropped) IS TRUE),
+    ('mcp_authorization_requests_access_shown_ck', (SELECT k.convalidated AND pg_catalog.pg_get_constraintdef(k.oid) LIKE '%''personal''%' AND pg_catalog.pg_get_constraintdef(k.oid) LIKE '%''both''%' AND pg_catalog.pg_get_constraintdef(k.oid) LIKE '%''team''%' FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.mcp_authorization_requests') AND k.contype = 'c' AND k.conname = 'mcp_authorization_requests_access_shown_ck') IS TRUE),
+    ('ai_app_connect_notices_access_ck', (SELECT k.convalidated AND pg_catalog.pg_get_constraintdef(k.oid) LIKE '%personal%' AND pg_catalog.pg_get_constraintdef(k.oid) LIKE '%team%' FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.ai_app_connect_notices') AND k.contype = 'c' AND k.conname = 'ai_app_connect_notices_access_ck') IS TRUE),
+    ('trigger mcp_connections_team_access_fixed', (SELECT t.tgenabled = 'O' AND t.tgqual IS NOT NULL AND t.tgfoid = pg_catalog.to_regprocedure('public._mcp_connection_team_access_fixed()') AND t.tgtype = 19 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.mcp_connections') AND t.tgname = 'mcp_connections_team_access_fixed') IS TRUE),
+    ('trigger mcp_connections_scope_fixed', EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.mcp_connections') AND t.tgname = 'mcp_connections_scope_fixed' AND t.tgenabled = 'O')),
+    ('three tables no API privilege', NOT EXISTS (SELECT 1 FROM unnest(ARRAY['mcp_connections', 'mcp_authorization_requests', 'ai_app_connect_notices']) t(n), unnest(ARRAY['anon', 'authenticated']) r(n) WHERE has_table_privilege(r.n::name, pg_catalog.to_regclass('public.' || t.n)::oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'))),
+    ('approval page version covers team access', (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id) >= public._mcp_team_min_notice()),
+    ('unchanged _mcp_team_org(uuid,uuid)', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_team_org(uuid,uuid)')) IS NOT DISTINCT FROM '4a7faca83902de141ef609634c368ac8'),
+    ('unchanged _mcp_team_min_notice()', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_team_min_notice()')) IS NOT DISTINCT FROM '461c5d2da0eff2e7b0b03529eba14b5d'),
+    ('unchanged _mcp_granted_scope(text)', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_granted_scope(text)')) IS NOT DISTINCT FROM 'c82560997ffd376ccef7b39c722d48d2'),
+    ('unchanged _mcp_entitlement_now()', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_entitlement_now()')) IS NOT DISTINCT FROM '0e15de585e7f0deeeb299b8d9f30ac5c'),
+    ('unchanged _mcp_impersonating(uuid)', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_impersonating(uuid)')) IS NOT DISTINCT FROM '4acea2daf391be7e3d2e5d7cca11c069'),
+    ('unchanged _mcp_refuse(text)', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_refuse(text)')) IS NOT DISTINCT FROM '7405e2d7da7678ee28bf5fc298ec407d'),
+    ('unchanged _mcp_connection_scope_fixed()', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connection_scope_fixed()')) IS NOT DISTINCT FROM '798722e209532bfdf6c0d4e09272cdea'),
+    ('unchanged _mcp_templates_org(uuid)', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_templates_org(uuid)')) IS NOT DISTINCT FROM 'e7b47a56e66dfc593b69a71b28350d46'),
+    ('unchanged _mcp_templates_min_notice()', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_templates_min_notice()')) IS NOT DISTINCT FROM '60f91f4ae99b4d0fd5f6aab4fd3eba67'),
+    ('unchanged _mcp_conn_can_write(uuid)', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_can_write(uuid)')) IS NOT DISTINCT FROM 'b5ca801bf23e9cc20046c36b82efe416'),
+    ('no connection got team access by the default', NOT EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.team_access AND c.scope <> 'mcp:team'))
+  ) c(k, ok)
+   WHERE c.ok IS NOT TRUE;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK 20261220200000 FAILED: %', bad;
+  END IF;
+END
+$post4276tc$;$m$]::text[]),
+('reason', ARRAY[$m$CREATE OR REPLACE FUNCTION public._mcp_entitlement_now()
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+BEGIN
+  RETURN jsonb_build_object('entitled', false, 'reason', current_setting('fx.reason'));
+END
+$fn$;$m$]::text[]),
 ('broken', ARRAY[$m$CREATE OR REPLACE FUNCTION public._mcp_templates_org(p_uid uuid)
 RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
 BEGIN
@@ -1552,16 +2305,16 @@ BEGIN
   PERFORM pg_temp.put_tx('mode', v_mode);
   PERFORM pg_temp.fx_check('approval page is 4', (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id) = 4, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['AD', 'BK', 'BC', 'BN', 'AG', 'AG2', 'MB', 'BL', 'OT', 'OX', 'OL', 'IA', 'D1', 'M1', 'K_OTHER', 'K_V2', 'K_V3', 'K_V2R', 'K_BKP', 'K_BLP']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['AD', 'BK', 'BC', 'BN', 'AG', 'AG2', 'MB', 'BL', 'TO', 'OT', 'OX', 'OL', 'IA', 'D1', 'M1', 'K_OTHER', 'K_V2', 'K_V3', 'K_V2R', 'K_BKP', 'K_BLP']) x;
   -- DIRECT (GoTrue, the billing flows and the desktop write these): users, organizations, members, plans; triggers off
   SET LOCAL session_replication_role = replica;
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   SELECT pg_temp.f(u), 'fx4276tc-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test', 'authenticated', 'authenticated',
          '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now()
-    FROM unnest(ARRAY['AD', 'BK', 'BC', 'BN', 'AG', 'AG2', 'MB', 'BL']) u;
+    FROM unnest(ARRAY['AD', 'BK', 'BC', 'BN', 'AG', 'AG2', 'MB', 'BL', 'TO']) u;
   INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
   SELECT pg_temp.f(u), 'fx4276tc-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test', 'email', pg_temp.s(u), 'Fixture 4276 ' || u
-    FROM unnest(ARRAY['AD', 'BK', 'BC', 'BN', 'AG', 'AG2', 'MB', 'BL']) u ON CONFLICT (id) DO NOTHING;
+    FROM unnest(ARRAY['AD', 'BK', 'BC', 'BN', 'AG', 'AG2', 'MB', 'BL', 'TO']) u ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.organizations (id, name, slug)
   SELECT pg_temp.f(o), 'Fixture 4276 ' || o, 'fx4276tc-' || lower(o) || '-' || left(pg_temp.s('RUN'), 12)
     FROM unnest(ARRAY['OT', 'OX', 'OL']) o;
@@ -1574,7 +2327,7 @@ BEGIN
     FROM unnest(ARRAY['OT', 'OX', 'OL']) o;
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
   SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], 'active', now() - interval '10 days'
-    FROM (VALUES (ARRAY['OT', 'AD', 'admin']), (ARRAY['OT', 'BK', 'broker']), (ARRAY['OT', 'BC', 'broker']), (ARRAY['OT', 'BN', 'broker']), (ARRAY['OT', 'AG', 'agent']), (ARRAY['OT', 'AG2', 'agent']), (ARRAY['OT', 'MB', 'broker']), (ARRAY['OX', 'MB', 'broker']), (ARRAY['OL', 'BL', 'broker'])) x(m);
+    FROM (VALUES (ARRAY['OT', 'AD', 'admin']), (ARRAY['OT', 'BK', 'broker']), (ARRAY['OT', 'BC', 'broker']), (ARRAY['OT', 'BN', 'broker']), (ARRAY['OT', 'TO', 'broker']), (ARRAY['OT', 'AG', 'agent']), (ARRAY['OT', 'AG2', 'agent']), (ARRAY['OT', 'MB', 'broker']), (ARRAY['OX', 'MB', 'broker']), (ARRAY['OL', 'BL', 'broker'])) x(m);
   SET LOCAL session_replication_role = origin;
   INSERT INTO public.org_ai_settings (organization_id, team_tools_enabled) SELECT pg_temp.f(o), true FROM unnest(ARRAY['OT', 'OX', 'OL']) o;
   -- shared rows, for this call only: the portal secret, Keepr Cloud required to connect, todo writes on, messages on
@@ -1639,6 +2392,12 @@ BEGIN
   r := pg_temp.c_view('Q_OLD', 'AG');
   PERFORM pg_temp.fx_check('AG is shown a request before the migration', r ->> 'ok' = 'true', r::text);
   DELETE FROM public.ai_app_connect_notices WHERE user_id IN (SELECT v FROM pg_temp.t_fx);
+  -- what the backfill must find: a team-only connection of TO with its due team notice (the functions' own), and a due
+  -- personal notice of AG (DIRECT)
+  r := pg_temp.vchain('K_TOLD', 'TO', 'mcp:team');
+  PERFORM pg_temp.fx_check('TO connects with team tools before the migration', r #>> '{exchange,scope}' = 'mcp:team'
+                           AND (SELECT count(*) FROM public.ai_app_connect_notices n WHERE n.user_id = pg_temp.f('TO') AND n.team AND n.status = 'due') = 1, r::text);
+  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced) VALUES (pg_temp.f('AG'), 'anthropic', false);
   PERFORM pg_temp.put_tx('notice_version', (SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id));
   PERFORM pg_temp.put_tx('filenodes', pg_temp.filenodes()::text);
   PERFORM pg_temp.put_tx('inventory', pg_temp.inventory()::text);
@@ -1656,6 +2415,10 @@ BEGIN
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('TC_no_table_rewrite', pg_temp.pass(pg_temp.filenodes() = (pg_temp.tx('filenodes'))::jsonb, left((pg_temp.filenodes())::text, 900)));
   res := res || jsonb_build_object('TC_existing_rows_unchanged', pg_temp.pass(pg_temp.cn('K_OLD') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb AND pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_OTHER')))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_connection', pg_temp.pass(pg_temp.cn('K_TOLD') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((pg_temp.cn('K_TOLD'))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_notices', pg_temp.pass(pg_temp.notes('TO') = '[[false, true]]'::jsonb AND pg_temp.notes('AG') = '[[true, false]]'::jsonb, left((jsonb_build_array(pg_temp.notes('TO'), pg_temp.notes('AG')))::text, 900)));
+  a := pg_temp.team5('K_TOLD');
+  res := res || jsonb_build_object('TC_backfilled_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.readers('K_OLD');
   res := res || jsonb_build_object('TC_4275_readers_same_answer', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
   a := pg_temp.c_approve('Q_OLD', 'AG');
@@ -1727,6 +2490,10 @@ BEGIN
   PERFORM pg_temp.cloud('BC', true, NULL);
   res := res || jsonb_build_object('TC_team_key_switch_off', pg_temp.pass(a = '{"K_OTHER": [false, false]}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('TC_team_key_uncertain_cloud', pg_temp.pass(b = '{"K_OTHER": [false, false]}'::jsonb, left((b)::text, 900)));
+  a := jsonb_build_array(pg_temp.hints_ro('AG', ARRAY['K_V2']), pg_temp.hints_ro('BC', ARRAY['K_OTHER']));
+  res := res || jsonb_build_object('TC_keys_in_read_only_transaction', pg_temp.pass(a = '[{"K_V2": [true, false]}, {"K_OTHER": [false, true]}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.reasons((SELECT v FROM pg_temp.t_sql WHERE k = 'reason'), 'BK', ARRAY['no_license', 'assignment_lapsed', 'member_inactive', 'billing_off', 'plan_disallows', 'not_enabled', 'state_unavailable', 'notice_outdated', 'cloud_not_built', 'a_later_reason']);
+  res := res || jsonb_build_object('TC_off_reasons', pg_temp.pass(a = '{"no_license": "team", "assignment_lapsed": "team", "member_inactive": "team", "billing_off": "team", "plan_disallows": "team", "not_enabled": "team", "state_unavailable": "personal", "notice_outdated": "personal", "cloud_not_built": "personal", "a_later_reason": "personal", "set": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'AG', ARRAY['K_V2', 'K_AG']);
   b := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'BC', ARRAY['K_OTHER', 'K_BC']);
   res := res || jsonb_build_object('TC_keys_fail_closed', pg_temp.pass(a = '{"set": "ok", "hints": {"K_V2": [false, false], "K_AG": [false, false]}}'::jsonb AND b = '{"set": "ok", "hints": {"K_OTHER": [false, false], "K_BC": [false, false]}}'::jsonb, left((jsonb_build_array(a, b))::text, 900)));
@@ -1737,7 +2504,216 @@ BEGIN
     EXIT WHEN jsonb_typeof(b) IS DISTINCT FROM 'array' OR jsonb_array_length(b) = 0;
     c := c || (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(b) e WHERE (e ->> 'user_id')::uuid IN (SELECT v FROM pg_temp.t_fx));
   END LOOP;
-  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 4 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 6 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
+  b := (SELECT jsonb_object_agg(w, (SELECT jsonb_agg(DISTINCT jsonb_build_array(e -> 'personal', e -> 'team')) FROM jsonb_array_elements(c) e WHERE (e ->> 'user_id')::uuid = pg_temp.f(w))) FROM unnest(ARRAY['AG', 'BC', 'BK']) w);
+  res := res || jsonb_build_object('TC_claim_personal', pg_temp.pass(b -> 'AG' = '[[true, false]]'::jsonb, left((b)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_both', pg_temp.pass(b -> 'BC' = '[[true, true]]'::jsonb, left((b)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_team_only', pg_temp.pass(b -> 'BK' = '[[false, true]]'::jsonb, left((b)::text, 900)));
+  -- who is offered what
+  a := pg_temp.vchain('K_RAW', 'AD', 'mcp:team');
+  res := res || jsonb_build_object('TC_raw_team', pg_temp.pass(a #>> '{view,scope}' = 'mcp:team' AND a #>> '{view,team}' = 'true' AND pg_temp.cn('K_RAW') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.vchain('K_MB', 'MB', 'mcp:read');
+  b := pg_temp.tool('mcp_team_list_submissions', 'K_MB', 'NULL, NULL, NULL, NULL, NULL, NULL, NULL');
+  res := res || jsonb_build_object('TC_two_brokerages_offered', pg_temp.pass(a #>> '{view,scope}' = 'mcp:team' AND a #>> '{view,team}' = 'true' AND b ->> 'error' = 'choose_brokerage', left((jsonb_build_array(a, b))::text, 900)));
+  a := pg_temp.vchain('K_BL', 'BL', 'mcp:read');
+  b := pg_temp.vchain('K_BLT', 'BL', 'mcp:team');
+  res := res || jsonb_build_object('TC_view_loose_not_offered', pg_temp.pass(a #>> '{view,scope}' = 'mcp:read' AND a #>> '{view,team}' = 'false' AND pg_temp.is_err(b -> 'view', 'not_entitled') AND pg_temp.held('BL') = 0, left((jsonb_build_array(a, b))::text, 900)));
+  PERFORM pg_temp.reports('OL', true);
+  a := pg_temp.c_begin('Q_BL', 'mcp:read');
+  a := pg_temp.c_view('Q_BL', 'BL');
+  PERFORM pg_temp.reports('OL', false);
+  b := pg_temp.c_approve('Q_BL', 'BL');
+  res := res || jsonb_build_object('TC_approve_loose_refused', pg_temp.pass(a ->> 'scope' = 'mcp:team' AND pg_temp.is_err(b, 'not_entitled') AND pg_temp.held('BL') = 0, left((jsonb_build_array(a, b))::text, 900)));
+  a := pg_temp.vchain('K_AG2', 'AG2', 'mcp:read');
+  res := res || jsonb_build_object('TC_neither_refused', pg_temp.pass(a #>> '{view,scope}' = 'mcp:read' AND a #>> '{view,team}' = 'false' AND pg_temp.is_err(a -> 'approve', 'not_entitled') AND pg_temp.held('AG2') = 0, left((a)::text, 900)));
+  -- DIRECT: a stamp the view would never write for this person
+  a := pg_temp.c_begin('Q_AG2', 'mcp:read');
+  a := pg_temp.c_view('Q_AG2', 'AG2');
+  UPDATE public.mcp_authorization_requests SET access_shown = 'team' WHERE id = pg_temp.tx('rid:Q_AG2');
+  b := pg_temp.c_approve('Q_AG2', 'AG2');
+  res := res || jsonb_build_object('TC_approve_nonqualifier_refused', pg_temp.pass(pg_temp.is_err(b, 'not_entitled') AND pg_temp.held('AG2') = 0, left((b)::text, 900)));
+  a := pg_temp.vchain('K_BN', 'BN', 'mcp:read');
+  res := res || jsonb_build_object('TC_uncertain_cloud_not_team_only', pg_temp.pass(a #>> '{view,scope}' = 'mcp:read' AND a #>> '{view,team}' = 'false' AND pg_temp.is_err(a -> 'approve', 'not_entitled') AND pg_temp.held('BN') = 0, left((a)::text, 900)));
+  -- between the page and Allow
+  a := pg_temp.c_begin('Q_T', 'mcp:read');
+  a := pg_temp.c_view('Q_T', 'BK');
+  PERFORM pg_temp.team_switch('OT', false);
+  b := pg_temp.c_approve('Q_T', 'BK');
+  PERFORM pg_temp.team_switch('OT', true);
+  res := res || jsonb_build_object('TC_lost_team_refused', pg_temp.pass(a ->> 'scope' = 'mcp:team' AND pg_temp.is_err(b, 'not_entitled') AND pg_temp.held('BK') = 1, left((jsonb_build_array(a, b))::text, 900)));
+  a := pg_temp.c_begin('Q_C', 'mcp:read');
+  a := pg_temp.c_view('Q_C', 'AG');
+  PERFORM pg_temp.cloud('AG', true, 0);
+  b := pg_temp.c_approve('Q_C', 'AG');
+  PERFORM pg_temp.cloud('AG', true, NULL);
+  res := res || jsonb_build_object('TC_lost_cloud_refused', pg_temp.pass(a ->> 'ok' = 'true' AND pg_temp.is_err(b, 'not_entitled') AND pg_temp.held('AG') = 1, left((jsonb_build_array(a, b))::text, 900)));
+  a := pg_temp.c_begin('Q_H', 'mcp:read');
+  a := pg_temp.c_view('Q_H', 'BC');
+  PERFORM pg_temp.team_switch('OT', false);
+  b := pg_temp.c_approve('Q_H', 'BC');
+  PERFORM pg_temp.cloud('BC', true, 0);
+  c := pg_temp.c_approve('Q_H', 'BC');
+  PERFORM pg_temp.cloud('BC', true, NULL);
+  PERFORM pg_temp.team_switch('OT', true);
+  res := res || jsonb_build_object('TC_lost_half_refused', pg_temp.pass(a ->> 'team' = 'true' AND pg_temp.is_err(b, 'request_invalid') AND pg_temp.is_err(c, 'not_entitled') AND pg_temp.held('BC') = 1, left((jsonb_build_array(a, b, c))::text, 900)));
+  -- after the grant, per call
+  PERFORM pg_temp.team_switch('OT', false);
+  a := pg_temp.team5('K_BC');
+  b := pg_temp.tool('mcp_team_list_brokerages', 'K_BC', '');
+  c := pg_temp.readers('K_BC');
+  PERFORM pg_temp.team_switch('OT', true);
+  res := res || jsonb_build_object('TC_loss_switch', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "not_entitled", "submission": "not_entitled", "missing": "not_entitled", "report": "not_entitled"}'::jsonb AND b #> '{result,brokerages}' = '[]'::jsonb AND pg_temp.both_ok(c), left((jsonb_build_array(a, b))::text, 900)));
+  PERFORM pg_temp.cloud('BC', false, NULL);
+  a := pg_temp.team5('K_BC');
+  b := pg_temp.readers('K_BC');
+  c := pg_temp.tool('mcp_list_deals', 'K_BC', 'NULL, NULL, 10, NULL');
+  PERFORM pg_temp.cloud('BC', true, NULL);
+  res := res || jsonb_build_object('TC_loss_cloud', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb AND pg_temp.both_err(b, 'not_entitled') AND pg_temp.is_err(c, 'not_entitled'), left((jsonb_build_array(a, b, c))::text, 900)));
+  t := pg_temp.run(ARRAY[format('UPDATE public.mcp_connections SET team_access = true WHERE id = %L', pg_temp.s('K_AG'))]);
+  u := pg_temp.run(ARRAY[format('UPDATE public.mcp_connections SET team_access = false WHERE id = %L', pg_temp.s('K_BC'))]);
+  res := res || jsonb_build_object('TC_team_access_fixed', pg_temp.pass(t LIKE 'ERR P0001 mcp_connections.team_access cannot be changed%' AND u LIKE 'ERR P0001 mcp_connections.team_access cannot be changed%', left((jsonb_build_array(t, u))::text, 900)));
+  -- shown personal (the brokerage switch off), then the switch comes on: only what was shown is granted
+  PERFORM pg_temp.team_switch('OT', false);
+  a := pg_temp.c_begin('K_G', 'mcp:read');
+  a := pg_temp.c_view('K_G', 'BC');
+  PERFORM pg_temp.team_switch('OT', true);
+  b := pg_temp.c_approve('K_G', 'BC');
+  c := pg_temp.c_exchange('K_G');
+  res := res || jsonb_build_object('TC_only_shown_granted', pg_temp.pass(a ->> 'team' = 'false' AND b ->> 'ok' = 'true' AND pg_temp.cn('K_G') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(a, b, c, pg_temp.cn('K_G')))::text, 900)));
+  -- the licence ended (add-on past its end), K_G personal and still active: its tools refuse, team can be added, and
+  -- connecting again gives a team-only connection in its place
+  UPDATE public.member_addons SET ends_at = now() - interval '1 day' WHERE user_id = pg_temp.f('BC');
+  c := jsonb_build_array(pg_temp.tool('mcp_list_deals', 'K_G', 'NULL, NULL, 10, NULL'), pg_temp.hints('BC', ARRAY['K_G']));
+  a := pg_temp.vchain('K_LAPSED', 'BC', 'mcp:read');
+  UPDATE public.member_addons SET ends_at = NULL WHERE user_id = pg_temp.f('BC');
+  res := res || jsonb_build_object('TC_lapsed_refuses_and_hints', pg_temp.pass(pg_temp.is_err(c -> 0, 'not_entitled') AND c -> 1 = '{"K_G": [false, true]}'::jsonb, left((c)::text, 900)));
+  res := res || jsonb_build_object('TC_lapsed_replaced_by_team_only', pg_temp.pass(a #>> '{view,scope}' = 'mcp:team' AND a #>> '{view,team}' = 'true' AND a #>> '{view,replaces_existing}' = 'true' AND pg_temp.cn('K_G') IS NULL AND pg_temp.held('BC') = 1 AND pg_temp.cn('K_LAPSED') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((jsonb_build_array(a, pg_temp.cn('K_G'), pg_temp.cn('K_LAPSED')))::text, 900)));
+  a := pg_temp.as_user('BC', format('SELECT public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, %L::uuid)', pg_temp.s('BC'), pg_temp.s('IA')));
+  res := res || jsonb_build_object('TC_cloud_off_disconnects', pg_temp.pass(a ->> 'success' = 'true' AND NOT EXISTS (SELECT 1 FROM public.mcp_connections x WHERE x.user_id = pg_temp.f('BC')), left((a)::text, 900)));
+  res := res || jsonb_build_object('TC_notice_version_unchanged', pg_temp.pass((SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id) = pg_temp.tx('notice_version'), left(((SELECT s.notice_version FROM public.mcp_settings s WHERE s.id))::text, 900)));
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('TC_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261220200000 REFUSED%', left((t)::text, 900)));
+  -- the rollback: refused while a connection has team access, then while a due notice has, then for an unknown later
+  -- version, then it runs
+  t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('TC_rb_refuses_team_rows', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%connection(s) with team access%', left((t)::text, 900)));
+  DELETE FROM public.mcp_connections WHERE user_id IN (SELECT v FROM pg_temp.t_fx) AND team_access;
+  UPDATE public.ai_app_connect_notices SET status = 'due' WHERE user_id IN (SELECT v FROM pg_temp.t_fx);
+  t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('TC_rb_refuses_due_notice', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%due connect notice(s)%' AND t NOT LIKE '%connection(s) with team access%', left((t)::text, 900)));
+  DELETE FROM public.ai_app_connect_notices WHERE user_id IN (SELECT v FROM pg_temp.t_fx);
+  INSERT INTO supabase_migrations.schema_migrations (version, name, statements) VALUES ('20261220250000', 'fx4276tc_unknown', ARRAY[]::text[]);
+  t := pg_temp.rb_probe((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;
+  res := res || jsonb_build_object('TC_rb_refuses_unknown_later', pg_temp.pass(t LIKE 'ERR P0001 ROLLBACK 20261220200000 REFUSED%20261220250000%', left((t)::text, 900)));
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());
+  res := res || jsonb_build_object('TC_rb_runs', pg_temp.pass(t = 'ok' AND d = '{"added": [], "removed": [], "body": [], "facts": []}'::jsonb, left((jsonb_build_array(t, d))::text, 900)));
+  a := pg_temp.vchain('K_AFTER', 'AG', 'mcp:read');
+  res := res || jsonb_build_object('TC_rb_connects_as_before', pg_temp.pass(a #>> '{exchange,scope}' = 'mcp:read' AND NOT (a -> 'view') ? 'team', left((a)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_backfill_connection() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; applied text; t text; u text; t0 timestamptz; t1 timestamptz;
+BEGIN
+  t0 := clock_timestamp();
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig:M_backfill_connection'));
+  t1 := clock_timestamp();
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  res := res || jsonb_build_object('_lock_at', t0, '_apply_ms', pg_temp.ms(t0, t1));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('TC_no_table_rewrite', pg_temp.pass(pg_temp.filenodes() = (pg_temp.tx('filenodes'))::jsonb, left((pg_temp.filenodes())::text, 900)));
+  res := res || jsonb_build_object('TC_existing_rows_unchanged', pg_temp.pass(pg_temp.cn('K_OLD') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb AND pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_OTHER')))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_connection', pg_temp.pass(pg_temp.cn('K_TOLD') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((pg_temp.cn('K_TOLD'))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_notices', pg_temp.pass(pg_temp.notes('TO') = '[[false, true]]'::jsonb AND pg_temp.notes('AG') = '[[true, false]]'::jsonb, left((jsonb_build_array(pg_temp.notes('TO'), pg_temp.notes('AG')))::text, 900)));
+  a := pg_temp.team5('K_TOLD');
+  res := res || jsonb_build_object('TC_backfilled_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.readers('K_OLD');
+  res := res || jsonb_build_object('TC_4275_readers_same_answer', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
+  a := pg_temp.c_approve('Q_OLD', 'AG');
+  res := res || jsonb_build_object('TC_unstamped_refused', pg_temp.pass(pg_temp.is_err(a, 'request_invalid') AND pg_temp.held('AG') = 0, left((a)::text, 900)));
+  -- personal: AG (agent, Keepr Cloud)
+  a := pg_temp.c_begin('K_AG0', 'mcp:read');
+  a := pg_temp.c_view('K_AG0', 'AG');
+  res := res || jsonb_build_object('TC_view_keys', pg_temp.pass(pg_temp.keys(a) = 'age_seconds,client_name,message_email_days,message_scope,message_text_days,nonce,notice_version,ok,provider,redirect_host,replaces_existing,request_id,scope,team', left((pg_temp.keys(a))::text, 900)));
+  PERFORM pg_temp.writes(false);
+  a := pg_temp.vchain('K_AGR', 'AG', 'mcp:todos');
+  PERFORM pg_temp.writes(true);
+  res := res || jsonb_build_object('TC_personal_writes_off', pg_temp.pass(a #>> '{view,scope}' = 'mcp:read' AND a #>> '{view,team}' = 'false' AND a #>> '{exchange,scope}' = 'mcp:read' AND pg_temp.cn('K_AGR') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.vchain('K_AG', 'AG', 'mcp:todos');
+  res := res || jsonb_build_object('TC_personal_grant', pg_temp.pass(a #>> '{view,scope}' = 'mcp:todos' AND a #>> '{view,team}' = 'false' AND a #>> '{exchange,scope}' = 'mcp:todos' AND pg_temp.cn('K_AG') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb, left((jsonb_build_array(a, pg_temp.cn('K_AG')))::text, 900)));
+  a := pg_temp.team5('K_AG');
+  res := res || jsonb_build_object('TC_personal_team_tools_refused', pg_temp.pass(a = '{"brokerages": "not_connected", "submissions": "not_connected", "submission": "not_connected", "missing": "not_connected", "report": "not_connected"}'::jsonb, left((a)::text, 900)));
+  -- both: BC (broker, Keepr Cloud), who had a personal connection from before
+  a := pg_temp.vchain('K_BC', 'BC', 'mcp:todos');
+  res := res || jsonb_build_object('TC_both_grant', pg_temp.pass(a #>> '{view,scope}' = 'mcp:todos' AND a #>> '{view,team}' = 'true' AND a #>> '{view,replaces_existing}' = 'true' AND a #>> '{exchange,scope}' = 'mcp:todos' AND pg_temp.cn('K_BC') = '{"nv": 4, "team": true, "scope": "mcp:todos", "status": "active"}'::jsonb, left((jsonb_build_array(a, pg_temp.cn('K_BC')))::text, 900)));
+  res := res || jsonb_build_object('TC_reconnect_one_row', pg_temp.pass(pg_temp.held('BC') = 1, left((pg_temp.held('BC'))::text, 900)));
+  res := res || jsonb_build_object('TC_reconnect_personal_to_both', pg_temp.pass(pg_temp.cn('K_OLD') IS NULL AND pg_temp.cn('K_BC') IS NOT NULL, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_BC')))::text, 900)));
+  res := res || jsonb_build_object('TC_other_app_kept', pg_temp.pass(pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((coalesce(pg_temp.cn('K_OTHER'), 'null'::jsonb))::text, 900)));
+  a := pg_temp.team5('K_BC');
+  res := res || jsonb_build_object('TC_both_team_tools_answer', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.readers('K_BC');
+  res := res || jsonb_build_object('TC_both_readers', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
+  a := pg_temp.tool('mcp_list_deals', 'K_BC', 'NULL, NULL, 10, NULL');
+  b := pg_temp.tool('mcp_write_access', 'K_BC', '');
+  res := res || jsonb_build_object('TC_both_personal_tools', pg_temp.pass(a ->> 'ok' = 'true' AND b = '{"ok": true, "write": true}'::jsonb, left((jsonb_build_array(left(a::text, 200), b))::text, 900)));
+  -- team only: BK (broker, no Keepr Cloud) asking what every app asks
+  a := pg_temp.vchain('K_BK', 'BK', 'mcp:todos');
+  res := res || jsonb_build_object('TC_team_only_grant', pg_temp.pass(a #>> '{view,scope}' = 'mcp:team' AND a #>> '{view,team}' = 'true' AND a #>> '{exchange,scope}' = 'mcp:team' AND pg_temp.cn('K_BK') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((jsonb_build_array(a, pg_temp.cn('K_BK')))::text, 900)));
+  a := pg_temp.team5('K_BK');
+  res := res || jsonb_build_object('TC_team_only_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.readers('K_BK');
+  b := pg_temp.tool('mcp_list_deals', 'K_BK', 'NULL, NULL, 10, NULL');
+  c := pg_temp.tool('mcp_get_status', 'K_BK', '');
+  res := res || jsonb_build_object('TC_team_only_personal_tools_refused', pg_temp.pass(pg_temp.both_err(a, 'not_connected') AND pg_temp.is_err(b, 'not_connected') AND c ->> 'ok' = 'true' AND (pg_temp.cn('K_BK') ->> 'scope') = 'mcp:team', left((jsonb_build_array(a, b, c))::text, 900)));
+  a := jsonb_build_array(pg_temp.tool('mcp_team_access', 'K_AG', ''), pg_temp.tool('mcp_team_access', 'K_BC', ''), pg_temp.tool('mcp_team_access', 'K_BK', ''));
+  res := res || jsonb_build_object('TC_access_answer_keys', pg_temp.pass(a = '[{"ok": true, "team": false, "personal": true}, {"ok": true, "team": true, "personal": true}, {"ok": true, "team": true, "personal": false}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.as_user('BC', 'SELECT public.mcp_list_my_connection_access()');
+  res := res || jsonb_build_object('TC_access_list_team', pg_temp.pass(jsonb_array_length(a -> 'connections') = 2 AND (SELECT bool_and(pg_temp.keys(e) = 'email_days,id,message_scope_max,messages,team,team_reconnect,templates_reconnect,text_days' AND e -> 'team' = to_jsonb(e ->> 'id' = pg_temp.s('K_BC'))) FROM jsonb_array_elements(a -> 'connections') e), left((a)::text, 900)));
+  -- the two reconnect keys, [templates_reconnect, team_reconnect] per connection
+  a := pg_temp.hints('AG', ARRAY['K_V2', 'K_V3', 'K_V2R', 'K_AG']);
+  res := res || jsonb_build_object('TC_tpl_below_version', pg_temp.pass(a -> 'K_V2' = '[true, false]'::jsonb, left((a)::text, 900)));
+  res := res || jsonb_build_object('TC_tpl_version_at_minimum', pg_temp.pass(a -> 'K_V3' = '[false, false]'::jsonb AND a -> 'K_AG' = '[false, false]'::jsonb, left((a)::text, 900)));
+  res := res || jsonb_build_object('TC_tpl_read_only', pg_temp.pass(a -> 'K_V2R' = '[false, false]'::jsonb, left((a)::text, 900)));
+  PERFORM pg_temp.templates('OT', false);
+  a := pg_temp.hints('AG', ARRAY['K_V2']);
+  PERFORM pg_temp.templates('OT', true);
+  res := res || jsonb_build_object('TC_tpl_without_feature', pg_temp.pass(a = '{"K_V2": [false, false]}'::jsonb, left((a)::text, 900)));
+  PERFORM pg_temp.writes(false);
+  a := pg_temp.hints('AG', ARRAY['K_V2']);
+  PERFORM pg_temp.writes(true);
+  res := res || jsonb_build_object('TC_tpl_writes_off', pg_temp.pass(a = '{"K_V2": [false, false]}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.hints('BC', ARRAY['K_OTHER', 'K_BC']);
+  res := res || jsonb_build_object('TC_team_key_can_add', pg_temp.pass(a -> 'K_OTHER' = '[false, true]'::jsonb, left((a)::text, 900)));
+  res := res || jsonb_build_object('TC_team_key_already_granted', pg_temp.pass(a -> 'K_BC' = '[false, false]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.hints('BK', ARRAY['K_BKP', 'K_BK']);
+  res := res || jsonb_build_object('TC_team_key_without_cloud', pg_temp.pass(a -> 'K_BKP' = '[false, true]'::jsonb, left((a)::text, 900)));
+  res := res || jsonb_build_object('TC_keys_team_only_connection', pg_temp.pass(a -> 'K_BK' = '[false, false]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.hints('BL', ARRAY['K_BLP']);
+  res := res || jsonb_build_object('TC_team_key_nonqualifier', pg_temp.pass(a = '{"K_BLP": [false, false]}'::jsonb, left((a)::text, 900)));
+  PERFORM pg_temp.team_switch('OT', false);
+  a := pg_temp.hints('BC', ARRAY['K_OTHER']);
+  PERFORM pg_temp.team_switch('OT', true);
+  PERFORM pg_temp.cloud('BC', true, 0);
+  b := pg_temp.hints('BC', ARRAY['K_OTHER']);
+  PERFORM pg_temp.cloud('BC', true, NULL);
+  res := res || jsonb_build_object('TC_team_key_switch_off', pg_temp.pass(a = '{"K_OTHER": [false, false]}'::jsonb, left((a)::text, 900)));
+  res := res || jsonb_build_object('TC_team_key_uncertain_cloud', pg_temp.pass(b = '{"K_OTHER": [false, false]}'::jsonb, left((b)::text, 900)));
+  a := jsonb_build_array(pg_temp.hints_ro('AG', ARRAY['K_V2']), pg_temp.hints_ro('BC', ARRAY['K_OTHER']));
+  res := res || jsonb_build_object('TC_keys_in_read_only_transaction', pg_temp.pass(a = '[{"K_V2": [true, false]}, {"K_OTHER": [false, true]}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.reasons((SELECT v FROM pg_temp.t_sql WHERE k = 'reason'), 'BK', ARRAY['no_license', 'assignment_lapsed', 'member_inactive', 'billing_off', 'plan_disallows', 'not_enabled', 'state_unavailable', 'notice_outdated', 'cloud_not_built', 'a_later_reason']);
+  res := res || jsonb_build_object('TC_off_reasons', pg_temp.pass(a = '{"no_license": "team", "assignment_lapsed": "team", "member_inactive": "team", "billing_off": "team", "plan_disallows": "team", "not_enabled": "team", "state_unavailable": "personal", "notice_outdated": "personal", "cloud_not_built": "personal", "a_later_reason": "personal", "set": "ok"}'::jsonb, left((a)::text, 900)));
+  a := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'AG', ARRAY['K_V2', 'K_AG']);
+  b := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'BC', ARRAY['K_OTHER', 'K_BC']);
+  res := res || jsonb_build_object('TC_keys_fail_closed', pg_temp.pass(a = '{"set": "ok", "hints": {"K_V2": [false, false], "K_AG": [false, false]}}'::jsonb AND b = '{"set": "ok", "hints": {"K_OTHER": [false, false], "K_BC": [false, false]}}'::jsonb, left((jsonb_build_array(a, b))::text, 900)));
+  -- the claim, as the notice job calls it (service role): up to 20 rounds, this call's people only
+  c := '[]'::jsonb;
+  FOR i IN 1..20 LOOP
+    b := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.ai_app_notice_claim(50)', 'service_role'));
+    EXIT WHEN jsonb_typeof(b) IS DISTINCT FROM 'array' OR jsonb_array_length(b) = 0;
+    c := c || (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(b) e WHERE (e ->> 'user_id')::uuid IN (SELECT v FROM pg_temp.t_fx));
+  END LOOP;
+  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 6 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
   b := (SELECT jsonb_object_agg(w, (SELECT jsonb_agg(DISTINCT jsonb_build_array(e -> 'personal', e -> 'team')) FROM jsonb_array_elements(c) e WHERE (e ->> 'user_id')::uuid = pg_temp.f(w))) FROM unnest(ARRAY['AG', 'BC', 'BK']) w);
   res := res || jsonb_build_object('TC_claim_personal', pg_temp.pass(b -> 'AG' = '[[true, false]]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('TC_claim_both', pg_temp.pass(b -> 'BC' = '[[true, true]]'::jsonb, left((b)::text, 900)));
@@ -1857,6 +2833,10 @@ BEGIN
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('TC_no_table_rewrite', pg_temp.pass(pg_temp.filenodes() = (pg_temp.tx('filenodes'))::jsonb, left((pg_temp.filenodes())::text, 900)));
   res := res || jsonb_build_object('TC_existing_rows_unchanged', pg_temp.pass(pg_temp.cn('K_OLD') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb AND pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_OTHER')))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_connection', pg_temp.pass(pg_temp.cn('K_TOLD') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((pg_temp.cn('K_TOLD'))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_notices', pg_temp.pass(pg_temp.notes('TO') = '[[false, true]]'::jsonb AND pg_temp.notes('AG') = '[[true, false]]'::jsonb, left((jsonb_build_array(pg_temp.notes('TO'), pg_temp.notes('AG')))::text, 900)));
+  a := pg_temp.team5('K_TOLD');
+  res := res || jsonb_build_object('TC_backfilled_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.readers('K_OLD');
   res := res || jsonb_build_object('TC_4275_readers_same_answer', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
   a := pg_temp.c_approve('Q_OLD', 'AG');
@@ -1928,6 +2908,10 @@ BEGIN
   PERFORM pg_temp.cloud('BC', true, NULL);
   res := res || jsonb_build_object('TC_team_key_switch_off', pg_temp.pass(a = '{"K_OTHER": [false, false]}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('TC_team_key_uncertain_cloud', pg_temp.pass(b = '{"K_OTHER": [false, false]}'::jsonb, left((b)::text, 900)));
+  a := jsonb_build_array(pg_temp.hints_ro('AG', ARRAY['K_V2']), pg_temp.hints_ro('BC', ARRAY['K_OTHER']));
+  res := res || jsonb_build_object('TC_keys_in_read_only_transaction', pg_temp.pass(a = '[{"K_V2": [true, false]}, {"K_OTHER": [false, true]}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.reasons((SELECT v FROM pg_temp.t_sql WHERE k = 'reason'), 'BK', ARRAY['no_license', 'assignment_lapsed', 'member_inactive', 'billing_off', 'plan_disallows', 'not_enabled', 'state_unavailable', 'notice_outdated', 'cloud_not_built', 'a_later_reason']);
+  res := res || jsonb_build_object('TC_off_reasons', pg_temp.pass(a = '{"no_license": "team", "assignment_lapsed": "team", "member_inactive": "team", "billing_off": "team", "plan_disallows": "team", "not_enabled": "team", "state_unavailable": "personal", "notice_outdated": "personal", "cloud_not_built": "personal", "a_later_reason": "personal", "set": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'AG', ARRAY['K_V2', 'K_AG']);
   b := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'BC', ARRAY['K_OTHER', 'K_BC']);
   res := res || jsonb_build_object('TC_keys_fail_closed', pg_temp.pass(a = '{"set": "ok", "hints": {"K_V2": [false, false], "K_AG": [false, false]}}'::jsonb AND b = '{"set": "ok", "hints": {"K_OTHER": [false, false], "K_BC": [false, false]}}'::jsonb, left((jsonb_build_array(a, b))::text, 900)));
@@ -1938,7 +2922,7 @@ BEGIN
     EXIT WHEN jsonb_typeof(b) IS DISTINCT FROM 'array' OR jsonb_array_length(b) = 0;
     c := c || (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(b) e WHERE (e ->> 'user_id')::uuid IN (SELECT v FROM pg_temp.t_fx));
   END LOOP;
-  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 4 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 6 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
   b := (SELECT jsonb_object_agg(w, (SELECT jsonb_agg(DISTINCT jsonb_build_array(e -> 'personal', e -> 'team')) FROM jsonb_array_elements(c) e WHERE (e ->> 'user_id')::uuid = pg_temp.f(w))) FROM unnest(ARRAY['AG', 'BC', 'BK']) w);
   res := res || jsonb_build_object('TC_claim_personal', pg_temp.pass(b -> 'AG' = '[[true, false]]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('TC_claim_both', pg_temp.pass(b -> 'BC' = '[[true, true]]'::jsonb, left((b)::text, 900)));
@@ -2169,6 +3153,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, te
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('TC_no_table_rewrite', pg_temp.pass(pg_temp.filenodes() = (pg_temp.tx('filenodes'))::jsonb, left((pg_temp.filenodes())::text, 900)));
   res := res || jsonb_build_object('TC_existing_rows_unchanged', pg_temp.pass(pg_temp.cn('K_OLD') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb AND pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_OTHER')))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_connection', pg_temp.pass(pg_temp.cn('K_TOLD') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((pg_temp.cn('K_TOLD'))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_notices', pg_temp.pass(pg_temp.notes('TO') = '[[false, true]]'::jsonb AND pg_temp.notes('AG') = '[[true, false]]'::jsonb, left((jsonb_build_array(pg_temp.notes('TO'), pg_temp.notes('AG')))::text, 900)));
+  a := pg_temp.team5('K_TOLD');
+  res := res || jsonb_build_object('TC_backfilled_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.readers('K_OLD');
   res := res || jsonb_build_object('TC_4275_readers_same_answer', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
   a := pg_temp.c_approve('Q_OLD', 'AG');
@@ -2240,6 +3228,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, te
   PERFORM pg_temp.cloud('BC', true, NULL);
   res := res || jsonb_build_object('TC_team_key_switch_off', pg_temp.pass(a = '{"K_OTHER": [false, false]}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('TC_team_key_uncertain_cloud', pg_temp.pass(b = '{"K_OTHER": [false, false]}'::jsonb, left((b)::text, 900)));
+  a := jsonb_build_array(pg_temp.hints_ro('AG', ARRAY['K_V2']), pg_temp.hints_ro('BC', ARRAY['K_OTHER']));
+  res := res || jsonb_build_object('TC_keys_in_read_only_transaction', pg_temp.pass(a = '[{"K_V2": [true, false]}, {"K_OTHER": [false, true]}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.reasons((SELECT v FROM pg_temp.t_sql WHERE k = 'reason'), 'BK', ARRAY['no_license', 'assignment_lapsed', 'member_inactive', 'billing_off', 'plan_disallows', 'not_enabled', 'state_unavailable', 'notice_outdated', 'cloud_not_built', 'a_later_reason']);
+  res := res || jsonb_build_object('TC_off_reasons', pg_temp.pass(a = '{"no_license": "team", "assignment_lapsed": "team", "member_inactive": "team", "billing_off": "team", "plan_disallows": "team", "not_enabled": "team", "state_unavailable": "personal", "notice_outdated": "personal", "cloud_not_built": "personal", "a_later_reason": "personal", "set": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'AG', ARRAY['K_V2', 'K_AG']);
   b := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'BC', ARRAY['K_OTHER', 'K_BC']);
   res := res || jsonb_build_object('TC_keys_fail_closed', pg_temp.pass(a = '{"set": "ok", "hints": {"K_V2": [false, false], "K_AG": [false, false]}}'::jsonb AND b = '{"set": "ok", "hints": {"K_OTHER": [false, false], "K_BC": [false, false]}}'::jsonb, left((jsonb_build_array(a, b))::text, 900)));
@@ -2250,7 +3242,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, te
     EXIT WHEN jsonb_typeof(b) IS DISTINCT FROM 'array' OR jsonb_array_length(b) = 0;
     c := c || (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(b) e WHERE (e ->> 'user_id')::uuid IN (SELECT v FROM pg_temp.t_fx));
   END LOOP;
-  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 4 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 6 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
   b := (SELECT jsonb_object_agg(w, (SELECT jsonb_agg(DISTINCT jsonb_build_array(e -> 'personal', e -> 'team')) FROM jsonb_array_elements(c) e WHERE (e ->> 'user_id')::uuid = pg_temp.f(w))) FROM unnest(ARRAY['AG', 'BC', 'BK']) w);
   res := res || jsonb_build_object('TC_claim_personal', pg_temp.pass(b -> 'AG' = '[[true, false]]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('TC_claim_both', pg_temp.pass(b -> 'BC' = '[[true, true]]'::jsonb, left((b)::text, 900)));
@@ -2481,6 +3473,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, te
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('TC_no_table_rewrite', pg_temp.pass(pg_temp.filenodes() = (pg_temp.tx('filenodes'))::jsonb, left((pg_temp.filenodes())::text, 900)));
   res := res || jsonb_build_object('TC_existing_rows_unchanged', pg_temp.pass(pg_temp.cn('K_OLD') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb AND pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_OTHER')))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_connection', pg_temp.pass(pg_temp.cn('K_TOLD') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((pg_temp.cn('K_TOLD'))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_notices', pg_temp.pass(pg_temp.notes('TO') = '[[false, true]]'::jsonb AND pg_temp.notes('AG') = '[[true, false]]'::jsonb, left((jsonb_build_array(pg_temp.notes('TO'), pg_temp.notes('AG')))::text, 900)));
+  a := pg_temp.team5('K_TOLD');
+  res := res || jsonb_build_object('TC_backfilled_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.readers('K_OLD');
   res := res || jsonb_build_object('TC_4275_readers_same_answer', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
   a := pg_temp.c_approve('Q_OLD', 'AG');
@@ -2552,6 +3548,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, te
   PERFORM pg_temp.cloud('BC', true, NULL);
   res := res || jsonb_build_object('TC_team_key_switch_off', pg_temp.pass(a = '{"K_OTHER": [false, false]}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('TC_team_key_uncertain_cloud', pg_temp.pass(b = '{"K_OTHER": [false, false]}'::jsonb, left((b)::text, 900)));
+  a := jsonb_build_array(pg_temp.hints_ro('AG', ARRAY['K_V2']), pg_temp.hints_ro('BC', ARRAY['K_OTHER']));
+  res := res || jsonb_build_object('TC_keys_in_read_only_transaction', pg_temp.pass(a = '[{"K_V2": [true, false]}, {"K_OTHER": [false, true]}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.reasons((SELECT v FROM pg_temp.t_sql WHERE k = 'reason'), 'BK', ARRAY['no_license', 'assignment_lapsed', 'member_inactive', 'billing_off', 'plan_disallows', 'not_enabled', 'state_unavailable', 'notice_outdated', 'cloud_not_built', 'a_later_reason']);
+  res := res || jsonb_build_object('TC_off_reasons', pg_temp.pass(a = '{"no_license": "team", "assignment_lapsed": "team", "member_inactive": "team", "billing_off": "team", "plan_disallows": "team", "not_enabled": "team", "state_unavailable": "personal", "notice_outdated": "personal", "cloud_not_built": "personal", "a_later_reason": "personal", "set": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'AG', ARRAY['K_V2', 'K_AG']);
   b := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'BC', ARRAY['K_OTHER', 'K_BC']);
   res := res || jsonb_build_object('TC_keys_fail_closed', pg_temp.pass(a = '{"set": "ok", "hints": {"K_V2": [false, false], "K_AG": [false, false]}}'::jsonb AND b = '{"set": "ok", "hints": {"K_OTHER": [false, false], "K_BC": [false, false]}}'::jsonb, left((jsonb_build_array(a, b))::text, 900)));
@@ -2562,7 +3562,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, te
     EXIT WHEN jsonb_typeof(b) IS DISTINCT FROM 'array' OR jsonb_array_length(b) = 0;
     c := c || (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(b) e WHERE (e ->> 'user_id')::uuid IN (SELECT v FROM pg_temp.t_fx));
   END LOOP;
-  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 4 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 6 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
   b := (SELECT jsonb_object_agg(w, (SELECT jsonb_agg(DISTINCT jsonb_build_array(e -> 'personal', e -> 'team')) FROM jsonb_array_elements(c) e WHERE (e ->> 'user_id')::uuid = pg_temp.f(w))) FROM unnest(ARRAY['AG', 'BC', 'BK']) w);
   res := res || jsonb_build_object('TC_claim_personal', pg_temp.pass(b -> 'AG' = '[[true, false]]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('TC_claim_both', pg_temp.pass(b -> 'BC' = '[[true, true]]'::jsonb, left((b)::text, 900)));
@@ -2717,6 +3717,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC,
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('TC_no_table_rewrite', pg_temp.pass(pg_temp.filenodes() = (pg_temp.tx('filenodes'))::jsonb, left((pg_temp.filenodes())::text, 900)));
   res := res || jsonb_build_object('TC_existing_rows_unchanged', pg_temp.pass(pg_temp.cn('K_OLD') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb AND pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_OTHER')))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_connection', pg_temp.pass(pg_temp.cn('K_TOLD') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((pg_temp.cn('K_TOLD'))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_notices', pg_temp.pass(pg_temp.notes('TO') = '[[false, true]]'::jsonb AND pg_temp.notes('AG') = '[[true, false]]'::jsonb, left((jsonb_build_array(pg_temp.notes('TO'), pg_temp.notes('AG')))::text, 900)));
+  a := pg_temp.team5('K_TOLD');
+  res := res || jsonb_build_object('TC_backfilled_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.readers('K_OLD');
   res := res || jsonb_build_object('TC_4275_readers_same_answer', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
   a := pg_temp.c_approve('Q_OLD', 'AG');
@@ -2788,6 +3792,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC,
   PERFORM pg_temp.cloud('BC', true, NULL);
   res := res || jsonb_build_object('TC_team_key_switch_off', pg_temp.pass(a = '{"K_OTHER": [false, false]}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('TC_team_key_uncertain_cloud', pg_temp.pass(b = '{"K_OTHER": [false, false]}'::jsonb, left((b)::text, 900)));
+  a := jsonb_build_array(pg_temp.hints_ro('AG', ARRAY['K_V2']), pg_temp.hints_ro('BC', ARRAY['K_OTHER']));
+  res := res || jsonb_build_object('TC_keys_in_read_only_transaction', pg_temp.pass(a = '[{"K_V2": [true, false]}, {"K_OTHER": [false, true]}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.reasons((SELECT v FROM pg_temp.t_sql WHERE k = 'reason'), 'BK', ARRAY['no_license', 'assignment_lapsed', 'member_inactive', 'billing_off', 'plan_disallows', 'not_enabled', 'state_unavailable', 'notice_outdated', 'cloud_not_built', 'a_later_reason']);
+  res := res || jsonb_build_object('TC_off_reasons', pg_temp.pass(a = '{"no_license": "team", "assignment_lapsed": "team", "member_inactive": "team", "billing_off": "team", "plan_disallows": "team", "not_enabled": "team", "state_unavailable": "personal", "notice_outdated": "personal", "cloud_not_built": "personal", "a_later_reason": "personal", "set": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'AG', ARRAY['K_V2', 'K_AG']);
   b := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'BC', ARRAY['K_OTHER', 'K_BC']);
   res := res || jsonb_build_object('TC_keys_fail_closed', pg_temp.pass(a = '{"set": "ok", "hints": {"K_V2": [false, false], "K_AG": [false, false]}}'::jsonb AND b = '{"set": "ok", "hints": {"K_OTHER": [false, false], "K_BC": [false, false]}}'::jsonb, left((jsonb_build_array(a, b))::text, 900)));
@@ -2798,7 +3806,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC,
     EXIT WHEN jsonb_typeof(b) IS DISTINCT FROM 'array' OR jsonb_array_length(b) = 0;
     c := c || (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(b) e WHERE (e ->> 'user_id')::uuid IN (SELECT v FROM pg_temp.t_fx));
   END LOOP;
-  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 4 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 6 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
   b := (SELECT jsonb_object_agg(w, (SELECT jsonb_agg(DISTINCT jsonb_build_array(e -> 'personal', e -> 'team')) FROM jsonb_array_elements(c) e WHERE (e ->> 'user_id')::uuid = pg_temp.f(w))) FROM unnest(ARRAY['AG', 'BC', 'BK']) w);
   res := res || jsonb_build_object('TC_claim_personal', pg_temp.pass(b -> 'AG' = '[[true, false]]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('TC_claim_both', pg_temp.pass(b -> 'BC' = '[[true, true]]'::jsonb, left((b)::text, 900)));
@@ -2953,6 +3961,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC,
   IF applied <> 'ok' THEN RETURN res; END IF;
   res := res || jsonb_build_object('TC_no_table_rewrite', pg_temp.pass(pg_temp.filenodes() = (pg_temp.tx('filenodes'))::jsonb, left((pg_temp.filenodes())::text, 900)));
   res := res || jsonb_build_object('TC_existing_rows_unchanged', pg_temp.pass(pg_temp.cn('K_OLD') = '{"nv": 4, "team": false, "scope": "mcp:todos", "status": "active"}'::jsonb AND pg_temp.cn('K_OTHER') = '{"nv": 4, "team": false, "scope": "mcp:read", "status": "active"}'::jsonb, left((jsonb_build_array(pg_temp.cn('K_OLD'), pg_temp.cn('K_OTHER')))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_connection', pg_temp.pass(pg_temp.cn('K_TOLD') = '{"nv": 4, "team": true, "scope": "mcp:team", "status": "active"}'::jsonb, left((pg_temp.cn('K_TOLD'))::text, 900)));
+  res := res || jsonb_build_object('TC_backfill_notices', pg_temp.pass(pg_temp.notes('TO') = '[[false, true]]'::jsonb AND pg_temp.notes('AG') = '[[true, false]]'::jsonb, left((jsonb_build_array(pg_temp.notes('TO'), pg_temp.notes('AG')))::text, 900)));
+  a := pg_temp.team5('K_TOLD');
+  res := res || jsonb_build_object('TC_backfilled_team_tools', pg_temp.pass(a = '{"brokerages": "ok", "submissions": "ok", "submission": "not_found", "missing": "ok", "report": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.readers('K_OLD');
   res := res || jsonb_build_object('TC_4275_readers_same_answer', pg_temp.pass(a = (pg_temp.tx('readers_before'))::jsonb AND pg_temp.both_ok(a), left((a)::text, 900)));
   a := pg_temp.c_approve('Q_OLD', 'AG');
@@ -3024,6 +4036,10 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC,
   PERFORM pg_temp.cloud('BC', true, NULL);
   res := res || jsonb_build_object('TC_team_key_switch_off', pg_temp.pass(a = '{"K_OTHER": [false, false]}'::jsonb, left((a)::text, 900)));
   res := res || jsonb_build_object('TC_team_key_uncertain_cloud', pg_temp.pass(b = '{"K_OTHER": [false, false]}'::jsonb, left((b)::text, 900)));
+  a := jsonb_build_array(pg_temp.hints_ro('AG', ARRAY['K_V2']), pg_temp.hints_ro('BC', ARRAY['K_OTHER']));
+  res := res || jsonb_build_object('TC_keys_in_read_only_transaction', pg_temp.pass(a = '[{"K_V2": [true, false]}, {"K_OTHER": [false, true]}]'::jsonb, left((a)::text, 900)));
+  a := pg_temp.reasons((SELECT v FROM pg_temp.t_sql WHERE k = 'reason'), 'BK', ARRAY['no_license', 'assignment_lapsed', 'member_inactive', 'billing_off', 'plan_disallows', 'not_enabled', 'state_unavailable', 'notice_outdated', 'cloud_not_built', 'a_later_reason']);
+  res := res || jsonb_build_object('TC_off_reasons', pg_temp.pass(a = '{"no_license": "team", "assignment_lapsed": "team", "member_inactive": "team", "billing_off": "team", "plan_disallows": "team", "not_enabled": "team", "state_unavailable": "personal", "notice_outdated": "personal", "cloud_not_built": "personal", "a_later_reason": "personal", "set": "ok"}'::jsonb, left((a)::text, 900)));
   a := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'AG', ARRAY['K_V2', 'K_AG']);
   b := pg_temp.hints_with((SELECT v FROM pg_temp.t_sql WHERE k = 'broken'), 'BC', ARRAY['K_OTHER', 'K_BC']);
   res := res || jsonb_build_object('TC_keys_fail_closed', pg_temp.pass(a = '{"set": "ok", "hints": {"K_V2": [false, false], "K_AG": [false, false]}}'::jsonb AND b = '{"set": "ok", "hints": {"K_OTHER": [false, false], "K_BC": [false, false]}}'::jsonb, left((jsonb_build_array(a, b))::text, 900)));
@@ -3034,7 +4050,7 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC,
     EXIT WHEN jsonb_typeof(b) IS DISTINCT FROM 'array' OR jsonb_array_length(b) = 0;
     c := c || (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(b) e WHERE (e ->> 'user_id')::uuid IN (SELECT v FROM pg_temp.t_fx));
   END LOOP;
-  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 4 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
+  res := res || jsonb_build_object('TC_claim_keys', pg_temp.pass(jsonb_array_length(c) = 6 AND (SELECT bool_and(pg_temp.keys(e) = 'attempts,can_change_todos,connected_at,id,message_email_days,message_scope_max,message_text_days,personal,provider,replaced,team,user_id') FROM jsonb_array_elements(c) e), left((c)::text, 900)));
   b := (SELECT jsonb_object_agg(w, (SELECT jsonb_agg(DISTINCT jsonb_build_array(e -> 'personal', e -> 'team')) FROM jsonb_array_elements(c) e WHERE (e ->> 'user_id')::uuid = pg_temp.f(w))) FROM unnest(ARRAY['AG', 'BC', 'BK']) w);
   res := res || jsonb_build_object('TC_claim_personal', pg_temp.pass(b -> 'AG' = '[[true, false]]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('TC_claim_both', pg_temp.pass(b -> 'BC' = '[[true, true]]'::jsonb, left((b)::text, 900)));
@@ -3144,11 +4160,15 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_connect_offer(text) FROM PUBLIC,
   RETURN res;
 END $h$;
 DO $unitsc1$
-DECLARE res jsonb := '{}'; um jsonb := '{}'; xm jsonb := '{}'; am jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz;
+DECLARE res jsonb := '{}'; um jsonb := '{}'; xm jsonb := '{}'; am jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz; t1 timestamptz; stop text;
 BEGIN
   meta := jsonb_build_object('call', 'c1', 'mode', pg_temp.tx('mode'), 'migration_md5', '0222a92d386cb23d2d7d786596ccd009', 'rollback_md5', '1d6e7ba9dcf972b111769c57f68bd7d5',
-    'server_version_num', current_setting('server_version_num'), 'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));
+    'server_version_num', current_setting('server_version_num'), 'transaction_timeout', coalesce(current_setting('transaction_timeout', true), 'not on this server'), 'fixture_ms', pg_temp.ms(pg_temp.tx('fx0')::timestamptz, pg_temp.tx('fx1')::timestamptz));
   r := NULL;
+  IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
+  IF stop IS NOT NULL THEN
+    res := res || jsonb_build_object('clean', stop);
+  ELSE
   t0 := clock_timestamp();
   BEGIN
     r := pg_temp.u_clean();
@@ -3161,7 +4181,33 @@ BEGIN
   xm := xm || jsonb_build_object('clean', CASE WHEN jsonb_typeof(r) = 'object' THEN pg_temp.ms((r ->> '_lock_at')::timestamptz, t1) END);
   am := am || jsonb_build_object('clean', CASE WHEN jsonb_typeof(r) = 'object' THEN r -> '_apply_ms' END);
   res := res || jsonb_build_object('clean', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_lock_at' - '_apply_ms' ELSE r END);
+  IF r ->> 'T_applied' LIKE '%ERR 55P03%' THEN stop := 'SKIPPED: a table lock was not free within 3 s'; END IF;
+  END IF;
   r := NULL;
+  IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
+  IF stop IS NOT NULL THEN
+    res := res || jsonb_build_object('M_backfill_connection', stop);
+  ELSE
+  t0 := clock_timestamp();
+  BEGIN
+    RAISE NOTICE 'MUTATION APPLIED M_backfill_connection';
+    r := pg_temp.u_m_backfill_connection();
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  t1 := clock_timestamp();
+  um := um || jsonb_build_object('M_backfill_connection', pg_temp.ms(t0, t1));
+  xm := xm || jsonb_build_object('M_backfill_connection', CASE WHEN jsonb_typeof(r) = 'object' THEN pg_temp.ms((r ->> '_lock_at')::timestamptz, t1) END);
+  am := am || jsonb_build_object('M_backfill_connection', CASE WHEN jsonb_typeof(r) = 'object' THEN r -> '_apply_ms' END);
+  res := res || jsonb_build_object('M_backfill_connection', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_lock_at' - '_apply_ms' ELSE r END);
+  IF r ->> 'T_applied' LIKE '%ERR 55P03%' THEN stop := 'SKIPPED: a table lock was not free within 3 s'; END IF;
+  END IF;
+  r := NULL;
+  IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
+  IF stop IS NOT NULL THEN
+    res := res || jsonb_build_object('M_team_access_raisable', stop);
+  ELSE
   t0 := clock_timestamp();
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_team_access_raisable';
@@ -3175,7 +4221,13 @@ BEGIN
   xm := xm || jsonb_build_object('M_team_access_raisable', CASE WHEN jsonb_typeof(r) = 'object' THEN pg_temp.ms((r ->> '_lock_at')::timestamptz, t1) END);
   am := am || jsonb_build_object('M_team_access_raisable', CASE WHEN jsonb_typeof(r) = 'object' THEN r -> '_apply_ms' END);
   res := res || jsonb_build_object('M_team_access_raisable', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_lock_at' - '_apply_ms' ELSE r END);
+  IF r ->> 'T_applied' LIKE '%ERR 55P03%' THEN stop := 'SKIPPED: a table lock was not free within 3 s'; END IF;
+  END IF;
   r := NULL;
+  IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
+  IF stop IS NOT NULL THEN
+    res := res || jsonb_build_object('M_approve_no_team_check', stop);
+  ELSE
   t0 := clock_timestamp();
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_approve_no_team_check';
@@ -3189,7 +4241,13 @@ BEGIN
   xm := xm || jsonb_build_object('M_approve_no_team_check', CASE WHEN jsonb_typeof(r) = 'object' THEN pg_temp.ms((r ->> '_lock_at')::timestamptz, t1) END);
   am := am || jsonb_build_object('M_approve_no_team_check', CASE WHEN jsonb_typeof(r) = 'object' THEN r -> '_apply_ms' END);
   res := res || jsonb_build_object('M_approve_no_team_check', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_lock_at' - '_apply_ms' ELSE r END);
+  IF r ->> 'T_applied' LIKE '%ERR 55P03%' THEN stop := 'SKIPPED: a table lock was not free within 3 s'; END IF;
+  END IF;
   r := NULL;
+  IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
+  IF stop IS NOT NULL THEN
+    res := res || jsonb_build_object('M_approve_loose_rule', stop);
+  ELSE
   t0 := clock_timestamp();
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_approve_loose_rule';
@@ -3203,7 +4261,13 @@ BEGIN
   xm := xm || jsonb_build_object('M_approve_loose_rule', CASE WHEN jsonb_typeof(r) = 'object' THEN pg_temp.ms((r ->> '_lock_at')::timestamptz, t1) END);
   am := am || jsonb_build_object('M_approve_loose_rule', CASE WHEN jsonb_typeof(r) = 'object' THEN r -> '_apply_ms' END);
   res := res || jsonb_build_object('M_approve_loose_rule', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_lock_at' - '_apply_ms' ELSE r END);
+  IF r ->> 'T_applied' LIKE '%ERR 55P03%' THEN stop := 'SKIPPED: a table lock was not free within 3 s'; END IF;
+  END IF;
   r := NULL;
+  IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
+  IF stop IS NOT NULL THEN
+    res := res || jsonb_build_object('M_view_loose_rule', stop);
+  ELSE
   t0 := clock_timestamp();
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_view_loose_rule';
@@ -3217,7 +4281,13 @@ BEGIN
   xm := xm || jsonb_build_object('M_view_loose_rule', CASE WHEN jsonb_typeof(r) = 'object' THEN pg_temp.ms((r ->> '_lock_at')::timestamptz, t1) END);
   am := am || jsonb_build_object('M_view_loose_rule', CASE WHEN jsonb_typeof(r) = 'object' THEN r -> '_apply_ms' END);
   res := res || jsonb_build_object('M_view_loose_rule', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_lock_at' - '_apply_ms' ELSE r END);
+  IF r ->> 'T_applied' LIKE '%ERR 55P03%' THEN stop := 'SKIPPED: a table lock was not free within 3 s'; END IF;
+  END IF;
   r := NULL;
+  IF stop IS NULL AND clock_timestamp() - now() > interval '30 seconds' THEN stop := 'SKIPPED: the call had run 30 s'; END IF;
+  IF stop IS NOT NULL THEN
+    res := res || jsonb_build_object('M_view_single_org', stop);
+  ELSE
   t0 := clock_timestamp();
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_view_single_org';
@@ -3231,6 +4301,8 @@ BEGIN
   xm := xm || jsonb_build_object('M_view_single_org', CASE WHEN jsonb_typeof(r) = 'object' THEN pg_temp.ms((r ->> '_lock_at')::timestamptz, t1) END);
   am := am || jsonb_build_object('M_view_single_org', CASE WHEN jsonb_typeof(r) = 'object' THEN r -> '_apply_ms' END);
   res := res || jsonb_build_object('M_view_single_org', CASE WHEN jsonb_typeof(r) = 'object' THEN r - '_lock_at' - '_apply_ms' ELSE r END);
+  IF r ->> 'T_applied' LIKE '%ERR 55P03%' THEN stop := 'SKIPPED: a table lock was not free within 3 s'; END IF;
+  END IF;
   meta := meta || jsonb_build_object('unit_ms', um, 'exclusive_ms', xm, 'apply_ms', am, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));
   RAISE EXCEPTION 'TEAMCONNECT-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
 END

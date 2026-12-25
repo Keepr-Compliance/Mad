@@ -107,10 +107,10 @@ accepts that in mode a only.
 |---|---|---|---|
 | 1 | `s0` | `harness-4276tc-s0-structure.sql` | clean, M_team_only_as_read |
 | 2 | `r` | `harness-4276tc-r-rehearsal.sql` | clean, 3 controls of the rehearsal itself |
-| 3 | `c1` | `harness-4276tc-controls-1.sql` | clean + 5 mutations |
+| 3 | `c1` | `harness-4276tc-controls-1.sql` | clean + 6 mutations (one: the connection backfill removed) |
 | 4 | `c2` | `harness-4276tc-controls-2.sql` | clean + 6 mutations |
 | 5 | `c3` | `harness-4276tc-controls-3.sql` | clean + 5 mutations |
-| 6 | `c4` | `harness-4276tc-controls-4.sql` | clean + 5 mutations |
+| 6 | `c4` | `harness-4276tc-controls-4.sql` | clean + 6 mutations (one: the notice backfill removed) |
 | 7 | `c5` | `harness-4276tc-controls-5.sql` | clean + 5 mutations |
 | 8 | `c6` | `harness-4276tc-controls-6.sql` | clean + 5 mutations of the reconnect keys |
 | 9 | `c7` | `harness-4276tc-controls-7.sql` | clean + 5 mutations of the reconnect keys |
@@ -121,12 +121,52 @@ Test database only. One call at a time, from the repo root:
    **Stop unless `s0` prints OK.** `judge <file>` without a call judges a file that holds all nine.
 3. Each call is expected to answer HTTP 400 carrying `TEAMCONNECT-ANSWER`. HTTP 200 means something committed: stop.
 
+### Time limits
+
+| Limit | Value, every call | What it does |
+|---|---|---|
+| `lock_timeout` | 3 s (the migration sets 3 s too) | a table lock not free in 3 s ends that unit's apply; the remaining units are skipped, not tried one by one |
+| skip rule | 30 s | no unit starts once the call has run 30 s; a skipped unit is a red in `judge` |
+| `statement_timeout` | 45 s | can be caught by a tool under test, which answers `timeout`; the call then goes on with no timer |
+| `transaction_timeout` | 50 s, server 17 or later | cannot be caught: it ends the session and everything rolls back |
+
+`s0` reports `server_version_num` and the `transaction_timeout` in force. **If `s0` says "not on this server" or `0`, nothing on
+the server is an absolute limit: do not send `r` or `c1` to `c7` before the coordinator has seen that.** If the session already
+carried a `transaction_timeout`, its running timer is not restarted by ours.
+
+**Sender side.** The sender gives up after 300 s (`curl -m 300`). Giving up does not stop the server. So the main session:
+1. waits at most 60 s for an answer before treating it as lost;
+2. on a lost answer NEVER sends the file again. It sends one read: is a session still running this call
+   (`SELECT pid, state, xact_start FROM pg_catalog.pg_stat_activity WHERE query LIKE '%backlog-4276-tc/gen.py%' AND pid <> pg_backend_pid();`),
+   and is 20261220200000 absent from the ledger;
+3. no session and no ledger row: the call rolled back. Report it before anything else is sent. A session still there: report
+   its pid and wait; do not end it without the coordinator.
+
+Two things are read in the harness that a real page does differently: `TC_keys_in_read_only_transaction` calls the access
+list in a read-only transaction, as PostgREST runs a STABLE function, and `TC_off_reasons` feeds the offer helper all six
+"certainly off" reasons and four others through a stand-in for the entitlement read. Neither goes through PostgREST: open the
+AI apps page once after a commit on the test database.
+
 The answer's `meta` carries `total_s`, `fixture_ms`, and per unit `unit_ms` (undo included), `apply_ms` (the migration
 alone: what an apply holds its locks for) and `exclusive_ms` (from the migration's start to the end of the undo: how long
 that unit holds them). None is measured yet. Before `c1` to `c7`: expected seconds = `s0`'s `fixture_ms` + 7 x its slowest
 `unit_ms`; over 30 s, split the call first.
 
 ## Tables and locks
+
+**Before-note facts.** Every call takes ACCESS EXCLUSIVE on the same three tables, `s0` included, once per unit:
+
+| Call | Units | Takes ACCESS EXCLUSIVE on `mcp_authorization_requests`, `mcp_connections`, `ai_app_connect_notices` |
+|---|---|---|
+| `s0` | 2 | 2 times |
+| `r` | 4 | 4 times |
+| `c1` | 7 | 7 times |
+| `c2` | 7 | 7 times |
+| `c3` | 6 | 6 times |
+| `c4` | 7 | 7 times |
+| `c5`, `c6`, `c7` | 6 each | 6 times each |
+
+The hold is not measured yet. `judge <file> s0` prints `exclusive_ms` per unit: read it before sending anything else.
 
 All rolled back. `gen.py footprint` prints the derived list; `check` fails when a table is missing here.
 

@@ -357,6 +357,9 @@ DDL = (
     "ALTER TABLE public.mcp_connections ADD CONSTRAINT mcp_connections_team_access_ck CHECK (scope <> 'mcp:team' OR team_access);\n"
     "ALTER TABLE public.ai_app_connect_notices ADD CONSTRAINT ai_app_connect_notices_access_ck CHECK (personal OR team);\n")
 
+BACKFILL_CONN = next(l + '\n' for l in DDL.split('\n') if 'BACKFILL:connections' in l)
+BACKFILL_NOTE = next(l + '\n' for l in DDL.split('\n') if 'BACKFILL:notices' in l)
+CONN_CHECK = next(l + '\n' for l in DDL.split('\n') if 'mcp_connections_team_access_ck' in l)
 HEADER = f"""-- ============================================================================
 -- Migration {V}: one AI app connection can carry personal access, team access, or both (BACKLOG-4276)
 --
