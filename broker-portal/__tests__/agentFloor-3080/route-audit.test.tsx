@@ -597,6 +597,8 @@ const users = () => import('@/lib/actions/bulkUpdateRole');
 const scim = () => import('@/lib/actions/scim');
 const checklists = () => import('@/lib/actions/checklists');
 const submissionChecklists = () => import('@/lib/actions/submissionChecklists');
+const organizationGroups = () => import('@/lib/actions/organizationGroups');
+const GROUP_ID = '00000000-0000-4000-8000-0000004293a1'; // pii-allow-uuid: invented fixture id
 
 /** Everything above the floor. 6 user-admin + 11 in scim.ts. */
 const REFUSED_ACTIONS: Record<string, ActionEntry> = {
@@ -684,6 +686,12 @@ const REFUSED_ACTIONS: Record<string, ActionEntry> = {
   'lib/actions/domainCapture.ts#cancelCapture': act(() => import('@/lib/actions/domainCapture'), 'cancelCapture', '00000000-0000-4000-8000-000000003962'), // pii-allow-uuid: invented fixture id
   // BACKLOG-4276 PR-4: the brokerage switch for AI team tools; admin of the brokerage only, refused before any rpc.
   'lib/actions/aiTeamTools.ts#setAiTeamToolsEnabled': act(() => import('@/lib/actions/aiTeamTools'), 'setAiTeamToolsEnabled', true),
+  // BACKLOG-4293 phase 5: the groups screens; admin and IT admin only, organization from the server
+  'lib/actions/organizationGroups.ts#createGroup': act(organizationGroups, 'createGroup', 'Audit group', [{ userId: FIXTURE_USER_ID, part: 'agent' }]),
+  'lib/actions/organizationGroups.ts#findCreatedGroup': act(organizationGroups, 'findCreatedGroup', ['Audit group'], []),
+  'lib/actions/organizationGroups.ts#saveGroup': act(organizationGroups, 'saveGroup', GROUP_ID, { name: 'Audit group', people: [] }, { name: 'Before', members: [] }),
+  'lib/actions/organizationGroups.ts#archiveGroup': act(organizationGroups, 'archiveGroup', GROUP_ID),
+  'lib/actions/organizationGroups.ts#savePersonGroups': act(organizationGroups, 'savePersonGroups', FIXTURE_USER_ID, [{ groupId: GROUP_ID, part: 'agent', expected: null }]),
 };
 
 /**
@@ -821,6 +829,11 @@ const REFUSALS: Record<string, Outcome | Record<Persona, Outcome>> = {
   'lib/actions/scim.ts#updateJitStatus': NOT_AUTHORIZED_THROW,
   'lib/actions/scim.ts#listScimSyncLogs': NOT_AUTHORIZED_THROW,
   'lib/actions/aiTeamTools.ts#setAiTeamToolsEnabled': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#createGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#findCreatedGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#saveGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#archiveGroup': { returned: { ok: false, error: 'not_allowed' } },
+  'lib/actions/organizationGroups.ts#savePersonGroups': { returned: { ok: false, error: 'not_allowed' } },
 };
 const OWN_GATE_REFUSALS: Record<string, Outcome> = {
   'lib/actions/checklists.ts#saveChecklistTemplate': {
@@ -1256,7 +1269,7 @@ describe('discovery can see what it claims to see', () => {
     const actions = discoverServerActions();
     expect(actions).toContain('lib/actions/bulkUpdateRole.ts#bulkUpdateRole');
     expect(actions).toContain('lib/actions/scim.ts#listScimSyncLogs');
-    expect(actions.length).toBe(72); // base 58; BACKLOG-4276 PR-4: + setAiTeamToolsEnabled; BACKLOG-4238: + approveAiApp, denyAiApp, disconnectAiApp, disconnectAllAiApps; BACKLOG-3962 PR4a: + setBlockSoloSignups, desktopJitJoin; BACKLOG-3962 join now: + joinNowSelf; BACKLOG-3962 PR3a: + startCapture, cancelCapture, optOutSelf; BACKLOG-3962: + createDomainClaim, checkDomainClaim, withdrawDomainClaim; BACKLOG-3854: + addSeats, openBrokerageBillingPortal; BACKLOG-4019: + setAutoRenew; BACKLOG-4007 People v2: + invitePerson, getMyPhone, setMyPhone, - setOrgBillingLogin; BACKLOG-4007 PR-4: + 4 People actions; BACKLOG-4007 PR-3: + completeBillingSetup, askAboutPrice; BACKLOG-3991: + setMemberName, syncDesktopIdpNames; BACKLOG-3851: + setMemberLicense; BACKLOG-3607: + removeChecklistAtReview, restoreChecklistAtReview; BACKLOG-3847: + 4 Agent plan actions; BACKLOG-3848: + endAgentPlanNow, startCardUpdate, confirmCardUpdate, updateBillingContact
+    expect(actions.length).toBe(77); // base 58; BACKLOG-4293 phase 5: + createGroup, findCreatedGroup, saveGroup, archiveGroup, savePersonGroups; BACKLOG-4276 PR-4: + setAiTeamToolsEnabled; BACKLOG-4238: + approveAiApp, denyAiApp, disconnectAiApp, disconnectAllAiApps; BACKLOG-3962 PR4a: + setBlockSoloSignups, desktopJitJoin; BACKLOG-3962 join now: + joinNowSelf; BACKLOG-3962 PR3a: + startCapture, cancelCapture, optOutSelf; BACKLOG-3962: + createDomainClaim, checkDomainClaim, withdrawDomainClaim; BACKLOG-3854: + addSeats, openBrokerageBillingPortal; BACKLOG-4019: + setAutoRenew; BACKLOG-4007 People v2: + invitePerson, getMyPhone, setMyPhone, - setOrgBillingLogin; BACKLOG-4007 PR-4: + 4 People actions; BACKLOG-4007 PR-3: + completeBillingSetup, askAboutPrice; BACKLOG-3991: + setMemberName, syncDesktopIdpNames; BACKLOG-3851: + setMemberLicense; BACKLOG-3607: + removeChecklistAtReview, restoreChecklistAtReview; BACKLOG-3847: + 4 Agent plan actions; BACKLOG-3848: + endAgentPlanNow, startCardUpdate, confirmCardUpdate, updateBillingContact
   });
 });
 

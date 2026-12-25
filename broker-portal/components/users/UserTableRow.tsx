@@ -17,6 +17,8 @@ import type { MemberLicenseStatus, OrganizationMember, Role } from '@/lib/types/
 import { formatUserDisplayName, getUserInitials, memberNameFields } from '@/lib/utils/userDisplay';
 import { formatDate } from '@/lib/utils';
 import type { MemberLicenseAction } from '@/lib/users/memberLicenseActions';
+import { GROUP_TEXT, nameAsReviewerText, shortList } from '@/lib/groups/texts';
+import type { MemberGroups } from '@/lib/groups/model';
 
 interface UserTableRowProps {
   member: OrganizationMember;
@@ -30,6 +32,9 @@ interface UserTableRowProps {
   onRemove: () => void;
   callerRole?: string;
   onLicenseAction?: (action: MemberLicenseAction) => void;
+  /** BACKLOG-4293: present when the brokerage has an active group; adds the Group cell. */
+  groups?: MemberGroups;
+  onEditGroups?: () => void;
 }
 
 const ROLE_HUES: Record<Role, BadgeHue> = {
@@ -59,6 +64,8 @@ export default function UserTableRow({
   onRemove,
   callerRole,
   onLicenseAction,
+  groups,
+  onEditGroups,
 }: UserTableRowProps) {
   const displayName = formatUserDisplayName(memberNameFields(member), member.invited_email);
   const initials = getUserInitials(memberNameFields(member), member.invited_email);
@@ -107,6 +114,17 @@ export default function UserTableRow({
           {memberStatusLabel(member)}
         </Badge>
       </td>
+      {groups && (
+        <td className="px-4 py-3 text-sm text-gray-500" data-testid="group-cell">
+          {groups.ungrouped ? (
+            <Badge size="sm" hue="amber">{GROUP_TEXT.noGroup}</Badge>
+          ) : groups.list.length > 0 ? (
+            shortList(groups.list.map((g) => (g.part === 'reviewer' ? nameAsReviewerText(g.name) : g.name)))
+          ) : (
+            '-'
+          )}
+        </td>
+      )}
       <td className="px-4 py-3 text-sm text-gray-500">
         {member.joined_at
           ? formatDate(member.joined_at)
@@ -126,6 +144,7 @@ export default function UserTableRow({
               isCurrentUser={isCurrentUser}
               invitationToken={member.invitation_token}
               onEditRole={onEditRole}
+              onEditGroups={onEditGroups}
               onResendInvite={onResendInvite}
               onDeactivate={onDeactivate}
               onRemove={onRemove}
