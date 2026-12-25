@@ -7,6 +7,7 @@
  *   J  a click joins a running pass: one pass, its result, nothing queued after it
  *   R  a click with nothing running runs exactly one pass, whatever the timer's back-off or the 15 s limit say
  *   L  the time moves on success only, never on a failed pass; what it reads after a restart
+ *   G  the gap: after a click's pass ended, a click runs nothing for SYNC_NOW_GAP_MS
  *   N  every state in which no pass can run: its reason, and no pass starts
  */
 import { DRIVER, type TestDb } from "./helpers/sqlite";
@@ -14,7 +15,7 @@ import { dealId, enableUser, freshDb, insertDeal, PROJECT, USER_A, USER_B } from
 import { makeEngine, startAndPass, type Engine } from "./helpers/engine";
 import * as store from "../../db/cloudSyncDbService";
 import { recordInstallRemoved } from "../../db/cloudSyncTodoDbService";
-import { syncNowAnswer } from "../cloudSyncService";
+import { SYNC_NOW_GAP_MS, syncNowAnswer } from "../cloudSyncService";
 import { passSucceeded, type PassOutcome, type PassSummary } from "../runner";
 import type { CloudSyncNowResult } from "../../../types/ipc/window-api-cloud-sync";
 
@@ -141,7 +142,8 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       await e.service.syncNow();
       const once = sent();
       expect(once).toBe(1);
-      await e.service.syncNow();
+      e.clock.now = at(SYNC_NOW_GAP_MS);
+      expect(await e.service.syncNow()).toEqual({ state: "synced" });
       expect(sent()).toBe(1);
     });
   });
@@ -149,10 +151,10 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
   describe("L: last synced", () => {
     it("L1: a successful pass with nothing to send moves it (last saved does not)", async () => {
       const { e } = await synced();
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: START });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: START });
       e.clock.now = at(300_000);
       expect(await e.service.syncNow()).toEqual({ state: "synced" });
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: at(300_000).toISOString() });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: at(300_000).toISOString() });
       expect((await e.service.getView()).lastSavedAt).toBe(START);
     });
 
@@ -163,19 +165,22 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       expect(await e.service.syncNow()).toEqual({ state: "failed" });
       expect(e.service.runner!.lastSummary).toMatchObject({ outcome: "done", failed: 0, pull: { outcome: "failed" } });
       db.prepare("UPDATE transactions SET property_address = ? WHERE id = ?").run("3 New St", deal);
+      e.clock.now = at(310_000);
       e.server.override = (fn) => (fn === "cloud_upsert_deal" ? (DOWN as never) : undefined);
       expect(await e.service.syncNow()).toEqual({ state: "failed" });
       expect(e.service.runner!.lastSummary).toMatchObject({ outcome: "done", failed: 1 });
       e.server.override = null as never;
+      e.clock.now = at(320_000);
       // The deal waits for its retry time: the next pass skips it, so it is not a success either.
       expect(await e.service.syncNow()).toEqual({ state: "failed" });
       expect(e.service.runner!.lastSummary).toMatchObject({ outcome: "done", failed: 0, retryWaiting: 1 });
+      e.clock.now = at(330_000);
       countPasses(e).mockRejectedValueOnce(new Error("boom"));
       expect(await e.service.syncNow()).toEqual({ state: "failed" });
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: START });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: START });
       e.clock.now = at(600_000);
       expect(await e.service.syncNow()).toEqual({ state: "synced" });
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: at(600_000).toISOString() });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: at(600_000).toISOString() });
     });
 
     it("L2b: a failed count of waiting deals never fails the pass; it only is not a success", async () => {
@@ -189,7 +194,7 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       expect(await e.service.syncNow()).toEqual({ state: "failed" });
       count.mockRestore();
       expect(outcomes).toEqual([{ kind: "summary", outcome: "done" }]);
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: START });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: START });
     });
 
     it("L3: the time read makes no server call", async () => {
@@ -202,9 +207,9 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
     it("L4: after a restart it reads the last clean pass that saved something; not one from before Keepr Cloud was turned on here", async () => {
       const { db } = await synced();
       const again = makeEngine(db);
-      expect(await again.service.syncStatus()).toEqual({ lastSyncedAt: START });
+      expect(await again.service.syncStatus()).toMatchObject({ lastSyncedAt: START });
       db.prepare("UPDATE cloud_sync_settings SET local_confirmed_at = ?").run(at(1).toISOString());
-      expect(await again.service.syncStatus()).toEqual({ lastSyncedAt: null });
+      expect(await again.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
     });
 
     it("L5: off here, signed out, or another user: no time", async () => {
@@ -212,22 +217,144 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       e.session.userId = USER_B;
       e.authUser.id = USER_B;
       e.emit("saved", USER_B);
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: null });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
       e.session.userId = null;
       e.emit("cleared", null);
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: null });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
       e.session.userId = USER_A;
       e.emit("saved", USER_A);
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: START });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: START });
       db.prepare("UPDATE cloud_sync_settings SET enabled = 0").run();
-      expect(await e.service.syncStatus()).toEqual({ lastSyncedAt: null });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
+    });
+  });
+
+  describe("L: whose time, and a clock set back", () => {
+    const switchTo = (e: Engine, user: string) => {
+      e.session.userId = user;
+      e.authUser.id = user;
+      e.emit("saved", user);
+    };
+
+    it("L6: another user's sync is never shown: same launch and after a restart; not as \"last saved\" either", async () => {
+      const { db, e, deal } = await synced();
+      // B turned Keepr Cloud on here first; A's pass that saved something ended after that.
+      store.enableForUser(db, PROJECT, USER_B, { noticeVersion: 1, acceptedAt: "2026-11-01T00:00:00.000Z" }, at(-30_000));
+      db.prepare("UPDATE transactions SET property_address = ? WHERE id = ?").run("4 New St", deal);
+      e.clock.now = at(60_000);
+      expect(await e.service.syncNow()).toEqual({ state: "synced" });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: at(60_000).toISOString() });
+      expect(db.prepare("SELECT MAX(finished_at) AS at FROM cloud_sync_runs WHERE outcome = 'done' AND deals_done > 0").get()).toEqual({ at: at(60_000).toISOString() });
+
+      switchTo(e, USER_B);
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
+      const again = makeEngine(db, { user: USER_B });
+      again.clock.now = at(120_000);
+      expect(await again.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
+      const view = await again.service.getView();
+      expect(view.status).toBe("on");
+      expect(view.lastSavedAt).toBeNull();
+      // B's own first pass, and A again in the first launch: each their own time.
+      again.service.refreshSchedule();
+      await again.service.runner!.whenIdle();
+      expect(await again.service.syncStatus()).toMatchObject({ lastSyncedAt: at(120_000).toISOString() });
+      switchTo(e, USER_A);
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: at(60_000).toISOString() });
+    });
+
+    it("L7: a time later than now is not shown, in this launch and after a restart; the next success is", async () => {
+      const { db, e } = await synced();
+      e.clock.now = at(-1);
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
+      const again = makeEngine(db);
+      again.clock.now = at(-1);
+      expect(await again.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
+      again.clock.now = at(0);
+      expect(await again.service.syncStatus()).toMatchObject({ lastSyncedAt: START });
+      // Set back to before Keepr Cloud was turned on here: a real success still shows.
+      e.clock.now = at(-3_600_000);
+      expect(await e.service.syncNow()).toEqual({ state: "synced" });
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: at(-3_600_000).toISOString() });
+    });
+
+    it("L8: turned off and on again here: the time from before is gone", async () => {
+      const { e } = await synced();
+      e.clock.now = at(60_000);
+      expect((await e.service.turnOff()).success).toBe(true);
+      countPasses(e).mockResolvedValue({ outcome: "offline", done: 0, failed: 0 });
+      expect((await e.service.turnOn(1)).success).toBe(true);
+      expect(await e.service.syncStatus()).toMatchObject({ lastSyncedAt: null });
+    });
+  });
+
+  describe("G: the gap between clicks", () => {
+    it("G1: 20 clicks one after another run one pass, and the refused ones ask the server nothing", async () => {
+      const { e } = await synced();
+      const passes = countPasses(e);
+      const answers = [await e.service.syncNow()];
+      const calls = e.server.calls.length;
+      for (let i = 1; i < 20; i++) answers.push(await e.service.syncNow());
+      expect(answers).toEqual([{ state: "synced" }, ...Array(19).fill({ state: "recent" })]);
+      expect(passes).toHaveBeenCalledTimes(1);
+      expect(e.server.calls).toHaveLength(calls);
+    });
+
+    it("G2: a second click at any moment around the first one's pass never runs another", async () => {
+      const { e } = await synced();
+      const passes = countPasses(e);
+      const seconds: string[] = [];
+      for (let offset = 0; offset <= 150; offset++) {
+        e.clock.now = at((offset + 1) * SYNC_NOW_GAP_MS);
+        passes.mockClear();
+        const first = e.service.syncNow();
+        for (let i = 0; i < offset; i++) await Promise.resolve();
+        const [a, b] = await Promise.all([first, e.service.syncNow()]);
+        await settle();
+        expect([offset, a.state, passes.mock.calls.length]).toEqual([offset, "synced", 1]);
+        seconds.push(b.state);
+      }
+      // The offsets cover both sides of the pass's end: joined before it, refused after it.
+      expect([seconds[0], seconds.at(-1)]).toEqual(["synced", "recent"]);
+    });
+
+    it("G3: measured from the end, to the millisecond, after a failure as after a success; the status names what is left", async () => {
+      const { e } = await synced();
+      const passes = countPasses(e);
+      expect((await e.service.syncStatus()).waitMs).toBe(0);
+      passes.mockImplementationOnce(async () => {
+        e.clock.now = at(30_000); // the pass took 30 s
+        return { outcome: "unknown_state", done: 0, failed: 0 };
+      });
+      expect(await e.service.syncNow()).toEqual({ state: "failed" });
+      expect((await e.service.syncStatus()).waitMs).toBe(SYNC_NOW_GAP_MS);
+      e.clock.now = at(30_000 + SYNC_NOW_GAP_MS - 1);
+      expect((await e.service.syncStatus()).waitMs).toBe(1);
+      expect(await e.service.syncNow()).toEqual({ state: "recent" });
+      e.clock.now = at(30_000 + SYNC_NOW_GAP_MS);
+      expect((await e.service.syncStatus()).waitMs).toBe(0);
+      expect(await e.service.syncNow()).toEqual({ state: "synced" });
+      expect(passes).toHaveBeenCalledTimes(2);
+    });
+
+    it("G4: the timer's pass still runs inside the gap; a click that could not run starts none; a clock set back ends it", async () => {
+      const { e } = await synced();
+      e.online.value = false;
+      expect(await e.service.syncNow()).toEqual({ state: "cannot_run", reason: "offline" });
+      expect((await e.service.syncStatus()).waitMs).toBe(0);
+      e.online.value = true;
+      const passes = countPasses(e);
+      await e.service.syncNow();
+      await e.service.kick();
+      expect(passes).toHaveBeenCalledTimes(2);
+      e.clock.now = at(-3_600_000);
+      expect((await e.service.syncStatus()).waitMs).toBe(0);
     });
   });
 
   describe("N: no pass can run", () => {
     const CASES: Array<[string, (c: { db: TestDb; e: Engine }) => void, CloudSyncNowResult]> = [
       ["signed out", ({ e }) => ((e.session.userId = null), e.emit("cleared", null)), { state: "cannot_run", reason: "signed_out" }],
-      ["another account in the cloud session", ({ e }) => (e.authUser.id = USER_B), { state: "cannot_run", reason: "signed_out" }],
+      ["another account in the cloud session", ({ e }) => (e.authUser.id = USER_B), { state: "cannot_run", reason: "other_account" }],
       ["offline", ({ e }) => (e.online.value = false), { state: "cannot_run", reason: "offline" }],
       [
         "another computer is active",
@@ -276,7 +403,7 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
   it("every way a pass can end has its answer (a joined pass can end in any of them)", () => {
     const WANT: Record<PassOutcome, string> = {
       done: "synced", queued: "failed", unknown_state: "failed", stopped: "stopped",
-      idle: "off", not_enabled: "off", signed_out: "signed_out", identity_mismatch: "signed_out", wrong_account: "signed_out",
+      idle: "off", not_enabled: "off", signed_out: "signed_out", identity_mismatch: "other_account", wrong_account: "other_account",
       paused: "paused", blocked: "paused", needs_confirmation: "needs_confirmation", offline: "offline",
       other_project: "other_project", install_removed: "install_removed", other_computer: "other_computer",
     };

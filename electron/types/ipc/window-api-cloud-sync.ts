@@ -132,6 +132,8 @@ export type CloudSyncCannotSyncReason =
   | "off"
   | "needs_confirmation"
   | "signed_out"
+  /** The person is signed in to Keepr, but the cloud session belongs to another account. */
+  | "other_account"
   | "offline"
   | "other_computer"
   | "install_removed"
@@ -143,15 +145,19 @@ export type CloudSyncCannotSyncReason =
 
 /**
  * BACKLOG-4274: the answer to "Sync now", once the pass ended. "stopped": Keepr Cloud was turned off, or the person
- * signed out or locked Keepr, during the pass.
+ * signed out or locked Keepr, during the pass. "recent": nothing was run, the last "Sync now" ended moments ago
+ * (CloudSyncSyncStatus.waitMs).
  */
 export type CloudSyncNowResult =
-  | { state: "synced" | "failed" | "stopped" }
+  | { state: "synced" | "failed" | "stopped" | "recent" }
   | { state: "cannot_run"; reason: CloudSyncCannotSyncReason };
 
-/** BACKLOG-4274: ISO time the last successful pass finished, or null. */
+/** BACKLOG-4274: the "Sync now" row. */
 export interface CloudSyncSyncStatus {
+  /** ISO time this user's last successful pass finished, or null. */
   lastSyncedAt: string | null;
+  /** Milliseconds until "Sync now" can run a pass again; 0 when it can. */
+  waitMs: number;
 }
 
 export interface WindowApiCloudSync {

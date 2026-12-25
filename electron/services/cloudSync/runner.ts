@@ -302,6 +302,11 @@ export class CloudSyncRunner {
     return this.succeededAt.get(userId) ?? null;
   }
 
+  /** BACKLOG-4274: Keepr Cloud was just turned on here for this user: a time from before no longer counts. */
+  forgetLastSucceeded(userId: string): void {
+    this.succeededAt.delete(userId);
+  }
+
   /** BACKLOG-4273: when the last pass iteration started (ms since epoch), of any kind; null before the first. */
   lastPassStartedAtMs(): number | null {
     return this.lastPassStartMs;

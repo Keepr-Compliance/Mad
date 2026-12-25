@@ -49,7 +49,7 @@ async function click() {
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW });
   svc.syncNow.mockReset();
-  svc.syncStatus.mockReset().mockResolvedValue({ lastSyncedAt: ago(8 * MIN) });
+  svc.syncStatus.mockReset().mockResolvedValue({ lastSyncedAt: ago(8 * MIN), waitMs: 0 });
 });
 afterEach(() => jest.useRealTimers());
 
@@ -72,9 +72,11 @@ describe("the label's words", () => {
     [2 * D, "Synced 2 days ago"],
     [7 * D - 1, "Synced 6 days ago"],
     [7 * D, `Synced on ${new Date(NOW - 7 * D).toLocaleDateString()}`],
-    // The clock was set back after the pass.
+    // Two processes' clocks a moment apart; further ahead, the clock was set back after the pass.
     [-1, "Synced just now"],
-    [-3 * D, "Synced just now"],
+    [-MIN, "Synced just now"],
+    [-MIN - 1, "Not synced yet"],
+    [-3 * D, "Not synced yet"],
   ])("%d ms ago: %s", (ms, want) => {
     expect(syncedLabel(ago(ms), NOW)).toBe(want);
   });
@@ -91,12 +93,12 @@ describe("the row", () => {
     svc.syncStatus.mockImplementationOnce(() => new Promise((r) => (answer = r)));
     await show();
     expect(screen.queryByTestId("cloud-last-synced")).toBeNull();
-    await act(async () => answer({ lastSyncedAt: ago(8 * MIN) }));
+    await act(async () => answer({ lastSyncedAt: ago(8 * MIN), waitMs: 0 }));
     expect(label()).toBe("Synced 8 minutes ago");
     // Time passes with no new pass; then a background pass succeeds.
     await act(async () => void jest.advanceTimersByTime(MIN));
     expect(label()).toBe("Synced 9 minutes ago");
-    svc.syncStatus.mockResolvedValue({ lastSyncedAt: new Date(NOW + MIN).toISOString() });
+    svc.syncStatus.mockResolvedValue({ lastSyncedAt: new Date(NOW + MIN).toISOString(), waitMs: 0 });
     await act(async () => void jest.advanceTimersByTime(SYNC_STATUS_POLL_MS));
     expect(label()).toBe("Synced just now");
   });
@@ -117,7 +119,7 @@ describe("the row", () => {
     fireEvent.click(button());
     expect(svc.syncNow).toHaveBeenCalledTimes(1);
     expect(label()).toBe("Synced 8 minutes ago");
-    svc.syncStatus.mockResolvedValue({ lastSyncedAt: ago(0) });
+    svc.syncStatus.mockResolvedValue({ lastSyncedAt: ago(0), waitMs: 0 });
     await end({ state: "synced" });
     expect(label()).toBe("Synced just now");
     expect(line()).toBe("");
@@ -133,7 +135,7 @@ describe("the row", () => {
     expect(line()).toBe("Sync did not finish. Keepr will try again soon.");
     expect(label()).toBe("Synced 8 minutes ago");
     expect(button()).toBeEnabled();
-    svc.syncStatus.mockResolvedValue({ lastSyncedAt: ago(0) });
+    svc.syncStatus.mockResolvedValue({ lastSyncedAt: ago(0), waitMs: 0 });
     await act(async () => void jest.advanceTimersByTime(SYNC_STATUS_POLL_MS));
     expect(line()).toBe("");
   });
@@ -159,14 +161,16 @@ describe("the row", () => {
   });
 
   const SENTENCES: Record<CloudSyncCannotSyncReason, string> = {
-    off: "Turn on Keepr Cloud to sync.",
+    // The section says these itself.
+    off: "",
+    turning_off: "",
+    other_account: "",
     needs_confirmation: 'Click "Save this computer\'s deals" first.',
     signed_out: "Sign in to sync.",
     offline: "No internet connection.",
     other_computer: "Keepr Cloud is saving from another computer.",
     install_removed: 'Click "Save this computer\'s deals again" first.',
     other_project: "This profile saves to a different Keepr Cloud.",
-    turning_off: "Keepr Cloud is turning off.",
     update_needed: "Update Keepr to sync.",
     paused: "Keepr Cloud is paused.",
   };
@@ -182,6 +186,25 @@ describe("the row", () => {
     expect(line()).toBe(sentence);
     expect(button()).toBeEnabled();
     expect(label()).toBe("Synced 8 minutes ago");
+  });
+
+  it("after a sync the button stays disabled for as long as main says, then works; a reopened screen too", async () => {
+    await show();
+    const end = await click();
+    svc.syncStatus.mockResolvedValue({ lastSyncedAt: ago(0), waitMs: 9_000 });
+    await end({ state: "synced" });
+    expect(button()).toBeDisabled();
+    expect(button()).toHaveTextContent("Sync now");
+    await act(async () => void jest.advanceTimersByTime(8_999));
+    expect(button()).toBeDisabled();
+    await act(async () => void jest.advanceTimersByTime(1));
+    expect(button()).toBeEnabled();
+  });
+
+  it("a click main refused as too soon: no sentence", async () => {
+    await show();
+    await (await click())({ state: "recent" });
+    expect(line()).toBe("");
   });
 
   it("the sentences name the buttons as they are written", () => {

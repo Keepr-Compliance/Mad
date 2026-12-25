@@ -147,7 +147,10 @@ export function KeeprCloudSettings({
           </div>
         )}
 
-        {view.engineInstalled && <KeeprCloudSync status={view.status} busy={cloud.busy} onEnded={cloud.refresh} />}
+        {/* Off or turning off: the switch and its line above say what to do. */}
+        {view.engineInstalled && view.status !== "off" && view.status !== "turning_off" && (
+          <KeeprCloudSync status={view.status} busy={cloud.busy} onEnded={cloud.refresh} />
+        )}
 
         {view.engineInstalled && view.status === "needs_confirmation" && (
           <div className="flex items-center justify-between gap-4 rounded-lg border border-[#E6E4DF] bg-white px-5 py-4" data-testid="cloud-confirm">

@@ -19,6 +19,8 @@ export interface UseKeeprCloudSync {
   now: number;
   /** This row's own "Sync now" is running. */
   syncing: boolean;
+  /** A "Sync now" ended moments ago: main runs nothing for a click yet. */
+  waiting: boolean;
   /** How the last "Sync now" ended; null once a later pass succeeded or another action of the section started. */
   result: CloudSyncNowResult | null;
   syncNow: () => Promise<void>;
@@ -30,6 +32,8 @@ export function useKeeprCloudSync(status: CloudSyncStatus, busy: boolean, onEnde
     lastSyncedAt: null,
     now: Date.now(),
   });
+  // A new object per answer, so each answer sets its own timer.
+  const [wait, setWait] = useState<{ ms: number } | null>(null);
   const [syncing, setSyncing] = useState(false);
   // Kept with the "last synced" time it was given at: once that time moves, the result no longer applies.
   const [ended, setEnded] = useState<{ result: CloudSyncNowResult; lastSyncedAt: string | null } | null>(null);
@@ -46,6 +50,7 @@ export function useKeeprCloudSync(status: CloudSyncStatus, busy: boolean, onEnde
     // An answer that a later read overtook is not shown.
     if (mounted.current && mine === reads.current) {
       shown.current = at;
+      if (s) setWait(s.waitMs > 0 ? { ms: s.waitMs } : null);
       setLabel((prev) => ({ read: prev.read || s !== null, lastSyncedAt: at, now: Date.now() }));
     }
     return at;
@@ -59,6 +64,12 @@ export function useKeeprCloudSync(status: CloudSyncStatus, busy: boolean, onEnde
       clearInterval(handle);
     };
   }, [readStatus]);
+
+  useEffect(() => {
+    if (!wait) return;
+    const handle = setTimeout(() => setWait(null), wait.ms);
+    return () => clearTimeout(handle);
+  }, [wait]);
 
   // On open, and when Keepr Cloud is turned on, off or moved here.
   useEffect(() => {
@@ -89,5 +100,5 @@ export function useKeeprCloudSync(status: CloudSyncStatus, busy: boolean, onEnde
   }, [readStatus, onEnded]);
 
   const result = ended && ended.lastSyncedAt === label.lastSyncedAt ? ended.result : null;
-  return { ...label, syncing, result, syncNow };
+  return { ...label, syncing, waiting: wait !== null, result, syncNow };
 }

@@ -1,22 +1,33 @@
 /**
  * Settings › Keepr Cloud: when this computer last synced, and "Sync now" — BACKLOG-4274.
- * The button works in every state of the section; where no pass can run, one sentence says why.
+ * Not shown while Keepr Cloud is off or turning off. Where no pass can run, one sentence says why.
  */
 import React from "react";
 import { relativeAgo } from "../../../appCore/shell/syncPillState";
-import type { CloudSyncNowResult, CloudSyncStatus } from "../../../../electron/types/ipc/window-api-cloud-sync";
+import type { CloudSyncCannotSyncReason, CloudSyncNowResult, CloudSyncStatus } from "../../../../electron/types/ipc/window-api-cloud-sync";
 import { KEEPR_CLOUD_COPY as C } from "./keeprCloudCopy";
 import { useKeeprCloudSync } from "./useKeeprCloudSync";
 
-/** "Synced 8 minutes ago"; a time ahead of the clock (it was set back) reads "Synced just now". */
+/** No sentence where the section itself says it: the switch, or "Paused — Keepr will try again soon" above the row. */
+const CANNOT_SYNC_LINE: Readonly<Record<CloudSyncCannotSyncReason, string | null>> = {
+  ...C.cannotSync,
+  off: null,
+  turning_off: null,
+  other_account: null,
+};
+
+/** The two processes' clocks can differ slightly; a time further ahead than this means the clock was set back. */
+const CLOCK_TOLERANCE_MS = 60_000;
+
+/** "Synced 8 minutes ago"; no time, or one ahead of the clock, reads "Not synced yet". */
 export function syncedLabel(lastSyncedAt: string | null, now: number): string {
   const at = lastSyncedAt === null ? NaN : Date.parse(lastSyncedAt);
-  return Number.isNaN(at) ? C.notSyncedYet : C.synced(relativeAgo(at, now));
+  return Number.isNaN(at) || at - now > CLOCK_TOLERANCE_MS ? C.notSyncedYet : C.synced(relativeAgo(at, now));
 }
 
 function resultLine(result: CloudSyncNowResult | null): string | null {
   if (result?.state === "failed") return C.syncFailed;
-  if (result?.state === "cannot_run") return C.cannotSync[result.reason];
+  if (result?.state === "cannot_run") return CANNOT_SYNC_LINE[result.reason];
   return null;
 }
 
@@ -48,7 +59,7 @@ export function KeeprCloudSync({
       <button
         type="button"
         className="inline-flex h-9 flex-none items-center rounded-md border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={busy || sync.syncing}
+        disabled={busy || sync.syncing || sync.waiting}
         onClick={() => void sync.syncNow()}
       >
         {sync.syncing ? C.syncing : C.syncNow}

@@ -19,7 +19,7 @@ jest.mock("@/services/cloudSyncService", () => ({
     aiAppsDisconnect: async () => ({ success: true }),
     aiAppsOpen: async () => ({ success: true }),
     // BACKLOG-4274: the "Sync now" row inside the section.
-    syncStatus: async () => ({ lastSyncedAt: null }),
+    syncStatus: async () => ({ lastSyncedAt: null, waitMs: 0 }),
     listRemovedDeals: jest.fn(),
     listRemovedOnline: jest.fn(),
     restoreDeal: jest.fn(),
