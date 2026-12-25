@@ -120,10 +120,11 @@ export async function POST(req: Request): Promise<Response> {
     // BACKLOG-4284: whether it may use the checklist template tools (mcp_template_access), the third call beside them.
     // Only exactly {ok:true, templates:true} is true; a failure, a refusal, an older database or any other answer lists
     // neither template tool and changes nothing else.
-    // BACKLOG-4276 PR-3: whether the connection was granted 'mcp:team' (mcp_team_access), the fourth call beside them.
-    // Only exactly {ok:true, team:true} makes it a team connection (team tools only, lib/mcp/server.ts isTeamOf); a
-    // failure, a refusal or an older database is personal, and the database refuses every personal tool for a team
-    // connection. A team connection is never treated as able to write, read messages or use templates here.
+    // BACKLOG-4276: what the connection was granted (mcp_team_access), the fourth call beside them: team access,
+    // personal access, or both (migration 20261220200000). Before that migration the answer has no `personal` key and
+    // means one or the other. A failure, a refusal or any other answer is personal, and
+    // the database refuses every tool a connection was not granted. Writes, messages and templates need `personal`:
+    // mcp_message_access answers true for a team-only connection too, so its answer alone never lists a message tool.
     const args = { secret: cfg.secret, atDigest, resource: cfg.resource };
     const [wa, ma, ta, tm] = await Promise.all([
       writeAccess(cfg, args),
@@ -132,10 +133,16 @@ export async function POST(req: Request): Promise<Response> {
       teamAccess(cfg, args),
     ]);
     const team = tm.kind === 'ok' && tm.team === true;
-    const canWrite = !team && wa.kind === 'ok' && wa.write === true;
-    const canReadMessages = !team && ma.kind === 'ok' && ma.messages === true;
-    const canUseTemplates = !team && ta.kind === 'ok' && ta.templates === true;
-    const authInfo = { token: '', clientId: '', scopes: scopesFor(team, canWrite), extra: { atDigest, canWrite, canReadMessages, canUseTemplates, team } };
+    const personal = tm.kind === 'ok' ? (tm.personal ?? !tm.team) : true;
+    const canWrite = personal && wa.kind === 'ok' && wa.write === true;
+    const canReadMessages = personal && ma.kind === 'ok' && ma.messages === true;
+    const canUseTemplates = personal && ta.kind === 'ok' && ta.templates === true;
+    const authInfo = {
+      token: '',
+      clientId: '',
+      scopes: scopesFor(team, canWrite, personal),
+      extra: { atDigest, canWrite, canReadMessages, canUseTemplates, team, personal },
+    };
     // The SDK answers with a streamed body while the tools still run, so the in-flight slot ends with that body,
     // not when fetch returns.
     const res =

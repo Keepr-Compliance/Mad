@@ -523,6 +523,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20261220190000 (BACKLOG-4276 T5): pre-check (20261220180000 in the ledger, _mcp_team_visible at 20261220160000's
            # body, owner, mode, config, result type and ACL), post-check
            '20261220190000': ('$pre4276t5$', '$post4276t5$'),
+           # 20261220200000 (BACKLOG-4276 team connect): pre-check (20261220190000 in the ledger, the eight replaced bodies, seven
+           # dependencies, objects absent), the backfill (rows only), post-check
+           '20261220200000': ('$pre4276tc$', '$backfill4276tc$', '$post4276tc$'),
            # 20261221100000 (BACKLOG-4275 PR-1, files gate): pre-check (20261220190000 in the ledger, the four message
            # functions at their pinned bodies, no object of the migration present), post-check
            '20261221100000': ('$pre4275f1$', '$post4275f1$'),
@@ -1341,6 +1344,13 @@ PREDICTED_PREDICATE = {
     # 20261220130000: NOT measured; the deparse shape of a single IS NULL test
     'cloud_message_links_deal_sort_idx': '(removed_at IS NULL)',
 }
+# 20261220200000 (BACKLOG-4276 team connect): NOT measured (report only); written as the measured texts of the same shapes
+# (a list as cloud_autosave_settings_message_scope_ck, <> with OR as cloud_messages_text_thread_ck)
+PREDICTED_CHECKDEF.update({
+    'mcp_authorization_requests.mcp_authorization_requests_access_shown_ck': "CHECK ((access_shown = ANY (ARRAY['personal'::text, 'both'::text, 'team'::text])))",
+    'mcp_connections.mcp_connections_team_access_ck': "CHECK (((scope <> 'mcp:team'::text) OR team_access))",
+    'ai_app_connect_notices.ai_app_connect_notices_access_ck': 'CHECK ((personal OR team))',
+})
 CHECKDEF_TEXT = {**MEASURED_CHECKDEF, **PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}
 PREDICATE_TEXT = {**MEASURED_PREDICATE, **PREDICTED_PREDICATE, **MEASURED_PREDICATE_DRYRUN}
 assert not set(MEASURED_CHECKDEF_DRYRUN) & (set(MEASURED_CHECKDEF) | set(PREDICTED_CHECKDEF))
@@ -1576,7 +1586,8 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4268', '20261210100000'), ('final-4284r', '20261217100000'), ('final-4284w', '20261217110000'),
                 ('final-4284c', '20261217120000'), ('final-s3b1', '20261220100000'), ('final-4271sw', '20261220120000'), ('final-x3', '20261220130000'),
                 ('final-4276t1', '20261220150000'), ('final-4276t2', '20261220160000'), ('final-4276t3', '20261220170000'), ('final-4276t4', '20261220180000'),
-                ('final-4276t5', '20261220190000'), ('final-4275f1', '20261221100000'), ('final-4275f2', '20261221110000'),
+                ('final-4276t5', '20261220190000'), ('final-4276tc', '20261220200000'),
+                ('final-4275f1', '20261221100000'), ('final-4275f2', '20261221110000'),
                 ('final-4275f3', '20261221115000'), ('final-4276t6', '20261229110000'),
                 ('final-4295w1', '20261231100000'),
                 ('final-4297p1', '20270101100000')]
@@ -1589,9 +1600,10 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4271sw': 'a9f1301c4323db4afd2be9a7b96c4c0a', 'final-x3': '74372cee98ffef51777f0f5c7f2ff64a',
           'final-4276t1': 'a6afccbbe18fbb5c92355c0e40f3c091', 'final-4276t2': '7152fe365578ec1761e32402c23ba796', 'final-4276t3': 'cdb8dc1c4a59f4247ada808611b9d97b',
           'final-4276t4': '02944728f7c6769cdbeca7a64269b60f', 'final-4276t5': 'c9f541d685db2081ae81e29be1526e92',
-          'final-4275f1': '6eac8f2f66e716c9b19187963a241a4d', 'final-4275f2': 'e3855b9d357a1184ebc61c19ce89074e',
-          'final-4275f3': '0ac48323ec256ddce2cabb8c59d17c16', 'final-4276t6': '5fe7cc7d51a12b0cee496e66c9c2175e',
-          'final-4295w1': '48046c937ebb3ee482f8f3214ce8d639'}
+          'final-4276tc': '6bc4cdb0f60960467ca39383967b2781',
+          'final-4275f1': 'cc92b129553148113dbda34c09fdd483', 'final-4275f2': 'f7a1534e0a28e46d10fff7a9aa5ebb4d',
+          'final-4275f3': 'e2b5839b46cd11e1d57f3462aebc1c29', 'final-4276t6': '5f554cd7e5f7e0ce47c935dd2594c0b4',
+          'final-4295w1': 'fab7d06ab75be8d02cca72986118d286'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -1600,7 +1612,8 @@ FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final
               'final-x3': 'the named final final-x3.',
               'final-4276t1': 'the named final final-4276t1.', 'final-4276t2': 'the named final final-4276t2.',
               'final-4276t3': 'the named final final-4276t3.', 'final-4276t4': 'the named final final-4276t4.',
-              'final-4276t5': 'the named final final-4276t5.', 'final-4275f1': 'the named final final-4275f1.',
+              'final-4276t5': 'the named final final-4276t5.', 'final-4276tc': 'the named final final-4276tc.',
+              'final-4275f1': 'the named final final-4275f1.',
               'final-4275f2': 'the named final final-4275f2.', 'final-4275f3': 'the named final final-4275f3.',
               'final-4276t6': 'the named final final-4276t6.',
               'final-4295w1': 'the named final final-4295w1.',
@@ -2112,7 +2125,7 @@ for _k in RUN_ORDER:
         assert _old[0] and not _old[2], ('a file before QUALIFIED_FROM lost the old returns reader', _k)
         _dotted = [i for i, (kind, w) in WANT[_k].items() if kind in ('function returns', 'function result') and '.' in w]
         assert not _dotted, ('a file before QUALIFIED_FROM pins a schema-qualified result; move the boundary', _k, _dotted)
-assert len(QUALIFIED_FILES) == 22, QUALIFIED_FILES
+assert len(QUALIFIED_FILES) == 24, QUALIFIED_FILES
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files

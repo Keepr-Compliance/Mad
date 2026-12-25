@@ -189,6 +189,11 @@ describe('the list', () => {
 
   // BACKLOG-4263 PR-6: migration 20261118140000 adds `scope` (the stored grant); the answer without it stays valid
   it('a connection granted mcp:todos says it can change todos; one granted mcp:read says read only', async () => {
+    // without an access answer a row has no "Allowed" line (BACKLOG-4276), so both connections are answered here
+    mockAccess.mockResolvedValue({
+      data: { ok: true, connections: [{ id: CONNECTION_ID, messages: false }, { id: CONNECTION_ID_2, messages: false }] },
+      error: null,
+    });
     mockList.mockResolvedValue(
       listOk([connectionRow({ scope: 'mcp:todos' }), connectionRow({ id: CONNECTION_ID_2, provider: 'openai', client_name: 'ChatGPT', scope: 'mcp:read' })])
     );
@@ -209,6 +214,11 @@ describe('the list', () => {
   it.each([['an unknown scope', 'mcp:admin'], ['a null scope', null], ['a scope that is not text', 1]])(
     'one row with %s -> that row shows without an Allowed line; the list and its Disconnect buttons stay',
     async (_l, scope) => {
+      // without an access answer a row has no "Allowed" line (BACKLOG-4276), so both connections are answered here
+      mockAccess.mockResolvedValue({
+        data: { ok: true, connections: [{ id: CONNECTION_ID, messages: false }, { id: CONNECTION_ID_2, messages: false }] },
+        error: null,
+      });
       mockList.mockResolvedValue(listOk([connectionRow({ scope }), connectionRow({ id: CONNECTION_ID_2, scope: 'mcp:todos' })]));
       await renderPage();
       const [a, b] = rows();
@@ -395,12 +405,12 @@ describe('BACKLOG-4263 P11: message permission per connection, and the read log'
     ['an extra key on a row', { data: { ok: true, connections: [{ id: CONNECTION_ID, messages: true, x: 1 }] }, error: null }],
     ['messages not a boolean', { data: { ok: true, connections: [{ id: CONNECTION_ID, messages: 'true' }] }, error: null }],
     ['impersonating', { data: refused('impersonating'), error: null }],
-  ])('%s → the labels as before, no hint, the rows stay', async (_label, res) => {
+  ])('%s → no "Allowed" line and no hint, the rows stay', async (_label, res) => {
     mockList.mockResolvedValue(twoRows());
     mockAccess.mockResolvedValue(res);
     const { container } = await renderPage();
     expect(rows()).toHaveLength(2);
-    expect(allowed()).toEqual([AI_APPS.allowedRead, AI_APPS.allowedRead]);
+    expect(allowed()).toEqual([]);
     expect(hints()).toEqual([]);
     expect(container.textContent).not.toContain('raw database text');
   });

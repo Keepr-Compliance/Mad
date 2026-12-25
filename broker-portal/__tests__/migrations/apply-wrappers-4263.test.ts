@@ -158,6 +158,13 @@ const CASES: Array<{
     name: 'backlog_4276_team_visible_linear',
   },
   {
+    // BACKLOG-4276 team connect: range 20261220200000 to 20261220290000, claimed on the tracker
+    migration: 'supabase/migrations/20261220200000_backlog_4276_team_connect.sql',
+    apply: 'supabase/tests/backlog-4276-tc/apply-20261220200000.sql',
+    version: '20261220200000',
+    name: 'backlog_4276_team_connect',
+  },
+  {
     // BACKLOG-4276 q30: version 20261229100000, claimed on the tracker
     migration: 'supabase/migrations/20261229100000_backlog_4276_submissions_rows_linear.sql',
     apply: 'supabase/tests/backlog-4276-q30/apply-20261229100000.sql',

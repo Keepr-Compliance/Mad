@@ -157,6 +157,8 @@ describe('mcp_authorize_view return keys parity with the newest migration', () =
       message_scope: 'all',
       message_text_days: 90,
       message_email_days: 30,
+      // BACKLOG-4276 (migration 20261220200000, OFFER:shown): a boolean on every answer
+      team: false,
     };
     // A key the portal does not know gets a placeholder value; viewRequest must then refuse the answer.
     const answer = Object.fromEntries(keys.map((k) => [k, k in sample ? sample[k] : 'unknown']));
