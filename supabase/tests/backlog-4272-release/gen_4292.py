@@ -383,7 +383,10 @@ def raise_problems(files):
     bad = []
     for p, label in [(PREREAD, 'PREREAD 4292'), (POSTREAD, 'POSTREAD 4292')] + [(POSTCHECK[v], f'POSTCHECK 4292{TAG[v].upper()}') for v in VERSIONS] + [
             (RB_PREREAD[v], f'ROLLBACK PREREAD 4292{TAG[v].upper()}') for v in VERSIONS]:
-        if not files[p].endswith(TAIL.replace('{L}', label)):
+        # written out here, not taken from TAIL, so that a change of the generator's text is noticed too
+        end = files[p][files[p].rindex('\nSELECT CASE WHEN'):]
+        if not (end.startswith("\nSELECT CASE WHEN NOT EXISTS (SELECT 1 FROM bad) THEN 'ok'\n            ELSE ('" + label + " REFUSED: ' || (SELECT string_agg(b.d, ' | ' ORDER BY b.d) FROM bad b)")
+                and end.count('::integer::text END AS answer,\n') == 1 and end.count('\n') == 4 and end.endswith(';\n')):
             bad.append(f'{p}: does not end in the SELECT that raises when a finding exists')
     return bad
 
@@ -412,8 +415,11 @@ def term_problems(files):
 
 
 def static_problems():
+    r = reads()                                # judged before the rehearsal call is made from them
+    bad = raise_problems(r) + term_problems(r)
+    if bad:
+        return bad
     files = sql_files()
-    bad = raise_problems(files) + term_problems(files)
     for p, t in files.items():
         if not os.path.exists(os.path.join(REPO, p)) or rt(p) != t:
             bad.append(f'{p} differs from what gen_4292.py writes')
