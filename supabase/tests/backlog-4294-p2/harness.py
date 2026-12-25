@@ -439,6 +439,25 @@ _f, WEB_LIST = M.last_statement('web_list_deal_messages')
 _f, INACTIVE = M.last_statement('_cloud_install_inactive')
 _f, CLAIM = M.last_statement('cloud_blob_erase_claim')
 _f, UPLOAD = M.last_statement('cloud_upsert_messages')
+CLAIM_MD5 = M.md5(M.prosrc(CLAIM))     # 20270103100000 (BACKLOG-4275): the claim that also trims
+JOB_MAX_REMOVED = 2000
+# the job call only, before its first claim: the claim is the one its mutations are built from, and it finds little to do
+# beyond the fixture (README, "Before sending file 5")
+JOB_PREFLIGHT = f"""DO $job4294p2$
+DECLARE v_msgs bigint; v_links bigint; v_files bigint; v_body text;
+BEGIN
+  v_body := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_blob_erase_claim(boolean,integer,integer)'));
+  PERFORM pg_temp.fx_check('the erase claim is the one this file was written on', v_body = '{CLAIM_MD5}', v_body);
+  v_msgs := (SELECT count(*) FROM public.cloud_messages x WHERE x.removed_at < now() - interval '24 hours');
+  v_links := (SELECT count(*) FROM public.cloud_message_links x WHERE x.removed_at < now() - interval '24 hours');
+  v_files := (SELECT count(*) FROM public.cloud_message_files x WHERE x.removed_at < now() - interval '24 hours');
+  PERFORM pg_temp.fx_check('at most {JOB_MAX_REMOVED} old removed rows of a kind', greatest(v_msgs, v_links, v_files) <= {JOB_MAX_REMOVED}, format('messages %s, links %s, files %s', v_msgs, v_links, v_files));
+  PERFORM pg_temp.fx_check('nobody else has a stored file or is over a limit',
+    NOT EXISTS (SELECT 1 FROM public.cloud_blobs x WHERE x.uploaded_at IS NOT NULL AND x.purge_requested_at IS NULL AND x.owner_user_id NOT IN (pg_temp.f('AG'), pg_temp.f('BC')))
+    AND NOT EXISTS (SELECT 1 FROM public.cloud_autosave_settings x WHERE x.files_over_since IS NOT NULL), NULL);
+END
+$job4294p2$;
+"""
 _WEB_READ = "                                                coalesce(p_limit, 20), v_key, v_id, false);               /*WEB:files*/\n"
 _NO = "    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);\n"
 OLD_SCRUB = M.OLD[SCRUB]
@@ -570,5 +589,5 @@ def harness_files():
             f"-- Units: {', '.join(['clean'] + group(call))}.\n"
             f"-- Answer: ERROR P0001 {MARK} <json>; read it with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n"
             + GUARD + HELPERS + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\nINSERT INTO pg_temp.t_sql (k, v) VALUES\n"
-            + store + ";\n" + FIXTURE + fns + units_block(call, ['clean'] + group(call)))
+            + store + ";\n" + FIXTURE + (JOB_PREFLIGHT if kind == 'job' else '') + fns + units_block(call, ['clean'] + group(call)))
     return out

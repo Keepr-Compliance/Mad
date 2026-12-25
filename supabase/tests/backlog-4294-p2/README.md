@@ -22,9 +22,9 @@ Same signatures, owners, settings and grants (the two readers: owner `mcp_reader
 step, "off" would mean "removes messages".
 
 Not changed: which computer may save; `cloud_blob_erase_claim` (it still lists people, and each listed person is now one call
-that does nothing; BACKLOG-4275's migration 20270103100000 replaces that function, and neither depends on the other); the removal
+that does nothing; its present body is that of 20270103100000, which lists people the same way); the removal
 of rows removed for another reason; turning Keepr Cloud off. No edge function is deployed: the job already ends a person's
-round on `not_applicable` (`supabase/functions/cloud-blob-erase/handler.ts:255-262`, checked by `gen.py check`).
+round on `not_applicable` (`supabase/functions/cloud-blob-erase/handler.ts:260-267`, checked by `gen.py check`).
 
 ## If this version is no longer the newest
 
@@ -36,6 +36,12 @@ every applied version before it is applied anywhere: change `V` in `migration.py
 The read-only post-check and the calls hold the exact list of functions that name the active computer (`NAMES_ACTIVE`). If a
 migration that lands earlier adds one more, they go red: read the new function, then add its name. The migration itself checks
 only that no reader and not the erase step names it.
+
+## If the erase claim changes again
+
+`harness-4294p2-controls-3-job.sql` carries the text of `cloud_blob_erase_claim`, taken from the last migration that writes it. A merge
+that brings a newer one makes `gen.py check` say that this file differs: run `gen.py`, read what the new claim does, and take the new
+md5. The migration itself does not depend on the claim.
 
 ## Controls
 
@@ -71,7 +77,21 @@ SELECT (SELECT count(*) FROM public.cloud_messages WHERE removed_at < now() - in
        (SELECT count(*) FROM public.cloud_message_files WHERE removed_at < now() - interval '24 hours') AS files;
 ```
 
-**Stop if any of the three is above 2,000.** Why 2,000:
+**Stop if any of the three is above 2,000.** Since 20270103100000 the claim first trims people over a lowered attachment limit, so
+one more read:
+
+```sql
+SELECT (SELECT count(DISTINCT owner_user_id) FROM public.cloud_blobs WHERE uploaded_at IS NOT NULL AND purge_requested_at IS NULL) AS people_with_files,
+       (SELECT count(*) FROM public.cloud_autosave_settings WHERE files_over_since IS NOT NULL) AS people_over_limit;
+```
+
+**Stop if either is above 0.** The trim looks at each of those people, may lock their settings row until the call ends, and may use
+up to 3 s per claim: 12 claims would be 36 s in a call that has 25. The fixture's two people hold 10 bytes each and are not over.
+
+The file checks all of this itself before its first claim, and also that the claim's body is the one its mutations are built from; it
+then stops with `FIXTURE ... failed` and has changed nothing. Reading first saves the send.
+
+Why 2,000:
 
 - The file runs the live claim 12 times: 3 per unit, 4 units. Each claim takes up to 20,000 rows of each kind, in id order. Near
   20,000 of one kind the fixture's own row can fall outside the claim, and the call goes red although nothing is wrong. 2,000 is a
@@ -130,7 +150,7 @@ post-checks written into the migration and the rollback. `C_delete_copy` states 
   of the erase job that starts meanwhile waits. No other table-level lock.
 - **The call c3** (rolled back): no table-level lock, but it runs the erase job's live claim, which is not limited to the fixture:
   it locks and deletes up to 20,000 removed message, link and file rows of every person, and leases up to 500 stored files, until
-  the call ends. Rows somebody else holds are skipped. No stored object is touched: the job's file step is not part of the call.
+  the call ends. Rows somebody else holds are skipped. Its trim step can lock the settings row of a person over a lowered limit. No stored object is touched: the job's file step is not part of the call.
 - Row locks for the whole call: the one row each of `cloud_release_switches`, `mcp_settings` and `mcp_write_settings`; live rows of
   `cloud_blob_erase_runs`; the shared `mcp_rate_counters` row of app registrations.
 - Written by the calls themselves: `auth.users`, `users`, `organizations`, `organization_plans`, `organization_members`,

@@ -151,6 +151,8 @@ def static_problems(files, readme=None):
         bad.append('a refusal about erase runs is missing')
     if M.RB_LOCK not in rb or rb.index(M.RB_LOCK) > rb.index('DO $pre4294p2rb$'):
         bad.append('rollback: the erase runs are not locked before they are read')
+    if any((H.JOB_PREFLIGHT in files[f'{REL}/{f}']) != (k == 'job') for k, f in H.CALLS.values()):
+        bad.append('the job call does not check the claim and the row counts before its first claim')
     if 'cloud_blob_erase_claim(' in mig or 'scope_step_at' in mig or 'ALTER ' in mig or 'DROP ' in re.sub(r'--[^\n]*', '', mig):
         bad.append('migration: touches the claim, scope_step_at or a table, or drops something')
     act = MODEL.names_active(M.NEW)
@@ -256,6 +258,7 @@ def static_plants():
         ('a table change', sub(M.MIG, 'RESET ROLE;\n', 'RESET ROLE;\nALTER TABLE public.cloud_deals ADD COLUMN x integer;\n'), None, 'its statements are'),
         ('the rollback forgets the erase step', sub(rk, M.OLD[M.SCRUB], ''), None, 'rollback: cloud_blob_erase_scrub'),
         ('the rollback without its live-run refusal', sub(rk, M.RB_LIVE, ''), None, 'refusal about erase runs'),
+        ('the job call without its row counts', sub(f"{REL}/{H.CALLS['c3'][1]}", H.JOB_PREFLIGHT, ''), None, 'before its first claim'),
         ('a call with a COMMIT', sub(s0, H.GUARD, H.GUARD + 'COMMIT;\n'), None, 'COMMIT'),
         ('a call without the test-database guard', sub(s0, H.GUARD, ''), None, 'guard'),
         ('a pg_temp function called with too many arguments', {**base, s0: base[s0].replace("pg_temp.get_m('AG', 'MT')", "pg_temp.get_m('AG', 'MT', 1)", 1)}, None, 'pg_temp.get_m'),
@@ -333,7 +336,7 @@ def selftest(green_ok=False):
 
 
 LOCKS = {'harness': 'rolled back; SHARE on cloud_blob_erase_runs (the rollback under test), row locks',
-         'job': 'rolled back; NO table-level lock; row locks and deletes on EVERY owner\'s removed message, link and file rows',
+         'job': 'rolled back; NO table-level lock; row locks and deletes on EVERY owner\'s removed message, link and file rows (stops itself above 2,000 of a kind, or when anyone else has a stored file)',
          'apply': 'COMMITS; no table-level lock (pg_proc rows, pg_namespace row of public)', 'postcheck': 'read-only', 'rollback': 'COMMITS; SHARE on cloud_blob_erase_runs'}
 
 

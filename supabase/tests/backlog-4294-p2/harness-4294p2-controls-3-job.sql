@@ -1404,6 +1404,20 @@ BEGIN
   PERFORM pg_temp.fx_check('nothing scrubbed yet', (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('AG') AND m.removed_at IS NULL) = 6, NULL);
 END
 $fx4294p2$;
+DO $job4294p2$
+DECLARE v_msgs bigint; v_links bigint; v_files bigint; v_body text;
+BEGIN
+  v_body := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_blob_erase_claim(boolean,integer,integer)'));
+  PERFORM pg_temp.fx_check('the erase claim is the one this file was written on', v_body = '829744ad3c258c1b1694663b576d5a10', v_body);
+  v_msgs := (SELECT count(*) FROM public.cloud_messages x WHERE x.removed_at < now() - interval '24 hours');
+  v_links := (SELECT count(*) FROM public.cloud_message_links x WHERE x.removed_at < now() - interval '24 hours');
+  v_files := (SELECT count(*) FROM public.cloud_message_files x WHERE x.removed_at < now() - interval '24 hours');
+  PERFORM pg_temp.fx_check('at most 2000 old removed rows of a kind', greatest(v_msgs, v_links, v_files) <= 2000, format('messages %s, links %s, files %s', v_msgs, v_links, v_files));
+  PERFORM pg_temp.fx_check('nobody else has a stored file or is over a limit',
+    NOT EXISTS (SELECT 1 FROM public.cloud_blobs x WHERE x.uploaded_at IS NOT NULL AND x.purge_requested_at IS NULL AND x.owner_user_id NOT IN (pg_temp.f('AG'), pg_temp.f('BC')))
+    AND NOT EXISTS (SELECT 1 FROM public.cloud_autosave_settings x WHERE x.files_over_since IS NOT NULL), NULL);
+END
+$job4294p2$;
 CREATE FUNCTION pg_temp.u_clean() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; s0 text; s1 text; a jsonb; b jsonb; applied text; t text; n bigint;
 BEGIN
@@ -1716,6 +1730,7 @@ DECLARE
   v_rowless jsonb := '[]'::jsonb;
   v_owners jsonb := '[]'::jsonb;
   v_counts jsonb;
+  v_trim jsonb := '{}'::jsonb;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN
     RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
@@ -1758,6 +1773,15 @@ BEGIN
   ELSE
     DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
     DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- first: people over a lowered attachment limit lose their oldest online copies (the blobs fenced here are listed
+    -- below, in this run). An error undoes the trim only and is counted, and the erase goes on; a statement timeout is
+    -- not caught here, so the trim keeps a time budget of its own.
+    BEGIN
+      v_trim := public._cloud_files_trim(p_limit);                                           /*TRIM:call*/
+    EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/
+      v_trim := jsonb_build_object('trim_errors', 1);
+    END;
 
     -- a. messages removed more than 24 h ago (rows another call holds are skipped)
     SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
@@ -1854,7 +1878,7 @@ BEGIN
      ORDER BY s.active_since NULLS FIRST, s.user_id
      LIMIT 200) o;
 
-  v_counts := jsonb_build_object(
+  v_counts := v_trim || jsonb_build_object(
     'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
     'files_removed_with_message', v_n_dep,
     'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
@@ -1888,6 +1912,7 @@ DECLARE
   v_rowless jsonb := '[]'::jsonb;
   v_owners jsonb := '[]'::jsonb;
   v_counts jsonb;
+  v_trim jsonb := '{}'::jsonb;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN
     RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
@@ -1930,6 +1955,15 @@ BEGIN
   ELSE
     DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
     DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- first: people over a lowered attachment limit lose their oldest online copies (the blobs fenced here are listed
+    -- below, in this run). An error undoes the trim only and is counted, and the erase goes on; a statement timeout is
+    -- not caught here, so the trim keeps a time budget of its own.
+    BEGIN
+      v_trim := public._cloud_files_trim(p_limit);                                           /*TRIM:call*/
+    EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/
+      v_trim := jsonb_build_object('trim_errors', 1);
+    END;
 
     -- a. messages removed more than 24 h ago (rows another call holds are skipped)
     SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
@@ -2026,7 +2060,7 @@ BEGIN
      ORDER BY s.active_since NULLS FIRST, s.user_id
      LIMIT 200) o;
 
-  v_counts := jsonb_build_object(
+  v_counts := v_trim || jsonb_build_object(
     'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
     'files_removed_with_message', v_n_dep,
     'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
@@ -2086,6 +2120,7 @@ DECLARE
   v_rowless jsonb := '[]'::jsonb;
   v_owners jsonb := '[]'::jsonb;
   v_counts jsonb;
+  v_trim jsonb := '{}'::jsonb;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN
     RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
@@ -2128,6 +2163,15 @@ BEGIN
   ELSE
     DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
     DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- first: people over a lowered attachment limit lose their oldest online copies (the blobs fenced here are listed
+    -- below, in this run). An error undoes the trim only and is counted, and the erase goes on; a statement timeout is
+    -- not caught here, so the trim keeps a time budget of its own.
+    BEGIN
+      v_trim := public._cloud_files_trim(p_limit);                                           /*TRIM:call*/
+    EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/
+      v_trim := jsonb_build_object('trim_errors', 1);
+    END;
 
     -- a. messages removed more than 24 h ago (rows another call holds are skipped)
     SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
@@ -2224,7 +2268,7 @@ BEGIN
      ORDER BY s.active_since NULLS FIRST, s.user_id
      LIMIT 200) o;
 
-  v_counts := jsonb_build_object(
+  v_counts := v_trim || jsonb_build_object(
     'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
     'files_removed_with_message', v_n_dep,
     'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
@@ -2258,6 +2302,7 @@ DECLARE
   v_rowless jsonb := '[]'::jsonb;
   v_owners jsonb := '[]'::jsonb;
   v_counts jsonb;
+  v_trim jsonb := '{}'::jsonb;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN
     RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
@@ -2300,6 +2345,15 @@ BEGIN
   ELSE
     DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
     DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- first: people over a lowered attachment limit lose their oldest online copies (the blobs fenced here are listed
+    -- below, in this run). An error undoes the trim only and is counted, and the erase goes on; a statement timeout is
+    -- not caught here, so the trim keeps a time budget of its own.
+    BEGIN
+      v_trim := public._cloud_files_trim(p_limit);                                           /*TRIM:call*/
+    EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/
+      v_trim := jsonb_build_object('trim_errors', 1);
+    END;
 
     -- a. messages removed more than 24 h ago (rows another call holds are skipped)
     SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
@@ -2396,7 +2450,7 @@ BEGIN
      ORDER BY s.active_since NULLS FIRST, s.user_id
      LIMIT 200) o;
 
-  v_counts := jsonb_build_object(
+  v_counts := v_trim || jsonb_build_object(
     'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
     'files_removed_with_message', v_n_dep,
     'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
