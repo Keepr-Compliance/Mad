@@ -4,7 +4,8 @@
  * Three actions behind the `cloud-sync:ai-apps-*` channels:
  * - status: is the AI connection switched on (the portal's public metadata route), the address to paste into the
  *   app (that route's `resource`, validated and rebuilt), and which apps this user has connected
- *   (`mcp_list_my_connections`, migration 20261118140000:26-48).
+ *   (`mcp_list_my_connections`, migration 20261118140000:26-48). BACKLOG-4297: and whether this user's brokerage has
+ *   turned AI app connections off (`get_my_ai_connections_allowed`).
  * - disconnect: re-lists and calls `mcp_disconnect` (migration 20261112170000:968-991) once per active connection of
  *   that app's provider. The renderer names an app, never an id.
  * - open: opens one constant URL per app. The renderer names an app, never a URL.
@@ -33,6 +34,8 @@ export const MCP_PATH = "/api/mcp";
 export const METADATA_TIMEOUT_MS = 10_000;
 export const METADATA_BODY_CAP = 16 * 1024;
 const RESOURCE_MAX_CHARS = 200;
+/** The longest the status waits for the brokerage's answer; the list may still take its own time. */
+export const BROKERAGE_ANSWER_TIMEOUT_MS = 5_000;
 
 /** The subset of fetch this module uses (Electron `net.fetch` in production). */
 export type AiAppsFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -155,11 +158,32 @@ export async function listConnections(client: CloudClient): Promise<ConnectionLi
   return { ok: true, ids };
 }
 
+/**
+ * BACKLOG-4297: has a brokerage of this user turned AI app connections off? True only for exactly
+ * `{ok:true, allowed:false}`. No database has the function yet: a missing function, a refusal, a failure, any other
+ * answer and no answer in time are all "not known to be off", and the caller then shows what it showed before.
+ */
+export async function brokerageTurnedOff(client: CloudClient): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), BROKERAGE_ANSWER_TIMEOUT_MS);
+    });
+    const res = await Promise.race([client.call("get_my_ai_connections_allowed", {}), late]);
+    if (res === null || res.kind !== "ok") return false;
+    return Object.keys(res.body).length === 2 && res.body.ok === true && res.body.allowed === false;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The status answer, from a probe the caller holds (fresh, or reused between polls) and a fresh list. */
 export async function aiAppsStatus(deps: AiAppsDeps, probe: ServiceProbe): Promise<AiAppsStatus> {
-  const list = await listConnections(deps.client);
+  const [list, off] = await Promise.all([listConnections(deps.client), brokerageTurnedOff(deps.client)]);
   const connected = list.ok ? { claude: list.ids.claude.length > 0, chatgpt: list.ids.chatgpt.length > 0 } : null;
-  return { success: true, service: probe.service, address: probe.address, connected };
+  return { success: true, service: probe.service, address: probe.address, connected, ...(off ? { brokerageOff: true as const } : {}) };
 }
 
 /**

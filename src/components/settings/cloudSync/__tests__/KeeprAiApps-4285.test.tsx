@@ -442,4 +442,95 @@ describe("KeeprAiApps", () => {
     await settle();
     expect(calls()).toBe(2);
   });
+
+  describe("BACKLOG-4297: the brokerage has turned AI app connections off", () => {
+    const LINE = "Your brokerage has turned off AI app connections.";
+    const off = (s: AiAppsStatus): AiAppsStatus => ({ ...s, brokerageOff: true });
+    const line = () => screen.queryByTestId("ai-apps-line")?.textContent ?? null;
+
+    it("nothing connected: the line, both Connects disabled, a press opens nothing", async () => {
+      svc.aiAppsStatus.mockResolvedValue(off(NONE));
+      await mount();
+      expect(line()).toBe(LINE);
+      expect(connectBtn("Claude")).toBeDisabled();
+      expect(connectBtn("ChatGPT")).toBeDisabled();
+      fireEvent.click(connectBtn("Claude"));
+      expect(screen.queryByLabelText(C.addressLabel)).toBeNull();
+    });
+
+    it("one or both apps connected: the line shows, the apps stay Connected", async () => {
+      svc.aiAppsStatus.mockResolvedValue(off(CLAUDE));
+      const { unmount } = await mount();
+      expect(line()).toBe(LINE);
+      expect(screen.getByTestId("ai-app-claude-status")).toHaveTextContent(C.connected);
+      expect(connectBtn("ChatGPT")).toBeDisabled();
+      unmount();
+      svc.aiAppsStatus.mockResolvedValue(off(BOTH));
+      await mount();
+      expect(line()).toBe(LINE);
+      expect(screen.getByTestId("ai-app-chatgpt-status")).toHaveTextContent(C.connected);
+    });
+
+    it("Disconnect still works", async () => {
+      svc.aiAppsStatus.mockResolvedValue(off(CLAUDE));
+      await mount();
+      fireEvent.click(screen.getByRole("button", { name: C.menuAria("Claude") }));
+      const item = screen.getByRole("menuitem", { name: C.disconnectAria("Claude") });
+      expect(item).toBeEnabled();
+      fireEvent.click(item);
+      svc.aiAppsStatus.mockResolvedValue(off(NONE));
+      fireEvent.click(screen.getByRole("button", { name: C.disconnectButton }));
+      await settle();
+      expect(svc.aiAppsDisconnect.mock.calls).toEqual([["claude"]]);
+      expect(connectBtn("Claude")).toBeDisabled();
+      expect(line()).toBe(LINE);
+    });
+
+    it.each<CloudSyncStatus>(["on", "off", "turning_off", "paused", "not_active", "update_needed"])("view.status %s: this line, never the Keepr Cloud one", async (status) => {
+      svc.aiAppsStatus.mockResolvedValue(off(NONE));
+      await mount({ ...VIEW, status });
+      expect(line()).toBe(LINE);
+    });
+
+    it("it also comes before a list or an address that could not be read", async () => {
+      svc.aiAppsStatus.mockResolvedValue(off(UNKNOWN));
+      await mount();
+      expect(line()).toBe(LINE);
+    });
+
+    it("AI apps unavailable in this build stays first", async () => {
+      await mount({ ...VIEW, aiAppsAvailable: false });
+      expect(line()).toBe(C.aiOff);
+    });
+
+    it("ends a running wait: no waiting line, no panel, no further poll", async () => {
+      await mount();
+      await openClaude();
+      expect(waitingLine("Claude")).not.toBeNull();
+      svc.aiAppsStatus.mockResolvedValue(off(NONE));
+      await advance(5_000);
+      expect(waitingLine("Claude")).toBeNull();
+      expect(screen.queryByTestId("ai-app-claude-panel")).toBeNull();
+      expect(connectBtn("Claude")).toBeDisabled();
+      const at = calls();
+      await advance(60_000);
+      expect(calls()).toBe(at);
+    });
+
+    it("turned back on, seen at the next focus: Connect is back, with its panel closed", async () => {
+      await mount();
+      await openClaude();
+      svc.aiAppsStatus.mockResolvedValue(off(NONE));
+      await advance(5_000);
+      svc.aiAppsStatus.mockResolvedValue(NONE);
+      await advance(31_000);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await settle();
+      expect(line()).toBeNull();
+      expect(connectBtn("Claude")).toBeEnabled();
+      expect(screen.queryByTestId("ai-app-claude-panel")).toBeNull();
+    });
+  });
 });
