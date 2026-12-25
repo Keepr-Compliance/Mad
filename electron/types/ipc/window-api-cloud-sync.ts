@@ -115,6 +115,11 @@ export interface AiAppsStatus {
   address: string | null;
   /** Which apps this user has connected; null when unknown (never read as "not connected"). */
   connected: Record<AiAppId, boolean> | null;
+  /**
+   * BACKLOG-4297: this user's brokerage has turned AI app connections off. There only when the server said exactly that;
+   * a server without the function, a failure or any other answer leaves it out.
+   */
+  brokerageOff?: true;
 }
 
 /** BACKLOG-4273: accepted, or skipped with the reason (off, a pass running, backed off, a pass started < 15 s ago). */

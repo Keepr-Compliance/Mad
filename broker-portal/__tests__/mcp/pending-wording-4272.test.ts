@@ -199,9 +199,10 @@ describe('the pending-wording registry', () => {
       ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
       ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297 (not served yet)
       ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297
+      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297
+      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297
+      ['ai_conn_apps_empty_off', 'CONN-P1'], // BACKLOG-4297
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -251,7 +252,7 @@ describe('the pending-wording registry', () => {
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20, T-1..T-8 on 2026-12-23 (BACKLOG-4284), the first BACKLOG-4276 texts on 2026-12-23, and TEAM-S7 (the switch card's saving text) and the ten BOTH-*, APPS-* and REFUSED-* texts on 2026-12-24.
-  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25.
+  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25 (CONN-P1 by the lane, see its line).
   // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
@@ -436,6 +437,8 @@ describe('the pending-wording registry', () => {
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
+    // BACKLOG-4297 CONN-P1: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 76adb553)
+    ['ai_conn_apps_empty_off', 'You have no AI apps connected.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
@@ -600,12 +603,20 @@ describe('the pending-wording registry', () => {
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
   });
 
-  it('the BACKLOG-4297 texts (CONN-*) are approved and not served anywhere yet', () => {
-    const keys = Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'));
-    expect(keys).toEqual(['ai_conn_switch_title', 'ai_conn_switch_line', 'ai_conn_refused_tool', 'ai_conn_refused_connect', 'ai_conn_desktop_off']);
-    for (const k of keys) {
+  it('the BACKLOG-4297 texts (CONN-*) are approved; each is served from the one file its entry names, the two card texts nowhere yet', () => {
+    const files: Record<string, string[]> = {
+      ai_conn_switch_title: [],
+      ai_conn_switch_line: [],
+      ai_conn_refused_tool: ['lib/mcp/tools/text.ts'],
+      ai_conn_refused_connect: ['lib/mcp/account/messages.ts'],
+      ai_conn_desktop_off: ['lib/mcp/account/messages.ts'],
+      ai_conn_apps_empty_off: ['lib/mcp/account/messages.ts'],
+    };
+    expect(Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'))).toEqual(Object.keys(files));
+    for (const [k, places] of Object.entries(files)) {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
-      expect([k, e.approved, e.servedAt.startsWith('NOT SERVED YET'), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, []]);
+      const says = places.length === 0 ? e.servedAt.startsWith('NOT SERVED YET') : e.servedAt.startsWith(`${places[0]};`);
+      expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
     }
   });
 

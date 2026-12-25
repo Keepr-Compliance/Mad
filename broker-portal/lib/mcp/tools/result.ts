@@ -39,6 +39,7 @@ export function fromDatabase(res: DataToolResult): CallToolResult {
       case 'read_only':
       case 'computer_not_active':
       case 'reconnect_needed':
+      case 'org_off':
         return toolError(TOOL_MESSAGES[res.error]);
       default:
         return toolError(TOOL_MESSAGES.unavailable);
