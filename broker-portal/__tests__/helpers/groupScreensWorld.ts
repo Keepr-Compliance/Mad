@@ -188,7 +188,7 @@ function callRpc(name: string, args: Row): unknown {
 
 function rowsOf(table: string): Row[] {
   if (table === 'organization_members') return [...world.members, ...OTHER.members];
-  if (table === 'organization_groups') return [...world.groups, ...OTHER.groups];
+  if (table === 'organization_groups') return [...OTHER.groups, ...world.groups];
   if (table === 'organization_group_members') return [...world.groupMembers, ...OTHER.groupMembers];
   if (table === 'organizations') return [{ id: ORG, name: 'Example Realty', max_seats: null, personal_owner_user_id: world.personalOwner }];
   throw new Error(`groupScreensWorld: table ${table} not modelled`);

@@ -386,6 +386,34 @@ describe("a create whose answer never came", () => {
     expect(rosterOf(world.groups[0].id as string)).toEqual({ alex: 'agent' });
   });
 
+  it('the server had stored the people too, and the list is edited before the look-up works: saved, not called a change by someone else', async () => {
+    mockLost.create = true;
+    await openSettings();
+    await fillIn();
+    world.beforeRpc = (name) => {
+      if (name === 'set_organization_group_members') world.fail = { organization_groups: { code: '57014', message: 'timeout' } };
+    };
+    jest.useFakeTimers();
+    const click = (name: string) => act(async () => button(name).click());
+    try {
+      await click('Save');
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      expect(button('Save')).toBeDisabled();
+      await click('Remove Alex Agent');
+      world.beforeRpc = null;
+      world.fail = {};
+      await act(async () => jest.advanceTimersByTimeAsync(CHECK_AGAIN_MS));
+      expect(within(dialog()).queryByRole('alert')).toBeNull();
+      await click('Save');
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+    } finally {
+      jest.useRealTimers();
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(live()).toEqual(['North office']);
+    expect(rosterOf(world.groups[0].id as string)).toEqual({});
+  });
+
   it('someone else made a group of that name: not taken over, the name is refused', async () => {
     await openSettings();
     await fillIn();

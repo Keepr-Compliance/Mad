@@ -150,6 +150,9 @@ describe('findCreatedGroup', () => {
 
   it("the caller's group of that name in another brokerage is not taken for it", async () => {
     expect(await findCreatedGroup(['Harbor'], [])).toEqual({ ok: true, group: null });
+    // Nor does it hide the one made here.
+    world.groups.push(groupRow(GROUP.east, 'Harbor', null, id('drew')));
+    expect(await findCreatedGroup(['Harbor'], [])).toMatchObject({ ok: true, group: { id: GROUP.east } });
   });
 
   it('the groups cannot be read: says so, never "none"', async () => {

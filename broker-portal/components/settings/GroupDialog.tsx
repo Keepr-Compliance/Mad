@@ -113,8 +113,8 @@ export function GroupDialog({ group, people: peopleNow, liveCount, groupIds, onC
   }
 
   type Made = { id: string } & GroupSnapshot;
-  /** What became of the unanswered creates: the group one of them made, none, or not readable. */
-  async function lookUp(): Promise<{ made: Made | null } | { error: string }> {
+  /** What became of the unanswered creates: the group one of them made (`stored`: its people too), none, or not readable. */
+  async function lookUp(): Promise<{ made: Made | null; stored?: boolean } | { error: string }> {
     const sent = unanswered.current;
     const r = await findCreatedGroup(sent.map((s) => s.name), knownIds).catch(() => ({ ok: false as const, error: 'not_read' }));
     if (!r.ok) return { error: r.error };
@@ -122,7 +122,7 @@ export function GroupDialog({ group, people: peopleNow, liveCount, groupIds, onC
     const { id, name: storedName, members } = r.group;
     // The same call may have stored its people too. Anything else in the list is not from here: then the save says so.
     const ours = sent.some((s) => storedAs(members, s.rows));
-    return { made: { id, name: storedName, members: ours ? members : [] } };
+    return { made: { id, name: storedName, members: ours ? members : [] }, stored: ours };
   }
 
   // Keeps trying while the groups cannot be read; Save stays off meanwhile.
@@ -138,7 +138,7 @@ export function GroupDialog({ group, people: peopleNow, liveCount, groupIds, onC
         return;
       }
       if (r.made) setSaved(r.made);
-      setError(groupErrorText(r.made ? 'people_not_saved' : 'failed'));
+      setError(r.stored ? null : groupErrorText(r.made ? 'people_not_saved' : 'failed'));
       setUnknown(false);
       router.refresh();
     };
