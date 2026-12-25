@@ -1,0 +1,347 @@
+{
+ "deal_first": {
+  "organization_id": null,
+  "property_address": "12 Main St, Springfield",
+  "property_street": "12 Main St",
+  "property_city": "Springfield",
+  "property_state": "IL",
+  "property_zip": "00000",
+  "transaction_type": "purchase",
+  "status": "active",
+  "started_at": "2026-12-01T00:00:00.000Z",
+  "closed_at": null,
+  "detection_status": "confirmed",
+  "detection_source": "manual",
+  "detection_confidence": null,
+  "detection_method": null,
+  "reviewed_at": null,
+  "local_created_at": "2026-12-01T09:00:00.000Z",
+  "lock_reason": null,
+  "texts_outside_window_count": null,
+  "details": {
+   "v": 1,
+   "listing_price": 510000,
+   "sale_price": 500000,
+   "earnest_money_amount": null,
+   "commission_offered_rate": null,
+   "commission_actual_rate": null,
+   "commission_gross_amount": null,
+   "mutual_acceptance_date": null,
+   "inspection_deadline": null,
+   "financing_deadline": null,
+   "closing_deadline": "2027-02-01",
+   "representation_start_date": null,
+   "stage": null,
+   "submission_status": "not_submitted",
+   "export_status": "not_exported"
+  },
+  "local_id": "deal-4294",
+  "source_install_id": "00000000-0000-0000-0000-000000000000",
+  "content_hash": "b4bd0b4a7ad237c3e0576d7fcd1eecd634fb50e24c7ead4ab82a3be676633fd4",
+  "source_updated_at": "2027-01-05T10:00:00.000Z"
+ },
+ "people_first": [
+  {
+   "local_contact_id": "ct-4294-1",
+   "role": "buyer",
+   "role_category": "client",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": null,
+   "display_name": "Robin Marsh",
+   "company": "ExampleCo",
+   "emails": [
+    {
+     "email": "robin@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [
+    {
+     "e164": "+15555550101",
+     "display": "+15555550101",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-1",
+   "content_hash": "3c40062e1e76c840d20d9b7d4b822aa9fe084fa51cff1e90b6a7d31ae6759950"
+  },
+  {
+   "local_contact_id": "ct-4294-2",
+   "role": "seller_agent",
+   "role_category": "agent",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": null,
+   "display_name": "Gina Example",
+   "company": null,
+   "emails": [
+    {
+     "email": "gina@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-2",
+   "content_hash": "613d6425e1882ec0f59698cb716ef893436993ff980f1d17b69a585f042b1a5c"
+  }
+ ],
+ "deal_price": {
+  "organization_id": null,
+  "property_address": "12 Main St, Springfield",
+  "property_street": "12 Main St",
+  "property_city": "Springfield",
+  "property_state": "IL",
+  "property_zip": "00000",
+  "transaction_type": "purchase",
+  "status": "active",
+  "started_at": "2026-12-01T00:00:00.000Z",
+  "closed_at": null,
+  "detection_status": "confirmed",
+  "detection_source": "manual",
+  "detection_confidence": null,
+  "detection_method": null,
+  "reviewed_at": null,
+  "local_created_at": "2026-12-01T09:00:00.000Z",
+  "lock_reason": null,
+  "texts_outside_window_count": null,
+  "details": {
+   "v": 1,
+   "listing_price": 510000,
+   "sale_price": 495000,
+   "earnest_money_amount": null,
+   "commission_offered_rate": null,
+   "commission_actual_rate": null,
+   "commission_gross_amount": null,
+   "mutual_acceptance_date": null,
+   "inspection_deadline": null,
+   "financing_deadline": null,
+   "closing_deadline": "2027-02-01",
+   "representation_start_date": null,
+   "stage": null,
+   "submission_status": "not_submitted",
+   "export_status": "not_exported"
+  },
+  "local_id": "deal-4294",
+  "source_install_id": "00000000-0000-0000-0000-000000000000",
+  "content_hash": "45e3dbe98087f7205e4ab50b98526f4d542cecf6037a5c9fb906577baa8f52ad",
+  "source_updated_at": "2027-01-05T10:00:00.000Z"
+ },
+ "deal_address": {
+  "organization_id": null,
+  "property_address": "14 Main St, Shelbyville",
+  "property_street": "14 Main St",
+  "property_city": "Shelbyville",
+  "property_state": "IL",
+  "property_zip": "00000",
+  "transaction_type": "purchase",
+  "status": "active",
+  "started_at": "2026-12-01T00:00:00.000Z",
+  "closed_at": null,
+  "detection_status": "confirmed",
+  "detection_source": "manual",
+  "detection_confidence": null,
+  "detection_method": null,
+  "reviewed_at": null,
+  "local_created_at": "2026-12-01T09:00:00.000Z",
+  "lock_reason": null,
+  "texts_outside_window_count": null,
+  "details": {
+   "v": 1,
+   "listing_price": 510000,
+   "sale_price": 495000,
+   "earnest_money_amount": null,
+   "commission_offered_rate": null,
+   "commission_actual_rate": null,
+   "commission_gross_amount": null,
+   "mutual_acceptance_date": null,
+   "inspection_deadline": null,
+   "financing_deadline": null,
+   "closing_deadline": "2027-02-01",
+   "representation_start_date": null,
+   "stage": null,
+   "submission_status": "not_submitted",
+   "export_status": "not_exported"
+  },
+  "local_id": "deal-4294",
+  "source_install_id": "00000000-0000-0000-0000-000000000000",
+  "content_hash": "4a46cb60a4deca35d4e14a97391a38eb8b21b164371707dffcf6b271940ceddf",
+  "source_updated_at": "2027-01-05T10:00:00.000Z"
+ },
+ "people_notes_role": [
+  {
+   "local_contact_id": "ct-4294-1",
+   "role": "co_buyer",
+   "role_category": "client",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": "Prefers texts",
+   "display_name": "Robin Marsh",
+   "company": "ExampleCo",
+   "emails": [
+    {
+     "email": "robin@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [
+    {
+     "e164": "+15555550101",
+     "display": "+15555550101",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-1",
+   "content_hash": "ba472cdeb1a75a18f503f03eab695e55ebb14189355c6069c8b36018deda2f97"
+  },
+  {
+   "local_contact_id": "ct-4294-2",
+   "role": "seller_agent",
+   "role_category": "agent",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": null,
+   "display_name": "Gina Example",
+   "company": null,
+   "emails": [
+    {
+     "email": "gina@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-2",
+   "content_hash": "613d6425e1882ec0f59698cb716ef893436993ff980f1d17b69a585f042b1a5c"
+  }
+ ],
+ "people_identity": [
+  {
+   "local_contact_id": "ct-4294-1",
+   "role": "co_buyer",
+   "role_category": "client",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": "Prefers texts",
+   "display_name": "Robin Marsh",
+   "company": "OtherCo",
+   "emails": [
+    {
+     "email": "robin@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [
+    {
+     "e164": "+15555550101",
+     "display": "+15555550101",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-1",
+   "content_hash": "fe553dcfe6af1416ae759947a1c15387cebab026599c71117a1909af4f70b86d"
+  },
+  {
+   "local_contact_id": "ct-4294-2",
+   "role": "seller_agent",
+   "role_category": "agent",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": null,
+   "display_name": "Gina Example",
+   "company": "GinaCo",
+   "emails": [
+    {
+     "email": "gina@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-2",
+   "content_hash": "96c36ddd3ba3d023af582a334750e70c07aa7b745dd59468645d903f0b39530d"
+  }
+ ],
+ "people_withheld": [
+  {
+   "local_contact_id": "ct-4294-1",
+   "role": "co_buyer",
+   "role_category": "client",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": "Prefers texts",
+   "display_name": "Robin Marsh",
+   "company": "OtherCo",
+   "emails": [
+    {
+     "email": "robin@example.test",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "phones": [
+    {
+     "e164": "+15555550101",
+     "display": "+15555550101",
+     "is_primary": true,
+     "label": null
+    }
+   ],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": false,
+   "local_id": "pt-4294-1",
+   "content_hash": "fe553dcfe6af1416ae759947a1c15387cebab026599c71117a1909af4f70b86d"
+  },
+  {
+   "local_contact_id": "ct-4294-2",
+   "role": "seller_agent",
+   "role_category": "agent",
+   "specific_role": null,
+   "is_primary": false,
+   "notes": null,
+   "display_name": null,
+   "company": null,
+   "emails": [],
+   "phones": [],
+   "contact_source": "manual",
+   "contact_deleted": false,
+   "removed_reason": null,
+   "details_withheld": true,
+   "local_id": "pt-4294-2",
+   "content_hash": "f9fe885c2ebe2e5c674aee6079428769ad6d772819e4747907c5893dacc2eea7"
+  }
+ ]
+}

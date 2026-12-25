@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""BACKLOG-4294 phase 1: writes and checks migration 20270106100000 (history of deal details and people in Keepr Cloud, off
+by default), its apply file, rollback, read-only post-check, the rolled-back controls and the two-session files.
+
+  migration.py   the texts of the migration, rollback and post-check
+  harness.py     the hosted-test calls and the mutations
+  payloads.json  what the desktop's projection sends (written by cloudSyncDealParts-4294.test.ts)
+
+  python3 -I gen.py                         write the files
+  python3 -I gen.py check                   regenerate in memory; fail if a written file differs or a static rule is red
+  python3 -I gen.py bodies                  every body md5
+  python3 -I gen.py sends                   the call files in send order, with md5 and size
+  python3 -I gen.py footprint               the tables a call file writes
+  python3 -I gen.py model                   the offline model: every mutation, and which named checks it can decide
+  python3 -I gen.py judge <answers> [s0]    verdict on the saved answers (all calls, or s0 alone)
+  python3 -I gen.py selftest [--control-green-ok]   planted answers, static plants, every mutation proven to apply and, where
+                                                    the model can decide it, proven to turn its checks red
+                                                    (--control-green-ok: the negative control, exits 1)
+"""
+import copy
+import importlib.util
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+H = _load('harness_4294', os.path.join(HERE, 'harness.py'))
+M, H1 = H.M, H.H1
+G97 = _load('gen_4297_for_4294', os.path.join(HERE, '..', 'backlog-4297', 'gen.py'))   # pg_temp_problems, unwrap
+V, REL, MARK = M.V, M.REL, H.MARK
+README = f'{REL}/README.md'
+SECTION = '## Locks and tables written'
+
+
+def all_files():
+    return {**M.FILES, **H.harness_files(), **H.race_files()}
+
+
+# ------------------------------------------------------------------------------------------------ the offline model
+# A line-by-line port of the three replaced functions, _cloud_deal_history_add and _cloud_deal_history_purge that takes its
+# behaviour from the SQL TEXT it is given: a mutated statement gives a mutated model. It knows nothing of PostgreSQL itself:
+# privileges, foreign keys, exceptions, locks and the rollback are decided only on the database.
+DB_ONLY = {'T_applied', 'T_script_ran', 'C_no_api_role', 'C_turn_off_erases', 'C_delete_for_good_erases', 'C_rerun_refused',
+           'C_rb_refuses_on', 'C_rb_refuses_rows', 'C_rb_runs'}
+NOW, DAY = 1000, 1
+
+
+class Model:
+    def __init__(self, stmts):
+        g = lambda fn, pat: re.search(pat, stmts[fn], re.S)
+        d, y, t, a, p = (stmts[f] for f in M.REPLACED + M.ADDED)
+        on = g('cloud_upsert_deal', r'v_hist := ([^;]*);').group(1)
+        self.d_first, self.d_switch, self.d_extra = 'd.version > 0' not in on, M.SWITCH in on, "'part_meta', d.part_meta)" in d
+        self.d_always = "IF v_status = 'applied' THEN" not in d
+        self.p_switch = M.SWITCH in g('cloud_upsert_parties', r'v_on := ([^;]*);').group(1)
+        self.p_first = 'cur.version > 0' not in g('cloud_upsert_parties', r'v_hist := ([^;]*);').group(1)
+        self.erase = 'IF v_withheld' in y and 'DELETE FROM public.cloud_deal_history' in y
+        self.erase_on = 'IF v_withheld AND v_on THEN' in y
+        self.erase_copy = "SET old_value = h.old_value - 'identity'" in y
+        begin = '-- REMOVED-PERSON:begin'
+        arm = t.index("UPDATE public.cloud_deal_parties SET removed_at = now()")
+        spots = [m.start() for m in re.finditer(re.escape(begin), t)]
+        gate = t.index("IF p_kind = 'party' THEN")
+        self.copy_before = any(gate < s < arm for s in spots)
+        self.copy_after = any(s > arm for s in spots)
+        self.copy_repeat = any(s < gate for s in spots)
+        self.t_switch = all(M.SWITCH in t[s:t.index('-- REMOVED-PERSON:end', s)] for s in spots)
+        self.cleared = re.findall(r'(\w+) = NULL', t[arm:t.index('WHERE id = v_row_id', arm)])
+        self.parts = {'deal': {}, 'party': {}}
+        for e, part, fields in re.findall(r"\('(deal|party)', '(\w+)', ARRAY\[([^\]]*)\]\)", a):
+            self.parts[e][part] = [f.strip()[1:-1] for f in fields.split(',')]
+        self.guard, self.compare, self.hide = M.ADD_OWNER in a, 'v_diff := o IS DISTINCT FROM n;' in a, M.ADD_WITHHELD in a
+        self.row_if = g('_cloud_deal_history_add', r"IF v_diff AND p_outcome (= 'changed'|<> 'removed') THEN").group(1)
+        rule = lambda pat: re.search(pat, p, re.S)
+        self.r_copy, self.r_copy_age = bool(rule(r"WHERE h\.part = 'removed'")), bool(rule(r"WHERE h\.part = 'removed' AND h\.received_at < v_cut"))
+        self.r_gone = 'p.removed_at < v_cut' in p
+        self.r_50 = 'k.rn > 50 AND' in p
+        self.on, self.deals, self.people, self.hist, self.uid = False, {}, {}, [], None
+
+    def at(self, row, f):
+        x = row
+        for k in f.split('.'):
+            x = (x or {}).get(k)
+        return x
+
+    def add(self, owner, who, old, new, outcome):
+        if self.guard and owner != self.uid:
+            raise PermissionError
+        meta, snap = copy.deepcopy(old.get('part_meta') or {}), {}
+        bump = lambda k: meta.setdefault(k, {'rev': 1}).update(rev=meta[k]['rev'] + 1) or meta[k]['rev']
+        ins = lambda part, rev, o, n, how: self.hist.append(dict(owner=owner, who=who, part=part, rev=rev, old=copy.deepcopy(o), new=copy.deepcopy(n), outcome=how, at=NOW))
+        for part, fields in self.parts['deal' if who == 'deal' else 'party'].items():
+            o, n = {f: self.at(old, f) for f in fields}, {f: self.at(new, f) for f in fields}
+            diff = o != n if self.compare else True
+            if part == 'identity' and self.hide and new.get('details_withheld') is True:
+                o = n = {'details_withheld': True}
+            snap[part] = o
+            rev = bump(part) if diff else None
+            if diff and (outcome == 'changed' if self.row_if.startswith('=') else outcome != 'removed'):
+                ins(part, rev, o, n, 'changed')
+        if outcome != 'changed':
+            ins('removed', bump('removed'), snap if outcome == 'removed' else None, None, outcome)
+        return meta
+
+    def save(self, table, key, payload, h, owner, who, first, switch):
+        row = table.setdefault(key, {'version': 0, 'removed_at': None, 'part_meta': {}, 'content_hash': None})
+        status = 'unchanged' if row['version'] > 0 and row['removed_at'] is None and row['content_hash'] == h else 'applied'
+        if status == 'unchanged' and not (who == 'deal' and self.d_always):
+            return status
+        before = copy.deepcopy(row)
+        row.update({k: copy.deepcopy(v) for k, v in payload.items() if k not in ('content_hash', 'local_id', 'source_install_id')})
+        row.update(content_hash=h, version=row['version'] + 1, removed_at=None)
+        if who != 'deal' and row.get('details_withheld') and self.erase and (self.on and self.p_switch or not self.erase_on):
+            self.hist = [x for x in self.hist if not (x['owner'] == owner and x['who'] == who and x['part'] == 'identity')]
+            for x in self.hist:
+                if self.erase_copy and x['owner'] == owner and x['who'] == who and x['part'] == 'removed' and x['old']:
+                    x['old'].pop('identity', None)
+        if (self.on or not switch) and (before['version'] > 0 or first):
+            row['part_meta'] = self.add(owner, who, before, row, 'restored' if before['removed_at'] is not None else 'changed')
+        return status
+
+    def up(self, u, k, h=None):
+        self.uid = u
+        s = self.save(self.deals, u, H.PAY[k], h or H.PAY[k]['content_hash'], u, 'deal', self.d_first, self.d_switch)
+        r = {'status': s, 'version': self.deals[u]['version']}
+        return {**r, 'part_meta': copy.deepcopy(self.deals[u]['part_meta'])} if self.d_extra else r
+
+    def ppl(self, u, k, lid=None):
+        self.uid = u
+        return [self.save(self.people, (u, r['local_id']), r, r['content_hash'], u, r['local_id'], self.p_first, self.p_switch)
+                for r in H.PAY[k] if lid in (None, r['local_id'])]
+
+    def rmp(self, u, lid):
+        self.uid, row = u, self.people[(u, lid)]
+        keep = lambda: row.update(part_meta=self.add(u, lid, row, row, 'removed')) if self.on or not self.t_switch else None
+        if row['removed_at'] is not None:
+            if self.copy_repeat:
+                keep()
+            return 'unchanged'
+        if self.copy_before:
+            keep()
+        row.update({'removed_at': NOW, 'version': row['version'] + 1, **{c: None for c in self.cleared}})
+        if self.copy_after:
+            keep()
+        return 'removed'
+
+    def purge(self, now=NOW):
+        cut = now - 30 * DAY
+        if self.r_copy:
+            self.hist = [x for x in self.hist if not (x['part'] == 'removed' and (x['at'] < cut or not self.r_copy_age))]
+        gone = {k for k, r in self.people.items() if self.r_gone and r['removed_at'] is not None and r['removed_at'] < cut}
+        self.hist = [x for x in self.hist if (x['owner'], x['who']) not in gone]
+        seen, keep = {}, []
+        for x in reversed(self.hist):
+            n = seen[(x['owner'], x['who'])] = seen.get((x['owner'], x['who']), 0) + 1
+            if not ((n > 50 or not self.r_50) and x['at'] < cut):
+                keep.insert(0, x)
+        self.hist = keep
+
+    def stored(self, u):
+        drop = lambda r: {k: v for k, v in r.items() if k != 'part_meta'}
+        return copy.deepcopy([drop(self.deals[u]), sorted((k[1], json.dumps(drop(r), sort_keys=True)) for k, r in self.people.items() if k[0] == u)])
+
+    def script(self):
+        m = copy.deepcopy(self)
+        out = [m.up('AG', 'deal_first'), m.ppl('AG', 'people_first'), m.stored('AG'), m.up('AG', 'deal_first'), m.up('AG', 'deal_price'), m.up('AG', 'deal_address'),
+               m.stored('AG'), m.ppl('AG', 'people_notes_role'), m.ppl('AG', 'people_notes_role'), m.stored('AG'), m.rmp('AG', 'pt-4294-1'), m.rmp('AG', 'pt-4294-1'),
+               m.stored('AG'), m.ppl('AG', 'people_identity'), m.ppl('AG', 'people_withheld'), m.stored('AG')]
+        return out, len(m.hist), [r['part_meta'] for r in [*m.deals.values(), *m.people.values()]]
+
+
+def reference_script():
+    """the script on the functions as they were: the new texts with every history step taken out"""
+    s = {**M.NEW, 'cloud_upsert_deal': M.NEW_DEAL.replace(M.DEAL_ON, "    v_hist := d.version > 0 AND " + M.SWITCH + ";\n")}
+    m = Model(s)
+    m.add = None                    # the switch is off: a call of the history step would fail here
+    return m.script()[0]
+
+
+def run_model(extra):
+    """check -> True (passes) or False (red), for every check the model decides"""
+    stmts = dict(M.NEW)
+    for fn in stmts:
+        for s in M.statements(extra) if extra else []:
+            if s.startswith(f'CREATE OR REPLACE FUNCTION public.{fn}('):
+                stmts[fn] = s
+    m, res, base = Model(stmts), {}, reference_script()
+    a, n, metas = m.script()
+    res['C_off_same'], res['C_off_no_history'] = a == base, n == 0 and not any(metas)
+    m.on = True
+    a, n, _ = m.script()
+    res['C_on_same'] = a == base and n > 0
+
+    def step(f, *args):
+        k = len(m.hist)
+        return f(*args), m.hist[k:]
+    val = H.part_value
+    a, w = step(m.up, 'AG', 'deal_first')
+    res['C_deal_first_none'] = w == [] and m.deals['AG']['part_meta'] == {}
+    a, w = step(m.up, 'AG', 'deal_price')
+    res['C_deal_price_one_row'] = [(x['part'], x['old'], x['new'], x['rev'], x['outcome']) for x in w] == [('sale_price', val('deal', 'sale_price', H.D1), val('deal', 'sale_price', H.D2), 2, 'changed')]
+    res['C_deal_meta'] = m.deals['AG']['part_meta'] == {'sale_price': {'rev': 2}}
+    a, w = step(m.up, 'AG', 'deal_price')
+    res['C_deal_repeat_none'] = a['status'] == 'unchanged' and w == []
+    a, w = step(m.up, 'AG', 'deal_price', 'b' * 64)
+    res['C_deal_same_values_none'] = a['status'] == 'applied' and w == []
+    a, w = step(m.up, 'AG', 'deal_address')
+    res['C_deal_address_one_part'] = [(x['part'], x['old'], x['new']) for x in w] == [('address', val('deal', 'address', H.D1), val('deal', 'address', H.D3))]
+    a, w = step(m.ppl, 'AG', 'people_first')
+    res['C_people_first_none'] = w == []
+    a, w = step(m.ppl, 'AG', 'people_notes_role')
+    res['C_people_parts'] = a == ['applied', 'unchanged'] and sorted((x['who'], x['part'], str(x['old']), str(x['new'])) for x in w) == sorted(
+        ('pt-4294-1', p, str(val('party', p, H.P1)), str(val('party', p, H.N1))) for p in ('role', 'notes'))
+    a, w = step(m.ppl, 'AG', 'people_identity')
+    res['C_people_identity'] = len(w) == 2 and any(x['who'] == 'pt-4294-2' and x['part'] == 'identity' and x['old'] == val('party', 'identity', H.P2) for x in w)
+    a, w = step(m.rmp, 'AG', 'pt-4294-1')
+    res['C_removed_copy'] = len(w) == 1 and w[0]['outcome'] == 'removed' and w[0]['old'] == {p: val('party', p, H.I1) for p in M.PARTS['party']}
+    r = m.people[('AG', 'pt-4294-1')]
+    res['C_removed_row_cleared'] = r['removed_at'] is not None and all(r[c] is None for c in ('display_name', 'company', 'emails', 'phones', 'notes'))
+    a, w = step(m.rmp, 'AG', 'pt-4294-1')
+    res['C_removed_repeat_none'] = a == 'unchanged' and w == []
+
+    def purged(which):
+        x = copy.deepcopy(m)
+        for h in x.hist:
+            if which == 'copy' and h['part'] == 'removed':
+                h['at'] = NOW - 31
+        if which == 'gone':
+            x.people[('AG', 'pt-4294-1')]['removed_at'] = NOW - 31
+        if which == 'old':
+            x.hist += [dict(owner='AG', who='deal', part='stage', rev=g, old=None, new=None, outcome='changed', at=NOW - 40, old_row=True) for g in range(60)]
+        x.purge()
+        f = lambda c: sum(1 for h in x.hist if c(h))
+        return dict(copies=f(lambda h: h['part'] == 'removed'), one=f(lambda h: h['who'] == 'pt-4294-1'), old=f(lambda h: h.get('old_row')),
+                    rest=f(lambda h: not h.get('old_row') and h['part'] != 'removed' and h['who'] != 'pt-4294-1'))
+    k, hn = sum(1 for h in m.hist if h['who'] != 'pt-4294-1'), len(m.hist)
+    b = purged('none')
+    res['C_purge_keeps_fresh'] = b['copies'] == 1 and b['one'] == hn - k and b['rest'] == k and k > 0
+    b = purged('copy')
+    res['C_purge_copy'] = b['copies'] == 0 and b['one'] == hn - k - 1 and b['rest'] == k
+    b = purged('gone')
+    res['C_purge_removed_person'] = b['one'] == 0 and b['rest'] == k
+    b = purged('old')
+    res['C_purge_old_keeps_50'] = b['old'] == 50 and b['rest'] == k
+    a, w = step(m.ppl, 'AG', 'people_identity', 'pt-4294-1')
+    res['C_restored_one_row'] = [(x['part'], x['outcome'], x['rev']) for x in w] == [('removed', 'restored', 3)]
+    m.rmp('AG', 'pt-4294-2')
+    m.ppl('AG', 'people_identity', 'pt-4294-2')
+    for name, on in (('C_withheld_on', True), ('C_withheld_off', False)):
+        x = copy.deepcopy(m)
+        rows = lambda: json.dumps([h for h in x.hist if h['who'] == 'pt-4294-2']).lower()
+        before, x.on = 'gina' in rows(), on
+        a = x.ppl('AG', 'people_withheld', 'pt-4294-2')
+        res[name] = before and 'gina' not in rows() and a == ['applied'] and (not on or rows() != '[]')
+    m.up('BC', 'deal_first')
+    m.up('BC', 'deal_price')
+
+    def add_as(who, owner):
+        x = copy.deepcopy(m)
+        x.uid = who
+        try:
+            x.add(owner, 'deal', {'status': 'active'}, {'status': 'closed'}, 'changed')
+        except PermissionError:
+            return '42501'
+        return 'ok'
+    res['C_owner_guard'] = sum(1 for h in m.hist if h['owner'] == 'BC') == 1 and (add_as('BC', 'BC'), add_as('AG', 'BC')) == ('ok', '42501')
+    return res
+
+
+def model_report():
+    """(lines, problems): clean all green; each mutation red on every named check the model decides"""
+    names, lines, bad = H.check_names(), [], []
+    clean = run_model('')
+    if set(clean) | DB_ONLY != set(names) or set(clean) & DB_ONLY:
+        bad.append(f'model: decides {sorted(set(clean) ^ (set(names) - DB_ONLY))} differently from the list of checks')
+    bad += [f'model: the committed migration is red on {c}' for c, ok in clean.items() if not ok]
+    lines.append(f'clean: {sum(clean.values())} of {len(clean)} decided checks pass; decided only on the database: {", ".join(sorted(DB_ONLY))}')
+    for u, (extra, _, red) in H.mutations().items():
+        decided = [c for c in red if c not in DB_ONLY]
+        got = run_model(extra) if decided else {}
+        green = [c for c in decided if got[c]]
+        bad += [f'model: {u} leaves {c} green' for c in green]
+        also = sorted(c for c, ok in got.items() if not ok and c not in red)
+        rest = [c for c in red if c in DB_ONLY]
+        lines.append(f"{u}: " + '; '.join(filter(None, [f"offline red: {', '.join(c for c in decided if c not in green)}" if decided else '',
+                     f"decided only on the database: {', '.join(rest)}" if rest else '', f"also red: {', '.join(also)}" if also else ''])))
+    return lines, bad
+
+
+# ------------------------------------------------------------------------------------------------ static rules
+def written_tables(files):
+    out = set()
+    for p, t in files.items():
+        if '/harness-4294-' in p or '/race-4294-' in p:
+            t = re.sub(r'--[^\n]*', '', t)
+            out |= {m.group(1) for m in re.finditer(r'(?:\bINSERT\s+INTO|(?<!DO )(?<!KEY )\bUPDATE|\bDELETE\s+FROM|\bDROP\s+TABLE|\bALTER\s+TABLE)\s+' + H1.TABLE, t)}
+    return out
+
+
+def static_problems(files, readme=None):
+    bad = []
+    mig, rb = files[M.MIG], files[f'{REL}/rollback-{V}.sql']
+    readme = M.rd(README) if readme is None else readme
+    for fn, s in M.NEW.items():
+        if mig.count(s) != 1:
+            bad.append(f'migration: {fn} is not the generated statement, once')
+        head = f'FUNCTION public.{fn}('
+        acl = [l for l in mig.split('\n') if re.match(r'(REVOKE|GRANT) ', l) and head in l]
+        want = ['FROM PUBLIC, anon, authenticated, service_role;'] + (['TO authenticated;'] if fn in M.REPLACED else [])
+        if len(acl) != len(want) or not all(a.endswith(w) for a, w in zip(acl, want)):
+            bad.append(f'migration: grants of {fn}: {acl}')
+    made = re.findall(r'(?m)^CREATE (?:OR REPLACE )?(FUNCTION|TABLE|INDEX|TRIGGER|POLICY|VIEW) (?:public\.)?(\w+)', mig)
+    if sorted(n for k, n in made if k == 'FUNCTION') != sorted(M.NEW) or [n for k, n in made if k == 'TABLE'] != ['cloud_deal_history'] or {k for k, _ in made} - {'FUNCTION', 'TABLE', 'INDEX'}:
+        bad.append(f'migration: creates {made}')
+    if [l for l in mig.split('\n') if re.match(r'\s*GRANT .* ON (TABLE )?public\.cloud_deal_history', l)] or M.TABLES not in mig:
+        bad.append('migration: the history table is not as generated, or is granted')
+    # what must not change: the lock order (no feed head in the people functions), and what the desktop is answered
+    for fn in ('cloud_upsert_parties', 'cloud_tombstone', '_cloud_deal_history_add'):
+        i = mig.find(f'FUNCTION public.{fn}(')
+        if '_cloud_todo_take_seq' in mig[i:mig.find('\nREVOKE ALL ON FUNCTION', i)]:
+            bad.append(f'{fn}: takes the todo feed head after the deal (lock order)')
+    for fn in M.REPLACED:
+        ret = lambda s: re.findall(r"RETURN [^;]*;|out := out \|\| [^;]*;", s)
+        if ret(M.OLD[fn]) != ret(M.NEW[fn]):
+            bad.append(f'{fn}: an answer differs from the body it replaces')
+        if M.OLD[fn] not in rb:
+            bad.append(f'rollback: does not put {fn} back byte for byte')
+    if mig.count('REMOVED-PERSON:begin') != 2 or mig.count('REMOVED-PERSON:end') != 2 or 'REMOVED-PERSON' not in readme:
+        bad.append('the removed-person piece is not marked twice in the migration and named in the README')
+    # one version
+    disk = [f for f in os.listdir(os.path.join(M.REPO, 'supabase', 'migrations')) if f.endswith(f'_{M.NAME}.sql')]
+    if disk not in ([], [f'{V}_{M.NAME}.sql']):
+        bad.append(f'version: the migrations folder holds {disk}')
+    if set(re.findall(r"m\.version (?:>=|=|>|<=) '(\d+)'", mig + rb + files[f'{REL}/postcheck-{V}.sql'])) != {V, M.RANGE_END}:
+        bad.append('version: a ledger check names another version')
+    pc = '\n'.join(l for l in files[f'{REL}/postcheck-{V}.sql'].split('\n') if not l.startswith('--'))
+    bare = re.sub(r"'(?:[^']|'')*'", "''", pc)
+    if bare.count(';') != 1 or not bare.startswith('SELECT ') or re.search(r'\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE|DO|SET|INTO|LOCK)\b', bare):
+        bad.append('post-check: not one read-only SELECT')
+    # the calls
+    committed = f"('mig', {H.arr(M.statements(M.MIGRATION), '$m$')})"
+    for p, t in files.items():
+        if '/harness-4294-' in p or '/race-4294-' in p:
+            if t.count(f"SET LOCAL statement_timeout = '{H.TIMEOUT_S}s';") != 1 or H.GUARD not in t or 'COMMIT' in re.sub(r'ON COMMIT DROP|COMMITTED', '', H1.harness_own(t)):
+                bad.append(f'{p}: no {H.TIMEOUT_S} s limit, no test-database guard, or a COMMIT')
+            if not t.rstrip().endswith('$;') or 'ANSWER %' not in t:
+                bad.append(f'{p}: does not end in the answer RAISE')
+        if '/harness-4294-' in p:
+            bad += G97.pg_temp_problems(p, t)
+            if t.count(committed) != 1 or t.count('applied := pg_temp.run((SELECT') != t.count('CREATE FUNCTION pg_temp.u_'):
+                bad.append(f'{p}: a unit does not apply the committed migration first')
+            for m in re.finditer(r'(?s)CREATE FUNCTION (pg_temp\.\w+)\([^)]*\)[^$]*?LANGUAGE sql[^$]*?\$h\$(.*?)\$h\$', H1.harness_own(t)):
+                if re.search(r'cloud_deal_history|deal_history|[^\']part_meta', m.group(2)):
+                    bad.append(f'{p}: LANGUAGE sql helper {m.group(1)} names an object the migration adds')
+    names = H.check_names()
+    if len(set(names)) != len(names):
+        bad.append('duplicate check names')
+    bad += [f'{u}: names a check that does not exist: {c}' for u, (_, _, red) in H.mutations().items() for c in red if c not in names]
+    bad += [f'no mutation turns {c} red' for c in names if c not in UNMUTATED and not any(c in r for _, _, r in H.mutations().values())]
+    sec = readme.split(SECTION, 1)[1].split('\n## ', 1)[0] if SECTION in readme else ''
+    bad += [f'README: the section "{SECTION}" does not name {t}' for t in sorted(written_tables(files)) if t.replace('public.', '') not in sec]
+    return bad
+
+
+# checks no mutation names, and why (README, "Checks without their own mutation")
+UNMUTATED = {'T_applied', 'T_script_ran', 'C_rerun_refused', 'C_rb_runs'}
+
+
+# ------------------------------------------------------------------------------------------------ judge
+def answers(text):
+    text, out, bad = G97.unwrap(text), {}, []
+    for m in re.finditer(MARK + r'\s+(?=\{)', text):
+        try:
+            a = json.JSONDecoder().raw_decode(text, m.end())[0]
+        except ValueError as e:
+            bad.append(f'unreadable answer: {e}')
+            continue
+        meta = a.get('meta', {})
+        if meta.get('migration_md5') != M.MIG_MD5:
+            bad.append(f"migration md5 {meta.get('migration_md5')} is not {M.MIG_MD5}")
+        if meta.get('call') in out:
+            bad.append(f"{meta.get('call')}: answered more than once")
+        out[meta.get('call')] = a
+    return out, bad
+
+
+def judge(text, only=None):
+    names, muts = H.check_names(), H.mutations()
+    calls, bad = answers(text)
+    if any(re.search(r'\bHTTP 200\b', l) and MARK not in l for l in text.split('\n')):
+        bad.append('HTTP 200 in the saved answers: a call COMMITTED. Stop and report')
+    for call in [only] if only else list(H.CALLS):
+        units = calls.get(call, {}).get('units')
+        if not isinstance(units, dict):
+            bad.append(f'{call}: no answer')
+            continue
+        for u in ['clean'] + H.CALLS[call][0]:
+            got = units.get(u)
+            if not isinstance(got, dict):
+                bad.append(f'{call} {u}: {str(got)[:200]}')
+            elif u == 'clean':
+                bad += [f'{call} clean: {c} {str(got.get(c, "missing"))[:200]}' for c in names if got.get(c) != 'PASS']
+            else:
+                if got.get('T_applied') != 'PASS':
+                    bad.append(f'{call} {u}: the variant did not apply ({str(got.get("T_applied"))[:120]})')
+                bad += [f'{call} {u}: {c} ' + ('stayed green (not a control)' if got.get(c) == 'PASS' else 'missing') for c in muts[u][2] if got.get(c) in ('PASS', None)]
+    return bad
+
+
+def static_plants():
+    base = all_files()
+    rk = f'{REL}/rollback-{V}.sql'
+    s0 = f"{REL}/{H.CALLS['s0'][1]}"
+    sub = lambda k, old, new: {**base, k: M.edit(base[k], old, new, 'plant')}
+    take = "      PERFORM public._cloud_todo_take_seq(v_uid, 0);\n"
+    return [('the people function takes the feed head', sub(M.MIG, "      v_hist := v_on AND cur.version > 0;\n", take + "      v_hist := v_on AND cur.version > 0;\n"), None, 'lock order'),
+            ('a new function executable by signed-in users', sub(M.MIG, 'GRANT EXECUTE ON FUNCTION public.cloud_upsert_deal(uuid, jsonb) TO authenticated;\n',
+             'GRANT EXECUTE ON FUNCTION public.cloud_upsert_deal(uuid, jsonb) TO authenticated;\nGRANT EXECUTE ON FUNCTION public._cloud_deal_history_purge() TO authenticated;\n'), None, 'grants of _cloud_deal_history_purge'),
+            ('the history table granted', sub(M.MIG, M.CRON, 'GRANT SELECT ON TABLE public.cloud_deal_history TO authenticated;\n' + M.CRON), None, 'is granted'),
+            ('the rollback forgets a function', sub(rk, M.OLD['cloud_tombstone'], ''), None, 'put cloud_tombstone back'),
+            ('a call with a COMMIT', sub(s0, H.GUARD, H.GUARD + 'COMMIT;\n'), None, 'COMMIT'),
+            ('a call without the test-database guard', sub(s0, H.GUARD, ''), None, 'guard'),
+            ('a pg_temp function called with too many arguments', sub(s0, "s0 := pg_temp.script('AG', false);\n  -- the migration", "s0 := pg_temp.script('AG', false, 1);\n  -- the migration")
+             if base[s0].count("s0 := pg_temp.script('AG', false);\n  -- the migration") == 1 else {**base, s0: base[s0].replace("pg_temp.script('AG', false)", "pg_temp.script('AG', false, 1)", 1)}, None, 'pg_temp.script'),
+            ('a README that leaves out a table', base, M.rd(README).replace('cloud_removed_installs', 'x').replace('cloud_deal_parties', 'x'), 'does not name')]
+
+
+def selftest(green_ok=False):
+    names, muts, wrong = H.check_names(), H.mutations(), 0
+
+    def say(ok, what):
+        nonlocal wrong
+        wrong += 0 if ok else 1
+        print(('ok  ' if ok else 'BAD ') + what)
+    good = {c: {'clean': {n: 'PASS' for n in names}, **{u: {n: 'FAIL: x' if n in muts[u][2] else 'PASS' for n in names} for u in g}} for c, (g, _) in H.CALLS.items()}
+    wrap = lambda calls, m=M.MIG_MD5: ''.join(json.dumps({'message': f'ERROR: P0001: {MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': m}, 'units': u})}) + '\nHTTP 400\n' for c, u in calls.items())
+    c1, u1 = 'c1', H.CALLS['c1'][0][0]
+    but = lambda c, u, v: {**good, c: {**good[c], u: v}}
+    for what, text, only, red in [
+            ('a good answer', wrap(good), None, False), ('s0 alone, as s0', wrap({'s0': good['s0']}), 's0', False), ('s0 alone, as every call', wrap({'s0': good['s0']}), None, True),
+            ('another migration md5', wrap(good, '0' * 32), None, True), ('a clean check red', wrap(but('c2', 'clean', {**good['c2']['clean'], 'C_removed_copy': 'FAIL: x'})), None, True),
+            ('a mutation that stays green', wrap(but(c1, u1, {n: 'PASS' for n in names})), None, not green_ok),
+            ('a variant that did not apply', wrap(but(c1, u1, {**good[c1][u1], 'T_applied': 'FAIL: ERR'})), None, True), ('a unit errored', wrap(but(c1, u1, 'ERROR 42601 x')), None, True),
+            ('a check missing', wrap(but(c1, 'clean', {n: 'PASS' for n in names[1:]})), None, True), ('HTTP 200', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True),
+            ('the same call twice', wrap(good) + wrap({'s0': good['s0']}), None, True)]:
+        say(bool(judge(text, only)) == red, f'judge: {what}')
+    one = [(c, u, n) for c, (g, _) in H.CALLS.items() for u in g for n in muts[u][2]]
+    say(all(judge(wrap(but(c, u, {**good[c][u], n: 'PASS'}))) for c, u, n in one), f'judge: each named check alone staying green is caught ({len(one)} plants)')
+    # every mutation applied: the line it puts there, or the line it takes away
+    base = set((M.MIGRATION + M.ROLLBACK).replace('\nCREATE FUNCTION', '\nCREATE OR REPLACE FUNCTION').split('\n'))
+    for u, (extra, rb, _) in muts.items():
+        text = extra or rb
+        fn = re.search(r'CREATE OR REPLACE FUNCTION public\.(\w+)', extra)
+        ref = M.or_replace(M.NEW[fn.group(1)]) if fn else M.ROLLBACK
+        new = [l for l in text.split('\n') if l.strip() and l not in base]
+        lost = [l for l in ref.split('\n') if l.strip() and l not in text.split('\n')] if fn or not extra else []
+        say(text != ref and bool(new or lost or text.split('\n') != ref.split('\n')), f"MUTATION APPLIED {u}: " + (f'+ {new[0].strip()[:90]}' if new else f'- {lost[0].strip()[:90]}' if lost else '(lines moved)'))
+    lines, bad = model_report()
+    print('\n'.join('model  ' + l for l in lines))
+    say(not bad, 'model: clean green, every decided mutation red' + ''.join(f'\n    {b}' for b in bad))
+    for what, files, readme, words in static_plants():
+        got = static_problems(files, readme)
+        say(any(words in g for g in got), f'static: {what}: {got[:1]}'[:190])
+    print(f'checks per unit: {len(names)}; mutations: {len(muts)}; calls: {len(H.CALLS)}')
+    print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
+    return 1 if wrong else 0
+
+
+def main(argv):
+    for k, want in H.H1_PINS.items():
+        if M.md5(getattr(H1, k)) != want:
+            print(f'backlog-4276/harness_t1.py {k} changed: STOP, re-read and re-pin')
+            return 1
+    cmd = argv[1] if len(argv) > 1 else 'write'
+    files = all_files()
+    if cmd in ('write', 'check'):
+        bad = []
+        for p, t in files.items():
+            fp = os.path.join(M.REPO, p)
+            if cmd == 'write':
+                with open(fp, 'w', encoding='utf-8') as f:
+                    f.write(t)
+                print(f'wrote {p} ({M.md5(t)})')
+            elif not os.path.exists(fp) or open(fp, encoding='utf-8').read() != t:
+                bad.append(f'{p} differs from what gen.py writes')
+        bad += static_problems(files)
+        print('\n'.join(bad) if bad else f'{len(files)} generated files match; static rules OK')
+        return 1 if bad else 0
+    if cmd == 'bodies':
+        for fn in M.NEW:
+            print(f"{fn:28} {M.OLD_MD5.get(fn, 'new'):33} -> {M.NEW_MD5[fn]}")
+        print(f'migration file {M.MIG_MD5}; rollback {M.md5(M.ROLLBACK)}')
+        return 0
+    if cmd == 'sends':
+        for p in [f'{REL}/{f}' for _, f in H.CALLS.values()] + list(H.race_files()) + [f'{REL}/apply-{V}.sql', f'{REL}/postcheck-{V}.sql', f'{REL}/rollback-{V}.sql']:
+            print(f'{M.md5(files[p])}  {len(files[p].encode()):7}  {p}')
+        return 0
+    if cmd == 'footprint':
+        print('\n'.join(sorted(written_tables(files))))
+        return 0
+    if cmd == 'model':
+        lines, bad = model_report()
+        print('\n'.join(lines + bad))
+        return 1 if bad else 0
+    if cmd == 'judge' and len(argv) in (3, 4) and (len(argv) == 3 or argv[3] in H.CALLS):
+        only = argv[3] if len(argv) == 4 else None
+        text = open(argv[2], encoding='utf-8').read()
+        for c, a in answers(text)[0].items():
+            print(f"{c}: total_s {a['meta'].get('total_s')}; unit_ms {json.dumps(a['meta'].get('unit_ms'))}")
+        bad = judge(text, only)
+        print('\n'.join([f"{only or 'BACKLOG-4294 phase 1 controls'}: RED, {len(bad)} problem(s)"] + bad) if bad else 's0: structure OK' if only == 's0' else 'BACKLOG-4294 phase 1 controls: OK')
+        return 1 if bad else 0
+    if cmd == 'selftest':
+        return selftest('--control-green-ok' in argv)
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+    sys.exit(main(sys.argv))

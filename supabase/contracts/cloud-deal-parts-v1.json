@@ -1,0 +1,44 @@
+{
+  "contract": "cloud-deal-parts",
+  "version": 1,
+  "about": "Which stored fields of a cloud deal and of a person on it change together (a part). The history of deals and people (migration 20270106100000) keeps one row per changed part. supabase/tests/backlog-4294/gen.py writes the table in _cloud_deal_history_add from this file; electron/services/cloudSync/__tests__/cloudSyncDealParts-4294.test.ts fails when a field the desktop sends is in no part and not listed under not_recorded. A field 'details.x' is the key x of the details column.",
+  "deal": {
+    "parts": {
+      "address": ["property_address", "property_street", "property_city", "property_state", "property_zip"],
+      "transaction_type": ["transaction_type"],
+      "status": ["status"],
+      "started_at": ["started_at"],
+      "closed_at": ["closed_at"],
+      "listing_price": ["details.listing_price"],
+      "sale_price": ["details.sale_price"],
+      "earnest_money_amount": ["details.earnest_money_amount"],
+      "commission_offered_rate": ["details.commission_offered_rate"],
+      "commission_actual_rate": ["details.commission_actual_rate"],
+      "commission_gross_amount": ["details.commission_gross_amount"],
+      "mutual_acceptance_date": ["details.mutual_acceptance_date"],
+      "inspection_deadline": ["details.inspection_deadline"],
+      "financing_deadline": ["details.financing_deadline"],
+      "closing_deadline": ["details.closing_deadline"],
+      "representation_start_date": ["details.representation_start_date"],
+      "stage": ["details.stage"],
+      "detection": ["detection_status", "detection_source", "detection_confidence", "detection_method", "reviewed_at"],
+      "submission": ["lock_reason", "details.submission_status"],
+      "export": ["details.export_status"]
+    },
+    "not_recorded": {
+      "organization_id": "always null from the desktop",
+      "local_created_at": "when the deal was created on the computer; never changes",
+      "texts_outside_window_count": "always null from the desktop",
+      "details.v": "the shape version of details, not a value of the deal"
+    }
+  },
+  "party": {
+    "parts": {
+      "role": ["role", "role_category", "specific_role"],
+      "is_primary": ["is_primary"],
+      "notes": ["notes"],
+      "identity": ["local_contact_id", "display_name", "company", "emails", "phones", "contact_source", "contact_deleted", "removed_reason", "details_withheld"]
+    },
+    "not_recorded": {}
+  }
+}
