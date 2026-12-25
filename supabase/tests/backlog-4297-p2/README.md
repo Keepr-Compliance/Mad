@@ -33,7 +33,8 @@ both disconnects, both lists, and `_mcp_connect_offer`, which one of the lists r
 | 2 | `harness-4297p2-controls-1.sql` | clean, 9 mutations (who is covered) |
 | 3 | `harness-4297p2-controls-2.sql` | clean, 8 mutations (tools, connect page, refresh) |
 | 4 | `harness-4297p2-controls-3.sql` | clean, 9 mutations (what stays open, the setter) |
-| 5 | `harness-4297p2-controls-4.sql` | clean, 13 mutations (answers, grants, pre-check, rollback) |
+| 5 | `harness-4297p2-controls-4.sql` | clean, 7 mutations (answers) |
+| 6 | `harness-4297p2-controls-5.sql` | clean, 6 mutations (grants, pre-check, rollback) |
 
 Hosted test database only, with 20270101100000 applied and nothing at or above 20270105100000 (the fixture refuses otherwise). Each is
 one call that ends in `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means something was committed: stop.
@@ -41,8 +42,8 @@ Limits: statement 25 s, transaction 30 s, lock wait 3 s; no unit starts after 20
 
 1. `gen.py check`, then `gen.py sends` for the md5 of every file.
 2. Send s0, save the answer as received; `gen.py judge answers.txt s0` must say OK. Otherwise stop.
-3. s0 prints `unit_ms`. If 14 times its slowest unit is over 18 s, do not send c1 to c4 as they are.
-4. Send c1 to c4 one at a time into the same file; `gen.py judge answers.txt` must exit 0.
+3. s0 prints `unit_ms`. If 10 times its slowest unit is over 18 s, do not send c1 to c5 as they are.
+4. Send c1 to c5 one at a time into the same file; `gen.py judge answers.txt` must exit 0.
 
 ### Which mutations ran offline
 

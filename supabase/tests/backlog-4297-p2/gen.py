@@ -104,6 +104,7 @@ def static_problems(files, latest=None, readme=None):
     hs = {p: t for p, t in files.items() if '/harness-' in p}
     for p, t in hs.items():
         own = H.H1.harness_own(t)
+        bad += early_problems(p, own)
         bad += H.P1.pg_temp_problems(p, t)
         if re.findall(r"SET LOCAL (\w+) = '(\w+)';", own.split('CREATE TEMP TABLE')[0]) != [('statement_timeout', '25s'), ('lock_timeout', '3s'), ('idle_in_transaction_session_timeout', '60s'), ('transaction_timeout', '30s')]:
             bad.append(f'{p}: the time limits are not 25 s, 3 s, 60 s, 30 s')
@@ -122,6 +123,17 @@ def static_problems(files, latest=None, readme=None):
     for t in sorted(written(hs)):
         if not re.search(r'(?<![a-z_])' + re.escape(t.split('.')[1]) + r'(?![a-z_])', sec):
             bad.append(f'README: the tables-written section does not name {t}')
+    return bad
+
+
+def early_problems(p, own):
+    """a LANGUAGE sql body is resolved when it is created: every temporary table and function it names must stand above it"""
+    bad = []
+    for m in re.finditer(r'(?s)CREATE FUNCTION pg_temp\.(\w+)\([^)]*\)[^$]*?LANGUAGE sql[^$]*?\$h\$(.*?)\$h\$', own):
+        above = own[:m.start()]
+        for call, name in set(re.findall(r'pg_temp\.(?:(\w+)\(|(t_\w+))', m.group(2))):
+            if (f'CREATE FUNCTION pg_temp.{call}(' if call else f'CREATE TEMP TABLE {name} ') not in above:
+                bad.append(f'{p}: the sql helper {m.group(1)} is created before {call or name}')
     return bad
 
 
@@ -172,6 +184,9 @@ def judge(text, only=None):
 
 
 # ------------------------------------------------------------------------------------------------ selftest
+TSQL = 'CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\n'
+
+
 def plants():
     """(what, files, latest texts, README, words of the problem)"""
     base = all_files()
@@ -195,6 +210,9 @@ def plants():
             ('a post-check that answers a red term with a row', sub(POST_P, '::integer::text END AS answer', '::text END AS answer'), None, None, 'does not raise'),
             ('a call that commits', {**base, c0: base[c0] + 'COMMIT;\n'}, None, None, 'may commit'),
             ('a helper that is not there', sub(c0, 'CREATE FUNCTION pg_temp.my(u text)', 'CREATE FUNCTION pg_temp.mine(u text)'), None, None, 'calls pg_temp.my '),
+            ('a sql helper created before its table', {**base, c0: base[c0].replace(TSQL, '').replace('CREATE FUNCTION pg_temp.unit(', TSQL + 'CREATE FUNCTION pg_temp.unit(')
+                                                      .replace('LANGUAGE plpgsql STABLE AS $h$\nBEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key); END $h$;', 'LANGUAGE sql STABLE AS $h$ SELECT x.v FROM pg_temp.t_sql x $h$;')},
+             None, None, 'the sql helper sql is created before t_sql'),
             ('an update of every row', sub(c0, '   WHERE op.organization_id = pg_temp.f(o);\n', ';\n'), None, None, 'not keyed'),
             ('a longer limit', sub(c0, "transaction_timeout = '30s'", "transaction_timeout = '90s'"), None, None, 'time limits'),
             ('the README without mcp_tokens', base, None, rd(README).replace('mcp_tokens', 'x'), 'does not name public.mcp_')]

@@ -140,7 +140,9 @@ BEGIN
   PERFORM set_config('ACKNAME', '', true);
   RETURN t;
 END $h$;
-CREATE FUNCTION pg_temp.sql(key text) RETURNS text[] LANGUAGE sql STABLE AS $h$ SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key $h$;
+-- plpgsql: its table is made after the helpers, and a sql body is resolved when it is created
+CREATE FUNCTION pg_temp.sql(key text) RETURNS text[] LANGUAGE plpgsql STABLE AS $h$
+BEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key); END $h$;
 """.replace('ACKNAME', ACK).replace('KEY', KEY)
 
 EXTRA = ['PE', 'NL', 'SX', 'XS', 'AN']
@@ -170,6 +172,9 @@ FIXTURES = edit(edit(P1.FIXTURES,
     "  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)\n"
     "  SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], m[4], now() - interval '10 days'\n"
     f"    FROM (VALUES {', '.join('(ARRAY[' + ', '.join('NULL' if x is None else lit(x) for x in m) + ']::text[])' for m in EXTRA_MEMBERS)}) x(m);\n"
+    "  -- what the team tools' own rule asks of the plan besides ai_team_tools (_mcp_team_org, 20261220160000)\n"
+    "  UPDATE public.organization_plans op SET feature_overrides = op.feature_overrides || '{\"broker_portal_access\": {\"enabled\": true}, \"broker_reports\": {\"enabled\": true}}'::jsonb\n"
+    "   WHERE op.organization_id = pg_temp.f('OT');\n"
     "  SET LOCAL session_replication_role = origin;\n"
     "  PERFORM pg_temp.set_plan('OT', true);\n  PERFORM pg_temp.set_plan('OX', true);\n"
     "  r := pg_temp.setsw('AD', 'OT', true);\n"
@@ -268,6 +273,9 @@ BODY = (
     + "  -- not gated, on purpose\n"
     "  d := pg_temp.acc('K_BC', 'BC');\n"
     + P('C_off_access_same', "d = acc0 AND acc0 -> 'mcp_check_access' = '{\"ok\": true}'::jsonb", "jsonb_build_object('before', left(acc0::text, 300), 'after', left(d::text, 300))")
+    + "  a := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_register_client(%L, %L, %L, ARRAY[%L], %L::bytea)', pg_temp.secret(),\n"
+      "         'kpr_c_' || substr(md5('p2-client-' || pg_temp.s('RUN')), 1, 22), 'Fixture app 2', pg_temp.redir(), pg_temp.hx(pg_temp.ip('REG'))), 'anon'));\n"
+    + P('C_off_register_works', "a -> 'ok' = 'true'::jsonb", "a")
     + "  a := pg_temp.c_deny('K_DENY', 'AG');\n"
     + P('C_off_deny_works', "a -> 'ok' = 'true'::jsonb", "a")
     + "  a := pg_temp.c_refresh('K_AG', 'K_AGN');\n  PERFORM pg_temp.put('K_AGN', pg_temp.f('K_AG'));\n"
@@ -395,8 +403,8 @@ MUT = {
     'M_rb_plan_ignored': ({'rb': edit(M.ROLLBACK, M.RB_PLAN, '', 'plan')}, ['C_rb_refuses_plan']),
 }
 _names = list(MUT)
-CALLS = {'s0': ['M_enter_no_switch'], 'c1': _names[:9], 'c2': _names[10:18], 'c3': _names[18:27], 'c4': _names[27:]}
-FNAME = {'s0': 'harness-4297p2-s0-structure.sql', **{f'c{i}': f'harness-4297p2-controls-{i}.sql' for i in (1, 2, 3, 4)}}
+CALLS = {'s0': ['M_enter_no_switch'], 'c1': _names[:9], 'c2': _names[10:18], 'c3': _names[18:27], 'c4': _names[27:34], 'c5': _names[34:]}
+FNAME = {'s0': 'harness-4297p2-s0-structure.sql', **{f'c{i}': f'harness-4297p2-controls-{i}.sql' for i in (1, 2, 3, 4, 5)}}
 
 
 def call_file(call):

@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 phase 2, call s0 (send order s0, c1, c2, c3, c4; stop unless s0 is OK).
+-- BACKLOG-4297 phase 2, call s0 (send order s0, c1, c2, c3, c4, c5; stop unless s0 is OK).
 -- Units: clean, M_enter_no_switch.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4297-p2/gen.py judge <saved answers> [s0]
 -- harness helpers (temporary objects; dropped with the transaction)
@@ -373,7 +373,9 @@ BEGIN
   PERFORM set_config('keepr.rollback_4297p2_ack_off_count', '', true);
   RETURN t;
 END $h$;
-CREATE FUNCTION pg_temp.sql(key text) RETURNS text[] LANGUAGE sql STABLE AS $h$ SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key $h$;
+-- plpgsql: its table is made after the helpers, and a sql body is resolved when it is created
+CREATE FUNCTION pg_temp.sql(key text) RETURNS text[] LANGUAGE plpgsql STABLE AS $h$
+BEGIN RETURN (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = sql.key); END $h$;
 CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;
 INSERT INTO pg_temp.t_sql (k, v) VALUES
 ('mig', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$LOCK TABLE public.org_ai_connection_settings IN SHARE MODE;$m$, $m$DO $pre4297p2$
@@ -1367,6 +1369,9 @@ BEGIN
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
   SELECT gen_random_uuid(), pg_temp.f(m[1]), pg_temp.f(m[2]), m[3], m[4], now() - interval '10 days'
     FROM (VALUES (ARRAY['OT', 'PE', 'agent', 'pending']::text[]), (ARRAY['OT', 'NL', 'agent', NULL]::text[]), (ARRAY['OT', 'SX', 'agent', 'suspended']::text[]), (ARRAY['OX', 'SX', 'agent', 'active']::text[]), (ARRAY['OT', 'XS', 'agent', 'active']::text[]), (ARRAY['OX', 'XS', 'agent', 'suspended']::text[]), (ARRAY['ON', 'AN', 'admin', 'active']::text[])) x(m);
+  -- what the team tools' own rule asks of the plan besides ai_team_tools (_mcp_team_org, 20261220160000)
+  UPDATE public.organization_plans op SET feature_overrides = op.feature_overrides || '{"broker_portal_access": {"enabled": true}, "broker_reports": {"enabled": true}}'::jsonb
+   WHERE op.organization_id = pg_temp.f('OT');
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.set_plan('OT', true);
   PERFORM pg_temp.set_plan('OX', true);
@@ -1468,6 +1473,9 @@ BEGIN
   -- not gated, on purpose
   d := pg_temp.acc('K_BC', 'BC');
   res := res || jsonb_build_object('C_off_access_same', pg_temp.pass(d = acc0 AND acc0 -> 'mcp_check_access' = '{"ok": true}'::jsonb, left((jsonb_build_object('before', left(acc0::text, 300), 'after', left(d::text, 300)))::text, 900)));
+  a := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_register_client(%L, %L, %L, ARRAY[%L], %L::bytea)', pg_temp.secret(),
+         'kpr_c_' || substr(md5('p2-client-' || pg_temp.s('RUN')), 1, 22), 'Fixture app 2', pg_temp.redir(), pg_temp.hx(pg_temp.ip('REG'))), 'anon'));
+  res := res || jsonb_build_object('C_off_register_works', pg_temp.pass(a -> 'ok' = 'true'::jsonb, left((a)::text, 900)));
   a := pg_temp.c_deny('K_DENY', 'AG');
   res := res || jsonb_build_object('C_off_deny_works', pg_temp.pass(a -> 'ok' = 'true'::jsonb, left((a)::text, 900)));
   a := pg_temp.c_refresh('K_AG', 'K_AGN');
