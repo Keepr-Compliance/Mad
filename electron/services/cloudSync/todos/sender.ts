@@ -26,6 +26,24 @@ import { compareForSend, encodeOp, normOpId, type WireOp } from "./wire";
 export const MAX_OPS_PER_CALL = 200;
 export const MAX_BYTES_PER_CALL = 900 * 1024;
 
+/**
+ * BACKLOG-4304: how far an edit time may read later than the send time and still be sent as the send time.
+ *
+ * Both are this computer's wall time, read through two clocks: the capture triggers stamp edits with SQLite's,
+ * the send time is `Date`. On Windows both follow the system timer tick (about 15.6 ms), but `Date` keeps one tick
+ * reading for up to a minute and adds elapsed time to it, so it can run a tick behind SQLite. 100 ms covers one
+ * tick plus the drift inside that minute. A larger difference means the clock was changed in between: the edit time
+ * is then sent as it is, and the server treats it as unknown (contract `effective_time`: an age below 0).
+ */
+export const CLOCK_READ_TOLERANCE_MS = 100;
+
+/** The op with an edit time at most CLOCK_READ_TOLERANCE_MS later than `sentAt` replaced by `sentAt` (age 0). */
+export function withEditTimeAtSend(op: WireOp, sentAt: string): WireOp {
+  if (op.clock_stepped === true || typeof op.edited_at !== "string") return op;
+  const later = Date.parse(op.edited_at) - Date.parse(sentAt);
+  return later > 0 && later <= CLOCK_READ_TOLERANCE_MS ? { ...op, edited_at: sentAt } : op;
+}
+
 export type TodoSendOutcome = "idle" | "done" | "failed" | "install_removed";
 
 export interface TodoSendDeps {
@@ -109,7 +127,7 @@ export async function sendTodos(deps: TodoSendDeps): Promise<TodoSendSummary> {
     }
     if (encoded.length === 0) continue;
     const sentAt = deps.now().toISOString();
-    const res = await deps.client.todoPush(userId, deps.installId, sentAt, encoded.map((e) => e.op as JsonValue));
+    const res = await deps.client.todoPush(userId, deps.installId, sentAt, encoded.map((e) => withEditTimeAtSend(e.op, sentAt) as JsonValue));
     summary.calls++;
     deps.stopOn(res);
     if (res.kind === "refused" && res.code === "install_removed") {

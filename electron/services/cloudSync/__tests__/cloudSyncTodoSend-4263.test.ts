@@ -30,6 +30,7 @@ import { applyTodoPage } from "../../db/cloudSyncTodoPullDb";
 import { prepareRestoredFile, markAllEligibleAfterMigration } from "../../db/cloudSyncTriggers";
 import { encodeOp, compareForSend, SCAN_EPOCH, normOpId, wireOpId, type OutboxRow } from "../todos/wire";
 import { actionFor, ANSWER_TABLE } from "../todos/answers";
+import { CLOCK_READ_TOLERANCE_MS } from "../todos/sender";
 import { MY_ITEMS_TEMPLATE_ID } from "../../db/checklistPrivacy";
 import {
   DELETE_PRIVATE_ITEM_SQL,
@@ -935,6 +936,99 @@ describe(`Keepr Cloud todo sender [${DRIVER}]`, () => {
       expect(opsOf(e)[0]).toMatchObject({ clock_stepped: true, edited_at: expect.stringMatching(/Z$/) });
       const r = (epoch: number | null) => ({ clock_epoch: epoch }) as OutboxRow;
       expect([r(1), r(null), r(0), r(SCAN_EPOCH)].map((x) => (encodeOp({ ...x, entity: "item", part: "note", local_id: "i", op_id: "a".repeat(32), edited_at: "x", value_json: "{}" } as OutboxRow, { cloudDealId: "d", currentEpoch: 1 }) as Row).clock_stepped)).toEqual([false, false, true, true]);
+    });
+  });
+
+  // ================================================================ the two clocks (BACKLOG-4304)
+  describe("BACKLOG-4304: an edit time that reads later than the send time", () => {
+    const RECEIVED_AFTER = 5_000;
+
+    /**
+     * A note edit whose stamp reads `offset` ms after the app clock, which stands still at `sent`. The trigger
+     * stamps the row's edited_at and the counter's max_wall_seen from one reading, so both are moved together.
+     */
+    async function editReading(offset: number): Promise<{ db: TestDb; e: Engine; sent: number; edited: string; setClock: (ms: number) => void }> {
+      const { db, e } = await sentOnce();
+      const t = onlineItem(e, I1)!;
+      const sent = Date.now();
+      const setClock = (ms: number) => {
+        Object.defineProperty(e.clock, "now", { get: () => new Date(ms), set: () => undefined, configurable: true });
+        e.server.serverNow = () => ms + RECEIVED_AFTER;
+      };
+      t.parts.note = { rev: t.parts.note.rev + 1, value: "an hour ago elsewhere", at: sent - 3_600_000, by: "ai_app:conn-1", edit_seq: null };
+      db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("just now here", I1));
+      const edited = new Date(sent + offset).toISOString();
+      db.prepare("UPDATE cloud_sync_todo_outbox SET edited_at = ?").run(edited);
+      db.prepare("UPDATE cloud_sync_todo_counter SET max_wall_seen = ?").run(edited);
+      setClock(sent);
+      return { db, e, sent, edited, setClock };
+    }
+
+    /** offset (edit - send, ms), the age the wire carries, whether the op is marked clock_stepped, whether its time is known */
+    const T = CLOCK_READ_TOLERANCE_MS;
+    const SWEEP: Array<[string, number, number, boolean, boolean]> = [
+      ["1 s earlier", -1_000, 1_000, false, true],
+      ["1 ms earlier", -1, 1, false, true],
+      ["equal", 0, 0, false, true],
+      ["1 ms later", 1, 0, false, true],
+      ["20 ms later", 20, 0, false, true],
+      ["the tolerance later", T, 0, false, true],
+      ["the tolerance + 1 ms later", T + 1, -(T + 1), false, false],
+      ["10 s later", 10_000, -10_000, false, false],
+      ["200 s later (a new clock epoch)", 200_000, -200_000, true, false],
+    ];
+    it.each(SWEEP)("%s: age on the wire, and who wins against an hour-old change", async (_name, offset, age, stepped, known) => {
+      const { db, e, sent } = await editReading(offset);
+      const before = pushes(e).length;
+      await pass(e);
+      expect(pushes(e)).toHaveLength(before + 1);
+      const call = pushes(e)[before];
+      const op = (call.args.p_ops as Array<Record<string, JsonValue>>)[0];
+      expect(op).toMatchObject({ kind: "set", part: "note", clock_stepped: stepped });
+      expect(Date.parse(call.args.p_sent_at as string)).toBe(sent);
+      expect(Date.parse(call.args.p_sent_at as string) - Date.parse(op.edited_at as string)).toBe(age);
+      const note = onlineItem(e, I1)!.parts.note;
+      expect(note.value).toBe(known ? "just now here" : "an hour ago elsewhere");
+      expect(note.at).toBe(known ? sent + RECEIVED_AFTER - age : sent - 3_600_000);
+      expect(item(db, I1).note).toBe(note.value);
+      expect(outbox(db)).toEqual([]);
+    });
+
+    it("an op already marked clock_stepped keeps its own edit time", async () => {
+      const { db, e, edited } = await editReading(1);
+      db.prepare("UPDATE cloud_sync_todo_outbox SET clock_epoch = ?").run(SCAN_EPOCH);
+      await pass(e);
+      expect(opsOf(e)[0]).toMatchObject({ clock_stepped: true, edited_at: edited });
+      expect(onlineItem(e, I1)!.parts.note.value).toBe("an hour ago elsewhere");
+    });
+
+    it.each([
+      ["before the server took it", false],
+      ["after the server took it", true],
+    ])("a push lost %s: the row keeps its own edit time and op_id, and the retry sends its true age and ends with the same value once", async (_name, taken) => {
+      const { db, e, sent, edited, setClock } = await editReading(20);
+      const row = outbox(db)[0];
+      const rev = onlineItem(e, I1)!.parts.note.rev;
+      const real = e.server.transport;
+      const tried: Array<Record<string, unknown>> = [];
+      setTransport(e, async (f, a, sig) => {
+        if (f !== "cloud_todo_push") return real(f, a, sig);
+        tried.push(a as Record<string, unknown>);
+        if (taken) await real(f, a, sig);
+        throw new Error("fetch failed");
+      });
+      await pass(e);
+      expect(tried).toHaveLength(1);
+      expect((tried[0].p_ops as Array<Record<string, JsonValue>>)[0].edited_at).toBe(new Date(sent).toISOString());
+      expect(outbox(db)).toEqual([row]);
+      expect(row.edited_at).toBe(edited);
+      setTransport(e, real);
+      setClock(sent + 10_000);
+      await pass(e);
+      expect(opsOf(e)[0]).toMatchObject({ op_id: wireOpId(row.op_id), edited_at: edited, clock_stepped: false });
+      const note = onlineItem(e, I1)!.parts.note;
+      expect(note).toMatchObject({ value: "just now here", rev: rev + 1 });
+      expect(outbox(db)).toEqual([]);
     });
   });
 
