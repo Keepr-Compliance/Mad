@@ -1576,6 +1576,10 @@ jobs:
               gate "$T/backlog-4297/gen.py" check
               gate "$T/backlog-4297/gen.py" selftest
               negative "$T/backlog-4297/gen.py" selftest --control-green-ok
+              # BACKLOG-4297 switch notices (migration 20270109100000): files match gen.py; the recipients statement offline, every mutation; judge; negative control
+              gate "$T/backlog-4297-notices/gen.py" check
+              gate "$T/backlog-4297-notices/gen.py" selftest
+              negative "$T/backlog-4297-notices/gen.py" selftest --control-green-ok
               # BACKLOG-4293 P2b (migration 20270102100000): files match gen_p2b.py; judge on planted answers; negative control
               gate "$T/backlog-4293-p2b/gen_p2b.py" check
               gate "$T/backlog-4293-p2b/gen_p2b.py" selftest

@@ -57,6 +57,7 @@ import { GET as domainRecheck } from '../../../../app/api/cron/domain-recheck/ro
 import { GET as domainCaptureSwitch } from '../../../../app/api/cron/domain-capture-switch/route';
 import { GET as aiAppNotices } from '../../../../app/api/cron/ai-app-notices/route';
 import { GET as cloudNotices } from '../../../../app/api/cron/cloud-notices/route';
+import { GET as aiConnectionNotices } from '../../../../app/api/cron/ai-connection-notices/route';
 import { isAuthorizedCronRequest } from '../../../../lib/auth/cronAuth';
 
 const ORIGINAL = process.env.CRON_SECRET;
@@ -90,6 +91,8 @@ const routes: Array<[string, (r: Request) => Promise<Response>, () => jest.Mock,
   ['ai-app-notices', aiAppNotices, () => mockRpc, 2],
   // BACKLOG-4263 K9: the cloud_computer_move_notice_claim rpc; BACKLOG-4268: after the security_notice_gave_up_list rpc.
   ['cloud-notices', cloudNotices, () => mockRpc, 2],
+  // BACKLOG-4297: the org_ai_connection_notice_claim rpc, after the org_ai_connection_notice_gave_up_list rpc.
+  ['ai-connection-notices', aiConnectionNotices, () => mockRpc, 2],
 ];
 
 describe.each(routes)('GET /api/cron/%s authorization', (_name, GET, work, calls) => {

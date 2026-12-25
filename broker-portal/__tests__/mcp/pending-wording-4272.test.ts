@@ -241,6 +241,15 @@ describe('the pending-wording registry', () => {
       ['groups_filter_label', 'G-37'], // BACKLOG-4293 phase 5
       ['groups_part_label', 'G-38'], // BACKLOG-4293 phase 5
       ['groups_err_changed', 'G-39'], // BACKLOG-4293 phase 5
+      ['switch_email_subject_off', 'CONN-E1'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_subject_on', 'CONN-E2'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_off', 'CONN-E3'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_on', 'CONN-E4'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_off_no_name', 'CONN-E5'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_on_no_name', 'CONN-E6'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_off_means', 'CONN-E7'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_on_means', 'CONN-E8'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_unexpected', 'CONN-E9'], // BACKLOG-4297, the switch e-mail
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // So is the card's one-word saving text.
@@ -538,6 +547,7 @@ describe('the pending-wording registry', () => {
     ['refused_access', 'lib/mcp/account/messages.ts'],
     ['refused_team', 'lib/mcp/account/messages.ts'],
     ...ENTRIES.filter(([k]) => k.startsWith('groups_')).map(([k]) => [k, 'lib/groups/texts.ts']),
+    ...ENTRIES.filter(([k]) => k.startsWith('switch_email_')).map(([k]) => [k, 'lib/email/templates/ai-connections-switched.ts']),
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });

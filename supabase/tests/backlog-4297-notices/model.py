@@ -1,0 +1,107 @@
+"""BACKLOG-4297 switch notices: the recipients statement and the claim's choice of rows, run offline as they are written. NOT PostgreSQL.
+
+SQLite runs the INSERT of _org_ai_connection_notice_queue and the CTEs r and c of the claim (schemas 'public' and 'auth' attached, so the names
+stay). Stood in for: IS DISTINCT FROM -> IS NOT, btrim, left, least, greatest, now() and intervals as seconds, FOR UPDATE dropped, and
+member_status_grants_access, which runs the body its migration wrote. Everything else of the migration (trigger, grants, leases, locks) is
+decided only on the database."""
+import re
+import sqlite3
+
+import harness as H
+import migration as M
+
+GRANTS = re.sub(r'\bp_license_status\b', ':s', M.GRANTS_BODY.strip().rstrip(';'))
+
+
+PROFILES = [(u, f'Fixture 4297 {u}', None, None) for u in H.PEOPLE]
+
+
+def queue(stmt, changes, members=None, profiles=None, named=False):
+    """apply the statement to each change (audit id, brokerage, by, before, after, at); who got what: {audit id: [person, ...]}"""
+    c = sqlite3.connect(':memory:')
+    c.execute("ATTACH ':memory:' AS public")
+    c.execute("ATTACH ':memory:' AS auth")
+    c.create_function('btrim', 1, lambda t: None if t is None else t.strip(' '))
+    c.create_function('left_', 2, lambda t, n: None if t is None else t[:n])
+    c.create_function('public_grants', 1, lambda s: sqlite3.connect(':memory:').execute(GRANTS, {'s': s}).fetchone()[0])
+    c.executescript("""CREATE TABLE public.organization_members (organization_id TEXT, user_id TEXT, role TEXT, license_status TEXT);
+      CREATE TABLE public.org_ai_connection_settings_audit (id TEXT PRIMARY KEY, organization_id TEXT, changed_by TEXT, enabled_before INT, enabled_after INT, changed_at INT);
+      CREATE TABLE public.org_ai_connection_notices (audit_id TEXT NOT NULL, user_id TEXT NOT NULL, changed_at INT NOT NULL, changed_by_email TEXT, changed_by_name TEXT, UNIQUE (audit_id, user_id));
+      CREATE TABLE auth.users (id TEXT, email TEXT);
+      CREATE TABLE public.users (id TEXT, email TEXT, display_name TEXT, first_name TEXT, last_name TEXT);""")
+    for o, u, r, s in H.MEMBERS if members is None else members:
+        c.execute('INSERT INTO public.organization_members VALUES (?, ?, ?, ?)', (o, u, r, s))
+    for u, disp, first, last in PROFILES if profiles is None else profiles:
+        c.execute('INSERT INTO auth.users VALUES (?, ?)', (u, f'{u}@account'))
+        c.execute('INSERT INTO public.users VALUES (?, ?, ?, ?, ?)', (u, f'{u}@profile', disp, first, last))
+    sql = re.sub(r'/\*.*?\*/', ' ', M.prosrc(stmt))
+    for a, b in ((r'\bIS DISTINCT FROM\b', 'IS NOT'), (r'\bpublic\.member_status_grants_access\(', 'public_grants('), (r'\bp_audit\b', ':p'), (r"interval '1 hour'", '3600'), (r'\bleft\(', 'left_(')):
+        sql = re.sub(a, b, sql)
+    for ch in changes:
+        c.execute('INSERT INTO public.org_ai_connection_settings_audit VALUES (?, ?, ?, ?, ?, ?)', ch)
+        for _ in range(2):      # twice: the trigger and a later claim may both queue the same change
+            c.execute(sql, {'p': ch[0]})
+    if named:
+        return {a: (m, n) for a, m, n in c.execute('SELECT DISTINCT audit_id, changed_by_email, changed_by_name FROM public.org_ai_connection_notices')}
+    out = {ch[0]: [] for ch in changes}
+    for a, u in c.execute('SELECT audit_id, user_id FROM public.org_ai_connection_notices ORDER BY 1, 2'):
+        out[a].append(u)
+    return out
+
+
+ALL_BEFORE_AFTER = [(b, a) for b in (None, 1, 0) for a in (1, 0)]
+
+
+def checks(stmt):
+    """the harness's checks this can decide, by the harness's names"""
+    r = queue(stmt, [('off', 'OT', 'AD', None, 0, 100), ('same', 'OT', 'IT', 0, 0, 101), ('on', 'OT', 'IT', 0, 1, 102), ('xon', 'OX', 'XA', None, 1, 103)])
+    return {'C_off_one_each': r['off'] == H.WANT, 'C_changer_included': 'AD' in r['off'], 'C_nobody_else': set(r['off']) <= set(H.WANT), 'C_same_value_none': r['same'] == [],
+            'C_two_changes_two_sets': r['off'] == r['on'] == H.WANT, 'C_first_on_none': r['xon'] == [],
+            'C_identity_at_change': queue(stmt, [('off', 'OT', 'AD', None, 0, 100)], named=True).get('off') == ('AD@account', 'Fixture 4297 AD')}
+
+
+def sweep(stmt):
+    """every role x status: who gets one; every before / after: which calls count"""
+    roles, stats = ('agent', 'broker', 'admin', 'it_admin'), ('active', 'pending', 'unassigned', 'suspended', 'expired', None)
+    people = [('O', f'{r}/{s}', r, s) for r in roles for s in stats]
+    got = queue(stmt, [('a', 'O', 'x', None, 0, 1)], people)['a']
+    ch = queue(stmt, [(f'{b}>{a}', 'O', 'x', b, a, i) for i, (b, a) in enumerate(ALL_BEFORE_AFTER)], people)
+    return got, sorted(k for k, v in ch.items() if v)
+
+
+def identities(stmt):
+    """what a notice keeps about the changer: display name, else first and last name, else none; no account: nothing"""
+    cases = [('both', 'Pat E', 'Patricia', 'Example'), ('blank', '   ', 'Patricia', 'Example'), ('last', None, None, 'Example'), ('none', '', ' ', None), ('long', 'x' * 201, None, None)]
+    got = queue(stmt, [(k, 'O', k, None, 0, 1) for k, *_ in cases] + [('gone', 'O', None, None, 0, 1)], [('O', 'A', 'admin', 'active')], cases, named=True)
+    return got == {'both': ('both@account', 'Pat E'), 'blank': ('blank@account', 'Patricia Example'), 'last': ('last@account', 'Example'), 'none': ('none@account', None),
+                   'long': ('long@account', 'x' * 200), 'gone': (None, None)}
+
+
+def claim_order(stmt, rows, limit):
+    """rows (id, brokerage, changed_at, status, lease_until, next_attempt_at) at now = 1000: the ids the claim chooses, in its order"""
+    body = M.prosrc(stmt)
+    sql = body[body.index('  WITH r AS ('):body.index('  u AS (')].rstrip().rstrip(',') + ' SELECT id FROM c'
+    for a, b in ((r'/\*.*?\*/', ' '), (r'FOR UPDATE OF x SKIP LOCKED', ''), (r"interval '1 minute'", '60'), (r'\bnow\(\)', '1000'), (r'\bleast\(', 'min('), (r'\bgreatest\(', 'max('), (r'\bp_limit\b', ':n')):
+        sql = re.sub(a, b, sql)
+    c = sqlite3.connect(':memory:')
+    c.execute("ATTACH ':memory:' AS public")
+    c.executescript("""CREATE TABLE public.org_ai_connection_settings_audit (id TEXT PRIMARY KEY, organization_id TEXT);
+      CREATE TABLE public.org_ai_connection_notices (id TEXT, audit_id TEXT, changed_at INT, status TEXT, lease_until INT, next_attempt_at INT);""")
+    for i, o, at, st, lease, nxt in rows:
+        c.execute('INSERT INTO public.org_ai_connection_settings_audit VALUES (?, ?)', ('a' + i, o))
+        c.execute('INSERT INTO public.org_ai_connection_notices VALUES (?, ?, ?, ?, ?, ?)', (i, 'a' + i, at, st, lease, nxt))
+    return [r[0] for r in c.execute(sql, {'n': limit})]
+
+
+def fair(stmt):
+    """200 due rows of brokerage A before 1 of B, the sender's 20: B is in; all claims together hand out every row once"""
+    rows = [(f'A{i:03}', 'A', i, 'due', None, 0) for i in range(200)] + [('B', 'B', 900, 'due', None, 0)]
+    first, left, got = claim_order(stmt, rows, 20), rows, []
+    while left:
+        now = claim_order(stmt, left, 20)
+        if not now:
+            break
+        got += now
+        left = [r for r in left if r[0] not in now]
+    skipped = claim_order(stmt, [('sent', 'A', 1, 'sent', None, 0), ('leased', 'A', 1, 'due', 1061, 0), ('free', 'A', 1, 'due', 1060, 0), ('later', 'A', 1, 'due', None, 1061), ('now', 'A', 2, 'due', None, 1060)], 20)
+    return {'C_fair': 'B' in first and len(first) == 20, 'C_fair_drops_none': sorted(got) == sorted(r[0] for r in rows), 'only due, free rows': skipped == ['free', 'now']}

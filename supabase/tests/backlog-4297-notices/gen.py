@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""BACKLOG-4297: migration 20270109100000 (an e-mail notice for every change of the AI app connections switch) and its rolled-back controls.
+
+  python3 -I gen.py                 write the migration, apply, rollback, pre-check, post-check and the calls
+  python3 -I gen.py check           fail if a written file differs, or a text rule is red
+  python3 -I gen.py sends           md5 of every file, in sending order
+  python3 -I gen.py judge <answers> [s0]
+  python3 -I gen.py selftest [--control-green-ok]   the recipients statement and the claim's order offline (model.py; SQLite), every mutation applied and, where the
+                                    model can run it, red; text rules on plants; the judge on planted answers (negative control: exits 1)
+Texts: migration.py. Calls and mutations: harness.py. PostgreSQL has not parsed any of these files."""
+import json
+import os
+import re
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness as H  # noqa: E402
+import migration as M  # noqa: E402
+import model  # noqa: E402
+from migration import MIG, REL, V, md5, rd  # noqa: E402
+
+Q, C = '_org_ai_connection_notice_queue', 'org_ai_connection_notice_claim'
+RB_P, AP_P, PRE_P, POST_P = (f'{REL}/{n}-{V}.sql' for n in ('rollback', 'apply', 'precheck', 'postcheck'))
+
+
+def all_files():
+    return {**M.FILES, **H.files()}
+
+
+def static_problems(files):
+    bad, mig, rb = [], files[MIG], files[RB_P]
+    top = H.H1.statements(mig)
+    if top[0] != "SET LOCAL lock_timeout = '3s';" or not top[1].startswith('DO $pre4297n$') or not top[-1].startswith('DO $post4297n$'):
+        bad.append('migration: not lock_timeout, pre-check, ..., post-check')
+    if sorted(re.findall(r'(?m)^CREATE OR REPLACE FUNCTION public\.(\w+)\(', mig)) != sorted(M.FN):
+        bad.append(f'migration: does not write exactly {sorted(M.FN)}')
+    for m in re.finditer(r'(?m)^(ALTER|DROP|TRUNCATE|UPDATE|INSERT|DELETE|CREATE (?!OR REPLACE FUNCTION))\b.*', mig):
+        if not re.match(rf'(CREATE TABLE|ALTER TABLE) {re.escape(M.T)} |CREATE INDEX org_ai_connection_notices_\w+ ON {re.escape(M.T)} |CREATE TRIGGER {M.TRG} AFTER INSERT ON ', m.group(0)):
+            bad.append(f'migration: changes something else: {m.group(0)[:80]}')
+    if f'REVOKE TRUNCATE ON TABLE {M.T} FROM anon, authenticated;' not in mig or f'REVOKE ALL ON TABLE {M.T} FROM PUBLIC, anon, authenticated, service_role;' not in mig or f'ALTER TABLE {M.T} ENABLE ROW LEVEL SECURITY;' not in mig:
+        bad.append('migration: the notice table is not closed')
+    for fn, (secdef, roles) in M.MODES.items():
+        s = M.stmt_of(mig, fn)
+        acl = [l for l in s.split('\n') if l.startswith(('REVOKE ', 'GRANT '))]
+        if len(acl) != 1 + len(roles) or not acl[0].endswith('FROM PUBLIC, anon, authenticated, service_role;') or [l.split(' TO ')[1] for l in acl[1:]] != [r + ';' for r in roles]:
+            bad.append(f'{fn}: grants are {acl}')
+        if secdef and "IF auth.role() IS DISTINCT FROM 'service_role' THEN" not in s:
+            bad.append(f'{fn}: does not check its caller')
+        if ('SECURITY DEFINER' in s) != secdef:
+            bad.append(f'{fn}: mode')
+        if f'DROP FUNCTION {M.SIGS[fn]};' not in rb:
+            bad.append(f'rollback: does not drop {fn}')
+    # phase 1's rollback refuses while a function names its tables
+    if 'org_ai_connection_settings' not in M.prosrc(M.FN[Q]):
+        bad.append("phase 1's rollback would not see this migration")
+    for p in (PRE_P, POST_P):
+        code = '\n'.join(l for l in files[p].split('\n') if not l.startswith('--'))
+        bare = re.sub(r"'(?:[^']|'')*'", "''", code)
+        if not code.startswith('WITH ') or bare.count(';') != 1 or re.search(r'(?i)\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|CREATE|ALTER|DROP|GRANT|REVOKE|DO|SET|CALL|LOCK|COPY|INTO|EXECUTE)\b', bare):
+            bad.append(f'{p}: not one read-only statement')
+        if '::integer::text END AS answer' not in code:
+            bad.append(f'{p}: does not raise when a term is red')
+    for p, t in files.items():
+        if '/harness-' not in p:
+            continue
+        own = H.H1.harness_own(t)
+        bad += H.P1.pg_temp_problems(p, t)
+        if re.findall(r"(?m)^SET LOCAL (\w+) = '(\w+)';", own.split('CREATE TEMP TABLE')[0]) != [('statement_timeout', '25s'), ('lock_timeout', '3s'), ('idle_in_transaction_session_timeout', '60s'), ('transaction_timeout', '30s')]:
+            bad.append(f'{p}: the time limits are not 25 s, 3 s, 60 s, 30 s')
+        if re.search(r'\bCOMMIT\b', own.replace('ON COMMIT DROP', '')) or not own.rstrip().endswith('$;') or own.count(f"RAISE EXCEPTION '{H.MARK} ") != 1:
+            bad.append(f'{p}: may commit, or does not end in the answer')
+        for m in re.finditer(r'(?s)CREATE FUNCTION pg_temp\.(\w+)\([^)]*\)[^$]*?LANGUAGE sql[^$]*?\$h\$(.*?)\$h\$', own):
+            for call, name in set(re.findall(r'pg_temp\.(?:(\w+)\(|(t_\w+))', m.group(2))):
+                if (f'CREATE FUNCTION pg_temp.{call}(' if call else f'CREATE TEMP TABLE {name} ') not in own[:m.start()]:
+                    bad.append(f'{p}: the sql helper {m.group(1)} is created before {call or name}')
+    if sorted(u for c in H.CALLS.values() for u in c if c is not H.CALLS['s0']) != sorted(set(H.MUT) - {'M_no_trigger'}) or len(set(H.CHECKS)) != len(H.CHECKS):
+        bad.append('harness: a mutation is in no call or in two, or a check name is used twice')
+    bad += [f'{u}: names a check that does not exist: {c}' for u, (_, red) in H.MUT.items() for c in red if c not in H.CHECKS]
+    return bad
+
+
+def judge(text, only=None):
+    bad, calls, lines = [], {}, []
+    text = H.P1.unwrap(text)
+    if any('HTTP 200' in l and H.MARK not in l for l in text.split('\n')):
+        bad.append('HTTP 200: a call COMMITTED. Stop and report')
+    for m in re.finditer(H.MARK + r'\s+(?=\{)', text):
+        try:
+            a = json.JSONDecoder().raw_decode(text, m.end())[0]
+        except ValueError as x:
+            bad.append(f'unreadable answer: {x}')
+            continue
+        meta = a['meta']
+        if meta['migration_md5'] != M.MIG_MD5 or meta['rollback_md5'] != md5(M.ROLLBACK):
+            bad.append(f"{meta['call']}: made for other files")
+        if meta['call'] in calls:
+            bad.append(f"{meta['call']}: answered twice")
+        calls[meta['call']] = a['units']
+        lines.append(f"{meta['call']}: total_s {meta.get('total_s')}; unit_ms {json.dumps(meta.get('unit_ms'))}")
+    for call in [only] if only else H.CALLS:
+        if call not in calls:
+            bad.append(f'{call}: no answer')
+            continue
+        for u in ['clean'] + H.CALLS[call]:
+            got = calls[call].get(u)
+            if not isinstance(got, dict):
+                bad.append(f'{call} {u}: {str(got)[:300]}')
+            elif u == 'clean':
+                bad += [f'{call} clean: {c} {str(got.get(c, "missing"))[:300]}' for c in H.CHECKS if got.get(c) != 'PASS']
+            else:
+                if isinstance(H.MUT[u][0], str) and got.get('T_applied') != 'PASS':
+                    bad.append(f"{call} {u}: did not apply ({str(got.get('T_applied'))[:200]})")
+                bad += [f'{call} {u}: {r} ' + ('missing' if r not in got else 'stayed green (not a control)') for r in H.MUT[u][1] if got.get(r, 'PASS') == 'PASS']
+    return bad, lines
+
+
+def plants():
+    f = all_files()
+    sub = lambda p, a, b: {**f, p: M.edit(f[p], a, b, 'plant')}
+    c0 = f"{REL}/{H.FNAME['s0']}"
+    done = M.FN['org_ai_connection_notice_done']
+    return [('the claim granted to authenticated', sub(MIG, 'GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;', 'GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO authenticated;'), 'grants are'),
+            ('done without its caller check', sub(MIG, done, done.replace("auth.role() IS DISTINCT FROM 'service_role'", 'false')), 'does not check its caller'),
+            ('the setter replaced', {**f, MIG: f[MIG] + 'CREATE OR REPLACE FUNCTION public.set_org_ai_connections(p_org uuid)\n$fn$;\n'}, 'does not write exactly'),
+            ('another table altered', sub(MIG, 'CREATE TRIGGER', f'ALTER TABLE {M.AUD} ADD COLUMN x int;\nCREATE TRIGGER'), 'changes something else'),
+            ('no TRUNCATE revoke', sub(MIG, f'REVOKE TRUNCATE ON TABLE {M.T} FROM anon, authenticated;\n', ''), 'not closed'),
+            ('a function left by the rollback', sub(RB_P, 'DROP FUNCTION public.org_ai_connection_notice_claim(integer);\n', ''), 'does not drop org_ai_connection_notice_claim'),
+            ('a write in the pre-check file', {**f, PRE_P: f[PRE_P] + 'DELETE FROM public.x;\n'}, 'not one read-only statement'),
+            ('a post-check that only answers', sub(POST_P, '::integer::text END AS answer', '::text END AS answer'), 'does not raise'),
+            ('a call that commits', {**f, c0: f[c0] + 'COMMIT;\n'}, 'may commit'), ('a longer limit', sub(c0, "transaction_timeout = '30s'", "transaction_timeout = '90s'"), 'time limits'),
+            ('a helper that is not there', sub(c0, 'CREATE FUNCTION pg_temp.due_now(', 'CREATE FUNCTION pg_temp.due_then('), 'pg_temp.due_now')]
+
+
+def selftest(green_ok):
+    wrong, offline, db = 0, 0, []
+
+    def say(ok, text):
+        nonlocal wrong
+        wrong += not ok
+        print(('ok  ' if ok else 'BAD ') + text)
+    clean = model.checks(M.FN[Q])
+    say(all(clean.values()) and set(clean) <= set(H.CHECKS), f'offline, committed text: {len(clean)} checks, red: {[k for k, v in clean.items() if not v]}')
+    got, counted = model.sweep(M.FN[Q])
+    say(got == ['admin/active', 'it_admin/active'], f'offline, 4 roles x 6 statuses: a notice goes to {got}')
+    say(counted == ['0>1', '1>0', 'None>0'], f'offline, 6 before/after pairs: counted as a change {counted} (None: never set, which is on)')
+    say(model.identities(M.FN[Q]), 'offline, who made the change: display name, first and last name, none, 200 characters, no account')
+    f = model.fair(M.FN[C])
+    say(all(f.values()), f'offline, the claim with 200 due rows of one brokerage before 1 of another: {f}')
+    for u, (what, red) in H.MUT.items():
+        text = what if isinstance(what, str) else what['rb']
+        ref = (M.MIGRATION if isinstance(what, str) else M.ROLLBACK).split('\n')
+        diff = [l for l in text.split('\n') if l.strip() and l not in ref]
+        whole = M.stmt_of(M.MIGRATION, re.search(r'public\.(\w+)\(', text).group(1)) if text.startswith('CREATE OR') else ''
+        gone = [l for l in whole.split('\n') if l not in text.split('\n')]
+        say(bool(diff or gone), f'MUTATION APPLIED {u}: ' + (f'+ {diff[0].strip()[:130]}' if diff else f'- {gone[0].strip()[:130]}' if gone else 'NOTHING CHANGED'))
+        queued = text.startswith(f'CREATE OR REPLACE FUNCTION public.{Q}(')
+        if not queued and u not in ('M_oldest_first', 'M_one_per_brokerage'):
+            db.append(u)
+            continue
+        offline += 1
+        r = model.checks(what) if queued else model.fair(what)
+        say(not any(r[c] for c in red), f'     offline red: {[c for c, v in r.items() if not v]}')
+    print(f'{offline} mutations red offline; {len(db)} decided only on the database: {", ".join(db)}')
+    say(not static_problems(all_files()), f'text rules green on the committed files {static_problems(all_files())}')
+    for what, files, words in plants():
+        say(any(words in g for g in static_problems(files)), f'text rule red on: {what}')
+    good = {c: {'clean': {x: 'PASS' for x in H.CHECKS}, **{u: {'T_applied': 'PASS', **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.CHECKS}} for u in us}} for c, us in H.CALLS.items()}
+    wrap = lambda calls, **k: ''.join(json.dumps({'message': f'ERROR: P0001: {H.MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': M.MIG_MD5, 'rollback_md5': md5(M.ROLLBACK), **k}, 'units': u}) + '\nCONTEXT: x'}) + '\nHTTP 400\n' for c, u in calls.items())
+    alter = lambda c, u, x, v: {**good, c: {**good[c], u: {**good[c][u], x: v} if x else v}}
+    first = H.CALLS['c1'][0]
+    for what, text, only, want in [
+            ('a good answer', wrap(good), None, False), ('s0 alone as s0', wrap({'s0': good['s0']}), 's0', False), ('s0 alone as all', wrap({'s0': good['s0']}), None, True), ('other files', wrap(good, migration_md5='0'), None, True),
+            ('a clean check red', wrap(alter('c2', 'clean', 'C_leased', 'FAIL: x')), None, True), ('a clean check missing', wrap(alter('c2', 'clean', 'C_leased', None)), None, True),
+            ('a mutation that stays green', wrap(alter('c1', first, None, {'T_applied': 'PASS', **{x: 'PASS' for x in H.CHECKS}})), None, not green_ok),
+            ('a mutation that did not apply', wrap(alter('c1', first, 'T_applied', 'FAIL: x')), None, True), ('a unit not run', wrap(alter('c3', H.CALLS['c3'][-1], None, 'NOT RUN: 20 s used')), None, True),
+            ('a call twice', wrap(good) + wrap({'s0': good['s0']}), None, True), ('a committed call', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True)]:
+        say(bool(judge(text, only)[0]) == want, f'judge: {what}')
+    print(f'checks per unit: {len(H.CHECKS)}; mutations: {len(H.MUT)}; calls: {len(H.CALLS)}\nselftest: ' + ('OK' if not wrong else f'{wrong} wrong'))
+    return 1 if wrong else 0
+
+
+def main(argv):
+    cmd, files = argv[1] if len(argv) > 1 else 'write', all_files()
+    if cmd == 'write':
+        for p, t in files.items():
+            with open(os.path.join(M.REPO, p), 'w', encoding='utf-8', newline='\n') as f:
+                f.write(t)
+    if cmd in ('write', 'check'):
+        bad = [f'{p} differs from what gen.py writes' for p, t in files.items() if not os.path.exists(os.path.join(M.REPO, p)) or rd(p) != t] + static_problems(files)
+        print('\n'.join(bad) if bad else f'{len(files)} files match; text rules OK')
+        return 1 if bad else 0
+    if cmd == 'sends':
+        for p in [f'{REL}/{n}' for n in H.FNAME.values()] + [PRE_P, AP_P, POST_P, RB_P, MIG]:
+            print(f'{md5(files[p])}  {len(files[p]):>6}  {p}')
+        return 0
+    if cmd == 'judge' and len(argv) in (3, 4):
+        bad, lines = judge(open(argv[2], encoding='utf-8').read(), argv[3] if len(argv) == 4 else None)
+        print('\n'.join(lines + (bad or ['OK'])))
+        return 1 if bad else 0
+    if cmd == 'selftest':
+        return selftest('--control-green-ok' in argv)
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

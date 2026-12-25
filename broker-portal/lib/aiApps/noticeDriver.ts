@@ -4,7 +4,9 @@
  *
  * Reachability: broker-portal/vercel.json crons (every 5 minutes, production only) ->
  *   app/api/cron/ai-app-notices/route.ts -> drainAiAppConnectNotices (lib/aiApps/connectNotices.ts) -> here;
- *   app/api/cron/cloud-notices/route.ts -> drainCloudNotices (lib/aiApps/cloudNotices.ts) -> here.
+ *   app/api/cron/cloud-notices/route.ts -> drainCloudNotices (lib/aiApps/cloudNotices.ts) -> here;
+ *   app/api/cron/ai-connection-notices/route.ts -> drainAiConnectionNotices (lib/aiApps/switchNotices.ts) -> here,
+ *   with its own give-up list and acknowledgement (NoticeConfig.gaveUp).
  *   The account configuration (in cloudNotices.ts) has no caller and no template yet.
  *
  * One run, counted from its start:
@@ -135,6 +137,8 @@ export interface NoticeConfig<R extends NoticeRow> {
   /** email_delivery_log metadata.kind. */
   logKind: string;
   claimLimit: number;
+  /** The copy's own give-up list and acknowledgement. Absent: the shared pair of migration 20261210100000. */
+  gaveUp?: { listFn: string; ackFn: string; parse(_data: unknown): GiveUpGroup[] | null };
   parse(_data: unknown): R[] | null;
   eventTime(_row: R): string;
 }
@@ -235,9 +239,10 @@ function signalOnce<R extends NoticeRow>(run: Run<R>, type: 'first_failure' | 'c
 /** Step 1. Answers the mode: 'old' only when the list function is missing. */
 async function alertStep<R extends NoticeRow>(run: Run<R>): Promise<Mode> {
   const kind = run.config.kind;
+  const own = run.config.gaveUp ?? { listFn: GAVE_UP_LIST_FN, ackFn: GAVE_UP_ACK_FN, parse: parseGaveUpList };
   let res: { data: unknown; error: { code?: string } | null } | typeof TIMED_OUT;
   try {
-    res = await within(() => run.service.rpc(GAVE_UP_LIST_FN), NOTICE_DB_TIMEOUT_MS);
+    res = await within(() => run.service.rpc(own.listFn), NOTICE_DB_TIMEOUT_MS);
   } catch {
     noticeLog('error', code(run, RUN_CODES.listThrew));
     signalOnce(run, 'claim', kind, RUN_CODES.listThrew);
@@ -257,7 +262,7 @@ async function alertStep<R extends NoticeRow>(run: Run<R>): Promise<Mode> {
     signalOnce(run, 'claim', kind, RUN_CODES.listError);
     return 'new';
   }
-  const groups = parseGaveUpList(res.data);
+  const groups = own.parse(res.data);
   if (!groups) {
     noticeLog('error', code(run, RUN_CODES.listInvalid));
     signalOnce(run, 'claim', kind, RUN_CODES.listInvalid);
@@ -272,7 +277,7 @@ async function alertStep<R extends NoticeRow>(run: Run<R>): Promise<Mode> {
   for (let i = 0; i < ids.length; i += ACK_CHUNK) chunks.push(ids.slice(i, i + ACK_CHUNK));
   try {
     const acks = await within(
-      () => Promise.all(chunks.map((p_ids) => run.service.rpc(GAVE_UP_ACK_FN, { p_ids }))),
+      () => Promise.all(chunks.map((p_ids) => run.service.rpc(own.ackFn, { p_ids }))),
       NOTICE_DB_TIMEOUT_MS
     );
     if (acks === TIMED_OUT) {

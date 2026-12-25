@@ -14,7 +14,7 @@
 
 import * as Sentry from '@sentry/nextjs';
 
-export type NoticeKind = 'connect' | 'move' | 'account';
+export type NoticeKind = 'connect' | 'move' | 'account' | 'switch';
 
 /** The one shared wait for all of a run's give-up events (plan rev 3 §C.9, build condition B3). */
 export const NOTICE_ALERT_CONFIRM_MS = 3_000;
