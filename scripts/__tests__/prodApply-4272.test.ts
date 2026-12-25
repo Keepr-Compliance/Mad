@@ -447,18 +447,25 @@ describe("RELEASE-LIST.txt", () => {
     const pins = [...block.matchAll(/\('(public\.[a-z0-9_]+\([^']*\))', '([0-9a-f]{32})'\)/g)];
     expect(pins).toHaveLength(18);
     for (const m of pins) expect([m[1], pre.includes(`\n    ('${m[1]}', '${m[2]}')`)]).toEqual([m[1], true]);
-    const term = (text: string, expr: string) => text.split("\n").some((l) => /^ {4}\('/.test(l) && l.includes(expr));
-    for (const x of ["(SELECT max(m.version) FROM supabase_migrations.schema_migrations m) IS NOT DISTINCT FROM '20261220190000'",
-      "(SELECT count(*) FROM supabase_migrations.schema_migrations m) = 374", "m.version = '20261220200000')", "a.attname = 'team_access'",
+    const terms = (text: string) => text.slice(text.indexOf("term(k, ok) AS (VALUES\n"), text.indexOf("\nbad(d) AS (")).split("\n").slice(1)
+      .map((l) => (/^ {4}\('[^']*', (.*?)\)\)?,$/.exec(l) as RegExpExecArray)[1]);
+    const term = (text: string, expr: string) => terms(text).some((x) => x.includes(expr));
+    expect([terms(pre).length, terms(post).length]).toEqual([10, 5]);
+    // whole terms, so nothing can be added to one that makes it always hold
+    const max = "(SELECT max(m.version) FROM supabase_migrations.schema_migrations m) IS NOT DISTINCT FROM ";
+    const rows = "(SELECT count(*) FROM supabase_migrations.schema_migrations m) = ";
+    expect(terms(pre).slice(0, 2)).toEqual([`${max}'20261220190000'`, `${rows}374`]);
+    for (const x of ["m.version = '20261220200000')", "a.attname = 'team_access'",
       "a.attname = 'access_shown'", "a.attname = 'personal'", "t.tgname = 'mcp_connections_scope_fixed'", "public._mcp_team_min_notice()"]) {
       expect([x, term(pre, x)]).toEqual([x, true]);
     }
     const xmin = "(SELECT m.xmin FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220200000') = "
       + "(SELECT p.xmin FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connect_offer(text)'))";
-    for (const x of ["IS NOT DISTINCT FROM '20261220200000'", "schema_migrations m) = 375", "c.scope = 'mcp:team' AND c.team_access IS NOT TRUE", xmin]) {
-      expect([x, term(post, x)]).toEqual([x, true]);
-    }
-    expect(term(blob(TC_RB_PREREAD).toString("utf8"), xmin)).toBe(true);
+    expect(terms(post)).toEqual([`${max}'20261220200000'`, `${rows}375`,
+      "NOT EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.scope = 'mcp:team' AND c.team_access IS NOT TRUE)",
+      "NOT EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.scope <> 'mcp:team' AND c.team_access IS NOT FALSE AND pg_catalog.age(c.xmin) >= "
+        + "(SELECT pg_catalog.age(m.xmin) FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220200000'))", xmin]);
+    expect(terms(blob(TC_RB_PREREAD).toString("utf8"))[1]).toBe(xmin);
     for (const [t, label] of [[pre, "PREREAD 4276TC"], [post, "POSTREAD 4276TC"]]) {
       expect(t).toContain("  SELECT t.k FROM term t WHERE t.ok IS NOT TRUE),\n");
       expect(t).toContain("SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM bad) THEN 'ok'\n");
