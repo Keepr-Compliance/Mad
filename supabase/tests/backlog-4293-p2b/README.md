@@ -124,3 +124,11 @@ final `postcheck-final-4293p2b.sql`: the state after every version it selects th
 assert nothing about `group_review_scope_for` or the ledger row 20270102100000.
 
 The post-check in this folder has its own checks and stays the first read after the apply.
+
+## Production list
+
+An entry of the production release list, sitting 4: `../backlog-4272-release/gen_4293s4.py`. The marker at the end of line 1 of
+`apply-20270102100000.sql` was added for that list; without it the file is the one sent on the hosted test database. `postcheck-20270102100000.sql` of
+this folder is not listed: it returns a row and does not raise. The list has a read that asks its terms and raises.
+`DRAFT-ROLLBACK-LIST-20270102100000.txt` is made by the same generator. Its rollback does not look whether a brokerage has a live group; the read before it in the draft rollback
+lists does and refuses.
