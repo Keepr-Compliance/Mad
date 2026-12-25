@@ -2260,7 +2260,7 @@ input 8bc85f7f96c29a271cba8446e7b435a8 supabase/tests/backlog-4284/harness-4284w
 input 0c9b1b393b3e96895502beff48d43f55 supabase/tests/backlog-4284/rollback-20261217100000.sql
 input 3a1b1eebacc934f77990af7f6c1cc618 supabase/tests/backlog-4284/rollback-20261217110000.sql
 input ae646478716a442fa9e3175de3b0185f supabase/tests/backlog-4284/rollback-20261217120000.sql
-input 1126a2af14a4c53aa88054bb0437cb05 supabase/tests/backlog-4295/apply-20261231100000.sql
+input 2c54ba6ae7dd37309e7a32bdb310cfc0 supabase/tests/backlog-4295/apply-20261231100000.sql
 input 58ce831cab6347563d4426611fdb00b2 supabase/tests/backlog-4295/harness-4295-controls-1.sql
 input 013f701ebeb9f7a050c9580358b3ddb4 supabase/tests/backlog-4295/harness-4295-controls-2.sql
 input 2cf45c9a975c4fd2ebee61e326b6adf0 supabase/tests/backlog-4295/harness-4295-controls-3.sql
