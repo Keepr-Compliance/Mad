@@ -20,15 +20,13 @@ import { useState } from 'react';
 import { Card, CardContent, CardHeader } from '@keepr/design-system';
 import { useImpersonation } from '@/components/providers/ImpersonationProvider';
 import { setAiTeamToolsEnabled } from '@/lib/actions/aiTeamTools';
+import { SWITCH_TEXT } from '@/lib/aiApps/switchTexts';
 import { SAVED_UNCONFIRMED, type AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const TITLE = PENDING_WORDING.ai_team_switch_title.text;
 const LINE = PENDING_WORDING.ai_team_switch_line.text;
-const LAST_CHANGE = PENDING_WORDING.ai_team_switch_last_change.text;
-const UNCONFIRMED = PENDING_WORDING.ai_team_switch_unconfirmed.text;
-const FAILED = PENDING_WORDING.ai_team_switch_failed.text;
-const SAVING = PENDING_WORDING.ai_team_switch_saving.text;
+const { lastChange: LAST_CHANGE, unconfirmed: UNCONFIRMED, failed: FAILED, saving: SAVING } = SWITCH_TEXT;
 
 /** Date only, in UTC, so the server render and the browser render match. */
 function formatDay(at: string): string {

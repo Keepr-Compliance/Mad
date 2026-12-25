@@ -42,7 +42,9 @@ import {
 import { AlertBanner, Button } from '@keepr/ui';
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { PeopleCard } from '@/components/settings/PeopleCard';
+import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
 import { AiTeamToolsCard } from '@/components/settings/AiTeamToolsCard';
+import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import type { AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
 import { GroupsCard } from '@/components/settings/GroupsCard';
 import type { GroupsWithPeople } from '@/lib/groups/read';
@@ -83,6 +85,8 @@ export interface OrgSettingsClientProps {
   aiTeamTools?: AiTeamToolsState | null;
   /** BACKLOG-4276 q27: true for an admin only (set server-side). Absent or false: the card is read-only. */
   aiTeamToolsCanChange?: boolean;
+  /** BACKLOG-4297: the brokerage switch for AI app connections, read server-side for an admin or IT admin. Absent: no card. */
+  aiConnections?: AiConnectionsState | null;
   /** BACKLOG-4293: the brokerage's groups, read server-side for an admin or IT admin. Absent: no card. */
   groups?: GroupsWithPeople;
 }
@@ -93,6 +97,7 @@ export default function OrgSettingsClient({
   verifiedDomains = [],
   aiTeamTools = null,
   aiTeamToolsCanChange = false,
+  aiConnections = null,
   groups = { status: 'absent' },
 }: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
@@ -451,6 +456,9 @@ export default function OrgSettingsClient({
           </div>
         </Link>
       )}
+
+      {/* AI app connections — BACKLOG-4297. For an admin and an IT admin, who both change it; never in a support session. */}
+      {aiConnections && !isImpersonating && <AiConnectionsCard initial={aiConnections} />}
 
       {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,
           q27); never during a support session (the switch's functions refuse one, and the action blocks writes). */}

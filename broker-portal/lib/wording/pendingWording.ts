@@ -10,7 +10,8 @@
  * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): all approved on 2026-12-25.
  * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and five BACKLOG-4297 entries (CONN-S1, CONN-S2, CONN-R1,
  * CONN-R2, CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
- * 3eea3b15). CONN-P1 was approved by the lane under the owner's delegation of wording (pm_comments 76adb553).
+ * 3eea3b15). CONN-P1 (pm_comments 76adb553) and CONN-S3, CONN-S4, CONN-S5 were approved by the lane under the owner's
+ * delegation of wording (pm_comments db50d65e on BACKLOG-4276).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -170,15 +171,19 @@ export const PENDING_WORDING: {
   readonly deals_unknown_sender: PendingText;
   readonly deals_unknown_date: PendingText;
   // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, S2, R1, R2, D1 approved by the
-  // owner (pm_comments 3eea3b15), CONN-P1 by the lane under the owner's delegation of wording (pm_comments 76adb553).
+  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553) and CONN-S3, S4, S5 by the lane under the owner's
+  // delegation of wording (pm_comments db50d65e on BACKLOG-4276).
   // Served today: CONN-R1 to the AI app, CONN-R2 on the approval page, CONN-D1 and CONN-P1 on the AI apps page and the
-  // My Account card. CONN-S1 and CONN-S2 wait for the settings card.
+  // My Account card, CONN-S1 to CONN-S5 on the organization settings card.
   readonly ai_conn_switch_title: PendingText;
   readonly ai_conn_switch_line: PendingText;
   readonly ai_conn_refused_tool: PendingText;
   readonly ai_conn_refused_connect: PendingText;
   readonly ai_conn_desktop_off: PendingText;
   readonly ai_conn_apps_empty_off: PendingText;
+  readonly ai_conn_switch_off_title: PendingText;
+  readonly ai_conn_switch_off_line: PendingText;
+  readonly ai_conn_switch_off_confirm: PendingText;
   // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
   readonly groups_title: PendingText;
   readonly groups_line: PendingText;
@@ -518,7 +523,7 @@ export const PENDING_WORDING: {
   },
   ai_team_switch_last_change: {
     id: 'TEAM-S3',
-    servedAt: 'components/settings/AiTeamToolsCard.tsx (who changed the switch last and when; {who} a name, {when} a date)',
+    servedAt: 'lib/aiApps/switchTexts.ts; the AI team tools card and the AI app connections card on organization settings (who changed the switch last and when; {who} a name, {when} a date)',
     text: 'Last changed by {who} on {when}.',
     approved: true,
   },
@@ -530,19 +535,19 @@ export const PENDING_WORDING: {
   },
   ai_team_switch_failed: {
     id: 'TEAM-S5',
-    servedAt: 'components/settings/AiTeamToolsCard.tsx (the change was refused or failed; the switch shows what the database holds)',
+    servedAt: 'lib/aiApps/switchTexts.ts; the AI team tools card and the AI app connections card on organization settings (the change was refused or failed; the switch shows what the database holds)',
     text: 'The change was not saved. Try again.',
     approved: true,
   },
   ai_team_switch_unconfirmed: {
     id: 'TEAM-S6',
-    servedAt: 'components/settings/AiTeamToolsCard.tsx (the change was saved but the new state could not be read back)',
+    servedAt: 'lib/aiApps/switchTexts.ts; the AI team tools card and the AI app connections card on organization settings (the change was saved but the new state could not be read back)',
     text: 'Saved, but the new state could not be confirmed. Reload to check.',
     approved: true,
   },
   ai_team_switch_saving: {
     id: 'TEAM-S7',
-    servedAt: 'components/settings/AiTeamToolsCard.tsx (next to the switch while a change is being saved)',
+    servedAt: 'lib/aiApps/switchTexts.ts; the AI team tools card and the AI app connections card on organization settings (next to the switch while a change is being saved)',
     text: 'Saving…',
     approved: true,
   },
@@ -1047,17 +1052,17 @@ export const PENDING_WORDING: {
     text: 'Unknown date',
     approved: true,
   },
-  // BACKLOG-4297: CONN-S1, S2, R1, R2, D1 were approved by the owner on 2026-12-25 (pm_comments 3eea3b15); CONN-P1 has its
-  // own line. CONN-S1 and CONN-S2 wait for the settings card; the others are served where `servedAt` says.
+  // BACKLOG-4297: CONN-S1, S2, R1, R2, D1 were approved by the owner on 2026-12-25 (pm_comments 3eea3b15); CONN-P1,
+  // S3, S4 and S5 have their own lines. Each is served where `servedAt` says.
   ai_conn_switch_title: {
     id: 'CONN-S1',
-    servedAt: 'NOT SERVED YET: the brokerage settings card for the AI app connections switch (title)',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; organization settings, admins and IT admins: the card title and the switch label',
     text: 'Allow AI app connections',
     approved: true,
   },
   ai_conn_switch_line: {
     id: 'CONN-S2',
-    servedAt: 'NOT SERVED YET: the brokerage settings card for the AI app connections switch (the line under the title)',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title',
     text: 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.',
     approved: true,
   },
@@ -1084,6 +1089,26 @@ export const PENDING_WORDING: {
     id: 'CONN-P1',
     servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal and the AI apps card of My Account, when no app is connected and the switch is off',
     text: 'You have no AI apps connected.',
+    approved: true,
+  },
+  // BACKLOG-4297: the question before turning the switch off. Approved on 2026-12-25 by the lane under the owner's
+  // delegation of wording (pm_comments db50d65e on BACKLOG-4276)
+  ai_conn_switch_off_title: {
+    id: 'CONN-S3',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; title of the question before turning the switch off',
+    text: 'Turn off AI app connections?',
+    approved: true,
+  },
+  ai_conn_switch_off_line: {
+    id: 'CONN-S4',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the question before turning the switch off',
+    text: 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.',
+    approved: true,
+  },
+  ai_conn_switch_off_confirm: {
+    id: 'CONN-S5',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the confirm button of that question',
+    text: 'Turn off AI connections',
     approved: true,
   },
   // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
