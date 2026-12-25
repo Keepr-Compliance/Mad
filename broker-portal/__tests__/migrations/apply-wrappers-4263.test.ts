@@ -206,6 +206,13 @@ const CASES: Array<{
     version: '20270102100000',
     name: 'backlog_4293_review_scope_for',
   },
+  {
+    // BACKLOG-4275 quota trim: version 20270103100000, from the day block reserved on the tracker (20270103)
+    migration: 'supabase/migrations/20270103100000_backlog_4275_quota_trim.sql',
+    apply: 'supabase/tests/backlog-4275-trim/apply-20270103100000.sql',
+    version: '20270103100000',
+    name: 'backlog_4275_quota_trim',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {

@@ -82,6 +82,12 @@ function getPlatformGroup(key: string): 'broker' | 'desktop' | null {
   return null;
 }
 
+// BACKLOG-4275: a consequence of changing a value that the row must state (approved wording)
+const VALUE_NOTES: Record<string, string> = {
+  cloud_file_quota_mb:
+    'If you lower this, people over the new limit lose their oldest online copies after 24 hours. Files on their computers stay.',
+};
+
 /**
  * Check if a feature is tier-locked for the given plan tier.
  * Custom tier bypasses all min_tier checks.
@@ -583,6 +589,7 @@ export function FeatureToggleList({
             <p className="text-xs text-gray-500 mt-0.5">{fd.description}</p>
           )}
           <p className="text-xs text-gray-400 mt-0.5 font-mono">{fd.key}</p>
+          {VALUE_NOTES[fd.key] && <p className="text-xs text-gray-700 mt-1">{VALUE_NOTES[fd.key]}</p>}
         </div>
 
         <div className={`flex ${unlimited ? 'items-start' : 'items-center'} gap-4 shrink-0`}>
