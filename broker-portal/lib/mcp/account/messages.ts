@@ -175,6 +175,8 @@ export const M_C = {
   noticeVersion: 'This page needs an update before you can connect. Try again later.',
   requestInvalid: 'This connection request has expired or was already used. Go back to the app and connect again.',
   disabled: 'AI app connections are turned off right now.',
+  // BACKLOG-4297: the person's brokerage has turned AI app connections off; shown on opening the page and after Allow
+  orgOff: PENDING_WORDING.ai_conn_refused_connect.text,
   failed: 'Keepr could not complete this request. Try again in a minute.',
   notEntitled: 'Connecting an AI app needs Keepr Cloud on your account.',
   // BACKLOG-4276: the app asked for access this person does not have (says nothing about which), or lost all that was shown
@@ -213,6 +215,8 @@ export const AI_APPS = {
   accountLink: 'AI apps',
   more: (n: number) => `+${n} more`,
   allDevicesNote: 'This does not disconnect AI apps.',
+  // BACKLOG-4297: shown first when the person's brokerage has turned AI app connections off
+  brokerageOff: PENDING_WORDING.ai_conn_desktop_off.text,
   // BACKLOG-4263: shown above the list when at least one connection is listed
   disconnectHere: 'Disconnecting in the AI app does not disconnect it here. To disconnect here, use Disconnect on this page.',
 } as const;
@@ -242,6 +246,8 @@ export const AI_READS = {
 /** AI apps page and disconnect action messages. */
 export const M_A = {
   empty: 'No AI apps are connected. To connect one, add Keepr as a connector in Claude or ChatGPT and sign in.',
+  // BACKLOG-4297: instead of `empty`, which says how to connect one, while the brokerage has AI app connections off
+  emptyOff: PENDING_WORDING.ai_conn_apps_empty_off.text,
   loadFailed: 'Keepr could not load your AI apps. Try again in a minute.',
   supportSession: 'Not available during a support session. End the support session, then try again.',
   disconnectFailed: 'Keepr could not disconnect this app. Try again.',
