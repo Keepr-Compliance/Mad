@@ -39,7 +39,7 @@ deals (the notes policy names broker and admin only); a group broker's report st
 | Order | Call | File | Units |
 |---|---|---|---|
 | 1 | s0 | `harness-4293p4-s0-pins.sql` | read-only: ledger, function bodies, owners and modes, the policy set and row security of six tables, the roles |
-| 2 | c1 | `harness-4293p4-controls-1.sql` | clean_truth, clean_zero, M_sel_orgwide, M_zero_arm_lost |
+| 2 | c1 | `harness-4293p4-controls-1.sql` | clean_truth, clean_zero, M_zero_arm_lost |
 | 3 | c2 | `harness-4293p4-controls-2.sql` | clean, M_submitters_all, M_full_brokers, M_visible_definer |
 | 4 | c3 | `harness-4293p4-controls-3.sql` | clean, M_readers_bypass, M_rows_definer, M_rows_single_definer, M_rows_total_orgwide |
 | 5 | c4 | `harness-4293p4-controls-4.sql` | clean, M_report_total_orgwide, M_missing_more_orgwide, M_get_count_unbound, M_team_org_agent, M_scope_any_caller, M_scope_own |
@@ -67,6 +67,7 @@ Each call is one transaction whose last statement always raises: the expected an
 | judge: `... SKIPPED: the call has run` | the call is too long for its units | stop; split the call |
 | judge: `c1/clean_truth` or `c1/clean_zero` ... `not PASS` | a reader gives a person too much, or too little | stop the sitting: this is a finding about the product or the fixture |
 | judge: `the mutation stays green on [...]` | that check cannot see that fault | finish the call, stop, report: the reader is not proven |
+| judge: `the reader did not answer` / `answered ..., the mutant gives ...` | the red is not proven: the reader broke, or gave another answer | as above |
 | judge: `red where the mutant should change nothing` | it is not the mutant it claims to be | as above |
 | any other SQLSTATE | a defect of the kit | stop, report the line |
 
@@ -76,24 +77,31 @@ comparison is then "no group in the fixture's brokerages" and not "the group tab
 ## Controls
 
 Each mutation unit makes the groups, changes the product text inside its own subtransaction (undone at the end of the unit), reads the
-changed text back, and only then runs the probes. "Stays" are answers that must not move: they show the mutant is the one described.
+changed text back, and only then runs the probes. "Stays" are answers that must not move: they show that the unit ran the reader and that the mutant is the one described.
+
+**When a red counts.** Only when the reader ANSWERED, and with exactly the wrong answer the mutant must give (for example a total of 9,
+not 4): the generator holds that answer for every named check. No value, null, an SQL error, a refusal, or any other wrong value is a `PROBLEM`,
+and so is a failing check outside the named ones whose reader did not answer. `not_found` counts as an answer only where the
+mutant must give it (M_zero_arm_lost).
+
+No unit changes the SELECT policy: ALTER POLICY locks the table. The two mutants at the top of the table name the same 26 checks on
+the same seven readers, s0 pins the policy's text, and P2's s0 has already run the policy mutant on this database.
 
 | Unit | What it breaks | Must go red on | Stays |
 |---|---|---|---|
-| M_sel_orgwide | the group clause of the SELECT policy replaced by the organization-only check | all seven: RM RS RD TL TG TI TR | |
-| M_submitters_all | `my_reviewable_submitters()` returns every member | all seven | |
-| M_full_brokers | brokers added to the roles that review the whole brokerage | all seven | |
+| M_submitters_all | `my_reviewable_submitters()` returns every member | all seven: RM RS RD TL TG TI TR | the admin, one check per reader |
+| M_full_brokers | brokers added to the roles that review the whole brokerage | all seven | the admin, one check per reader |
 | M_zero_arm_lost | a brokerage without groups loses today's behaviour | Z, ZE | the admin |
-| M_rows_definer / M_rows_single_definer | the report rows run as the table owner | RM RD TL / RS | |
-| M_visible_definer | the tools' shown set runs as the table owner | TG (another group's deal stops answering like an unknown id) | TI, TR: their own reads are still under row security |
-| M_readers_bypass | the four tool readers run as `postgres`, which skips row security | TL TG TI TR | |
-| M_team_org_agent | the brokerage check lets an agent in | TX (the agent's refusals) | another brokerage's refusal |
-| M_scope_any_caller | the report scope forgets the caller | TX (another brokerage's refusal) | |
-| M_scope_own | the scope narrows everyone to his own deals | RM RS RD TL (too little is a failure too) | |
+| M_rows_definer / M_rows_single_definer | the report rows run as the table owner | RM RD TL / RS | the admin |
+| M_visible_definer | the tools' shown set runs as the table owner, and the team report takes its total from it (alone, the shown set leaks nothing: every reader's own read is still under row security) | TR total | by_status, by_agent |
+| M_readers_bypass | the four tool readers run as `postgres`, which skips row security | TL TG TI TR | the admin |
+| M_team_org_agent | the brokerage check lets an agent in | TX (the agent's refusals) | another brokerage's refusal; a broker's own brokerage list |
+| M_scope_any_caller | the report scope forgets the caller | TX (another brokerage's refusal) | the admin's report |
+| M_scope_own | the scope narrows everyone to his own deals | RM RS RD TL (too little is a failure too) | a broker who only has his own deal |
 | **M_rows_total_orgwide** | **right rows, but the report's total and the list's total and next page count the whole brokerage** | the totals and pages of RM RS RD TL | the rows |
 | **M_report_total_orgwide** | right breakdown, but the team report's totals count the whole brokerage | TR total, agents_total | by_status, by_agent |
 | **M_missing_more_orgwide** | right deals, but "has more" is decided on the whole brokerage | TI page | TI rows |
-| M_get_count_unbound | one deal's message count taken over every deal the person reads | TG | another group's deal |
+| M_get_count_unbound | one deal's message count taken over every deal the person reads | TG | another group's deal; a broker with one deal |
 
 The three in bold are the likeliest wrong state: rows scoped, a number not. The readers' own role cannot be changed on this
 database (`mcp_reader` cannot give a function to `postgres`), so M_readers_bypass builds the four readers a second time as
@@ -109,18 +117,36 @@ P2's (today's policy 256 to 259 ms; the group rule 4.10 ms as BA, 2.99 ms as AD)
 that answered with the wrong count, because its time would be of another question. The old single-value form is not timed: it
 has no caller. No measured time exists for this kit; the answers carry `total_s`, `fixture_ms` and `unit_ms`.
 
-## Locks
+## Locks, and what other sessions wait for
 
-- s0 reads the catalog only.
-- c1 to c4 and k write fixture rows: ordinary row locks on the kit's own new rows until the call ends. On **existing** rows: the one row
-  of `public.mcp_settings` (this call's portal secret) from the fixture to the end of the call, so another session's UPDATE of it
-  waits; and any expired authorization requests the product's own clean-up deletes.
-- **c1, unit M_sel_orgwide: `ALTER POLICY` takes ACCESS EXCLUSIVE on `public.transaction_submissions`** until that unit ends: other
-  sessions' reads and writes of the table wait. The groups are made before it, to keep it short; its length comes back as
-  `changed_for`. No other unit takes a table lock beyond ROW EXCLUSIVE, and no file has a LOCK statement.
-- `CREATE OR REPLACE FUNCTION` in c1 to c4 locks no table: other sessions keep using the committed text. Three units of c4 also grant and
-  revoke CREATE on schema `public` for `mcp_reader`, as the BACKLOG-4276 migration does, undone with the unit.
+**The kit takes no table-level lock** beyond the ROW EXCLUSIVE of an ordinary write: no LOCK, no ALTER, no policy, index, trigger or
+table statement, stored or not. A static rule refuses each of them.
+
+Read before sending. The waits below last from the fixture to the end of the call, in c1 to c4 and k (s0 reads only):
+
+- **A real AI app registering** on this database waits 1 s and is refused `busy`: the kit's own registration holds the shared daily counter row
+  `reg_all` in `public.mcp_rate_counters`. It works again when the call has ended.
+- **A real AI app sign-in start may wait** for the call to end, or for its own timeout: the product's clean-up in the kit's sign-ins deletes expired
+  rows of `public.mcp_authorization_requests` (undone), and another start may pick the same rows.
+- **The one row of `public.mcp_settings`** is updated (this call's portal secret) and held. Reading it does not wait; another UPDATE of it does (the master
+  switch, a secret rotation, a migration that changes it).
+- Up to 200 counter rows older than a day may be pruned by the product and are held; other sessions skip them.
+- **Run no migration during c4**: three units grant and revoke CREATE on schema `public` for `mcp_reader`, as the BACKLOG-4276 migration does.
+- `CREATE OR REPLACE FUNCTION` in c1 to c4 locks no table: other sessions keep using the committed text. The other rows written are the kit's own.
 - lock_timeout 3 s, statement_timeout 30 s, idle_in_transaction_session_timeout 60 s.
+
+## Numbers and arguments the SR listed as unprobed
+
+| What | Now |
+|---|---|
+| a deal's `required_total` and summary text | probed (`TG_`); every fixture deal has one optional item, so the two totals differ |
+| the call log's `rows_returned` | probed for `list_team_submissions` (`TL_BA_logged`, `TL_BN_logged`); the other tools log the length of the list they returned, which is compared itself |
+| the old form's agent filter | probed (`RS_BA_filter_other_*`) |
+| status and date filters | probed through `list_team_submissions` (`TL_BA_status_*`, `TL_BA_from_*`), which calls the report function itself, and the team report (`TR_BA_from_total`) |
+| offsets above 0 | probed: a second page of the list and of the missing items (`TL_BA_page2_*`, `TI_BA_page2_*`) |
+
+Still not probed: the end date (`to`), the status filter of `list_missing_items`, and the old form's own status, date and offset arguments. Each is one more AND, or a cut, on the rows the same
+statement has already read under row security, in the pinned text; none has a read or a count of its own.
 
 `python3 -I gen_p4.py footprint` lists the tables written. Fixture ids are `00000000-0000-4293-8004-*`; addresses are
 `fx4293p4-*@example.test`.

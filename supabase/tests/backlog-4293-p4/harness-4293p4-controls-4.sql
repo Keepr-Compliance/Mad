@@ -229,10 +229,10 @@ BEGIN
     ' FROM public.broker_report_submissions_rows_multi(%L::uuid, %L::uuid, NULL::text[], %s, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x',
     pg_temp.s(o), pg_temp.s(d), CASE WHEN ag IS NULL THEN 'NULL::uuid[]' ELSE format('ARRAY[%L]::uuid[]', pg_temp.s(ag)) END), 'authenticated'));
 END $h$;
-CREATE FUNCTION pg_temp.rs(v text, o text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.rs(v text, o text, ag text) RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   RETURN pg_temp.j(pg_temp.call_as(pg_temp.f(v), format('SELECT jsonb_build_object(''ids'', coalesce(jsonb_agg(x.id), ''[]''::jsonb), ''total'', max(x.total_count))'
-    ' FROM public.broker_report_submissions_rows(%L::uuid, NULL::uuid, NULL::text, NULL::uuid, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x', pg_temp.s(o)), 'authenticated'));
+    ' FROM public.broker_report_submissions_rows(%L::uuid, NULL::uuid, NULL::text, %L::uuid, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x', pg_temp.s(o), pg_temp.s(ag)), 'authenticated'));
 END $h$;
 -- the parts of a tool's answer that are judged (a refusal has none of them, so every part differs from the wanted value)
 CREATE FUNCTION pg_temp.n_tl(a jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -254,12 +254,18 @@ BEGIN
     'by_agent', (SELECT coalesce(jsonb_agg(jsonb_build_array(pg_temp.key(e.x ->> 'agent_id'), e.x -> 'total', e.x -> 'approved', e.x -> 'rejected', e.x -> 'needs_changes', e.x -> 'awaiting_review')
                                            ORDER BY e.n), '[]'::jsonb) FROM jsonb_array_elements(a #> '{result,by_agent}') WITH ORDINALITY e(x, n)));
 END $h$;
+-- how many rows the call log says the latest call of connection k returned
+CREATE FUNCTION pg_temp.logged(k text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN (SELECT to_jsonb(l.rows_returned) FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f(k) ORDER BY l.id DESC LIMIT 1);
+END $h$;
 CREATE FUNCTION pg_temp.n_tg(a jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   IF a ->> 'ok' IS DISTINCT FROM 'true' THEN RETURN jsonb_build_object('error', a -> 'error'); END IF;
   RETURN jsonb_build_object('id', pg_temp.key(a #>> '{result,submission_id}'), 'status', a #> '{result,status}', 'messages', a #> '{result,message_count}',
     'attachments', a #> '{result,attachment_count}', 'notes', a #> '{result,notes_total}', 'notes_shown', jsonb_array_length(a #> '{result,notes}'),
-    'items', a #> '{result,checklists,0,items_total}', 'checked', a #> '{result,checklists,0,required_broker_checked}');
+    'items', a #> '{result,checklists,0,items_total}', 'checked', a #> '{result,checklists,0,required_broker_checked}',
+    'required', a #> '{result,checklists,0,required_total}', 'summary', a #> '{result,checklists,0,summary}');
 END $h$;
 CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;
 INSERT INTO pg_temp.t_sql (k, v) VALUES
@@ -519,7 +525,7 @@ AS $function$
    WHERE m.organization_id = p_org
      AND m.license_status = 'active'
      AND o.personal_owner_user_id IS NULL
-   LIMIT 1;
+   ORDER BY m.role LIMIT 1;
 $function$;
 $m$]::text[]),
 ('M_scope_own', ARRAY[$m$CREATE OR REPLACE FUNCTION public.broker_report_scope(p_org uuid, p_def uuid DEFAULT NULL)
@@ -638,6 +644,8 @@ BEGIN
          reviewer_checked_by, reviewer_checked_at)
   SELECT gen_random_uuid(), pg_temp.f(t.d), pg_temp.f('H_' || t.d), 'Fx item ' || i, true, false, i, i <= t.ok,
          CASE WHEN i <= t.ok THEN pg_temp.f(t.author) END, CASE WHEN i <= t.ok THEN now() END FROM pg_temp.t_n t, generate_series(1, t.req) i;
+  INSERT INTO public.submission_checklist_items (id, submission_id, submission_checklist_id, title, is_required, is_checked, sort_order, reviewer_checked)
+  SELECT gen_random_uuid(), pg_temp.f(t.d), pg_temp.f('H_' || t.d), 'Fx optional item', false, false, 99, false FROM pg_temp.t_n t;
   -- a report the admin saved and opened to the whole brokerage, every row
   INSERT INTO public.broker_report_definitions (id, organization_id, dataset_key, name, owner_user_id, general_access, row_scope)
   VALUES (pg_temp.f('RDEF'), pg_temp.f('OG'), 'submissions', 'Fx shared report', pg_temp.f('AD'), 'organization', 'all');
@@ -700,27 +708,30 @@ BEGIN
   END IF;
   IF 'RS' = ANY (fams) THEN
   -- RS
-  a := pg_temp.rs('AD', 'OG');
+  a := pg_temp.rs('AD', 'OG', NULL);
   PERFORM pg_temp.eq('RS_AD_ids', pg_temp.ks(a -> 'ids'), '["D_BA1", "D_BN1", "D_S21", "D_SA1", "D_SA2", "D_SB1", "D_SB2", "D_SN1", "D_SN2"]'::jsonb);
   PERFORM pg_temp.eq('RS_AD_total', a -> 'total', '9'::jsonb);
-  a := pg_temp.rs('IT', 'OG');
+  a := pg_temp.rs('IT', 'OG', NULL);
   PERFORM pg_temp.eq('RS_IT_ids', pg_temp.ks(a -> 'ids'), '["D_BA1", "D_BN1", "D_S21", "D_SA1", "D_SA2", "D_SB1", "D_SB2", "D_SN1", "D_SN2"]'::jsonb);
   PERFORM pg_temp.eq('RS_IT_total', a -> 'total', '9'::jsonb);
-  a := pg_temp.rs('BA', 'OG');
+  a := pg_temp.rs('BA', 'OG', NULL);
   PERFORM pg_temp.eq('RS_BA_ids', pg_temp.ks(a -> 'ids'), '["D_BA1", "D_S21", "D_SA1", "D_SA2"]'::jsonb);
   PERFORM pg_temp.eq('RS_BA_total', a -> 'total', '4'::jsonb);
-  a := pg_temp.rs('BB', 'OG');
+  a := pg_temp.rs('BB', 'OG', NULL);
   PERFORM pg_temp.eq('RS_BB_ids', pg_temp.ks(a -> 'ids'), '["D_S21", "D_SB1", "D_SB2"]'::jsonb);
   PERFORM pg_temp.eq('RS_BB_total', a -> 'total', '3'::jsonb);
-  a := pg_temp.rs('BN', 'OG');
+  a := pg_temp.rs('BN', 'OG', NULL);
   PERFORM pg_temp.eq('RS_BN_ids', pg_temp.ks(a -> 'ids'), '["D_BN1"]'::jsonb);
   PERFORM pg_temp.eq('RS_BN_total', a -> 'total', '1'::jsonb);
-  a := pg_temp.rs('SA', 'OG');
+  a := pg_temp.rs('SA', 'OG', NULL);
   PERFORM pg_temp.eq('RS_SA_ids', pg_temp.ks(a -> 'ids'), '["D_SA1", "D_SA2"]'::jsonb);
   PERFORM pg_temp.eq('RS_SA_total', a -> 'total', '2'::jsonb);
-  a := pg_temp.rs('S2', 'OG');
+  a := pg_temp.rs('S2', 'OG', NULL);
   PERFORM pg_temp.eq('RS_S2_ids', pg_temp.ks(a -> 'ids'), '["D_S21"]'::jsonb);
   PERFORM pg_temp.eq('RS_S2_total', a -> 'total', '1'::jsonb);
+  a := pg_temp.rs('BA', 'OG', 'SB');
+  PERFORM pg_temp.eq('RS_BA_filter_other_ids', pg_temp.ks(a -> 'ids'), '[]'::jsonb);
+  PERFORM pg_temp.eq('RS_BA_filter_other_total', a -> 'total', 'null'::jsonb);
     t1 := clock_timestamp(); ms := ms || jsonb_build_object('RS', round(extract(epoch FROM t1 - t0) * 1000, 1)); t0 := t1;
   END IF;
   IF 'RD' = ANY (fams) THEN
@@ -771,56 +782,69 @@ BEGIN
   PERFORM pg_temp.eq('TL_BA_filter_other_ids', pg_temp.n_tl(a) -> 'ids', '[]'::jsonb);
   PERFORM pg_temp.eq('TL_BA_filter_other_total', pg_temp.n_tl(a) -> 'total', 'null'::jsonb);
   PERFORM pg_temp.eq('TL_BA_filter_other_page', pg_temp.n_tl(a) -> 'page', '{"returned": 0, "next_cursor": null}'::jsonb);
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BA', pg_temp.q('OG') || ', ARRAY[''approved''], NULL, NULL, NULL, NULL, NULL');
+  PERFORM pg_temp.eq('TL_BA_status_ids', pg_temp.n_tl(a) -> 'ids', '["D_SA1"]'::jsonb);
+  PERFORM pg_temp.eq('TL_BA_status_total', pg_temp.n_tl(a) -> 'total', '1'::jsonb);
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BA', pg_temp.q('OG') || ', NULL, NULL, now() - interval ''7 days'', NULL, NULL, NULL');
+  PERFORM pg_temp.eq('TL_BA_from_ids', pg_temp.n_tl(a) -> 'ids', '["D_BA1", "D_S21", "D_SA2"]'::jsonb);
+  PERFORM pg_temp.eq('TL_BA_from_total', pg_temp.n_tl(a) -> 'total', '3'::jsonb);
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BA', pg_temp.q('OG') || ', NULL, NULL, NULL, NULL, NULL, ''2''');
+  PERFORM pg_temp.eq('TL_BA_page2_ids', pg_temp.n_tl(a) -> 'ids', '["D_S21", "D_SA1"]'::jsonb);
+  PERFORM pg_temp.eq('TL_BA_page2_total', pg_temp.n_tl(a) -> 'total', '4'::jsonb);
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BA', pg_temp.q('OG') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  PERFORM pg_temp.eq('TL_BA_logged', pg_temp.logged('K_BA'), '4'::jsonb);
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BN', pg_temp.q('OG') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  PERFORM pg_temp.eq('TL_BN_logged', pg_temp.logged('K_BN'), '1'::jsonb);
     t1 := clock_timestamp(); ms := ms || jsonb_build_object('TL', round(extract(epoch FROM t1 - t0) * 1000, 1)); t0 := t1;
   END IF;
   IF 'TG' = ANY (fams) THEN
   -- TG
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA1'));
-  PERFORM pg_temp.eq('TG_AD_D_SA1', pg_temp.n_tg(a), '{"id": "D_SA1", "status": "approved", "messages": 1, "attachments": 2, "notes": 1, "notes_shown": 1, "items": 3, "checked": 3}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_SA1', pg_temp.n_tg(a), '{"id": "D_SA1", "status": "approved", "messages": 1, "attachments": 2, "notes": 1, "notes_shown": 1, "items": 4, "required": 3, "checked": 3, "summary": "3 of 3 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA2'));
-  PERFORM pg_temp.eq('TG_AD_D_SA2', pg_temp.n_tg(a), '{"id": "D_SA2", "status": "submitted", "messages": 2, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 4, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_SA2', pg_temp.n_tg(a), '{"id": "D_SA2", "status": "submitted", "messages": 2, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 5, "required": 4, "checked": 1, "summary": "1 of 4 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_S21'));
-  PERFORM pg_temp.eq('TG_AD_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 2, "notes_shown": 2, "items": 2, "checked": 0}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 2, "notes_shown": 2, "items": 3, "required": 2, "checked": 0, "summary": "0 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB1'));
-  PERFORM pg_temp.eq('TG_AD_D_SB1', pg_temp.n_tg(a), '{"id": "D_SB1", "status": "rejected", "messages": 4, "attachments": 3, "notes": 1, "notes_shown": 1, "items": 2, "checked": 2}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_SB1', pg_temp.n_tg(a), '{"id": "D_SB1", "status": "rejected", "messages": 4, "attachments": 3, "notes": 1, "notes_shown": 1, "items": 3, "required": 2, "checked": 2, "summary": "2 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB2'));
-  PERFORM pg_temp.eq('TG_AD_D_SB2', pg_temp.n_tg(a), '{"id": "D_SB2", "status": "under_review", "messages": 5, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 5, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_SB2', pg_temp.n_tg(a), '{"id": "D_SB2", "status": "under_review", "messages": 5, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 6, "required": 5, "checked": 1, "summary": "1 of 5 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_SN1'));
-  PERFORM pg_temp.eq('TG_AD_D_SN1', pg_temp.n_tg(a), '{"id": "D_SN1", "status": "approved", "messages": 6, "attachments": 1, "notes": 1, "notes_shown": 1, "items": 1, "checked": 0}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_SN1', pg_temp.n_tg(a), '{"id": "D_SN1", "status": "approved", "messages": 6, "attachments": 1, "notes": 1, "notes_shown": 1, "items": 2, "required": 1, "checked": 0, "summary": "0 of 1 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_SN2'));
-  PERFORM pg_temp.eq('TG_AD_D_SN2', pg_temp.n_tg(a), '{"id": "D_SN2", "status": "submitted", "messages": 7, "attachments": 2, "notes": 0, "notes_shown": 0, "items": 3, "checked": 2}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_SN2', pg_temp.n_tg(a), '{"id": "D_SN2", "status": "submitted", "messages": 7, "attachments": 2, "notes": 0, "notes_shown": 0, "items": 4, "required": 3, "checked": 2, "summary": "2 of 3 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_BN1'));
-  PERFORM pg_temp.eq('TG_AD_D_BN1', pg_temp.n_tg(a), '{"id": "D_BN1", "status": "submitted", "messages": 8, "attachments": 1, "notes": 1, "notes_shown": 1, "items": 2, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_BN1', pg_temp.n_tg(a), '{"id": "D_BN1", "status": "submitted", "messages": 8, "attachments": 1, "notes": 1, "notes_shown": 1, "items": 3, "required": 2, "checked": 1, "summary": "1 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_BA1'));
-  PERFORM pg_temp.eq('TG_AD_D_BA1', pg_temp.n_tg(a), '{"id": "D_BA1", "status": "submitted", "messages": 9, "attachments": 0, "notes": 1, "notes_shown": 1, "items": 6, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_AD_D_BA1', pg_temp.n_tg(a), '{"id": "D_BA1", "status": "submitted", "messages": 9, "attachments": 0, "notes": 1, "notes_shown": 1, "items": 7, "required": 6, "checked": 1, "summary": "1 of 6 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_AD', pg_temp.q('OG') || ', ' || pg_temp.q('D_UP'));
   PERFORM pg_temp.eq('TG_AD_D_UP', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA1'));
-  PERFORM pg_temp.eq('TG_IT_D_SA1', pg_temp.n_tg(a), '{"id": "D_SA1", "status": "approved", "messages": 1, "attachments": 2, "notes": 0, "notes_shown": 0, "items": 3, "checked": 3}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_SA1', pg_temp.n_tg(a), '{"id": "D_SA1", "status": "approved", "messages": 1, "attachments": 2, "notes": 0, "notes_shown": 0, "items": 4, "required": 3, "checked": 3, "summary": "3 of 3 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA2'));
-  PERFORM pg_temp.eq('TG_IT_D_SA2', pg_temp.n_tg(a), '{"id": "D_SA2", "status": "submitted", "messages": 2, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 4, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_SA2', pg_temp.n_tg(a), '{"id": "D_SA2", "status": "submitted", "messages": 2, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 5, "required": 4, "checked": 1, "summary": "1 of 4 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_S21'));
-  PERFORM pg_temp.eq('TG_IT_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 2, "checked": 0}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 3, "required": 2, "checked": 0, "summary": "0 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB1'));
-  PERFORM pg_temp.eq('TG_IT_D_SB1', pg_temp.n_tg(a), '{"id": "D_SB1", "status": "rejected", "messages": 4, "attachments": 3, "notes": 0, "notes_shown": 0, "items": 2, "checked": 2}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_SB1', pg_temp.n_tg(a), '{"id": "D_SB1", "status": "rejected", "messages": 4, "attachments": 3, "notes": 0, "notes_shown": 0, "items": 3, "required": 2, "checked": 2, "summary": "2 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB2'));
-  PERFORM pg_temp.eq('TG_IT_D_SB2', pg_temp.n_tg(a), '{"id": "D_SB2", "status": "under_review", "messages": 5, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 5, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_SB2', pg_temp.n_tg(a), '{"id": "D_SB2", "status": "under_review", "messages": 5, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 6, "required": 5, "checked": 1, "summary": "1 of 5 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_SN1'));
-  PERFORM pg_temp.eq('TG_IT_D_SN1', pg_temp.n_tg(a), '{"id": "D_SN1", "status": "approved", "messages": 6, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 1, "checked": 0}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_SN1', pg_temp.n_tg(a), '{"id": "D_SN1", "status": "approved", "messages": 6, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 2, "required": 1, "checked": 0, "summary": "0 of 1 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_SN2'));
-  PERFORM pg_temp.eq('TG_IT_D_SN2', pg_temp.n_tg(a), '{"id": "D_SN2", "status": "submitted", "messages": 7, "attachments": 2, "notes": 0, "notes_shown": 0, "items": 3, "checked": 2}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_SN2', pg_temp.n_tg(a), '{"id": "D_SN2", "status": "submitted", "messages": 7, "attachments": 2, "notes": 0, "notes_shown": 0, "items": 4, "required": 3, "checked": 2, "summary": "2 of 3 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_BN1'));
-  PERFORM pg_temp.eq('TG_IT_D_BN1', pg_temp.n_tg(a), '{"id": "D_BN1", "status": "submitted", "messages": 8, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 2, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_BN1', pg_temp.n_tg(a), '{"id": "D_BN1", "status": "submitted", "messages": 8, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 3, "required": 2, "checked": 1, "summary": "1 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_BA1'));
-  PERFORM pg_temp.eq('TG_IT_D_BA1', pg_temp.n_tg(a), '{"id": "D_BA1", "status": "submitted", "messages": 9, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 6, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_IT_D_BA1', pg_temp.n_tg(a), '{"id": "D_BA1", "status": "submitted", "messages": 9, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 7, "required": 6, "checked": 1, "summary": "1 of 6 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_IT', pg_temp.q('OG') || ', ' || pg_temp.q('D_UP'));
   PERFORM pg_temp.eq('TG_IT_D_UP', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA1'));
-  PERFORM pg_temp.eq('TG_BA_D_SA1', pg_temp.n_tg(a), '{"id": "D_SA1", "status": "approved", "messages": 1, "attachments": 2, "notes": 1, "notes_shown": 1, "items": 3, "checked": 3}'::jsonb);
+  PERFORM pg_temp.eq('TG_BA_D_SA1', pg_temp.n_tg(a), '{"id": "D_SA1", "status": "approved", "messages": 1, "attachments": 2, "notes": 1, "notes_shown": 1, "items": 4, "required": 3, "checked": 3, "summary": "3 of 3 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA2'));
-  PERFORM pg_temp.eq('TG_BA_D_SA2', pg_temp.n_tg(a), '{"id": "D_SA2", "status": "submitted", "messages": 2, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 4, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_BA_D_SA2', pg_temp.n_tg(a), '{"id": "D_SA2", "status": "submitted", "messages": 2, "attachments": 1, "notes": 0, "notes_shown": 0, "items": 5, "required": 4, "checked": 1, "summary": "1 of 4 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_S21'));
-  PERFORM pg_temp.eq('TG_BA_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 2, "notes_shown": 2, "items": 2, "checked": 0}'::jsonb);
+  PERFORM pg_temp.eq('TG_BA_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 2, "notes_shown": 2, "items": 3, "required": 2, "checked": 0, "summary": "0 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB1'));
   PERFORM pg_temp.eq('TG_BA_D_SB1', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB2'));
@@ -832,7 +856,7 @@ BEGIN
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_BN1'));
   PERFORM pg_temp.eq('TG_BA_D_BN1', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_BA1'));
-  PERFORM pg_temp.eq('TG_BA_D_BA1', pg_temp.n_tg(a), '{"id": "D_BA1", "status": "submitted", "messages": 9, "attachments": 0, "notes": 1, "notes_shown": 1, "items": 6, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_BA_D_BA1', pg_temp.n_tg(a), '{"id": "D_BA1", "status": "submitted", "messages": 9, "attachments": 0, "notes": 1, "notes_shown": 1, "items": 7, "required": 6, "checked": 1, "summary": "1 of 6 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BA', pg_temp.q('OG') || ', ' || pg_temp.q('D_UP'));
   PERFORM pg_temp.eq('TG_BA_D_UP', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BB', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA1'));
@@ -840,11 +864,11 @@ BEGIN
   a := pg_temp.tt('mcp_team_get_submission', 'K_BB', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA2'));
   PERFORM pg_temp.eq('TG_BB_D_SA2', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BB', pg_temp.q('OG') || ', ' || pg_temp.q('D_S21'));
-  PERFORM pg_temp.eq('TG_BB_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 2, "notes_shown": 2, "items": 2, "checked": 0}'::jsonb);
+  PERFORM pg_temp.eq('TG_BB_D_S21', pg_temp.n_tg(a), '{"id": "D_S21", "status": "needs_changes", "messages": 3, "attachments": 1, "notes": 2, "notes_shown": 2, "items": 3, "required": 2, "checked": 0, "summary": "0 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BB', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB1'));
-  PERFORM pg_temp.eq('TG_BB_D_SB1', pg_temp.n_tg(a), '{"id": "D_SB1", "status": "rejected", "messages": 4, "attachments": 3, "notes": 1, "notes_shown": 1, "items": 2, "checked": 2}'::jsonb);
+  PERFORM pg_temp.eq('TG_BB_D_SB1', pg_temp.n_tg(a), '{"id": "D_SB1", "status": "rejected", "messages": 4, "attachments": 3, "notes": 1, "notes_shown": 1, "items": 3, "required": 2, "checked": 2, "summary": "2 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BB', pg_temp.q('OG') || ', ' || pg_temp.q('D_SB2'));
-  PERFORM pg_temp.eq('TG_BB_D_SB2', pg_temp.n_tg(a), '{"id": "D_SB2", "status": "under_review", "messages": 5, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 5, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_BB_D_SB2', pg_temp.n_tg(a), '{"id": "D_SB2", "status": "under_review", "messages": 5, "attachments": 0, "notes": 0, "notes_shown": 0, "items": 6, "required": 5, "checked": 1, "summary": "1 of 5 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BB', pg_temp.q('OG') || ', ' || pg_temp.q('D_SN1'));
   PERFORM pg_temp.eq('TG_BB_D_SN1', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BB', pg_temp.q('OG') || ', ' || pg_temp.q('D_SN2'));
@@ -870,7 +894,7 @@ BEGIN
   a := pg_temp.tt('mcp_team_get_submission', 'K_BN', pg_temp.q('OG') || ', ' || pg_temp.q('D_SN2'));
   PERFORM pg_temp.eq('TG_BN_D_SN2', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BN', pg_temp.q('OG') || ', ' || pg_temp.q('D_BN1'));
-  PERFORM pg_temp.eq('TG_BN_D_BN1', pg_temp.n_tg(a), '{"id": "D_BN1", "status": "submitted", "messages": 8, "attachments": 1, "notes": 1, "notes_shown": 1, "items": 2, "checked": 1}'::jsonb);
+  PERFORM pg_temp.eq('TG_BN_D_BN1', pg_temp.n_tg(a), '{"id": "D_BN1", "status": "submitted", "messages": 8, "attachments": 1, "notes": 1, "notes_shown": 1, "items": 3, "required": 2, "checked": 1, "summary": "1 of 2 required items checked by the brokerage"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BN', pg_temp.q('OG') || ', ' || pg_temp.q('D_BA1'));
   PERFORM pg_temp.eq('TG_BN_D_BA1', pg_temp.n_tg(a), '{"error": "not_found"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_BN', pg_temp.q('OG') || ', ' || pg_temp.q('D_UP'));
@@ -901,6 +925,9 @@ BEGIN
   PERFORM pg_temp.eq('TI_BN_ids', pg_temp.n_ti(a) -> 'ids', '["D_BN1"]'::jsonb);
   PERFORM pg_temp.eq('TI_BN_missing', pg_temp.n_ti(a) -> 'missing', '{"D_BN1": 1}'::jsonb);
   PERFORM pg_temp.eq('TI_BN_page', pg_temp.n_ti(a) -> 'page', '{"returned": 1, "next_cursor": null}'::jsonb);
+  a := pg_temp.tt('mcp_team_list_missing_items', 'K_BA', pg_temp.q('OG') || ', NULL, ''1''');
+  PERFORM pg_temp.eq('TI_BA_page2_ids', pg_temp.n_ti(a) -> 'ids', '["D_S21", "D_SA2"]'::jsonb);
+  PERFORM pg_temp.eq('TI_BA_page2_page', pg_temp.n_ti(a) -> 'page', '{"returned": 2, "next_cursor": null}'::jsonb);
     t1 := clock_timestamp(); ms := ms || jsonb_build_object('TI', round(extract(epoch FROM t1 - t0) * 1000, 1)); t0 := t1;
   END IF;
   IF 'TR' = ANY (fams) THEN
@@ -940,29 +967,31 @@ BEGIN
   PERFORM pg_temp.eq('TR_BN_median', pg_temp.n_tr(a) -> 'median', 'null'::jsonb);
   PERFORM pg_temp.eq('TR_BN_agents_total', pg_temp.n_tr(a) -> 'agents_total', '1'::jsonb);
   PERFORM pg_temp.eq('TR_BN_by_agent', pg_temp.n_tr(a) -> 'by_agent', '[["BN", 1, 0, 0, 0, 1]]'::jsonb);
+  a := pg_temp.tt('mcp_team_report', 'K_BA', pg_temp.q('OG') || ', now() - interval ''7 days'', NULL');
+  PERFORM pg_temp.eq('TR_BA_from_total', pg_temp.n_tr(a) -> 'total', '3'::jsonb);
     t1 := clock_timestamp(); ms := ms || jsonb_build_object('TR', round(extract(epoch FROM t1 - t0) * 1000, 1)); t0 := t1;
   END IF;
   IF 'TX' = ANY (fams) THEN
   -- TX
   a := pg_temp.tt('mcp_team_list_submissions', 'K_SA', pg_temp.q('OG') || ', NULL, NULL, NULL, NULL, NULL, NULL');
-  PERFORM pg_temp.eq('TX_SA_TL', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_SA_TL', pg_temp.n_tl(a), '{"ok": false, "error": "not_entitled"}'::jsonb);
   a := pg_temp.tt('mcp_team_list_missing_items', 'K_SA', pg_temp.q('OG') || ', NULL, NULL');
-  PERFORM pg_temp.eq('TX_SA_TI', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_SA_TI', pg_temp.n_ti(a), '{"ok": false, "error": "not_entitled"}'::jsonb);
   a := pg_temp.tt('mcp_team_report', 'K_SA', pg_temp.q('OG') || ', NULL, NULL');
-  PERFORM pg_temp.eq('TX_SA_TR', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_SA_TR', pg_temp.n_tr(a), '{"ok": false, "error": "not_entitled"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_SA', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA1'));
-  PERFORM pg_temp.eq('TX_SA_TG', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_SA_TG', pg_temp.n_tg(a), '{"error": "not_entitled"}'::jsonb);
   a := pg_temp.tt('mcp_team_list_submissions', 'K_XB', pg_temp.q('OG') || ', NULL, NULL, NULL, NULL, NULL, NULL');
-  PERFORM pg_temp.eq('TX_XB_TL', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_XB_TL', pg_temp.n_tl(a), '{"ok": false, "error": "not_entitled"}'::jsonb);
   a := pg_temp.tt('mcp_team_list_missing_items', 'K_XB', pg_temp.q('OG') || ', NULL, NULL');
-  PERFORM pg_temp.eq('TX_XB_TI', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_XB_TI', pg_temp.n_ti(a), '{"ok": false, "error": "not_entitled"}'::jsonb);
   a := pg_temp.tt('mcp_team_report', 'K_XB', pg_temp.q('OG') || ', NULL, NULL');
-  PERFORM pg_temp.eq('TX_XB_TR', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_XB_TR', pg_temp.n_tr(a), '{"ok": false, "error": "not_entitled"}'::jsonb);
   a := pg_temp.tt('mcp_team_get_submission', 'K_XB', pg_temp.q('OG') || ', ' || pg_temp.q('D_SA1'));
-  PERFORM pg_temp.eq('TX_XB_TG', a, '{"ok": false, "error": "not_entitled"}'::jsonb);
+  PERFORM pg_temp.eq('TX_XB_TG', pg_temp.n_tg(a), '{"error": "not_entitled"}'::jsonb);
   a := pg_temp.rm('XB', 'OG', NULL, NULL);
   PERFORM pg_temp.eq('TX_XB_RM', a, '"ERR P0001 Report not found"'::jsonb);
-  a := pg_temp.rs('XB', 'OG');
+  a := pg_temp.rs('XB', 'OG', NULL);
   PERFORM pg_temp.eq('TX_XB_RS', a, '"ERR P0001 Report not found"'::jsonb);
   a := pg_temp.team_connect('K_SB', 'SB');
   PERFORM pg_temp.eq('TX_SB_connect_refused', jsonb_build_array(a -> 'view', a -> 'exchange_ok'), '["not_entitled", null]'::jsonb);
@@ -991,10 +1020,10 @@ BEGIN
   PERFORM pg_temp.fx_check('members of GB', (r ->> 'members')::int = 3, r::text);
   ms := jsonb_build_object('groups', round(extract(epoch FROM clock_timestamp() - t0) * 1000, 1));
   ms := ms || pg_temp.checks(ARRAY['RM', 'RS', 'RD', 'TL', 'TG', 'TI', 'TR', 'TX']::text[]);
-  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times
+  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times
   RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
     'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
-    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),
     'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY[]::text[])), '{}'::jsonb), 'ms', ms);
 END $h$;
 CREATE FUNCTION pg_temp.u_m_report_total_orgwide() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -1021,10 +1050,10 @@ BEGIN
   RAISE NOTICE 'MUTATION APPLIED M_report_total_orgwide: %', shown ->> 'text';
   ms := ms || pg_temp.checks(ARRAY['TR']::text[]);
   ms := ms || jsonb_build_object('changed_for', round(extract(epoch FROM clock_timestamp() - t_mut) * 1000, 1));
-  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times
+  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times
   RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
     'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
-    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),
     'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TR_BA_total', 'TR_BA_agents_total', 'TR_BN_total', 'TR_BA_by_status', 'TR_BA_by_agent', 'TR_AD_total']::text[])), '{}'::jsonb), 'ms', ms);
 END $h$;
 CREATE FUNCTION pg_temp.u_m_missing_more_orgwide() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -1051,10 +1080,10 @@ BEGIN
   RAISE NOTICE 'MUTATION APPLIED M_missing_more_orgwide: %', shown ->> 'text';
   ms := ms || pg_temp.checks(ARRAY['TI']::text[]);
   ms := ms || jsonb_build_object('changed_for', round(extract(epoch FROM clock_timestamp() - t_mut) * 1000, 1));
-  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times
+  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times
   RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
     'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
-    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),
     'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TI_BA_page', 'TI_BN_page', 'TI_BA_ids', 'TI_BA_missing']::text[])), '{}'::jsonb), 'ms', ms);
 END $h$;
 CREATE FUNCTION pg_temp.u_m_get_count_unbound() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -1081,11 +1110,11 @@ BEGIN
   RAISE NOTICE 'MUTATION APPLIED M_get_count_unbound: %', shown ->> 'text';
   ms := ms || pg_temp.checks(ARRAY['TG']::text[]);
   ms := ms || jsonb_build_object('changed_for', round(extract(epoch FROM clock_timestamp() - t_mut) * 1000, 1));
-  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times
+  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times
   RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
     'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
-    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
-    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TG_BA_D_SA1', 'TG_BA_D_BA1', 'TG_BB_D_SB1', 'TG_BA_D_SB1']::text[])), '{}'::jsonb), 'ms', ms);
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),
+    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TG_BA_D_SA1', 'TG_BA_D_BA1', 'TG_BB_D_SB1', 'TG_BA_D_SB1', 'TG_BN_D_BN1']::text[])), '{}'::jsonb), 'ms', ms);
 END $h$;
 CREATE FUNCTION pg_temp.u_m_team_org_agent() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; r jsonb; ms jsonb; applied text; shown jsonb; t0 timestamptz := clock_timestamp(); t_mut timestamptz;
@@ -1111,11 +1140,11 @@ BEGIN
   RAISE NOTICE 'MUTATION APPLIED M_team_org_agent: %', shown ->> 'text';
   ms := ms || pg_temp.checks(ARRAY['TX']::text[]);
   ms := ms || jsonb_build_object('changed_for', round(extract(epoch FROM clock_timestamp() - t_mut) * 1000, 1));
-  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times
+  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times
   RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
     'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
-    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
-    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TX_SA_TL', 'TX_SA_TG', 'TX_SA_TI', 'TX_SA_TR', 'TX_SA_brokerages', 'TX_XB_TL']::text[])), '{}'::jsonb), 'ms', ms);
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),
+    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TX_SA_TL', 'TX_SA_TG', 'TX_SA_TI', 'TX_SA_TR', 'TX_SA_brokerages', 'TX_XB_TL', 'TX_BA_brokerages']::text[])), '{}'::jsonb), 'ms', ms);
 END $h$;
 CREATE FUNCTION pg_temp.u_m_scope_any_caller() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; r jsonb; ms jsonb; applied text; shown jsonb; t0 timestamptz := clock_timestamp(); t_mut timestamptz;
@@ -1135,17 +1164,17 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'M_scope_any_caller'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', applied));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  EXECUTE 'SELECT jsonb_build_object(''ok'', (SELECT md5(p.prosrc) = ''0746d8f7185529ed8a38be0d77f7b304'' AND p.prosecdef = true FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(''public.org_report_scope(uuid)'')) IS TRUE, ''text'', (SELECT p.proname || CASE WHEN p.prosecdef THEN '' DEFINER '' ELSE '' INVOKER '' END || md5(p.prosrc) || '' '' || (SELECT btrim(l) FROM regexp_split_to_table(p.prosrc, E''\n'') l WHERE strpos(l, ''WHERE m.organization_id = p_org'') > 0 LIMIT 1) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(''public.org_report_scope(uuid)'')))' INTO shown;
+  EXECUTE 'SELECT jsonb_build_object(''ok'', (SELECT md5(p.prosrc) = ''a36e90d5c32645de54f1a41013ab2b9b'' AND p.prosecdef = true FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(''public.org_report_scope(uuid)'')) IS TRUE, ''text'', (SELECT p.proname || CASE WHEN p.prosecdef THEN '' DEFINER '' ELSE '' INVOKER '' END || md5(p.prosrc) || '' '' || (SELECT btrim(l) FROM regexp_split_to_table(p.prosrc, E''\n'') l WHERE strpos(l, ''WHERE m.organization_id = p_org'') > 0 LIMIT 1) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(''public.org_report_scope(uuid)'')))' INTO shown;
   res := res || jsonb_build_object('T_live', pg_temp.pass((shown ->> 'ok')::boolean, shown ->> 'text'),
     'mutation', 'MUTATION APPLIED M_scope_any_caller: ' || coalesce(left(shown ->> 'text', 400), '-'));
   RAISE NOTICE 'MUTATION APPLIED M_scope_any_caller: %', shown ->> 'text';
-  ms := ms || pg_temp.checks(ARRAY['TX']::text[]);
+  ms := ms || pg_temp.checks(ARRAY['RM', 'RS', 'TX']::text[]);
   ms := ms || jsonb_build_object('changed_for', round(extract(epoch FROM clock_timestamp() - t_mut) * 1000, 1));
-  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times
+  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times
   RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
     'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
-    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
-    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TX_XB_RM', 'TX_XB_RS']::text[])), '{}'::jsonb), 'ms', ms);
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),
+    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['TX_XB_RM', 'TX_XB_RS', 'RM_AD_ids', 'RS_AD_total']::text[])), '{}'::jsonb), 'ms', ms);
 END $h$;
 CREATE FUNCTION pg_temp.u_m_scope_own() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; r jsonb; ms jsonb; applied text; shown jsonb; t0 timestamptz := clock_timestamp(); t_mut timestamptz;
@@ -1171,17 +1200,17 @@ BEGIN
   RAISE NOTICE 'MUTATION APPLIED M_scope_own: %', shown ->> 'text';
   ms := ms || pg_temp.checks(ARRAY['RM', 'RS', 'RD', 'TL']::text[]);
   ms := ms || jsonb_build_object('changed_for', round(extract(epoch FROM clock_timestamp() - t_mut) * 1000, 1));
-  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times
+  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times
   RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),
     'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),
-    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),
-    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['RM_BA_ids', 'RM_AD_total', 'RS_BA_ids', 'RD_BA_ids', 'TL_BA_ids', 'TL_AD_total']::text[])), '{}'::jsonb), 'ms', ms);
+    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),
+    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY (ARRAY['RM_BA_ids', 'RM_AD_ids', 'RS_BA_ids', 'RD_BA_ids', 'TL_BA_ids', 'TL_AD_ids', 'RM_BN_ids', 'RS_BN_ids', 'RD_BN_ids', 'TL_BN_ids']::text[])), '{}'::jsonb), 'ms', ms);
 END $h$;
 DO $g4293p4c4$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; meta jsonb; fin text; started numeric; t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'c4', 'kit', '76eb7317cb55c1839583e37b93cc665a', 'ledger_max', (SELECT max(m.version) FROM supabase_migrations.schema_migrations m), 'needs', jsonb_build_array(EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261229100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230110000')), 'other_groups', (SELECT count(*) FROM public.organization_groups g WHERE g.archived_at IS NULL), 'n_submissions', (SELECT count(*) FROM public.transaction_submissions),
+  meta := jsonb_build_object('call', 'c4', 'kit', '987528d3170f61eae7c60b933b057f17', 'ledger_max', (SELECT max(m.version) FROM supabase_migrations.schema_migrations m), 'needs', jsonb_build_array(EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261229100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230110000')), 'other_groups', (SELECT count(*) FROM public.organization_groups g WHERE g.archived_at IS NULL), 'n_submissions', (SELECT count(*) FROM public.transaction_submissions),
     'fixture_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx1') - (SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0')) * 1000, 2),
     'baseline_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_b1') - (SELECT v FROM pg_temp.t_probe WHERE k = 't_fx1')) * 1000, 2));
   -- unit clean

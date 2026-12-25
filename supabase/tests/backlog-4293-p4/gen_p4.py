@@ -232,7 +232,8 @@ def want_get(v, d):
         return {'error': 'not_found'}
     _, s, st, _, _, _, _, m, a, n, req, ok = DEALS[d]
     notes = n if ROLE[(org_of(v), v)] in ('broker', 'admin') or s == v else 0     # the notes policy names broker and admin only (as today)
-    return {'id': d, 'status': st, 'messages': m, 'attachments': a, 'notes': notes, 'notes_shown': notes, 'items': req, 'checked': ok}
+    return {'id': d, 'status': st, 'messages': m, 'attachments': a, 'notes': notes, 'notes_shown': notes, 'items': req + 1, 'required': req, 'checked': ok,
+            'summary': f'{ok} of {req} required items checked by the brokerage'}
 
 
 # ================================================================================================ the probes: family -> [(check, SQL of the answer part, wanted)]
@@ -244,7 +245,7 @@ ZV = {'RM': ['ADZ', 'BZ', 'AZ'], 'RS': ['ADZ', 'BZ', 'AZ'], 'T': ['ADZ', 'BZ']}
 OGD = [d for d, x in DEALS.items() if x[0] == 'OG']
 OZD = [d for d, x in DEALS.items() if x[0] == 'OZ']
 R_CALL = {'RM': lambda v, o: f"pg_temp.rm('{v}', '{o}', NULL, NULL)", 'RD': lambda v, o: f"pg_temp.rm('{v}', '{o}', 'RDEF', NULL)",
-          'RS': lambda v, o: f"pg_temp.rs('{v}', '{o}')"}
+          'RS': lambda v, o: f"pg_temp.rs('{v}', '{o}', NULL)"}
 T_CALL = {'TL': lambda v, o: f"pg_temp.tt('mcp_team_list_submissions', 'K_{v}', pg_temp.q('{o}') || ', NULL, NULL, NULL, NULL, NULL, NULL')",
           'TI': lambda v, o: f"pg_temp.tt('mcp_team_list_missing_items', 'K_{v}', pg_temp.q('{o}') || ', NULL, NULL')",
           'TR': lambda v, o: f"pg_temp.tt('mcp_team_report', 'K_{v}', pg_temp.q('{o}') || ', NULL, NULL')"}
@@ -284,11 +285,14 @@ def bkey(c):
 def family(fam):
     """the probes of one family. Zero and Before families need the answers stored before any group exists (baseline())"""
     other = [d for d in visible('BA') if DEALS[d][1] == 'SB']        # what the filter "SB" leaves of BA's deals: nothing
+    mine = sorted(visible('BA'), key=lambda d: DEALS[d][5])           # BA's deals, newest first
     if fam in R_CALL:
         out = fam_rows(fam, RV[fam], 'OG')
         if fam == 'RM':      # another group's agent named in the filter: nothing, and no total; his own group's agent: his deals
             out += [("pg_temp.rm('BA', 'OG', NULL, 'SB')", [('RM_BA_filter_other_ids', "pg_temp.ks(a -> 'ids')", sorted(other)), ('RM_BA_filter_other_total', "a -> 'total'", len(other) or None)]),
                     ("pg_temp.rm('BA', 'OG', NULL, 'SA')", [('RM_BA_filter_own_total', "a -> 'total'", 2)])]
+        if fam == 'RS':
+            out += [("pg_temp.rs('BA', 'OG', 'SB')", [('RS_BA_filter_other_ids', "pg_temp.ks(a -> 'ids')", sorted(other)), ('RS_BA_filter_other_total', "a -> 'total'", len(other) or None)])]
         return out
     if fam in T_CALL:
         out = fam_rows(fam, TV, 'OG')
@@ -296,6 +300,19 @@ def family(fam):
             c = "pg_temp.tt('mcp_team_list_submissions', 'K_BA', pg_temp.q('OG') || ', NULL, ARRAY[' || pg_temp.q('SB') || '], NULL, NULL, NULL, NULL')"
             out += [(c, [('TL_BA_filter_other_ids', "pg_temp.n_tl(a) -> 'ids'", sorted(other)), ('TL_BA_filter_other_total', "pg_temp.n_tl(a) -> 'total'", len(other) or None),
                          ('TL_BA_filter_other_page', "pg_temp.n_tl(a) -> 'page'", {'returned': len(other), 'next_cursor': None})])]
+            # a status, a first date and a second page: each narrows or cuts the rows BA may read; and what the call log counts
+            for name, arg, ds, n in (('status', "', ARRAY[''approved''], NULL, NULL, NULL, NULL, NULL'", [d for d in mine if DEALS[d][2] == 'approved'], None),
+                                     ('from', "', NULL, NULL, now() - interval ''7 days'', NULL, NULL, NULL'", [d for d in mine if DEALS[d][5] < 7], None),
+                                     ('page2', "', NULL, NULL, NULL, NULL, NULL, ''2'''", mine[2:], len(mine))):
+                out += [(f"pg_temp.tt('mcp_team_list_submissions', 'K_BA', pg_temp.q('OG') || {arg})", [(f'TL_BA_{name}_ids', "pg_temp.n_tl(a) -> 'ids'", sorted(ds)),
+                         (f'TL_BA_{name}_total', "pg_temp.n_tl(a) -> 'total'", n or len(ds) or None)])]
+            out += [(T_CALL['TL'](v, 'OG'), [(f'TL_{v}_logged', f"pg_temp.logged('K_{v}')", len(visible(v)))]) for v in ('BA', 'BN')]
+        if fam == 'TI':
+            late = [d for d in mine if d in want_tool('TI', 'BA')['ids']][1:]
+            out += [("pg_temp.tt('mcp_team_list_missing_items', 'K_BA', pg_temp.q('OG') || ', NULL, ''1''')", [('TI_BA_page2_ids', "pg_temp.n_ti(a) -> 'ids'", sorted(late)),
+                     ('TI_BA_page2_page', "pg_temp.n_ti(a) -> 'page'", {'returned': len(late), 'next_cursor': None})])]
+        if fam == 'TR':
+            out += [("pg_temp.tt('mcp_team_report', 'K_BA', pg_temp.q('OG') || ', now() - interval ''7 days'', NULL')", [('TR_BA_from_total', "pg_temp.n_tr(a) -> 'total'", sum(DEALS[d][5] < 7 for d in mine))])]
         return out
     if fam == 'TG':      # and another group's deal answers byte for byte as an id that names no deal
         return fam_get(TV, OGD, 'OG') + [(f"to_jsonb({TG_CALL('BA', 'OG', 'D_SB1')}::text = {TG_CALL('BA', 'OG', 'NX')}::text)", [('TG_BA_other_group_like_no_deal', 'a', True)])]
@@ -303,7 +320,7 @@ def family(fam):
         out = []
         for v in ('SA', 'XB'):
             calls = {**{k: T_CALL[k](v, 'OG') for k in T_CALL}, 'TG': TG_CALL(v, 'OG', 'D_SA1')}
-            out += [(c, [(f'TX_{v}_{k}', 'a', {'ok': False, 'error': 'not_entitled'})]) for k, c in calls.items()]
+            out += [(c, [(f'TX_{v}_{k}', f'pg_temp.n_{k.lower()}(a)', {'error': 'not_entitled'} if k == 'TG' else {'ok': False, 'error': 'not_entitled'})]) for k, c in calls.items()]
         out += [(R_CALL['RM']('XB', 'OG'), [('TX_XB_RM', 'a', REFUSED)]), (R_CALL['RS']('XB', 'OG'), [('TX_XB_RS', 'a', REFUSED)]),
                 ("pg_temp.team_connect('K_SB', 'SB')", [('TX_SB_connect_refused', "jsonb_build_array(a -> 'view', a -> 'exchange_ok')", ['not_entitled', None])])]
         out += [(TB_CALL(v), [(f'TX_{v}_brokerages', "pg_temp.ks(jsonb_path_query_array(a, '$.result.brokerages[*].organization_id'))", w)]) for v, w in (('BA', ['OG']), ('BN', ['OG']), ('SA', []))]
@@ -361,7 +378,7 @@ READER_SIG = lambda n: f'public.{n}(uuid,jsonb)'
 
 
 def mutations():
-    """name -> {stmts, red (checks that must fail), stay (checks that must stay PASS), fams, live: [(signature, md5, definer)] or None (a policy), show, why}"""
+    """name -> {stmts, red (checks that must fail), stay (checks that must stay PASS), fams, live: [(signature, md5, definer)], show, why}; WRONG adds the answers"""
     out = {}
 
     def add(name, stmts, red, why, live, show, stay=(), fams=None):
@@ -375,29 +392,32 @@ def mutations():
     leak = ['RM_BA_ids', 'RM_BA_total', 'RM_BB_ids', 'RM_BN_ids', 'RS_BA_ids', 'RS_BA_total', 'RS_BN_ids', 'RD_BA_ids', 'RD_BA_total', 'RD_BN_ids',
             'TL_BA_ids', 'TL_BA_total', 'TL_BB_ids', 'TL_BN_ids', 'TG_BA_D_SB1', 'TG_BB_D_SA1', 'TG_BN_D_SA1', 'TI_BA_ids', 'TI_BA_missing', 'TI_BN_ids',
             'TR_BA_total', 'TR_BA_by_status', 'TR_BA_volume', 'TR_BA_agents_total', 'TR_BA_by_agent', 'TR_BN_total']
-    add('M_sel_orgwide', [P2.SEL_OLD], leak, 'the group clause of the SELECT policy replaced by the organization-only check', None, 'can_review_submission(organization_id)', fams=READERS)
+    # what the admin reads never moves: every reader of the unit ran and answered
+    admin = ['RM_AD_ids', 'RS_AD_total', 'RD_AD_total', 'TL_AD_total', 'TG_AD_D_SA1', 'TI_AD_ids', 'TR_AD_total']
     F1, F2 = P2.SETF
     everyone = fn_of(P2.SETF[F2])
     a, b = everyone.index('  SELECT r.organization_id'), everyone.index('$fn$;')
     everyone = everyone[:a] + '  SELECT o.organization_id, o.user_id FROM public.organization_members o\n' + everyone[b:]
     add('M_submitters_all', [everyone], leak, 'my_reviewable_submitters() returns every member', [(P2.SET_SIGS[F2], md5(body_of(everyone)), True)],
-        'SELECT o.organization_id, o.user_id FROM public.organization_members o', fams=READERS)
+        'SELECT o.organization_id, o.user_id FROM public.organization_members o', stay=admin, fams=READERS)
     t = fn_of(edit(P2.SETF[F1], "f.role IN ('admin', 'it_admin')", "f.role IN ('admin', 'it_admin', 'broker')", 'M_full_brokers'))
-    add('M_full_brokers', [t], leak, 'brokers added to the roles that review the whole brokerage', [(P2.SET_SIGS[F1], md5(body_of(t)), True)], "'broker')", fams=READERS)
+    add('M_full_brokers', [t], leak, 'brokers added to the roles that review the whole brokerage', [(P2.SET_SIGS[F1], md5(body_of(t)), True)], "'broker')", stay=admin, fams=READERS)
     t = fn_of(edit(P2.SETF[F1], "\n          OR NOT EXISTS (SELECT 1 FROM public.organization_groups z\n                          WHERE z.organization_id = f.organization_id AND z.archived_at IS NULL))", ')', 'M_zero_arm_lost'))
     add('M_zero_arm_lost', [t], ['Z_RM_BZ_ids', 'ZE_RM_BZ_ids', 'Z_RS_BZ_total', 'Z_TL_BZ_total', 'ZE_TL_BZ_ids', 'Z_TG_BZ_E_AZ1', 'Z_TI_BZ_ids', 'Z_TR_BZ_total', 'ZE_TR_BZ_total'],
-        'the brokerage without groups loses the today arm: its broker reads only his own deals', [(P2.SET_SIGS[F1], md5(body_of(t)), True)], "f.role IN ('admin', 'it_admin')", stay=['Z_RM_ADZ_ids'])
+        'the brokerage without groups loses the today arm: its broker reads only his own deals', [(P2.SET_SIGS[F1], md5(body_of(t)), True)], "f.role IN ('admin', 'it_admin')", stay=['Z_RM_ADZ_ids', 'Z_RS_ADZ_total', 'Z_TL_ADZ_total', 'Z_TG_ADZ_E_AZ1', 'Z_TI_ADZ_ids', 'Z_TR_ADZ_total'])
     # --- the SECURITY DEFINER candidates of step 0, each made unsafe
     t = edit(STMT['rows_multi'], 'SECURITY INVOKER', 'SECURITY DEFINER', 'M_rows_definer')
     add('M_rows_definer', [t], ['RM_BA_ids', 'RM_BA_total', 'RM_BN_ids', 'RD_BA_ids', 'TL_BA_ids', 'TL_BA_total', 'RM_BA_filter_other_total'],
-        'the report rows run as the table owner', [(RM_SIG, md5(body_of(t)), True)], 'v_eff := public.broker_report_scope')
+        'the report rows run as the table owner', [(RM_SIG, md5(body_of(t)), True)], 'v_eff := public.broker_report_scope', stay=['RM_AD_ids', 'RD_AD_total', 'TL_AD_total'])
     t = edit(STMT['rows_single'], 'SECURITY INVOKER', 'SECURITY DEFINER', 'M_rows_single_definer')
     add('M_rows_single_definer', [t], ['RS_BA_ids', 'RS_BA_total', 'RS_BN_ids'], 'the old single-value report rows run as the table owner', [(RS_SIG, md5(body_of(t)), True)],
-        'v_eff := public.broker_report_scope')
+        'v_eff := public.broker_report_scope', stay=['RS_AD_ids', 'RS_AD_total'])
     t = edit(STMT['visible'], 'SECURITY INVOKER', 'SECURITY DEFINER', 'M_visible_definer')
-    add('M_visible_definer', [t], ['TG_BA_D_SB1', 'TG_BN_D_SA1', 'TG_BA_other_group_like_no_deal'],
-        "the shown set runs as the table owner: another group's deal no longer answers as an unknown id (the lists stay narrow: their own reads are still under row security)",
-        [('public._mcp_team_visible(uuid)', md5(body_of(t)), True)], 'WITH ok AS MATERIALIZED', stay=['TI_BA_ids', 'TR_BA_total'])
+    # alone it leaks nothing (each reader's own read stays narrow; get answers "error"), so the report takes its total from the shown set
+    v = edit(fn_of(G2.READERS['_mcp_r_team_report']), "'total', (SELECT count(*) FROM s),", "'total', (SELECT count(*) FROM public._mcp_team_visible(p_org)),", 'M_visible_definer')
+    add('M_visible_definer', [t, *AS_READER(v)], ['TR_BA_total', 'TR_BB_total', 'TR_BN_total'], 'the shown set runs as the table owner, and the team report takes its total from it',
+        [('public._mcp_team_visible(uuid)', md5(body_of(t)), True), (READER_SIG('_mcp_r_team_report'), md5(body_of(v)), True)], 'WITH ok AS MATERIALIZED',
+        stay=['TR_BA_by_status', 'TR_BA_by_agent', 'TR_AD_total'])
     stmts, run = [], G2.NEW_STMT['_mcp_team_run']
     for n in ('_mcp_r_team_submissions', '_mcp_r_team_submission', '_mcp_r_team_missing', '_mcp_r_team_report'):
         new = FX + n[5:]
@@ -406,19 +426,19 @@ def mutations():
         stmts += [fn_of(s)]
         run = edit(run, f'THEN public.{n}(p_org, p_args)', f'THEN public.{new}(p_org, p_args)', 'M_readers_bypass')
     run = fn_of(run)
-    add('M_readers_bypass', stmts + [run], ['TL_BA_ids', 'TL_BA_total', 'TL_BN_ids', 'TG_BA_D_SB1', 'TG_BN_D_SA1', 'TI_BA_ids', 'TI_BA_missing', 'TR_BA_total', 'TR_BA_volume', 'TR_BA_by_agent', 'TR_BN_total'],
-        'the four team readers run as postgres (which skips row security) and not as mcp_reader', [(G2.FACTS['_mcp_team_run'][0], md5(body_of(run)), False)], f'THEN public.{FX}')
+    add('M_readers_bypass', stmts + [run], ['TL_BA_ids', 'TL_BA_total', 'TL_BN_ids', 'TG_BA_D_SB1', 'TG_BN_D_SA1', 'TG_BA_other_group_like_no_deal', 'TI_BA_ids', 'TI_BA_missing', 'TR_BA_total', 'TR_BA_volume', 'TR_BA_by_agent', 'TR_BN_total'],
+        'the four team readers run as postgres (which skips row security) and not as mcp_reader', [(G2.FACTS['_mcp_team_run'][0], md5(body_of(run)), False)], f'THEN public.{FX}', stay=['TL_AD_total', 'TG_AD_D_SA1', 'TI_AD_ids', 'TR_AD_total'])
     t = fx(fn_of(G2.NEW_STMT['_mcp_team_org']), [("m.role IN ('broker', 'admin', 'it_admin') ", "m.role IN ('broker', 'admin', 'it_admin', 'agent') "),
                                                  ("public.org_report_scope(m.organization_id) = 'all' ", 'public.org_report_scope(m.organization_id) IS NOT NULL '),
                                                  ('public.can_review_submission(m.organization_id)),', 'true),')], 'M_team_org_agent')
     add('M_team_org_agent', [t], ['TX_SA_TL', 'TX_SA_TG', 'TX_SA_TI', 'TX_SA_TR', 'TX_SA_brokerages'], 'the brokerage check lets an agent use the team tools',
-        [(G2.FACTS['_mcp_team_org'][0], md5(body_of(t)), True)], "'it_admin', 'agent')", stay=['TX_XB_TL'])
-    t = edit(STMT['org_report_scope'], '     AND m.user_id = (SELECT auth.uid())\n', '', 'M_scope_any_caller')
+        [(G2.FACTS['_mcp_team_org'][0], md5(body_of(t)), True)], "'it_admin', 'agent')", stay=['TX_XB_TL', 'TX_BA_brokerages'])
+    t = fx(STMT['org_report_scope'], [('     AND m.user_id = (SELECT auth.uid())\n', ''), ('   LIMIT 1;', '   ORDER BY m.role LIMIT 1;')], 'M_scope_any_caller')   # the first member: an admin
     add('M_scope_any_caller', [t], ['TX_XB_RM', 'TX_XB_RS'], 'the report scope no longer asks for the caller: a person of another brokerage is not refused',
-        [('public.org_report_scope(uuid)', md5(body_of(t)), True)], 'WHERE m.organization_id = p_org')
+        [('public.org_report_scope(uuid)', md5(body_of(t)), True)], 'WHERE m.organization_id = p_org', stay=['RM_AD_ids', 'RS_AD_total'])
     t = edit(STMT['report_scope'], "      WHEN v_off THEN 'own'\n      ELSE 'all' END);", "      WHEN v_off THEN 'own'\n      ELSE 'own' END);", 'M_scope_own')
-    add('M_scope_own', [t], ['RM_BA_ids', 'RM_AD_total', 'RS_BA_ids', 'RD_BA_ids', 'TL_BA_ids', 'TL_AD_total'], 'the scope label narrows everyone to his own deals: the table must see too little as well as too much',
-        [('public.broker_report_scope(uuid,uuid)', md5(body_of(t)), True)], "ELSE 'own'")
+    add('M_scope_own', [t], ['RM_BA_ids', 'RM_AD_ids', 'RS_BA_ids', 'RD_BA_ids', 'TL_BA_ids', 'TL_AD_ids'], 'the scope label narrows everyone to his own deals: the table must see too little as well as too much',
+        [('public.broker_report_scope(uuid,uuid)', md5(body_of(t)), True)], "ELSE 'own'", stay=['RM_BN_ids', 'RS_BN_ids', 'RD_BN_ids', 'TL_BN_ids'])
     # --- the most likely wrong state: the rows are narrowed, a total or "has more" flag is not
     m = edit(STMT['rows_multi'], 'count(*) OVER ()', f'public.{FX}total(p_org)', 'M_rows_total_orgwide')
     s = edit(STMT['rows_single'], 'count(*) OVER ()', f'public.{FX}total(p_org)', 'M_rows_total_orgwide')
@@ -437,7 +457,7 @@ def mutations():
     t = edit(fn_of(G2.READERS['_mcp_r_team_submission']), '(SELECT count(*) FROM public.submission_messages m WHERE m.submission_id = s.id)',
              '(SELECT count(*) FROM public.submission_messages m WHERE m.submission_id IN (SELECT x.id FROM public.transaction_submissions x WHERE x.organization_id = p_org))', 'M_get_count_unbound')
     add('M_get_count_unbound', AS_READER(t), ['TG_BA_D_SA1', 'TG_BA_D_BA1', 'TG_BB_D_SB1'], "one deal's message count taken over every deal the person reads", [(READER_SIG('_mcp_r_team_submission'), md5(body_of(t)), True)],
-        'SELECT x.id FROM public.transaction_submissions x', stay=['TG_BA_D_SB1'])
+        'SELECT x.id FROM public.transaction_submissions x', stay=['TG_BA_D_SB1', 'TG_BN_D_BN1'])
     return out
 
 
@@ -454,7 +474,7 @@ def fam_of(name):
 
 
 CALLS = {   # call -> (clean units {name: families}, mutation units, file)
-    'c1': ({'clean_truth': READERS + ['TX'], 'clean_zero': ['Z', 'Q', 'B']}, ['M_sel_orgwide', 'M_zero_arm_lost'], 'harness-4293p4-controls-1.sql'),
+    'c1': ({'clean_truth': READERS + ['TX'], 'clean_zero': ['Z', 'Q', 'B']}, ['M_zero_arm_lost'], 'harness-4293p4-controls-1.sql'),
     'c2': (None, ['M_submitters_all', 'M_full_brokers', 'M_visible_definer'], 'harness-4293p4-controls-2.sql'),
     'c3': (None, ['M_readers_bypass', 'M_rows_definer', 'M_rows_single_definer', 'M_rows_total_orgwide'], 'harness-4293p4-controls-3.sql'),
     'c4': (None, ['M_report_total_orgwide', 'M_missing_more_orgwide', 'M_get_count_unbound', 'M_team_org_agent', 'M_scope_any_caller', 'M_scope_own'], 'harness-4293p4-controls-4.sql'),
@@ -462,6 +482,49 @@ CALLS = {   # call -> (clean units {name: families}, mutation units, file)
 S0_FILE, K_FILE = 'harness-4293p4-s0-pins.sql', 'harness-4293p4-cost.sql'
 SEND = [('s0', S0_FILE)] + [(c, x[2]) for c, x in CALLS.items()] + [('k', K_FILE)]
 MUTS = mutations()
+
+
+def wanted(model=None):
+    """{check: wanted value} under the owner's rules, or under another rule for who sees whose deal (a model of a mutant)"""
+    global sees
+    keep = sees
+    try:
+        sees = model or keep
+        family.cache_clear()
+        return {n: w for f in READERS + ['Z'] for _, cs in family(f) for n, _, w in cs}
+    finally:
+        sees = keep
+        family.cache_clear()
+
+
+_own = lambda v, s, groups=True: s == v
+_orgwide = lambda v, s, groups=True: s == v or ROLE[(org_of(v), v)] != 'agent'      # an agent's report keeps scope "own"
+_no_zero = lambda v, s, groups=True: s == v or ROLE[(org_of(v), v)] in ADMINS or (org_of(v) == 'OG' and _rule(v, s))
+_rule = sees
+MODELS = {'M_submitters_all': (_orgwide, READERS), 'M_full_brokers': (_orgwide, READERS), 'M_rows_definer': (_orgwide, ['RM', 'RD', 'TL']),
+          'M_rows_single_definer': (_orgwide, ['RS']), 'M_readers_bypass': (_orgwide, ['TL', 'TG', 'TI', 'TR']),
+          'M_scope_own': (_own, ['RM', 'RS', 'RD', 'TL']), 'M_zero_arm_lost': (_no_zero, ['Z'])}
+
+
+def wrong_answers(u):
+    """{named red check: the very answer the mutant must give}: a red counts only when the reader answered with THIS value"""
+    if u in MODELS:
+        x = wanted(MODELS[u][0])
+        return {n: False if n in LIKE or n.startswith('ZE_') else x[n] for n in MUTS[u]['red']}
+    n, ag = len(visible('AD')), len({DEALS[d][1] for d in visible('AD')})
+    page = lambda v, k: (lambda c: {'returned': c, 'next_cursor': str(c)})(len(want_tool(k, v)['ids']))
+    msgs = lambda v, d: {**want_get(v, d), 'messages': sum(x[7] for x in DEALS.values() if x[0] == org_of(v) and sees(v, x[1]))}      # an uploading deal is readable, so counted
+    refused = {**{f'TX_SA_{k}': want_tool(k, 'SA') for k in T_CALL}, 'TX_SA_TG': want_get('SA', 'D_SA1'), 'TX_SA_brokerages': ['OG'],
+               'TX_XB_RM': {'ids': [], 'total': None}, 'TX_XB_RS': {'ids': [], 'total': None}}
+    f = {'M_get_count_unbound': lambda c: msgs(*c.split('_', 2)[1:]), 'M_missing_more_orgwide': lambda c: page(c.split('_')[1], 'TI'),
+         'M_rows_total_orgwide': lambda c: page(c.split('_')[1], 'TL') if c.endswith('_page') else n, 'M_report_total_orgwide': lambda c: ag if c.endswith('agents_total') else n,
+         'M_visible_definer': lambda c: n, 'M_team_org_agent': refused.get, 'M_scope_any_caller': refused.get}[u]
+    return {c: f(c) for c in MUTS[u]['red']}
+
+
+LIKE = ('TG_BA_other_group_like_no_deal',)      # and ZE_: "the same text" as another answer; false says nothing alone, see static_problems
+for _u in MUTS:
+    MUTS[_u]['wrong'] = wrong_answers(_u)
 K_UNITS = ['cost_groups', 'cost_zero']
 
 
@@ -516,10 +579,10 @@ BEGIN
     ' FROM public.broker_report_submissions_rows_multi(%L::uuid, %L::uuid, NULL::text[], %s, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x',
     pg_temp.s(o), pg_temp.s(d), CASE WHEN ag IS NULL THEN 'NULL::uuid[]' ELSE format('ARRAY[%L]::uuid[]', pg_temp.s(ag)) END), 'authenticated'));
 END $h$;
-CREATE FUNCTION pg_temp.rs(v text, o text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.rs(v text, o text, ag text) RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   RETURN pg_temp.j(pg_temp.call_as(pg_temp.f(v), format('SELECT jsonb_build_object(''ids'', coalesce(jsonb_agg(x.id), ''[]''::jsonb), ''total'', max(x.total_count))'
-    ' FROM public.broker_report_submissions_rows(%L::uuid, NULL::uuid, NULL::text, NULL::uuid, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x', pg_temp.s(o)), 'authenticated'));
+    ' FROM public.broker_report_submissions_rows(%L::uuid, NULL::uuid, NULL::text, %L::uuid, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x', pg_temp.s(o), pg_temp.s(ag)), 'authenticated'));
 END $h$;
 -- the parts of a tool's answer that are judged (a refusal has none of them, so every part differs from the wanted value)
 CREATE FUNCTION pg_temp.n_tl(a jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -541,12 +604,18 @@ BEGIN
     'by_agent', (SELECT coalesce(jsonb_agg(jsonb_build_array(pg_temp.key(e.x ->> 'agent_id'), e.x -> 'total', e.x -> 'approved', e.x -> 'rejected', e.x -> 'needs_changes', e.x -> 'awaiting_review')
                                            ORDER BY e.n), '[]'::jsonb) FROM jsonb_array_elements(a #> '{result,by_agent}') WITH ORDINALITY e(x, n)));
 END $h$;
+-- how many rows the call log says the latest call of connection k returned
+CREATE FUNCTION pg_temp.logged(k text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN (SELECT to_jsonb(l.rows_returned) FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f(k) ORDER BY l.id DESC LIMIT 1);
+END $h$;
 CREATE FUNCTION pg_temp.n_tg(a jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   IF a ->> 'ok' IS DISTINCT FROM 'true' THEN RETURN jsonb_build_object('error', a -> 'error'); END IF;
   RETURN jsonb_build_object('id', pg_temp.key(a #>> '{result,submission_id}'), 'status', a #> '{result,status}', 'messages', a #> '{result,message_count}',
     'attachments', a #> '{result,attachment_count}', 'notes', a #> '{result,notes_total}', 'notes_shown', jsonb_array_length(a #> '{result,notes}'),
-    'items', a #> '{result,checklists,0,items_total}', 'checked', a #> '{result,checklists,0,required_broker_checked}');
+    'items', a #> '{result,checklists,0,items_total}', 'checked', a #> '{result,checklists,0,required_broker_checked}',
+    'required', a #> '{result,checklists,0,required_total}', 'summary', a #> '{result,checklists,0,summary}');
 END $h$;
 """)
 sql_s = lambda x: 'NULL' if x is None else str(x) if isinstance(x, int) else lit(x)
@@ -609,6 +678,8 @@ BEGIN
          reviewer_checked_by, reviewer_checked_at)
   SELECT gen_random_uuid(), pg_temp.f(t.d), pg_temp.f('H_' || t.d), 'Fx item ' || i, true, false, i, i <= t.ok,
          CASE WHEN i <= t.ok THEN pg_temp.f(t.author) END, CASE WHEN i <= t.ok THEN now() END FROM pg_temp.t_n t, generate_series(1, t.req) i;
+  INSERT INTO public.submission_checklist_items (id, submission_id, submission_checklist_id, title, is_required, is_checked, sort_order, reviewer_checked)
+  SELECT gen_random_uuid(), pg_temp.f(t.d), pg_temp.f('H_' || t.d), 'Fx optional item', false, false, 99, false FROM pg_temp.t_n t;
   -- a report the admin saved and opened to the whole brokerage, every row
   INSERT INTO public.broker_report_definitions (id, organization_id, dataset_key, name, owner_user_id, general_access, row_scope)
   VALUES (pg_temp.f('RDEF'), pg_temp.f('OG'), 'submissions', 'Fx shared report', pg_temp.f('AD'), 'organization', 'all');
@@ -680,10 +751,7 @@ def checks_fn(fams):
 
 
 def live_sql(m):
-    """reads the changed object back: {ok, text}. A function: its exact body md5 and mode; a policy: the old form in, the sets out"""
-    if m['live'] is None:
-        q = P2.polq('select')
-        return f"SELECT jsonb_build_object('ok', {q} ~ {lit(P2.ORGWIDE)} AND {q} !~ {lit(P2.OF)}, 'text', {q})"
+    """reads the changed function back: {ok, text}: its exact body md5 and mode"""
     p = lambda sig: f"FROM pg_catalog.pg_proc p WHERE p.oid = {G1.proc(sig)}"
     ok = ' AND '.join(f"(SELECT md5(p.prosrc) = {lit(h)} AND p.prosecdef = {str(d).lower()} {p(sig)}) IS TRUE" for sig, h, d in m['live'])
     sig = m['live'][0][0]
@@ -707,10 +775,10 @@ def unit_fn(u, fams):
     named = P2.qarr([*m['red'], *m['stay']] if m else [])
     out += (f"  ms := ms || pg_temp.checks({P2.qarr(fams)});\n"
             + ("  ms := ms || jsonb_build_object('changed_for', round(extract(epoch FROM clock_timestamp() - t_mut) * 1000, 1));\n" if m else '')
-            + "  -- compact answer: the count, the failing checks (first 60, and counted by reader), the named ones, the phase times\n"
+            + "  -- compact answer: the count, the failing checks (up to 200, and counted by reader), the named ones, the phase times\n"
             "  RETURN res || jsonb_build_object('n', (SELECT count(*) FROM pg_temp.t_res), 'nfail', (SELECT count(*) FROM pg_temp.t_res e WHERE e.v <> 'PASS'),\n"
             "    'fail_by', coalesce((SELECT jsonb_object_agg(f.p, f.n) FROM (SELECT split_part(e.k, '_', 1) AS p, count(*) AS n FROM pg_temp.t_res e WHERE e.v <> 'PASS' GROUP BY 1) f), '{}'::jsonb),\n"
-            "    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 60) f), '{}'::jsonb),\n"
+            "    'fail', coalesce((SELECT jsonb_object_agg(f.k, f.v) FROM (SELECT e.k, e.v FROM pg_temp.t_res e WHERE e.v <> 'PASS' ORDER BY e.k LIMIT 200) f), '{}'::jsonb),\n"
             f"    'named', coalesce((SELECT jsonb_object_agg(e.k, e.v) FROM pg_temp.t_res e WHERE e.k = ANY ({named})), '{{}}'::jsonb), 'ms', ms);\nEND $h$;\n")
     return out
 
@@ -858,7 +926,7 @@ def k_main(units):
 
 # the kit's identity: the md5 of everything a call is judged against. An answer of another build is refused.
 KIT = '0' * 32
-KIT = md5(json.dumps([[f, [(c, cs) for c, cs in family(f)]] for f in ORDER], sort_keys=True) + json.dumps({u: [m['stmts'], m['red'], m['stay'], m['fams']] for u, m in MUTS.items()})
+KIT = md5(json.dumps([[f, [(c, cs) for c, cs in family(f)]] for f in ORDER], sort_keys=True) + json.dumps({u: [m['stmts'], m['red'], m['stay'], m['fams'], m['wrong']] for u, m in MUTS.items()})
           + HELPERS + fixtures() + K_FN + ''.join(pin_rows()) + json.dumps({u: k_want(u) for u in K_UNITS}))
 
 
@@ -934,17 +1002,30 @@ def key_problems(o, call):
     known = set(KEYS) | {'RUN'} | set(GROUPS)
     conn = {'K_' + u for u in CONN}
     bad = [f"{call}: key '{k}' is not a fixture key" for k in re.findall(r"pg_temp\.(?:f|s|q)\('(\w+)'\)", code) if k not in known and k != 'H_']
-    bad += [f"{call}: connection '{k}' is not made by the fixture" for k in re.findall(r"pg_temp\.(?:tt|tt_raw|k_tool)\('\w+', '(\w+)'", code) if k not in conn]
-    for v, o_, d, a in re.findall(r"pg_temp\.r[ms]\('(\w+)', '(\w+)'(?:, (?:NULL|'(\w+)'), (?:NULL|'(\w+)'))?\)", code):
-        bad += [f"{call}: key '{k}' is not a fixture key" for k in (v, o_, d, a) if k and k not in known]
+    bad += [f"{call}: connection '{k}' is not made by the fixture" for k in re.findall(r"pg_temp\.(?:tt|tt_raw|k_tool)\('\w+', '(\w+)'", code) + re.findall(r"pg_temp\.logged\('(\w+)'\)", code) if k not in conn]
+    for args in re.findall(r"pg_temp\.r[ms]\(('\w+'(?:, (?:NULL|'\w+'))+)\)", code):
+        bad += [f"{call}: key '{k}' is not a fixture key" for k in re.findall(r"'(\w+)'", args) if k not in known]
     return bad
+
+
+TABLE_LOCKS = [r'\bLOCK\b', r'\bALTER\b', r'\bDROP\b(?! TEMP)', r'\bTRUNCATE\b', r'\bCREATE\s+(?:UNIQUE\s+|CONSTRAINT\s+|OR\s+REPLACE\s+)?(?:POLICY|INDEX|TRIGGER|RULE|VIEW|MATERIALIZED)\b',
+               r'\bCREATE\s+(?!TEMP\b)(?:UNLOGGED\s+)?TABLE\b', r'\b(?:GRANT|REVOKE)\b[^;]*\bON\s+(?:TABLE\b|ALL\b|public\.)', r'\b(?:REINDEX|CLUSTER|VACUUM|REFRESH|COMMENT\s+ON)\b']
+STORED_OK = re.compile(r'CREATE OR REPLACE FUNCTION public\.\w+\(|GRANT EXECUTE ON FUNCTION public\._fx4293p4_\w+\(uuid\) TO authenticated;|GRANT CREATE ON SCHEMA public TO mcp_reader;'
+                       r'|SET ROLE mcp_reader;|RESET ROLE;|REVOKE CREATE ON SCHEMA public FROM mcp_reader;')
+
+
+def lock_problems(text, call):
+    """no statement of the call, stored or not, may take a table-level lock beyond an ordinary read's or write's"""
+    code = re.sub(r'ON COMMIT DROP', '', re.sub(r'/\*.*?\*/', '', nocomment(text), flags=re.S))
+    bad = [f'{call}: takes a table lock: {m.group(0)[:60]}' for p in TABLE_LOCKS for m in re.finditer(p, code)]
+    return bad + [f'{call}: a stored statement that is no function text or its grant: {x.strip()[:60]}' for x in re.findall(r'\$m\$(.*?)\$m\$', text, re.S) if not STORED_OK.match(x)]
 
 
 @functools.lru_cache(maxsize=None)
 def harness_one(text, call):
     bad = []
     o = G1.own(text)
-    bad += call_problems(o, call) + key_problems(o, call)
+    bad += call_problems(o, call) + key_problems(o, call) + lock_problems(text, call)
     bad += [x for x in P2.role_problems(o, call)] if call != 's0' else []
     bad += [f'{call}: call shape: {p}' for p in call_shape.rolled_back(text)]
     for p in G1.FORBIDDEN + [r'\bLOCK\s+(TABLE|public\.|ONLY)']:
@@ -1015,6 +1096,17 @@ def static_problems(files, muts=None):
         lost = [n for n in [*m['red'], *m['stay']] if n not in run]
         if lost or not m['red'] or set(m['red']) & set(m['stay']):
             bad.append(f'{u}: its families do not run {lost}, or its lists are empty or overlap')
+        want = {n: w for f in m['fams'] for _, cs in family(f) for n, _, w in cs}
+        if not [n for n in m['stay'] if not (isinstance(want.get(n), dict) and 'error' in want[n])]:
+            bad.append(f'{u}: no answered check that must stay')
+        if [n for n in m['red'] if n in want and (same(want[n], m['wrong'][n]) or no_answer(json.dumps(m['wrong'][n])))]:
+            bad.append(f'{u}: a named red whose wrong answer is the right one, or no answer')
+        if any(len(json.dumps(x)) > 280 for x in m['wrong'].values()):
+            bad.append(f'{u}: a wrong answer longer than the 300 characters an answer keeps')
+        call_of = {n: c for f in m['fams'] for c, cs in family(f) for n, _, _ in cs}
+        exact = {c for n, c in call_of.items() if n in m['red'] and not isinstance(m['wrong'][n], bool)}
+        if [n for n in m['red'] if n in call_of and isinstance(m['wrong'][n], bool) and not any(c in call_of[n] for c in exact)]:
+            bad.append(f'{u}: a "same text" red without a red that names the answer of the same call')
         if any('pg_temp' in s or re.search(r'\bt_(fx|sql|base|res|probe|tx)\b', s) for s in m['stmts']):
             bad.append(f'{u}: a stored statement names the kit')
         if any(re.search(r'\bLOCK\b|\bCOMMIT\b', nocomment(s)) for s in m['stmts']):
@@ -1022,7 +1114,7 @@ def static_problems(files, muts=None):
     for f in READERS:      # a reader no control reddens is not proven
         if not any(fam_of(n) == f for m in muts.values() for n in m['red']):
             bad.append(f'{f}: no mutation reddens this reader')
-        if not any(fam_of(n) == f for n in muts['M_sel_orgwide']['red']) or not any(fam_of(n) == f for n in muts['M_submitters_all']['red']):
+        if not any(fam_of(n) == f for n in muts['M_full_brokers']['red']) or not any(fam_of(n) == f for n in muts['M_submitters_all']['red']):
             bad.append(f'{f}: the group rule removed is not named red on this reader')
     return bad
 
@@ -1041,6 +1133,27 @@ def cost_lines(vals):
         c = {k.split('|')[0]: x for k, x in vals.items() if k.endswith('|' + v)}
         out.append(f'  {v} ({w}): ' + '; '.join(f"{r} {c[r].get('ms')} ms" + (f" [{c[r]['hits']} hits]" if c[r].get('hits') is not None else '') for r in K_READERS if r in c))
     return out
+
+
+same = lambda x, y: x == y and isinstance(x, bool) == isinstance(y, bool)
+
+
+def no_answer(v):
+    """is this value of a check a reader that did not answer: nothing, null, an error, or a refusal. "not_found" IS an answer (a deal
+    the person may not read); it counts as a red only where the mutant must give exactly that"""
+    v = v[6:] if v.startswith('FAIL: ') else v
+    return v in ('(no value)', '-', 'null') or v.lstrip('"').startswith('ERR ') or bool(re.search(r'"error": (?!"not_found")|"ok": false', v)) or '["-"]' in v
+
+
+def red_problem(name, got, wrong):
+    """why a named red does not count (None: the reader answered, and with exactly the mutant's wrong answer)"""
+    if no_answer(got):
+        return f'{name}: the reader did not answer ({got[:80]}): not a proven red'
+    try:
+        v = json.loads(got[6:])
+    except ValueError:
+        return f'{name}: unreadable value {got[:80]}'
+    return None if same(v, wrong) else f'{name}: answered {got[6:90]}, the mutant gives {json.dumps(wrong)[:90]}'
 
 
 def judge(text, want=None, green_ok=False):
@@ -1116,6 +1229,17 @@ def judge(text, want=None, green_ok=False):
                 probs.append(f'{c}/{u}: named checks missing: {lost}')
             if green and not green_ok:
                 probs.append(f'{c}/{u}: the mutation stays green on {green}')
+            for k in m['red']:
+                if k in named and named[k] != 'PASS':
+                    x = red_problem(k, str(named[k]), m['wrong'][k])
+                    if x:
+                        probs.append(f'{c}/{u}: {x}')
+            fail = r.get('fail') or {}
+            if len(fail) != r.get('nfail'):
+                probs.append(f'{c}/{u}: {r.get("nfail")} checks failed, {len(fail)} are listed')
+            broke = [k for k, v in fail.items() if k not in m['red'] and v != 'FAIL: null' and no_answer(str(v))]      # null is the right total of no rows
+            if broke:
+                probs.append(f'{c}/{u}: readers that did not answer in the mutant: {broke[:8]}')
             if moved:
                 probs.append(f'{c}/{u}: red where the mutant should change nothing: {moved}: it is not the mutant it claims to be')
             lines.append(f"{c}/{u}: red by reader {json.dumps(r.get('fail_by'))} of {len(m['red'])} named; changed for {(r.get('ms') or {}).get('changed_for')} ms")
@@ -1123,28 +1247,6 @@ def judge(text, want=None, green_ok=False):
 
 
 # ================================================================================================ selftest
-def wanted(model=None):
-    """{check: wanted value} under the owner's rules, or under another rule for who sees whose deal (a model of a mutant)"""
-    global sees
-    keep = sees
-    try:
-        sees = model or keep
-        family.cache_clear()
-        return {n: w for f in READERS + ['Z'] for _, cs in family(f) for n, _, w in cs}
-    finally:
-        sees = keep
-        family.cache_clear()
-
-
-_own = lambda v, s, groups=True: s == v
-_orgwide = lambda v, s, groups=True: s == v or ROLE[(org_of(v), v)] != 'agent'      # an agent's report keeps scope "own"
-_no_zero = lambda v, s, groups=True: s == v or ROLE[(org_of(v), v)] in ADMINS or (org_of(v) == 'OG' and _rule(v, s))
-_rule = sees
-MODELS = {'M_sel_orgwide': (_orgwide, READERS), 'M_submitters_all': (_orgwide, READERS), 'M_full_brokers': (_orgwide, READERS), 'M_rows_definer': (_orgwide, ['RM', 'RD', 'TL']),
-          'M_rows_single_definer': (_orgwide, ['RS']), 'M_readers_bypass': (_orgwide, ['TL', 'TG', 'TI', 'TR']), 'M_visible_definer': (_orgwide, ['TG']),
-          'M_scope_own': (_own, ['RM', 'RS', 'RD', 'TL']), 'M_zero_arm_lost': (_no_zero, ['Z'])}
-
-
 def planted():
     out = {}
     meta = lambda c: {'call': c, 'kit': KIT, 'needs': [True] * len(NEEDS), 'ledger_max': P2.V, 'other_groups': 0, 'total_s': 5}
@@ -1155,8 +1257,8 @@ def planted():
             n = len(names_of(fams))
             if u in MUTS:
                 m = MUTS[u]
-                units[u] = {'T_applied': 'PASS', 'T_live': 'PASS', 'mutation': f"MUTATION APPLIED {u}: {m['show']}", 'n': n, 'nfail': len(m['red']), 'fail_by': {}, 'fail': {},
-                            'named': {**{k: 'FAIL: x' for k in m['red']}, **{k: 'PASS' for k in m['stay']}}}
+                units[u] = {'T_applied': 'PASS', 'T_live': 'PASS', 'mutation': f"MUTATION APPLIED {u}: {m['show']}", 'n': n, 'nfail': len(m['red']), 'fail_by': {}, 'fail': {k: 'FAIL: ' + json.dumps(m['wrong'][k]) for k in m['red']},
+                            'named': {**{k: 'FAIL: ' + json.dumps(m['wrong'][k]) for k in m['red']}, **{k: 'PASS' for k in m['stay']}}}
             else:
                 units[u] = {'n': n, 'nfail': 0, 'fail': {}, 'fail_by': {}, 'named': {}}
         out[c] = {'meta': meta(c), 'units': units}
@@ -1180,7 +1282,14 @@ def static_plants():
         ('a COMMIT', ': COMMIT', sub('c1', tail, '  COMMIT;\n' + tail)),
         ('the answer RAISE made a NOTICE', 'unconditional answer RAISE', sub('c1', tail, tail.replace('EXCEPTION', 'NOTICE'))),
         ('a statement after the main block', 'call shape', {**base, p('c2'): base[p('c2')] + 'SELECT 1;\n'}),
-        ('a LOCK TABLE', 'forbidden: \\bLOCK', sub('c3', tail, '  LOCK TABLE public.users;\n' + tail)),
+        ('a LOCK TABLE', 'takes a table lock: LOCK', sub('c3', tail, '  LOCK TABLE public.users;\n' + tail)),
+        *[(f'{what} in a unit', 'takes a table lock', sub('c3', '  t_mut := clock_timestamp();\n', f"  EXECUTE '{q}';\n  t_mut := clock_timestamp();\n", 1)) for what, q in (
+            ('ALTER POLICY', 'ALTER POLICY x ON public.transaction_submissions USING (true)'), ('ALTER TABLE', 'ALTER TABLE public.transaction_submissions ENABLE ROW LEVEL SECURITY'),
+            ('CREATE POLICY', 'CREATE POLICY x ON public.transaction_submissions USING (true)'), ('DROP POLICY', 'DROP POLICY x ON public.transaction_submissions'),
+            ('CREATE INDEX', 'CREATE INDEX x ON public.transaction_submissions (id)'), ('CREATE TRIGGER', 'CREATE TRIGGER x BEFORE UPDATE ON public.users'),
+            ('TRUNCATE', 'TRUNCATE public.users'), ('a table grant', 'GRANT SELECT ON public.users TO anon'))],
+        ('ALTER POLICY as a stored mutant', 'takes a table lock', sub('c3', "('M_readers_bypass', ARRAY[", f"('M_x', ARRAY[$m${P2.SEL_OLD}$m$]::text[]),\n('M_readers_bypass', ARRAY[")),
+        ('a stored statement of another kind', 'no function text or its grant', sub('c3', "('M_readers_bypass', ARRAY[", "('M_x', ARRAY[$m$DELETE FROM public.users;$m$]::text[]),\n('M_readers_bypass', ARRAY[")),
         ('pg_sleep', 'pg_sleep', sub('c1', tail, '  PERFORM pg_sleep(1);\n' + tail)),
         ('a write outside the footprint', 'outside the footprint', sub('c1', tail, '  INSERT INTO public.org_deals (organization_id) VALUES (NULL);\n' + tail)),
         ('an update of a table that is only inserted into', 'UPDATE public.transaction_submissions, outside', sub('c1', tail, "  UPDATE public.transaction_submissions SET status = 'x';\n" + tail)),
@@ -1198,7 +1307,7 @@ def static_plants():
         ('the rule pin dropped from the fixture', 'does not refuse unless', sub('c2', f"    AND {fn_at(P2.SET_SIGS['my_reviewable_submitters'], P2.SET_PINS['my_reviewable_submitters'])}\n", '')),
         ('the proof that the readers answer dropped', 'answer at all', sub('c3', "'the admin''s team list has", "'the list has")),
         ('a second way to make a team connection', 'outside pg_temp.team_connect', sub('c1', tail, "  PERFORM pg_temp.chain('K_X', 'BA', 'mcp:team');\n" + tail)),
-        ('a stored mutant edited', 'the stored M_sel_orgwide is not', sub('c1', 'public.can_review_submission(organization_id));\n$m$', 'true);\n$m$')),
+        ('a stored mutant edited', 'the stored M_zero_arm_lost is not', sub('c1', "AND (f.role IN ('admin', 'it_admin'))\n", "AND true\n")),
         ('session_replication_role by set_config', 'by set_config()', sub('c1', tail, "  PERFORM set_config('session_replication_role', 'replica', true);\n" + tail)),
         ('a real-looking UUID', 'UUID literal', sub('c1', tail, "  PERFORM '12345678-1234-1234-1234-123456789abc'::uuid;\n" + tail)),   # pii-allow-uuid: planted fault, a counting pattern
         ('an email outside example.test', 'email address', sub('c1', tail, "  PERFORM 'someone@keepr.example.com';\n" + tail)),
@@ -1211,6 +1320,13 @@ def selftest(green_ok=False):
     good = planted()
     J = lambda text, want=None: judge(text, want, green_ok)[0]
     ut = lambda c, u, *p: [c, 'units', u, *p]
+
+    def all_red(c, u, value):
+        """the reviewer's faults (pm_comments 02929ac9): every named check of a mutant answers `value`: the reader broke, nothing leaked"""
+        vals = {k: value for k in MUTS[u]['red']}
+        x = mutate(good, ut(c, u, 'named'), {**good[c]['units'][u]['named'], **vals})
+        return wrap(mutate(x, ut(c, u, 'fail'), vals))
+    one_val = lambda c, u, k, v: wrap(mutate(mutate(good, ut(c, u, 'named', k), v), ut(c, u, 'fail', k), v))
     cases = [
         ('every answer good', wrap(good), None, False),
         *[(f'{c} alone, judged as {c}', raw(good[c]), c, False) for c, _ in SEND],
@@ -1229,8 +1345,17 @@ def selftest(green_ok=False):
         ('a mutation not live', wrap(mutate(good, ut('c2', 'M_full_brokers', 'T_live'), 'FAIL: x')), None, True),
         ('the changed text not read back', wrap(mutate(good, ut('c3', 'M_rows_definer', 'mutation'), 'MUTATION APPLIED M_rows_definer: -')), None, True),
         ('no read-back at all', wrap(mutate(good, ut('c3', 'M_rows_definer', 'mutation'), KeyError)), None, True),
-        ('a mutation that stays green', wrap(mutate(good, ut('c1', 'M_sel_orgwide', 'named', 'TI_BA_ids'), 'PASS')), None, True),
+        ('a mutation that stays green', wrap(mutate(good, ut('c2', 'M_full_brokers', 'named', 'TI_BA_ids'), 'PASS')), None, True),
         ('the wrong-total mutant also moves the rows', wrap(mutate(good, ut('c3', 'M_rows_total_orgwide', 'named', 'TL_BA_ids'), 'FAIL: x')), None, True),
+        ('SR fault 1: M_readers_bypass, every named answer "(no value)"', all_red('c3', 'M_readers_bypass', 'FAIL: (no value)'), None, True),
+        ('SR fault 2: M_submitters_all, every named answer "(no value)"', all_red('c2', 'M_submitters_all', 'FAIL: (no value)'), None, True),
+        ('SR fault 3: M_team_org_agent, every answer an error', all_red('c4', 'M_team_org_agent', 'FAIL: {"error": "error"}'), None, True),
+        *[(f'one named red is {what}', one_val('c2', 'M_full_brokers', 'TL_BA_total', 'FAIL: ' + v), None, True) for what, v in
+          (('no value', '(no value)'), ('null', 'null'), ('a refusal', '{"ok": false, "error": "rate_limited"}'), ('an SQL error', '"ERR 42501 permission denied"'), ('no list', '["-"]'), ('another number', '5'))],
+        ('an unnamed check of a mutant did not answer', wrap(mutate(mutate(good, ut('c2', 'M_full_brokers', 'fail', 'TL_IT_total'), 'FAIL: (no value)'), ut('c2', 'M_full_brokers', 'nfail'),
+                                                                 len(MUTS['M_full_brokers']['red']) + 1)), None, True),
+        ('failing checks not all listed', wrap(mutate(good, ut('c2', 'M_full_brokers', 'nfail'), 99)), None, True),
+        ("the admin's answer moved in M_full_brokers", wrap(mutate(good, ut('c2', 'M_full_brokers', 'named', 'TI_AD_ids'), 'FAIL: (no value)')), None, True),
         ('a unit errored', wrap(mutate(good, ut('c4', 'M_scope_own'), 'ERROR 42501 x')), None, True),
         ('a unit skipped for time', wrap(mutate(good, ut('c4', 'M_scope_own'), 'SKIPPED: the call has run 22.4 s')), None, True),
         ('a unit the kit does not have', wrap(mutate(good, ut('c4', 'M_new'), {})), None, True),
@@ -1266,7 +1391,7 @@ def selftest(green_ok=False):
         run = [n for n in w if only is None or fam_of(n) in only]
         moved = {n for n in run if w[n] != x[n]}
         m = MUTS[u]
-        say(set(m['red']) <= moved | {'TG_BA_other_group_like_no_deal'} | {n for n in m['red'] if n.startswith('ZE_')} and not set(m['stay']) & moved,
+        say(set(m['red']) <= moved | set(LIKE) | {n for n in m['red'] if n.startswith('ZE_')} and not set(m['stay']) & moved,
             f"{u}: the model of it moves {len(moved)} answers, every named one among them" + str(sorted(set(m['red']) - moved))[:200])
     total = len(visible('AD'))
     say(all(total != len(visible(v)) for v in ('BA', 'BB', 'BN')) and all(sum(DEALS[d][7] for d in visible(v)) != DEALS[e][7] for v, e in (('BA', 'D_SA1'), ('BA', 'D_BA1'), ('BB', 'D_SB1'))),

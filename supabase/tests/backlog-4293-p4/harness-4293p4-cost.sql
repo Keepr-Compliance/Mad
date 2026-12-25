@@ -229,10 +229,10 @@ BEGIN
     ' FROM public.broker_report_submissions_rows_multi(%L::uuid, %L::uuid, NULL::text[], %s, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x',
     pg_temp.s(o), pg_temp.s(d), CASE WHEN ag IS NULL THEN 'NULL::uuid[]' ELSE format('ARRAY[%L]::uuid[]', pg_temp.s(ag)) END), 'authenticated'));
 END $h$;
-CREATE FUNCTION pg_temp.rs(v text, o text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.rs(v text, o text, ag text) RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   RETURN pg_temp.j(pg_temp.call_as(pg_temp.f(v), format('SELECT jsonb_build_object(''ids'', coalesce(jsonb_agg(x.id), ''[]''::jsonb), ''total'', max(x.total_count))'
-    ' FROM public.broker_report_submissions_rows(%L::uuid, NULL::uuid, NULL::text, NULL::uuid, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x', pg_temp.s(o)), 'authenticated'));
+    ' FROM public.broker_report_submissions_rows(%L::uuid, NULL::uuid, NULL::text, %L::uuid, NULL::timestamptz, NULL::timestamptz, ''newest'', 50, 0) x', pg_temp.s(o), pg_temp.s(ag)), 'authenticated'));
 END $h$;
 -- the parts of a tool's answer that are judged (a refusal has none of them, so every part differs from the wanted value)
 CREATE FUNCTION pg_temp.n_tl(a jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -254,12 +254,18 @@ BEGIN
     'by_agent', (SELECT coalesce(jsonb_agg(jsonb_build_array(pg_temp.key(e.x ->> 'agent_id'), e.x -> 'total', e.x -> 'approved', e.x -> 'rejected', e.x -> 'needs_changes', e.x -> 'awaiting_review')
                                            ORDER BY e.n), '[]'::jsonb) FROM jsonb_array_elements(a #> '{result,by_agent}') WITH ORDINALITY e(x, n)));
 END $h$;
+-- how many rows the call log says the latest call of connection k returned
+CREATE FUNCTION pg_temp.logged(k text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN (SELECT to_jsonb(l.rows_returned) FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f(k) ORDER BY l.id DESC LIMIT 1);
+END $h$;
 CREATE FUNCTION pg_temp.n_tg(a jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   IF a ->> 'ok' IS DISTINCT FROM 'true' THEN RETURN jsonb_build_object('error', a -> 'error'); END IF;
   RETURN jsonb_build_object('id', pg_temp.key(a #>> '{result,submission_id}'), 'status', a #> '{result,status}', 'messages', a #> '{result,message_count}',
     'attachments', a #> '{result,attachment_count}', 'notes', a #> '{result,notes_total}', 'notes_shown', jsonb_array_length(a #> '{result,notes}'),
-    'items', a #> '{result,checklists,0,items_total}', 'checked', a #> '{result,checklists,0,required_broker_checked}');
+    'items', a #> '{result,checklists,0,items_total}', 'checked', a #> '{result,checklists,0,required_broker_checked}',
+    'required', a #> '{result,checklists,0,required_total}', 'summary', a #> '{result,checklists,0,summary}');
 END $h$;
 CREATE FUNCTION pg_temp.k_scan(p jsonb) RETURNS numeric LANGUAGE plpgsql AS $h$
 DECLARE n numeric := 0; c jsonb;
@@ -388,6 +394,8 @@ BEGIN
          reviewer_checked_by, reviewer_checked_at)
   SELECT gen_random_uuid(), pg_temp.f(t.d), pg_temp.f('H_' || t.d), 'Fx item ' || i, true, false, i, i <= t.ok,
          CASE WHEN i <= t.ok THEN pg_temp.f(t.author) END, CASE WHEN i <= t.ok THEN now() END FROM pg_temp.t_n t, generate_series(1, t.req) i;
+  INSERT INTO public.submission_checklist_items (id, submission_id, submission_checklist_id, title, is_required, is_checked, sort_order, reviewer_checked)
+  SELECT gen_random_uuid(), pg_temp.f(t.d), pg_temp.f('H_' || t.d), 'Fx optional item', false, false, 99, false FROM pg_temp.t_n t;
   -- a report the admin saved and opened to the whole brokerage, every row
   INSERT INTO public.broker_report_definitions (id, organization_id, dataset_key, name, owner_user_id, general_access, row_scope)
   VALUES (pg_temp.f('RDEF'), pg_temp.f('OG'), 'submissions', 'Fx shared report', pg_temp.f('AD'), 'organization', 'all');
@@ -451,7 +459,7 @@ DO $g4293p4k$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; meta jsonb; fin text; started numeric; t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'k', 'kit', '76eb7317cb55c1839583e37b93cc665a', 'ledger_max', (SELECT max(m.version) FROM supabase_migrations.schema_migrations m), 'needs', jsonb_build_array(EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261229100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230110000')), 'other_groups', (SELECT count(*) FROM public.organization_groups g WHERE g.archived_at IS NULL), 'n_submissions', (SELECT count(*) FROM public.transaction_submissions),
+  meta := jsonb_build_object('call', 'k', 'kit', '987528d3170f61eae7c60b933b057f17', 'ledger_max', (SELECT max(m.version) FROM supabase_migrations.schema_migrations m), 'needs', jsonb_build_array(EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261229100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230100000'), EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261230110000')), 'other_groups', (SELECT count(*) FROM public.organization_groups g WHERE g.archived_at IS NULL), 'n_submissions', (SELECT count(*) FROM public.transaction_submissions),
     'fixture_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx1') - (SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0')) * 1000, 2),
     'baseline_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_b1') - (SELECT v FROM pg_temp.t_probe WHERE k = 't_fx1')) * 1000, 2));
   -- unit cost_groups
