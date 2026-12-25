@@ -98,7 +98,11 @@ export interface AuthServer {
 type Rest = (table: string) => { status?: number; body: unknown };
 
 const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  new Response(JSON.stringify(body), {
+    status,
+    // auth-js reads an error's `code` only when the server states this version.
+    headers: { 'content-type': 'application/json', 'x-supabase-api-version': '2024-01-01' },
+  });
 
 /** Replaces `fetch`; returns the calls made, in order. */
 export function serve(userId: string, auth: AuthServer, rest: Rest): string[] {
