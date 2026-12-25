@@ -293,6 +293,9 @@ the measured text of an identical expression on an earlier table (`gen.py`, `PRE
 `PREDICTED_PREDICATE`; report only). Those of `20261203100000`, and its policy USING texts, were measured on the
 dry-run database in one rolled-back call (`gen.py`, `MEASURED_CHECKDEF_DRYRUN`, `MEASURED_PREDICATE_DRYRUN`,
 `MEASURED_POLICY_DRYRUN`; report only).
+Finals through `20261221100000` or later pin `feature ai_team_tools default` = `false` and read no plan row: which plans include
+the feature is a setting, not schema. The files before them keep the first term (`feature ai_team_tools default and plan rows`), as they ran.
+The term's test-database harness is `../backlog-4276-term/`.
 
 ## Files
 
