@@ -495,3 +495,12 @@
 474|read|supabase/tests/backlog-4272-release/postcheck-4292d4.sql|0799632445ba9a2b8d96057e16a21267|24722
 475|read|supabase/tests/backlog-4272-release/postread-4292.sql|caf7b6beb8d9e5ebe62bb09ab98d4cf4|8066
 476|read|supabase/tests/backlog-4263-prod/postcheck-final-4275f3.sql|6cd4a1863b1915a91ae19bcdbaa76a23|248319
+# Entries 477-483 (BACKLOG-4276 20261229100000, 20261229110000): sitting 3, on a new arm. See README.md in this folder.
+# Made by supabase/tests/backlog-4272-release/gen_4276s3.py write-list; the entries before are pinned by md5; its check recomputes md5 and bytes.
+477|read|supabase/tests/backlog-4272-release/preread-4276s3.sql|66e13343a7ba81ab4346150fafaa137b|12324
+478|apply|supabase/tests/backlog-4276-q30/apply-20261229100000.sql|4396d3dee24b64e0c26aad5e3dfefded|11911
+479|read|supabase/tests/backlog-4272-release/postcheck-q30-4276s3.sql|055cdeecb1661ae6b15692cacb4cf5b7|6485
+480|apply|supabase/tests/backlog-4276/apply-20261229110000.sql|ecfd61c361211ae70bd1cb1423c7c86b|8116
+481|read|supabase/tests/backlog-4263-prod/postcheck-20261229110000.sql|fb56995329f6de55601a9981ba7a1fa8|21000
+482|read|supabase/tests/backlog-4272-release/postread-4276s3.sql|15d025b800713519fff3ad457487fc81|4841
+483|read|supabase/tests/backlog-4263-prod/postcheck-final-4276t6.sql|a18cf43f75637f9196875ba089fa2339|248343

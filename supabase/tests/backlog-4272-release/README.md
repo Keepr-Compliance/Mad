@@ -726,6 +726,8 @@ Sent on production on 2026-12-25: entry 453 and entries 454-465, all 13 ok. Entr
 Sitting 2, on a new arm, after entry 465 is done. Production starts at ledger 20261221115000, 378 rows. `RELEASE-LIST.txt` through entry
 476 has md5 `9b7a67537c86d35f98e3c32bdc201e49`.
 
+**Result: run on production on 2026-12-25, all 11 entries ok** (pm_comments row af8c4f38). The ledger ended at 20261222130000, 382 rows.
+
 | entry | kind | file | md5 | role |
 |---|---|---|---|---|
 | 466 | read | `supabase/tests/backlog-4272-release/preread-4292.sql` | `0c9a69c3b0ab4672896f2e950158ed9e` | pre-read: raises unless the database is in the state the four migrations need |
@@ -750,6 +752,8 @@ Sitting 2, on a new arm, after entry 465 is done. Production starts at ledger 20
   when the counts differ. Then stop and ask him; an account added later needs a new migration.
 - **P5.** Agents pause tracker writes during the sitting: entry 467 makes writes to `pm_backlog_items` wait.
 
+**Not proven on production:** the real owner path, an answer given through the admin portal session. No read of this card exercises it.
+
 ### Locks
 
 | entry | locks, until the apply commits |
@@ -769,9 +773,16 @@ or lock figure here depends on the difference.
 
 - **466** guards the ledger end and row count; that no decision object and no 20261222 version exists; the status CHECK of `pm_backlog_items`; the
   internal account counts; the role `authenticator`; no transaction older than 10 seconds with a write lock on `pm_backlog_items`.
-- **468, 470, 472, 474** judge themselves: the expected value of every decision object is worked out from the migrations' text (`model_4292.py`) and compared with the
-  database both ways, so a missing, changed or extra object refuses. They also guard the ledger, that one transaction wrote the ledger row and the
-  migration's function, the owner list (2 rows) and that no older function, trigger or CHECK of the tracker was written since the first apply.
+- **468, 470, 472, 474** judge themselves against values worked out from the migrations' text (`model_4292.py`). They also guard the ledger, that one transaction
+  wrote the ledger row and the migration's function, the owner list (its count, 2 rows, not who is on it) and that no older function, trigger or
+  CHECK of the tracker was written since the first apply.
+  - **Compared.** Functions, found by name, so a missing, changed or extra one refuses: argument types, body, owner, security mode, volatility, settings,
+    EXECUTE for `anon`, `authenticated`, `service_role` and PUBLIC. The five tables: row security, privileges of the three API roles, column names,
+    types, order and NOT NULL, the number of constraints by kind and whether they are validated. Policies: name, command, roles. Triggers: name,
+    function, ALWAYS state. Indexes: name, valid. The two sequences: no API role.
+  - **Not compared.** Column defaults, identity kind, CHECK text, foreign key target and ON DELETE, policy USING text, trigger timing and events, index
+    columns, argument defaults, return type, table owner, the seed query. An extra table, view or sequence is not seen after the first apply: only
+    466 looks for those by name. An ok means the statements of the apply ran: its bytes are pinned and it is one transaction.
 - **475** guards the ledger, one transaction for each migration, the owner list and the older tracker objects.
 - **476** is the file of entry 465 again. The decision objects are outside what it covers; it shows that this card changed nothing that it does cover.
 - Reported only: row counts of the decision tables, the older tracker functions (count and md5 of the list) and triggers (name, function, md5), locks.
@@ -787,14 +798,17 @@ The kit's `final-check-4292*.sql` files are not listed: they return facts for a 
 | 467, 469, 471, 473 | P0001 (`4292 pre-check ...`, `4292: the owner list is empty`, `POST-CHECK <version> FAILED: ...`) or any other SQLSTATE | rolled back, that migration is not applied; report |
 | 467, 469, 471, 473 | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
 | 467, 469, 471, 473 | result unknown | the lost-answer procedure below |
-| 467, 469, 471, 473 | ok, but `elapsed_ms` is above 10000 (see below) | send nothing further, even on ok; delete the arm file; report the time. The migration is applied: no rollback without a go |
+| 467, 469, 471, 473 | ok, but `elapsed_ms` is above 10000 (see below) | send nothing further, even on ok; delete `~/Library/Application Support/keepr-prod-apply/arm.json`; report the time. The migration is applied: no rollback without a go |
 | 468, 470, 472, 474 | 22P02 `POSTCHECK 4292D<n> REFUSED: ...`; or any other error | stop; ask the coordinator before any rollback |
 | 475 | 22P02 `POSTREAD 4292 REFUSED: ...`; or any other error | stop; report the terms and values |
+| 475 | **ok, but `tracker_triggers` or `older_tracker_functions` is not equal to 466's** | send nothing further, even on ok; delete `~/Library/Application Support/keepr-prod-apply/arm.json`; report both. The raising term does not see a dropped trigger |
 | 476 | 22P02 `POSTCHECK final-4275f3 FAILED: ...`; or any other error | stop; report; no rollback |
 
 - The operator reads every answer before the next `next`. No red is reinterpreted during the sitting.
 - `elapsed_ms` is only in `~/Library/Logs/keepr-prod-apply/release-4272/<entry>.<attempt>.result`; the sender does not print it. After an ok the arm stays:
-  when the time is above the limit, delete the arm file, so that no later `next` can send.
+  when the time is above the limit, delete the arm file (`~/Library/Application Support/keepr-prod-apply/arm.json`), so that no later `next` can send.
+- The one `report_only` line expected at 476, as at 465, is the service_role grants of `submission_checklist_items`
+  (`../backlog-4263-prod/README.md`, F-12b). It comes back as `ok`.
 - Somebody replacing an older tracker function during the sitting makes the next check refuse; that is a stop like any other.
 - A stop between two applies leaves a working state: nothing in production calls the functions yet. A decision must not be created before entry 473 is done.
 
@@ -830,5 +844,126 @@ looks at later versions of other items; none of those uses these objects. 202612
 ### Rehearsal
 
 `harness-4292-card-rehearsal.sql` is one rolled-back call for the hosted test database, never production. Its order, its expected answer and what it
-cannot show are in its header; `gen_4292.py judge <saved answer>` reads the answer. Not sent yet.
+cannot show are in its header; `gen_4292.py judge <saved answer>` reads the answer.
+
+Result: sent once on 2026-12-25 at commit f9fdca906, file md5 `08c63f5b712e60df70cf1ec8e12ee7b0`, judged `rehearsal: OK`; 1,703.4 ms in all, locks held at most
+1,547.1 ms (pm_comments row 4c77a7d7). The file here is the one that was sent: the check refuses when it moves.
 <!-- gen_4292 end -->
+
+<!-- gen_4276s3 begin: generated by supabase/tests/backlog-4272-release/gen_4276s3.py; do not hand-edit -->
+## Entries 477-483: BACKLOG-4276, migrations 20261229100000 and 20261229110000
+
+Sitting 3, on a new arm. Production starts at ledger 20261222130000, 382 rows. `RELEASE-LIST.txt` through entry 483 has md5
+`a3b7f214ef20267aff2905c5aeebba02`.
+
+| entry | kind | file | md5 | role |
+|---|---|---|---|---|
+| 477 | read | `supabase/tests/backlog-4272-release/preread-4276s3.sql` | `66e13343a7ba81ab4346150fafaa137b` | pre-read: raises unless the database is in the state the two migrations need |
+| 478 | apply | `supabase/tests/backlog-4276-q30/apply-20261229100000.sql` | `4396d3dee24b64e0c26aad5e3dfefded` | migration 20261229100000 unchanged and its ledger row (marker `pre4276q30`) |
+| 479 | read | `supabase/tests/backlog-4272-release/postcheck-q30-4276s3.sql` | `055cdeecb1661ae6b15692cacb4cf5b7` | post-check of 20261229100000; raises |
+| 480 | apply | `supabase/tests/backlog-4276/apply-20261229110000.sql` | `ecfd61c361211ae70bd1cb1423c7c86b` | migration 20261229110000 unchanged and its ledger row (marker `pre4276t6`) |
+| 481 | read | `supabase/tests/backlog-4263-prod/postcheck-20261229110000.sql` | `fb56995329f6de55601a9981ba7a1fa8` | post-check of 20261229110000; raises |
+| 482 | read | `supabase/tests/backlog-4272-release/postread-4276s3.sql` | `15d025b800713519fff3ad457487fc81` | post-read: ledger, one transaction per migration; raises |
+| 483 | read | `supabase/tests/backlog-4263-prod/postcheck-final-4276t6.sql` | `a18cf43f75637f9196875ba089fa2339` | cumulative post-check, state through 20261229110000; raises |
+
+### Preconditions
+
+- **P1.** BACKLOG-4275 and BACKLOG-4292 are applied and every entry before 477 is done.
+- **P2.** Armed from a pushed commit; the before-note states its SHA and the list md5.
+- **P3.** Both apply files are byte for byte the ones applied on the hosted test database.
+- **P4.** A quiet window, outside minutes 20 to 26 of the hour (the erase job runs at :23).
+
+PostgreSQL: production answered 17.6 on 2026-12-25, the hosted test database 17.11: the same major version.
+
+No portal or desktop deploy has to go first. The settings card for IT admins appears with the portal that has it.
+
+### Locks
+
+Each apply replaces one function: its catalogue row only, no table. Callers do not wait. `lock_timeout` is 3 s. **Expected on
+production: about 1 s each.**
+
+`elapsed_ms` of a send is in `~/Library/Logs/keepr-prod-apply/release-4272/<entry>.<attempt>.result`. Read it after 478 and after 480.
+
+### What each read guards
+
+- **477** guards the ledger end, the row count and each version of BACKLOG-4275 and BACKLOG-4292 by name; the five function
+  bodies the two migrations replace or use; the grants on both functions, on the two settings tables and on
+  `transaction_submissions`; and the settings that 483 pins, with that file's values:
+  - mcp_settings.notice_version is 4
+  - feature ai_team_tools default is false
+  - cron job cloud-todo-purge: 37 4 * * * | SELECT public._cloud_todo_purge() | postgres | active | this database
+  - cron job mcp-unused-client-prune: 53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | active | this database
+  - cron job cloud-blob-erase: 23 * * * * | SELECT public.cloud_blob_erase_invoke() | postgres | active | this database
+  - cron job mcp-message-reads-prune: 41 3 * * * | SELECT public._mcp_prune_message_reads() | postgres | active | this database
+- **479** guards what 20261229100000 checks inside its own transaction, the ledger, and that one transaction wrote both.
+  The kit's own `postcheck-20261229100000.sql` returns true or false and does not raise, so it is not listed.
+- **482** guards the ledger end and row count (+2) and that one transaction wrote each ledger row and that migration's function.
+- **483** covers every migration through 20261229110000 except two groups: it holds nothing on the function of 20261229100000
+  (479 does) and nothing on BACKLOG-4292.
+- **No read of this card covers BACKLOG-4292's objects.** 477 requires their four ledger rows; their checks are the entries of
+  the BACKLOG-4292 section above.
+- Reported only: submissions in all and of the largest brokerage, the plan rows and switches of the team tools, the grants, locks.
+  The operator compares `rows_grants`, `rows_result_md5` and `rows_arguments_md5` of 479 with those of 477: they must be equal.
+
+### Stop conditions
+
+| entry | stops on | then |
+|---|---|---|
+| 477 | 22P02 `PREREAD 4276S3 REFUSED: ...`; or any other error | nothing was applied; report the terms and values |
+| 478, 480 | P0001 `MIGRATION <version> REFUSED, nothing changed: ...` or `POST-CHECK <version> FAILED: ...`; or any other SQLSTATE | rolled back, that migration is not applied; report |
+| 478, 480 | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
+| 478, 480 | result unknown | the lost-answer procedure below |
+| 478, 480 | **ok, but `elapsed_ms` in its result file is above 10000** | send nothing further, even on ok; delete `~/Library/Application Support/keepr-prod-apply/arm.json`; report the time. The migration is applied: no rollback without a go |
+| 479 | 22P02 `POSTCHECK Q30 REFUSED: ...`; or any other error | 20261229110000 is not sent; ask the coordinator before any rollback |
+| 479 | **ok, but `rows_grants`, `rows_result_md5` or `rows_arguments_md5` is not the value 477 answered** | send nothing further, even on ok; delete `~/Library/Application Support/keepr-prod-apply/arm.json`; report both answers. 20261229110000 is not sent |
+| 481 | 22P02 `POSTCHECK 20261229110000 FAILED: ...`; or any other error | stop; ask the coordinator before any rollback |
+| 482 | 22P02 `POSTREAD 4276S3 REFUSED: ...`; or any other error | stop; report the terms and values |
+| 483 | 22P02 `POSTCHECK final-4276t6 FAILED: ...`; or any other error | stop; report; no rollback |
+| 483 | **ok, but `report_only` holds more than the one line below** | report the lines; no rollback |
+
+- The operator reads every answer before the next `next`. No red is reinterpreted during the sitting.
+- On a red the sender deletes the arm itself (not on a first 55P03 or 40P01). On an ok it keeps it until the last
+  entry is done: a stop on an ok answer is the operator's, by deleting `~/Library/Application Support/keepr-prod-apply/arm.json`.
+- The one `report_only` line expected at 483 is the service_role grants of `submission_checklist_items`
+  (`../backlog-4263-prod/README.md`, F-12b).
+- A stop between the two applies leaves a working state: the two migrations do not use each other.
+
+### Lost answer on an apply
+
+1. Never re-send it. Do not run `next`; the sender has deleted the arm.
+2. `marker-read-4276s3.sql`, read-only, outside the sender, at least one minute after the send. `ledger_row` true: applied.
+   `ledger_row` false and `running` 0: not applied. `running` above 0: not finished; read again later. While a rollback runs, the
+   apply row of the same version can count it too: read the rollback row first.
+3. Report. On the coordinator's go: a new arm, one `state`, then `resolve <entry> applied --read <state answer>` when the ledger row
+   is present. `resolve <entry> not-applied` followed by `next` sends the apply again: only on a separate go.
+
+A rollback is sent as an apply too. For it `marker-read-4276s3.sql` reads the other way round: `ledger_row` false and `running` 0
+on its row means the rollback **was applied**; `ledger_row` true and `running` 0 means it was not.
+
+### Rollback (not list entries)
+
+Newest first, only on the coordinator's go:
+
+- `supabase/tests/backlog-4276/rollback-20261229110000.sql` (md5 `988a3f5d4fec70c2e45336bc51df098f`), read first: `rollback-preread-4276s3-q27.sql`; stop point after 20261229110000: `supabase/tests/backlog-4276/DRAFT-ROLLBACK-LIST-20261229110000.txt`
+- `supabase/tests/backlog-4276-q30/rollback-20261229100000.sql` (md5 `9ba4dd33acde1ad211427c056cfed063`), read first: `rollback-preread-4276s3-q30.sql`; stop point after 20261229100000: `supabase/tests/backlog-4276-q30/DRAFT-ROLLBACK-LIST-20261229100000.txt`
+
+Each draft list keeps the entries up to that stop point, then sends each rollback after its read, then the pre-read again. It is
+copied over `RELEASE-LIST.txt` on a branch, committed and armed from there; it is never armed as it is.
+
+Both refuse, changing nothing, when the body is not this card's or any later version is in the ledger: once a version of the
+next sitting is applied, that one goes first.
+
+**These two go back before anything of BACKLOG-4292 or BACKLOG-4275 does.** The SQL does not protect that order downwards: a
+rollback of those two items does not look at these versions. After one of BACKLOG-4275, 481 and 483 no longer describe the
+database; after one of BACKLOG-4292 they do not notice.
+
+### Rehearsal
+
+`harness-4276s3-card-rehearsal.sql` is one rolled-back call for the hosted test database, never production. Its order, its
+expected answer and what it cannot show are in its header; `gen_4276s3.py judge <saved answer>` reads the answer.
+
+Result: sent once on 2026-12-25 at commit 2df0dfa70, file md5 `a6168fdc18a80de6053ec97f8bb22acc`, judged `rehearsal: OK`; 1,039.1 ms in
+all, locks held at most 954.9 ms; 483's file ran at its own state for the first time and was ok (pm_comments row 2e02bf95,
+accepted in row d2505b80). The file here is the one that was sent: the check refuses when it moves. 477's file was sent
+alone just before and refused there on the four terms expected of a database that is past this card.
+<!-- gen_4276s3 end -->

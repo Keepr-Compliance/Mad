@@ -3,8 +3,9 @@
 
 Writes and checks:
   preread-4292.sql             read, raises: what the four migrations need and can be read before the first apply.
-  postcheck-4292d1..d4.sql     read, raises: the state right after each migration. It compares every decision object in the
-                               database with what the migrations' text makes (model_4292.py), both ways: missing, changed, extra.
+  postcheck-4292d1..d4.sql     read, raises: the state right after each migration. It compares the decision functions, the five
+                               tables and the two sequences with what the migrations' text makes (model_4292.py); what it
+                               compares and what it does not is in the README section.
   postread-4292.sql            read, raises: ledger end, one transaction per migration, the owner list, the older tracker objects.
   rollback-preread-4292d1..d4.sql   never listed: the read before each rollback in the draft lists.
   marker-read-4292.sql         never listed: the lost-answer read.
@@ -52,6 +53,8 @@ FIRST = 466
 ROWS_BEFORE = 378                                  # ledger rows after entry 462
 OWNERS = 2                                         # the owner list the first migration seeds on production
 APPLY_STOP_S = 10
+REHEARSAL_RUN_MD5 = '08c63f5b712e60df70cf1ec8e12ee7b0'   # the bytes sent on the hosted test database (tracker row 4c77a7d7)
+ARM = '~/Library/Application Support/keepr-prod-apply/arm.json'
 ENTRIES = [('read', PREREAD, 'pre-read: raises unless the database is in the state the four migrations need')]
 for _v in VERSIONS:
     ENTRIES += [('apply', APPLY[_v], f'migration {_v} unchanged, its own post-check and its ledger row (marker `pre4292{TAG[_v]}`)'),
@@ -250,6 +253,8 @@ def readme_section(base, fb=rd):
 Sitting 2, on a new arm, after entry {FIRST - 1} is done. Production starts at ledger {PREV}, {ROWS_BEFORE} rows. `RELEASE-LIST.txt` through entry
 {LAST} has md5 `{md5(base + block_text(fb))}`.
 
+**Result: run on production on 2026-12-25, all {len(ENTRIES)} entries ok** (pm_comments row af8c4f38). The ledger ended at {V4}, {ROWS_BEFORE + 4} rows.
+
 | entry | kind | file | md5 | role |
 |---|---|---|---|---|
 {rows}
@@ -263,6 +268,8 @@ Sitting 2, on a new arm, after entry {FIRST - 1} is done. Production starts at l
 - **P4.** The internal accounts are the ones the owner was told about: the first apply copies that list and then locks it. The pre-read refuses
   when the counts differ. Then stop and ask him; an account added later needs a new migration.
 - **P5.** Agents pause tracker writes during the sitting: entry {ap[0]} makes writes to `pm_backlog_items` wait.
+
+**Not proven on production:** the real owner path, an answer given through the admin portal session. No read of this card exercises it.
 
 ### Locks
 
@@ -283,9 +290,16 @@ or lock figure here depends on the difference.
 
 - **{SEQ[PREREAD]}** guards the ledger end and row count; that no decision object and no 20261222 version exists; the status CHECK of `pm_backlog_items`; the
   internal account counts; the role `authenticator`; no transaction older than 10 seconds with a write lock on `pm_backlog_items`.
-- **{pcs}** judge themselves: the expected value of every decision object is worked out from the migrations' text (`model_4292.py`) and compared with the
-  database both ways, so a missing, changed or extra object refuses. They also guard the ledger, that one transaction wrote the ledger row and the
-  migration's function, the owner list ({OWNERS} rows) and that no older function, trigger or CHECK of the tracker was written since the first apply.
+- **{pcs}** judge themselves against values worked out from the migrations' text (`model_4292.py`). They also guard the ledger, that one transaction
+  wrote the ledger row and the migration's function, the owner list (its count, {OWNERS} rows, not who is on it) and that no older function, trigger or
+  CHECK of the tracker was written since the first apply.
+  - **Compared.** Functions, found by name, so a missing, changed or extra one refuses: argument types, body, owner, security mode, volatility, settings,
+    EXECUTE for `anon`, `authenticated`, `service_role` and PUBLIC. The five tables: row security, privileges of the three API roles, column names,
+    types, order and NOT NULL, the number of constraints by kind and whether they are validated. Policies: name, command, roles. Triggers: name,
+    function, ALWAYS state. Indexes: name, valid. The two sequences: no API role.
+  - **Not compared.** Column defaults, identity kind, CHECK text, foreign key target and ON DELETE, policy USING text, trigger timing and events, index
+    columns, argument defaults, return type, table owner, the seed query. An extra table, view or sequence is not seen after the first apply: only
+    {SEQ[PREREAD]} looks for those by name. An ok means the statements of the apply ran: its bytes are pinned and it is one transaction.
 - **{SEQ[POSTREAD]}** guards the ledger, one transaction for each migration, the owner list and the older tracker objects.
 - **{LAST}** is the file of entry {g75.LAST} again. The decision objects are outside what it covers; it shows that this card changed nothing that it does cover.
 - Reported only: row counts of the decision tables, the older tracker functions (count and md5 of the list) and triggers (name, function, md5), locks.
@@ -301,14 +315,17 @@ The kit's `final-check-4292*.sql` files are not listed: they return facts for a 
 | {aps} | P0001 (`4292 pre-check ...`, `4292: the owner list is empty`, `POST-CHECK <version> FAILED: ...`) or any other SQLSTATE | rolled back, that migration is not applied; report |
 | {aps} | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
 | {aps} | result unknown | the lost-answer procedure below |
-| {aps} | ok, but `elapsed_ms` is above {APPLY_STOP_S * 1000} (see below) | send nothing further, even on ok; delete the arm file; report the time. The migration is applied: no rollback without a go |
+| {aps} | ok, but `elapsed_ms` is above {APPLY_STOP_S * 1000} (see below) | send nothing further, even on ok; delete `{ARM}`; report the time. The migration is applied: no rollback without a go |
 | {pcs} | 22P02 `POSTCHECK 4292D<n> REFUSED: ...`; or any other error | stop; ask the coordinator before any rollback |
 | {SEQ[POSTREAD]} | 22P02 `POSTREAD 4292 REFUSED: ...`; or any other error | stop; report the terms and values |
+| {SEQ[POSTREAD]} | **ok, but `tracker_triggers` or `older_tracker_functions` is not equal to {SEQ[PREREAD]}'s** | send nothing further, even on ok; delete `{ARM}`; report both. The raising term does not see a dropped trigger |
 | {LAST} | 22P02 `POSTCHECK final-4275f3 FAILED: ...`; or any other error | stop; report; no rollback |
 
 - The operator reads every answer before the next `next`. No red is reinterpreted during the sitting.
 - `elapsed_ms` is only in `~/Library/Logs/keepr-prod-apply/release-4272/<entry>.<attempt>.result`; the sender does not print it. After an ok the arm stays:
-  when the time is above the limit, delete the arm file, so that no later `next` can send.
+  when the time is above the limit, delete the arm file (`{ARM}`), so that no later `next` can send.
+- The one `report_only` line expected at {LAST}, as at {g75.LAST}, is the service_role grants of `submission_checklist_items`
+  (`../backlog-4263-prod/README.md`, F-12b). It comes back as `ok`.
 - Somebody replacing an older tracker function during the sitting makes the next check refuse; that is a stop like any other.
 - A stop between two applies leaves a working state: nothing in production calls the functions yet. A decision must not be created before entry {ap[3]} is done.
 
@@ -341,7 +358,10 @@ looks at later versions of other items; none of those uses these objects. {V1}'s
 ### Rehearsal
 
 `harness-4292-card-rehearsal.sql` is one rolled-back call for the hosted test database, never production. Its order, its expected answer and what it
-cannot show are in its header; `gen_4292.py judge <saved answer>` reads the answer. Not sent yet.
+cannot show are in its header; `gen_4292.py judge <saved answer>` reads the answer.
+
+Result: sent once on 2026-12-25 at commit f9fdca906, file md5 `{REHEARSAL_RUN_MD5}`, judged `rehearsal: OK`; 1,703.4 ms in all, locks held at most
+1,547.1 ms (pm_comments row 4c77a7d7). The file here is the one that was sent: the check refuses when it moves.
 {END_LINE}
 """
 
@@ -433,6 +453,8 @@ def static_problems():
     for p, t in files.items():
         if not os.path.exists(os.path.join(REPO, p)) or rt(p) != t:
             bad.append(f'{p} differs from what gen_4292.py writes')
+    if md5(rd(REHEARSAL)) != REHEARSAL_RUN_MD5:
+        bad.append(f'{REHEARSAL}: not the file that was sent and judged; the README states its result')
     base = split_list(rt(LIST_PATH))[0]
     for v in VERSIONS:
         if not os.path.exists(os.path.join(REPO, DRAFT[v])) or rt(DRAFT[v]) != draft_text(v, base):
