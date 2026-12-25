@@ -123,6 +123,13 @@ call; no live erase claim or scrub; no switch or setting changed; each stored qu
 
 ---
 
+## Production list
+
+The three migrations are entries 454-465 of the production release list: `../backlog-4272-release/README.md`, the BACKLOG-4275
+section (order, stop conditions, locks, rollback lists, rehearsal), made by `../backlog-4272-release/gen_4275.py`. The line-1
+marker of the three apply files (`marker: pre4275f1`, `f2`, `f3`) was added for that list; without it each file is the one
+sent on the hosted test database. The "Production card" lists below are what that section was built from.
+
 # BACKLOG-4275 PR-1: migration 20261221100000, the files gate (WRITTEN, NOT SENT)
 
 `gen_f1.py` (with `harness_f1.py`) writes the migration, its apply and rollback files and four staged rolled-back
@@ -283,7 +290,9 @@ wherever the admin or portal lists the feature definitions (`is_built` false): c
 
 `rollback-20261221100000.sql` first (it refuses while a later version of this item is in the ledger, while any file row holds text
 or a text state, a person changed the setting, `files_upload` is on, or an override or edited plan row names the quota
-key), then `rollback-20261220190000.sql` (refuses while 20261221100000 is in the ledger). The older rollbacks that
+key), then `rollback-20261220190000.sql` (refuses while 20261221100000 is in the ledger). It also refuses while
+`web_list_deal_messages` or `web_get_message` (20261231100000, BACKLOG-4295) exists: both call the readers at the signatures it
+drops, so that version is rolled back first. The older rollbacks that
 restore the readers or the tools (m2 110000, sw 130000, sync2-t 140000, sync2-w 180000, m1 100000) pin those bodies by
 md5 at their old signatures and refuse while this migration is applied.
 

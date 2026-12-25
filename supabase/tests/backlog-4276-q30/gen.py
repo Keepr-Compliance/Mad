@@ -864,9 +864,9 @@ def footprint():
 
 # ------------------------------------------------------------------------------------------------ judge
 def extract(text):
+    # a saved line that is the sender's JSON object is read as its message only: in the line itself the answer is still escaped
     out, errs, seen = {}, [], set()
-    parts = [text] + [P.unwrap(l) for l in text.split('\n') if l.strip().startswith('{')]
-    for t in parts:
+    for t in ['\n'.join(P.unwrap(l) for l in text.split('\n'))]:
         i = t.find(MARK + ' {')
         while i >= 0:
             try:
@@ -992,6 +992,12 @@ def wrap(answers):
     return '\nkt-sql: HTTP 400\n'.join(f'ERROR: P0001: {MARK} ' + json.dumps(a) for a in answers.values())
 
 
+def wrap_saved(answers):
+    """the answers as kt-sql saves them: one JSON line per call, then its status line (shape of the answers of 2026-12-24)"""
+    msg = lambda a: f'Failed to run sql query: ERROR:  P0001: {MARK} {json.dumps(a)}\nCONTEXT:  PL/pgSQL function inline_code_block line 66 at RAISE\n'
+    return ''.join(json.dumps({'message': msg(a)}, separators=(',', ':')) + '\nkt-sql: HTTP 400\n' for a in answers.values())
+
+
 def mutate(answers, path, value):
     a = json.loads(json.dumps(answers))
     cur = a
@@ -1068,10 +1074,14 @@ def selftest(green_ok=False):
         ('the old cost not measured', mutate(good, ['k1', 'base', 'old_cost', '4n'], KeyError), 'k1', True),
         ('a missing call', mutate(good, ['e3'], KeyError), None, True),
         ('no answer', None, None, True),
+        ('five good answers, as saved', wrap_saved(good), None, False),
+        ('s0, as saved', wrap_saved({'s0': good['s0']}), 's0', False),
+        ('a clean check red, as saved', wrap_saved(mutate(good, ['e1', 'units', 'clean', 'C_eq_status'], 'FAIL: x')), None, True),
+        ('a saved line cut short', wrap_saved(good)[:-400], None, True),
     ]
     wrong = 0
     for what, answers, want, expect_bad in cases:
-        got = bool(J('kt-sql: HTTP 200' if answers is None else wrap(answers), want))
+        got = bool(J('kt-sql: HTTP 200' if answers is None else answers if isinstance(answers, str) else wrap(answers), want))
         ok = got == expect_bad
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))

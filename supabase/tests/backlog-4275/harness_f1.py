@@ -1021,6 +1021,8 @@ def static_plants(g):
                                     'ALTER TABLE public.cloud_release_switches ADD COLUMN IF NOT EXISTS files_upload boolean NOT NULL DEFAULT true;', 'plant'),
                              "IS NOT DISTINCT FROM 'false'", "IS NOT DISTINCT FROM 'true'", 'plant')}),
         ('rollback restores a body one character off', 'restore is not', sub(f'{g.REL}/rollback-{g.V}.sql', '/*BODY:4271-M2*/', '/*BODY:4271-M3*/')),
+        ('rollback without the web wrapper guard', 'web wrapper guard', sub(f'{g.REL}/rollback-{g.V}.sql', g.RB_WEB_GUARD, '')),
+        ('rollback guard that names one web wrapper only', 'web wrapper guard', sub(f'{g.REL}/rollback-{g.V}.sql', "'web_list_deal_messages', 'web_get_message'", "'web_list_deal_messages'")),
         ('harness: set_config of session_replication_role', 'set by set_config()', sub(hk, tail, "  PERFORM set_config('session_replication_role', 'origin', true);\n" + tail)),
         ('harness: SET LOCAL session_replication_role inside a function', 'inside a function',
          sub(hk, 'CREATE FUNCTION pg_temp.f1_ledger(v text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $h$\nBEGIN\n',
