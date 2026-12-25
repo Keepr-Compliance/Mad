@@ -326,8 +326,8 @@ took 23 to 120 ms; there `mcp_connections` was empty at the committed apply. `lo
 | {d} | 22P02 `POSTCHECK final-4276tc FAILED: ...` | report, do not act; no rollback |
 | {e} | 22P02 `POSTREAD 4276TC REFUSED: ...`; or any other error | stop; report the terms and values |
 
-- The operator reads every answer before the next `next`. A non-empty `report_only` at {d} comes back as `ok`; entry 447
-  answered with one such line, on `submission_checklist_items`.
+- The operator reads every answer before the next `next`. A non-empty `report_only` at {d} comes back as `ok`; which
+  lines are expected there: `../backlog-4263-prod/README.md` (F-12b).
 - A red {d} blocks {e}: the sender sends {d} again under every new arm. On the coordinator's go, send the text of
   `postread-4276tc.sql` as a read-only query outside the sender.
 - `postcheck-{V}.sql` in `../backlog-4263-prod/` is not listed: every object row it checks is also in {d}.
