@@ -133,8 +133,9 @@ PostgreSQL syntax, locks, the clock or the grants.
 - Rollback order: this one BEFORE any rollback of 20261221115000, 20261221110000 or 20261221100000. Those look only for later
   versions below 20261222000000 and do not notice this one.
 - A rollback does not bring back bytes; rows trimmed meanwhile keep reason `quota_exceeded`.
-- `../backlog-4263-prod/gen.py` does not know this version yet: its check, the gate that loads it
-  (`backlog-4272-rehearsal`) and `mcp-prod-postchecks-4263.test.ts` are red until its next final is added there.
+- After the apply and this folder's post-check: `../backlog-4263-prod/postcheck-20270103100000.sql`, then
+  `../backlog-4263-prod/postcheck-final-4275trim.sql` (the state through this version). After a rollback of this version alone
+  the matching final is `postcheck-final-4293p2b.sql`.
 
 ## Not proven without PostgreSQL
 
