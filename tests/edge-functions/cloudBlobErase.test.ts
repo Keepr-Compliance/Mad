@@ -324,6 +324,38 @@ describe('run row: finish carries the erase counts, note carries the scrub count
   });
 });
 
+// The trim_* keys are those of the RETURN of public._cloud_files_trim (migration 20270103100000); when the whole trim
+// fails the claim answers trim_errors alone.
+describe('the trim of a lowered attachment limit (the claim runs it, the handler reports it)', () => {
+  const live = { CLOUD_BLOB_ERASE_MODE: 'live' };
+  const TRIM = { trim_people: 1, trim_blobs: 1, trim_files: 2, trim_bytes: 1048576, trim_waiting: 0, trim_busy: 0, trim_errors: 0 };
+  const claim = (trim: Record<string, number>) => ({ ...CLAIM, counts: { ...CLAIM.counts, ...trim } });
+
+  it('a trim without errors: ok, its blob count reported, no Sentry event', async () => {
+    const { deps, calls } = makeDeps({ env: live, claim: claim(TRIM) });
+    const res = await handleRequest(post(), deps);
+    expect(await res.json()).toMatchObject({ outcome: 'ok', trim_blobs: 1, trim_errors: 0 });
+    expect(sentry(calls).some((b) => b.includes('"type":"event"'))).toBe(false);
+  });
+  it('trim errors: the erase and the scrub still complete, the run is partial, Sentry event (stage trim)', async () => {
+    const { deps, calls } = makeDeps({ env: live, claim: claim({ trim_errors: 1 }) });
+    const res = await handleRequest(post(), deps);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ outcome: 'partial', trim_errors: 1, trim_blobs: 0, objects_removed: 2, rowless_removed: 1,
+                                             blob_rows_deleted: 2, scrub_errors: 0 });
+    // bytes were erased: finish is told ok; the note carries the partial outcome
+    expect(rpcArgs(calls, 'cloud_blob_erase_finish')[0]).toMatchObject({ p_outcome: 'ok', p_blob_ids: [blob(1).id, blob(2).id] });
+    expect(rpcArgs(calls, 'cloud_blob_erase_note')[0].p_outcome).toBe('partial');
+    const events = sentry(calls).filter((b) => b.includes('"type":"event"'));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toContain('"stage":"trim"');
+  });
+  it('a claim without trim counts (the function before that migration, or a dry run) reads as 0', async () => {
+    const { deps } = makeDeps({ env: live });
+    expect(await (await handleRequest(post(), deps)).json()).toMatchObject({ outcome: 'ok', trim_blobs: 0, trim_errors: 0 });
+  });
+});
+
 describe('a remove that erases nothing is not reported as ok', () => {
   it('blob rows kept after their remove succeeded: partial, Sentry event, note partial', async () => {
     const { deps, calls } = makeDeps({ env: { CLOUD_BLOB_ERASE_MODE: 'live' }, claim: { ...CLAIM, rowless: [] }, storageEmpty: true, finishKept: 2 });
