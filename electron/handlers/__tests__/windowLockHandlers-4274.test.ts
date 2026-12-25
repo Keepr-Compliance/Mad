@@ -1,9 +1,10 @@
 /**
  * @jest-environment node
  *
- * BACKLOG-4274 (L3): the two lock channels take nothing from the window and
- * return no user data. Each handler is called with no arguments and with
- * junk arguments (a path, a URL, a query object); the answers are the same.
+ * BACKLOG-4274 (L3): the two lock channels take nothing from the window. The
+ * one piece of user data returned is, while locked, the stored account's
+ * masked e-mail. Each handler is called with no arguments and with junk
+ * arguments (a path, a URL, a query object); the answers are the same.
  */
 const mockHandle = jest.fn();
 jest.mock("electron", () => ({ ipcMain: { handle: (...a: unknown[]) => mockHandle(...a) } }));
@@ -47,13 +48,19 @@ describe("lock:get-state and lock:sign-out", () => {
     expect(Object.keys(handlers).sort()).toEqual(["lock:get-state", "lock:sign-out"]);
   });
 
-  it("lock:get-state: only { locked }, whatever the window sends, and reads no session", async () => {
+  it("lock:get-state: the lock flag and the masked e-mail only, whatever the window sends", async () => {
     expect(await handlers["lock:get-state"]({})).toEqual({ locked: false });
     expect(await handlers["lock:get-state"](...JUNK)).toEqual({ locked: false });
-    setWindowLocked(true);
-    expect(await handlers["lock:get-state"]({})).toEqual({ locked: true });
-    expect(await handlers["lock:get-state"](...JUNK)).toEqual({ locked: true });
     expect(mockPeek).not.toHaveBeenCalled();
+    setWindowLocked(true);
+    const locked = { locked: true, account: { name: "a***@example.com" } };
+    const payload = await handlers["lock:get-state"]({});
+    expect(payload).toEqual(locked);
+    expect(await handlers["lock:get-state"](...JUNK)).toEqual(locked);
+    // What crosses to the window: no full address, no display name, no token.
+    for (const secret of ["a@example.com", "Person A", "local-a", '"t"']) {
+      expect(JSON.stringify(payload)).not.toContain(secret);
+    }
   });
 
   it("lock:sign-out: only { success }, whatever the window sends", async () => {
