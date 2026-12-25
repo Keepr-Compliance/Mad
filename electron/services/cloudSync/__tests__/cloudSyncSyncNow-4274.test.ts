@@ -22,7 +22,7 @@ import type { CloudSyncNowResult } from "../../../types/ipc/window-api-cloud-syn
 type RunnerPrivate = { passOnce: () => Promise<PassSummary> };
 const countPasses = (e: Engine) => jest.spyOn(e.service.runner! as unknown as RunnerPrivate, "passOnce");
 const settle = async () => {
-  for (let i = 0; i < 8; i++) await new Promise<void>((r) => setTimeout(r, 0));
+  for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r)); // not setTimeout: ~15 ms each on Windows
 };
 const fid = (kind: number, n: number) => `00000000-0000-0000-${String(kind).padStart(4, "0")}-${String(n).padStart(12, "0")}`;
 const START = "2026-11-14T12:00:00.000Z";
