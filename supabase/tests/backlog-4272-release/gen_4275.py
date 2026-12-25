@@ -403,6 +403,9 @@ of the state answer.
 `lock_timeout` is 3 s for each lock: a lock not free in that time fails the apply and nothing is applied. On the hosted test
 database the three applies took 1.43 s, 1.05 s and 1.74 s, network included. **Expected on production for {a3}: 1 to 3 s.**
 
+Production runs PostgreSQL 17.6 (read from the answers of entries 449 and 453 to 465), the hosted test database 17.11: the same major version. No time
+or lock figure here depends on the difference.
+
 ### What each read guards
 
 - **{pre}** guards the ledger end and row count; {len(live_pins())} function bodies the three pre-checks pin, with owner, mode and settings; every object
@@ -425,13 +428,16 @@ database the three applies took 1.43 s, 1.05 s and 1.74 s, network included. **E
 | {a1}, {a2}, {a3} | P0001 `MIGRATION <version> REFUSED, nothing changed: ...` or `POST-CHECK <version> FAILED: ...`; or any other SQLSTATE | rolled back, that migration is not applied; report |
 | {a1}, {a2}, {a3} | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
 | {a1}, {a2}, {a3} | result unknown | the lost-answer procedure below |
-| {a3} | **ok, but `elapsed_ms` in its result file is above {APPLY_STOP_S * 1000}** | stop before the next entry; report the time. The migration is applied: no rollback without a go |
+| {a3} | **ok, but `elapsed_ms` is above {APPLY_STOP_S * 1000}** (see below) | send nothing further, even on ok; delete the arm file; report the time. The migration is applied: no rollback without a go |
 | {k[0]}, {k[1]}, {k[2]} | 22P02 `POSTCHECK <version> FAILED: ...`; or any other error | stop; ask the coordinator before any rollback |
 | {f[0]}, {f[1]}, {f[2]} | 22P02 `POSTCHECK final-4275f<n> FAILED: ...`; or any other error | stop; report; no rollback |
 | {mid} | 22P02 `MIDREAD 4275 REFUSED: ...`; or any other error | {V3} is not sent; report |
 | {post} | 22P02 `POSTREAD 4275 REFUSED: ...`; or any other error | stop; report the terms and values |
 
 - The operator reads every answer before the next `next`. No red is reinterpreted during the sitting.
+- `elapsed_ms` of {a3} is only in `~/Library/Logs/keepr-prod-apply/release-4272/{a3}.<attempt>.result`; the sender does not print it. After an ok the arm
+  stays: when the time is above the limit, delete the arm file, so that no later `next` can send.
+- Check the clock (P3) again right before the `next` that sends {a3}, not only at the start.
 - A non-empty `report_only` at {f[0]}, {f[1]} or {f[2]} comes back as `ok`; the one line expected there is the service_role grants of
   `submission_checklist_items` (`../backlog-4263-prod/README.md`, F-12b).
 - A stop between two applies leaves a working state: the switch `files_upload` is off, so no file can be written or read.
@@ -445,6 +451,11 @@ database the three applies took 1.43 s, 1.05 s and 1.74 s, network included. **E
    apply row of the same version can count it too: read the rollback row first.
 3. Report. On the coordinator's go: a new arm, one `state`, then `resolve <entry> applied --read <state answer>` when the ledger row
    is present. `resolve <entry> not-applied` followed by `next` sends the apply again: only on a separate go.
+
+### Lost answer on a rollback
+
+The reverse of an apply: `ledger_row` **false** and `running` 0 means the rollback **was applied**; `ledger_row` true and `running` 0 means it was
+not. `running` above 0: not finished; read again later. Never re-send it. Report.
 
 ### Rollback (not list entries)
 
@@ -470,6 +481,11 @@ expected answer and what it cannot show are in its header; `gen_4275.py judge <s
 
 Result: sent once on 2026-12-25 at commit 43bd37381, file md5 `{REHEARSAL_RUN_MD5}`, judged `rehearsal: OK`; 1,913.7 ms in all,
 locks held at most 1,746.3 ms (pm_comments row 8f9079aa, accepted in row 8f12844e). The file here is the one that was sent.
+
+### Result
+
+Sent on production on 2026-12-25: entry 453 and entries {FIRST}-{LAST}, all 13 ok. Entry {a3} took 916 ms. The ledger ends at {V3} with
+{ROWS_BEFORE + 3} rows (pm_comments row 35e81fb9).
 {END_LINE}
 """
 

@@ -1652,6 +1652,11 @@ jobs:
               gate "$T/backlog-4272-release/gen_4275.py" check
               gate "$T/backlog-4272-release/gen_4275.py" selftest
               negative "$T/backlog-4272-release/gen_4275.py" selftest --control-green-ok
+              # BACKLOG-4292 release list entries 466-476: the same for gen_4292.py; its post-checks compare every decision object with
+              # what model_4292.py reads from the four migrations; negative control
+              gate "$T/backlog-4272-release/gen_4292.py" check
+              gate "$T/backlog-4272-release/gen_4292.py" selftest
+              negative "$T/backlog-4272-release/gen_4292.py" selftest --control-green-ok
               # BACKLOG-4271 release list sitting B at 500 (rulings cd235973, a5cd8ac1): the sitting B block, the size read, the
               # 500 chunk read, the README section and the draft 130000 rollback list match gen_4271b.py; selftest; negative control
               gate "$T/backlog-4272-release/gen_4271b.py" check
