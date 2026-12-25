@@ -188,20 +188,62 @@ describe("signOutFromLockScreen (lock:sign-out)", () => {
 });
 
 describe("lockStateForWindow (lock:get-state)", () => {
-  it("the account is not shown by default (one constant)", () => {
-    expect(LOCK_SCREEN_SHOWS_ACCOUNT).toBe(false);
+  /** What the window receives: the whole IPC answer, not the rendered text. */
+  async function lockedPayload(user: Record<string, unknown>) {
+    mockPeek.mockResolvedValue({ status: "ok", session: { ...SESSION_A, user } });
+    setWindowLocked(true);
+    return lockStateForWindow();
+  }
+
+  it("the locked account is shown (one constant)", () => {
+    expect(LOCK_SCREEN_SHOWS_ACCOUNT).toBe(true);
   });
 
-  it("returns only the lock flag, and reads no session, unless the constant is on", async () => {
+  it("not locked: the lock flag only, and no session read", async () => {
     expect(await lockStateForWindow()).toEqual({ locked: false });
-    setWindowLocked(true);
-    expect(await lockStateForWindow()).toEqual({ locked: true });
     expect(mockPeek).not.toHaveBeenCalled();
   });
 
-  it("with the constant on: the display name, only while locked", async () => {
-    expect(await lockStateForWindow(true)).toEqual({ locked: false });
+  it("with the account off: the lock flag only, and no session read", async () => {
     setWindowLocked(true);
-    expect(await lockStateForWindow(true)).toEqual({ locked: true, account: { name: "Person A" } });
+    expect(await lockStateForWindow(false)).toEqual({ locked: true });
+    expect(mockPeek).not.toHaveBeenCalled();
+  });
+
+  it("names the STORED account, never the one signing in or held by the cloud client", async () => {
+    mockGetAuthSession.mockResolvedValue({
+      userId: "supabase-b",
+      userEmail: "b@example.com",
+      email: "b@example.com",
+      accessToken: jwt({ sub: "supabase-b", email: "b@example.com" }),
+      refreshToken: "rt-b",
+    });
+    const payload = await lockedPayload(USER_A);
+    expect(payload).toEqual({ locked: true, account: { name: "a***@example.com" } });
+    expect(JSON.stringify(payload)).not.toContain("b@example.com");
+    expect(JSON.stringify(payload)).not.toContain("b***");
+  });
+
+  it("the answer holds no full address and no display name", async () => {
+    const user = { ...USER_A, email: "person.a@example.com", display_name: "Display Name A" };
+    const json = JSON.stringify(await lockedPayload(user));
+    expect(json).toContain("p***@example.com");
+    expect(json).not.toContain("person.a");
+    expect(json).not.toContain("Display Name A");
+  });
+
+  it.each([
+    ["the placeholder form", "local-a@unknown.local"],
+    ["the suffixed placeholder form", "local-a.0000@unknown.local"],
+    ["no e-mail", ""],
+    ["not an address", "person-a"],
+  ])("no usable e-mail (%s): no account, and no display name in its place", async (_label, email) => {
+    expect(await lockedPayload({ ...USER_A, email })).toEqual({ locked: true });
+  });
+
+  it.each(["none", "unreadable"])("stored session %s: no account", async (status) => {
+    mockPeek.mockResolvedValue({ status });
+    setWindowLocked(true);
+    expect(await lockStateForWindow()).toEqual({ locked: true });
   });
 });

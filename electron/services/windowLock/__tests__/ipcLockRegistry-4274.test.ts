@@ -155,7 +155,8 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
         "invoke app:download-update",
         "invoke auth:open-in-browser",
         "invoke error-logging:submit",
-        // BACKLOG-4274 (L3): the lock screen's state read and sign-out; no arguments, no user data.
+        // BACKLOG-4274 (L3): the lock screen's state read and sign-out; no arguments. The state read returns one
+        // piece of account data while locked: the stored account's masked e-mail.
         "invoke lock:get-state",
         "invoke lock:sign-out",
         "invoke system:get-init-stage",
