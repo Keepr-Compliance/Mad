@@ -2,7 +2,8 @@
 -- Undoes supabase/migrations/20261221100000_backlog_4275_files_gate.sql: the two readers dropped at their new signature and their statements put back byte for byte (as
 -- mcp_reader); the two tools' statements put back byte for byte; the trigger, the five new functions, the plan key
 -- with its plan rows, the three CHECKs and the five columns dropped; the ledger row deleted.
--- Pre-check: every body is the one 20261221100000 wrote; no later version in the ledger; no file row holds text; no person
+-- Pre-check: every body is the one 20261221100000 wrote; no later version of this item in the ledger; no web message wrapper of
+--   20261231100000 (it calls the readers at the signatures dropped here); no file row holds text; no person
 --   changed the attachments setting; files_upload off; no override or edited plan row names cloud_file_quota_mb. Else
 --   nothing changes (roll forward). Post-check: the four old bodies with the owner, mode, config and ACL the new
 --   ones had; EXECUTE per role; the new objects gone; no ledger row.
@@ -55,6 +56,10 @@ BEGIN
   -- a later version of THIS item (the same day; BACKLOG-4275 S4 5556af96): other items' later versions do not depend on it
   IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000') THEN
     bad := bad || ('later version of this item in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221100000' AND m.version < '20261222000000'));
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+              AND p.proname IN ('web_list_deal_messages', 'web_get_message')) THEN                              /*RB:web*/
+    bad := bad || 'the web message wrappers of 20261231100000 call the readers this drops: roll that version back first'::text;
   END IF;
   -- bodies first: a database without 20261221100000 (its columns absent) is refused above, before any statement names them
   IF cardinality(bad) = 0 THEN

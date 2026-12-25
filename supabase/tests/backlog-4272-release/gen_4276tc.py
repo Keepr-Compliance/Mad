@@ -363,12 +363,15 @@ the rollback of 20261220150000 refuses because `_mcp_enter` is no longer the bod
 
 ### The held BACKLOG-4298 entries (PR 3830, not merged, not armed)
 
-They are numbered 449-452 there. They go after this block, as 454-457, in the same order: 454 pre-read, 455 apply, 456 post-read,
-457 vacuum read. On that branch, after merging develop:
+They are numbered 449-452 there. They no longer have to go before BACKLOG-4275 (ruling 706c8fe7): they go after the last applied
+entry when they are taken up, in the same order: pre-read, apply, post-read, vacuum read. Entries 454-465 belong to
+BACKLOG-4275 (its section below). On that branch, after merging develop:
 
-- `../backlog-4298-del/gen.py`: `FIRST` becomes 454, `BASE_MD5` becomes `{through}` (the list through
-  entry {e}), and its texts and selftest cases that name 449-452, 450 and 001-448 follow. Then `write-list`.
+- `../backlog-4298-del/gen.py`: `FIRST` becomes the entry after the last one listed, `BASE_MD5` the md5 of the list through that
+  last entry, and its texts and selftest cases that name 449-452, 450 and 001-448 follow. Then `write-list`.
 - `scripts/__tests__/prodApply-4272.test.ts`: the slice md5, the entry numbers and `REMOVAL_FIRST` move the same way.
+- Its review re-reads its pins on production as it is then: 20261221115000 replaces `set_my_cloud_autosave` and adds a table
+  that can hold a row of those accounts (`cloud_file_purges`).
 - Its README sections name the new numbers. Its change to `gen_4276.py` is already here, byte for byte.
 - None of the function bodies its pre-read pins is written by {V}.
 {END_LINE}
