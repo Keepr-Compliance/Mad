@@ -3,6 +3,8 @@
 -- ledger row goes. After it, messages saved from a computer that is not the active one are not answered again.
 -- Refused (nothing changes): a live run of the erase job is on record (such rows are kept 30 days; setting the job to a
 -- dry run does not remove them), a later version in the ledger, a function not at this migration's body.
+-- FIRST STEP, before sending this file: read the erase job's mode; it must be a dry run. This file sees only runs on
+-- record: with the job already set live and no live run yet, it would pass, and the next run would remove messages.
 -- The erase job must stay a dry run after this rollback.
 -- Lock: SHARE on cloud_blob_erase_runs until commit, so that no run starts between the check and the commit.
 SET LOCAL lock_timeout = '3s';

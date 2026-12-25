@@ -61,6 +61,27 @@ after 20 s (it is recorded as skipped, and the judge fails it).
 
 Every call is expected to answer with an error (HTTP 400). HTTP 200 means something was committed: stop and report.
 
+### Before sending file 5 (`harness-4294p2-controls-3-job.sql`)
+
+Count the removed rows older than 24 hours on the test database, in one read:
+
+```sql
+SELECT (SELECT count(*) FROM public.cloud_messages WHERE removed_at < now() - interval '24 hours') AS messages,
+       (SELECT count(*) FROM public.cloud_message_links WHERE removed_at < now() - interval '24 hours') AS links,
+       (SELECT count(*) FROM public.cloud_message_files WHERE removed_at < now() - interval '24 hours') AS files;
+```
+
+**Stop if any of the three is above 2,000.** Why 2,000:
+
+- The file runs the live claim 12 times: 3 per unit, 4 units. Each claim takes up to 20,000 rows of each kind, in id order. Near
+  20,000 of one kind the fixture's own row can fall outside the claim, and the call goes red although nothing is wrong. 2,000 is a
+  tenth of that.
+- Every unit is undone, so every unit locks and deletes the same rows again: at 2,000 of each kind that is up to 4 x 6,000 = 24,000
+  row deletes, all rolled back, inside one 25 s statement, with other lanes' rows locked meanwhile. At 20,000 it would be 240,000.
+  How long 24,000 take there has not been measured.
+
+Above 2,000: do not raise the limits. Wait until the rows are gone, or run the file's checks on a database with fewer.
+
 ### The fixture
 
 Two invented people, each with Keepr Cloud, built with the real writers: claim a computer, save deals and messages, move with
@@ -83,9 +104,17 @@ copy of the fixture. The steps around them are a port in Python by the author of
 `C_ai_*` and `C_web_get` offline are the reader's result only; the tool and page functions around it run only on the database.
 
 **One owner condition dropped alone does not go red, except the deal lookup of the list.** The keys of the tables make the owner
-of a message, its link and its deal the same person, so the conditions back each other up. No row that a control could use breaks
-that. Two things cover it: the mutations drop all owner conditions of a reader together (red), and a static rule compares every
+of a message, its link and its deal the same person, so the conditions back each other up. None of the real writers can make a row
+that breaks that. (A row planted with keys switched off could; no control does it, because the code cannot produce that state.) Two
+things cover it: the mutations drop all owner conditions of a reader together (red), and a static rule compares every
 marked condition of both readers with the body they replace, so losing any single one fails `gen.py check` (planted for each).
+
+### Names that only a database resolves
+
+In PL/pgSQL a variable replaces an SQL name spelled the same: with a variable `w`, `SELECT w.id FROM t w` fails at run time and still
+parses. `gen.py check` therefore refuses any variable or parameter that is also a table alias, or a bare column, of a statement in
+the same body (`collide.py`; every DO block and PL/pgSQL function of every file, and of the migration text the calls store).
+Five planted collisions prove it red in `selftest`. It does not judge `LANGUAGE sql` bodies or columns of subqueries.
 
 ### Checks without their own mutation
 
@@ -117,7 +146,17 @@ post-checks written into the migration and the rollback. `C_delete_copy` states 
 `rollback-20270108100000.sql` puts the three functions back byte for byte. It refuses, and changes nothing, when any live run of
 the erase job is on record: the earlier body would remove messages at the job's next run. Such rows are kept for 30 days, and
 setting the job to a dry run does not remove them, so after the job has been live this rollback stays closed for that time. A
-later version in the ledger, or a changed body, refuses too. After a rollback the job must stay a dry run.
+later version in the ledger, or a changed body, refuses too.
+
+Steps:
+
+1. **Read the job's mode first; it must be a dry run.** The rollback sees only runs on record. If the job is already set live and
+   has not run live yet, the rollback passes, and the next run removes messages with the earlier body. The mode is the edge
+   function's setting `CLOUD_BLOB_ERASE_MODE` (live only when it is exactly `live`); the newest rows of `cloud_blob_erase_runs` show the
+   mode it last ran in, which is not the same thing. If it is live: set it to a dry run, wait for a `dry_run` row newer than the
+   change, then go on.
+2. Send the file outside minutes 20 to 26 of the hour.
+3. Keep the job a dry run for as long as the earlier bodies are in place.
 
 ## Not in this kit
 

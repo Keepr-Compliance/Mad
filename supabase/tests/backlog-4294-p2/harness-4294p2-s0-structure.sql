@@ -1761,7 +1761,7 @@ END $h$;
 DO $unitss0$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
 BEGIN
-  meta := (SELECT jsonb_object_agg(x.k, x.v) FROM pg_temp.t_meta x) || jsonb_build_object('call', 's0', 'migration_md5', '480d00dc0b1474153d6ae469cbc210ad', 'rollback_md5', '673927e79a98d2c06ac0d5ab67c1f559');
+  meta := (SELECT jsonb_object_agg(x.k, x.v) FROM pg_temp.t_meta x) || jsonb_build_object('call', 's0', 'migration_md5', '480d00dc0b1474153d6ae469cbc210ad', 'rollback_md5', '1845d5901c5fb57895aa6ce942f6a81d');
   r := NULL;
   t0 := clock_timestamp();
   IF pg_temp.ms(now(), t0) > 20000 THEN r := to_jsonb('SKIPPED: the call had run 20 s'::text); ELSE

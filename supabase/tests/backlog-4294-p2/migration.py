@@ -300,6 +300,8 @@ def rollback(pre=RB_PRE):
             "-- ledger row goes. After it, messages saved from a computer that is not the active one are not answered again.\n"
             "-- Refused (nothing changes): a live run of the erase job is on record (such rows are kept 30 days; setting the job to a\n"
             "-- dry run does not remove them), a later version in the ledger, a function not at this migration's body.\n"
+            "-- FIRST STEP, before sending this file: read the erase job's mode; it must be a dry run. This file sees only runs on\n"
+            "-- record: with the job already set live and no live run yet, it would pass, and the next run would remove messages.\n"
             "-- The erase job must stay a dry run after this rollback.\n"
             "-- Lock: SHARE on cloud_blob_erase_runs until commit, so that no run starts between the check and the commit.\n"
             "SET LOCAL lock_timeout = '3s';\n" + RB_LOCK + pre + '\n' + replace_all(OLD)

@@ -5,6 +5,7 @@ messages), its apply file, rollback, read-only post-check and the rolled-back co
   migration.py   the texts of the migration, rollback and post-check
   harness.py     the hosted-test calls and the mutations
   model.py       the offline model: the functions' own SQL run by SQLite, plus a small port
+  collide.py     finds a PL/pgSQL variable that is also a table alias or a bare column in the same body
 
   python3 -I gen.py                         write the files
   python3 -I gen.py check                   regenerate in memory; fail if a written file differs or a static rule is red
@@ -27,6 +28,7 @@ import sys
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import collide as COLLIDE  # noqa: E402
 import harness as H  # noqa: E402
 import model as MODEL  # noqa: E402
 
@@ -115,8 +117,17 @@ def written_tables(files):
     return out
 
 
+COLUMNS = COLLIDE.migration_columns(M.REPO)
+
+
+def collision_problems(files):
+    """no variable or parameter of a PL/pgSQL body is also a table alias or a bare column of a statement in that body"""
+    return [f'{p}:{line}: {body}: the variable {name} is also {what}' for p, t in files.items()
+            for line, body, name, what in COLLIDE.findings(t, {**COLUMNS, **COLLIDE.columns([t])})]
+
+
 def static_problems(files, readme=None):
-    bad = handler_problems()
+    bad = handler_problems() + collision_problems(files)
     mig, rb, pc = files[M.MIG], files[f'{REL}/rollback-{V}.sql'], files[f'{REL}/postcheck-{V}.sql']
     readme = M.rd(README) if readme is None else readme
     try:
@@ -252,6 +263,25 @@ def static_plants():
         ('a README that leaves out a table', base, M.rd(README).replace('cloud_message_files', 'x'), 'does not name')]
 
 
+def collision_plants():
+    """(what, file, text before, text after, the variable the finding must name)"""
+    s0, rb = f"{REL}/{H.CALLS['s0'][1]}", f'{REL}/rollback-{V}.sql'
+    base = all_files()
+    decl = 'DECLARE r jsonb; u text; k text;\nBEGIN\n  PERFORM pg_temp.fx_check('
+    old = "(SELECT to_jsonb(count(*)) FROM public.cloud_blob_erase_runs x WHERE x.mode = 'live')"
+    fixture = M.edit(base[s0], old, old.replace(' x WHERE x.', ' w WHERE w.'), 'plant')
+    fixture = M.edit(fixture, decl, decl.replace('DECLARE', 'DECLARE w record;'), 'plant')
+    pre = "DECLARE bad text[] := '{}'; meta jsonb := '{}'; f jsonb;\nBEGIN\n  IF NOT EXISTS ("
+    undo = "DECLARE bad text[] := '{}'; meta jsonb := '{}'; f jsonb;\nBEGIN\n  IF EXISTS ("
+    keep = "    INSERT INTO public.cloud_blob_erase_runs (mode, outcome, counts) VALUES (m, 'ok', c);\n"
+    return [('a record variable named like the alias of the fixture (the fault a sibling kit met)', s0, fixture, 'w'),
+            ('a variable of the pre-check named like its alias', M.MIG, M.edit(base[M.MIG], pre, pre.replace('f jsonb;', 'f jsonb; r record;'), 'plant'), 'r'),
+            ('the same inside the migration a call stores as quoted statements', s0, M.edit(base[s0], pre, pre.replace('f jsonb;', 'f jsonb; r record;'), 'plant'), 'r'),
+            ('a variable of the rollback named like its alias', rb, M.edit(base[rb], undo, undo.replace('f jsonb;', 'f jsonb; p record;'), 'plant'), 'p'),
+            ('a parameter named like a column that is used bare', s0, M.edit(base[s0], keep, keep + "    PERFORM 1 FROM public.cloud_blob_erase_runs x WHERE outcome = 'ok';\n", 'plant')
+             .replace('with_run(stmts text[], m text,', 'with_run(stmts text[], outcome text,', 1), 'outcome')]
+
+
 def selftest(green_ok=False):
     muts, wrong = H.mutations(), 0
     names = {c: H.check_names(k) for c, (k, _) in H.CALLS.items()}
@@ -289,6 +319,11 @@ def selftest(green_ok=False):
     print('\n'.join('model  ' + l for l in lines))
     say(not bad, 'model: clean green, every named check red under its mutation' + ''.join(f'\n    {b}' for b in bad))
     say(not static_problems(all_files()), 'static: the committed files are clean')
+    clean = all_files()
+    for what, path, text, name in collision_plants():
+        d = [l for l in difflib.ndiff(clean[path].split('\n'), text.split('\n')) if l[0] == '+']
+        got = collision_problems({**clean, path: text})
+        say(bool(d) and bool(got) and all(f'the variable {name} is' in g for g in got), f'MUTATION APPLIED collision: {what}: + {d[0][2:].strip()[:90]} -> {got[:1]}')
     for what, files, readme, words in static_plants():
         got = static_problems(files, readme)
         say(any(words in g for g in got), f'static: {what}: {[g for g in got if words in g][:1] or got[:1]}'[:190])
