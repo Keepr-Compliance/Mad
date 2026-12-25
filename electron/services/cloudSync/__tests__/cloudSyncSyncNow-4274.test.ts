@@ -317,11 +317,42 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       expect([seconds[0], seconds.at(-1)]).toEqual(["synced", "recent"]);
     });
 
+    it("G2b: a click still checking when the other's pass ends runs nothing, whatever moment its check ends at", async () => {
+      const { e } = await synced();
+      const passes = countPasses(e);
+      const seconds: string[] = [];
+      for (let offset = 0; offset <= 150; offset++) {
+        e.clock.now = at((offset + 1) * SYNC_NOW_GAP_MS);
+        passes.mockClear();
+        // The first state read is the second click's: it answers `offset` microtasks after the first click began.
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        let holding = true;
+        const gate = jest.spyOn(e.client, "getState").mockImplementationOnce(async () => {
+          holding = false;
+          gate.mockRestore();
+          await held;
+          return e.client.getState();
+        });
+        const second = e.service.syncNow();
+        while (holding) await Promise.resolve();
+        const first = e.service.syncNow();
+        for (let i = 0; i < offset; i++) await Promise.resolve();
+        release();
+        const [a, b] = await Promise.all([first, second]);
+        await settle();
+        expect([offset, a.state, passes.mock.calls.length]).toEqual([offset, "synced", 1]);
+        seconds.push(b.state);
+      }
+      expect([seconds[0], seconds.at(-1)]).toEqual(["synced", "recent"]);
+    });
+
     it("G3: measured from the end, to the millisecond, after a failure as after a success; the status names what is left", async () => {
       const { e } = await synced();
       const passes = countPasses(e);
       expect((await e.service.syncStatus()).waitMs).toBe(0);
       passes.mockImplementationOnce(async () => {
+        await settle();
         e.clock.now = at(30_000); // the pass took 30 s
         return { outcome: "unknown_state", done: 0, failed: 0 };
       });
