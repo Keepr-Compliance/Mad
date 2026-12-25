@@ -461,3 +461,10 @@
 446|read|supabase/tests/backlog-4263-prod/postcheck-20261220190000.sql|184c4f664438eb791a2b6fff34f4d3ea|20960
 447|read|supabase/tests/backlog-4263-prod/postcheck-final-4276t5.sql|c9f541d685db2081ae81e29be1526e92|233732
 448|read|supabase/tests/backlog-4272-release/state-read-4276.sql|7e90bc901110e1c3e329327089ba2c53|8595
+# Entries 449-453 (BACKLOG-4276 20261220200000): team connect, on a new arm. See README.md in this folder.
+# Made by supabase/tests/backlog-4272-release/gen_4276tc.py write; entries 001-448 are pinned by md5; its check recomputes md5 and bytes.
+449|read|supabase/tests/backlog-4272-release/preread-4276tc.sql|9a016d4ab4b5762defcc5843df8ef784|8106
+450|apply|supabase/tests/backlog-4276-tc/apply-20261220200000.sql|1a9077982198eae7b19410900438fe08|61054
+451|read|supabase/tests/backlog-4276-tc/postcheck-20261220200000.sql|a4bbe1822c44c00bb4b7bdc2494d2b91|25145
+452|read|supabase/tests/backlog-4263-prod/postcheck-final-4276tc.sql|6bc4cdb0f60960467ca39383967b2781|236530
+453|read|supabase/tests/backlog-4272-release/postread-4276tc.sql|a2e057a894afae3e1dace45ce2df2068|6344

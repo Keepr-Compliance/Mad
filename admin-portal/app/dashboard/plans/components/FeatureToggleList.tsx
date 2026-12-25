@@ -10,6 +10,8 @@
  * - Boolean features: toggle switch
  * - Integer features: number input
  * - String features: text input
+ * - A limit with an "unlimited" partner (lib/plan-feature-pairs.ts): one row, holding the
+ *   limit's number and the partner's switch
  *
  * Tracks dirty state and provides a save button with confirmation.
  */
@@ -20,6 +22,9 @@ import { Card } from '@keepr/design-system';
 import { updatePlanFeature, type FeatureDefinition, type PlanFeature, type FeatureDependency } from '@/lib/admin-queries';
 import { ConfirmationDialog } from '@/components/shared/ConfirmationDialog';
 import { TIER_LABELS } from '@/lib/plan-constants';
+import { LIMIT_TO_UNLIMITED_KEY } from '@/lib/plan-feature-pairs';
+import { filterFeatures, isFeatureSearchActive } from '@/lib/plan-feature-search';
+import { FeatureSearchBox } from './FeatureSearchBox';
 
 interface FeatureState {
   enabled: boolean;
@@ -129,6 +134,10 @@ export function FeatureToggleList({
     relatedNames: string[];
     relatedIds: string[];
   } | null>(null);
+  // BACKLOG-4299: the search only decides which rows render. State, dirty check, dependency
+  // confirmations and save all keep working on every feature.
+  const [query, setQuery] = useState('');
+  const searching = isFeatureSearchActive(query);
 
   // Build lookup maps for dependencies
   const keyToFeature = useMemo(() => {
@@ -138,6 +147,30 @@ export function FeatureToggleList({
     }
     return map;
   }, [allFeatures]);
+
+  // BACKLOG-4300: limit feature id -> its unlimited partner, when the plan has both.
+  const unlimitedOf = useMemo(() => {
+    const map: Record<string, FeatureDefinition> = {};
+    for (const [limitKey, unlimitedKey] of Object.entries(LIMIT_TO_UNLIMITED_KEY)) {
+      const limit = keyToFeature[limitKey];
+      const unlimited = keyToFeature[unlimitedKey];
+      if (limit && unlimited) map[limit.id] = unlimited;
+    }
+    return map;
+  }, [keyToFeature]);
+
+  // One entry per row on screen: an unlimited partner lives on its limit's row.
+  const rowFeatures = useMemo(() => {
+    const partnerIds = new Set(Object.values(unlimitedOf).map((fd) => fd.id));
+    return allFeatures.filter((fd) => !partnerIds.has(fd.id));
+  }, [allFeatures, unlimitedOf]);
+
+  // Rows the search shows; a paired row is found through either feature.
+  const shownIds = useMemo(() => {
+    const matched = new Set(filterFeatures(allFeatures, query).map((fd) => fd.id));
+    const shown = rowFeatures.filter((fd) => matched.has(fd.id) || matched.has(unlimitedOf[fd.id]?.id));
+    return new Set(shown.map((fd) => fd.id));
+  }, [allFeatures, rowFeatures, unlimitedOf, query]);
 
   // deps: feature_key -> list of keys it depends on
   const depsOf = useMemo(() => {
@@ -190,13 +223,13 @@ export function FeatureToggleList({
   // Group features by category, with platform sub-grouping
   const grouped = useMemo(() => {
     const groups: Record<string, FeatureDefinition[]> = {};
-    for (const fd of allFeatures) {
+    for (const fd of rowFeatures) {
       const cat = fd.category || 'general';
       if (!groups[cat]) groups[cat] = [];
       groups[cat].push(fd);
     }
     return groups;
-  }, [allFeatures]);
+  }, [rowFeatures]);
 
   const sortedCategories = useMemo(() => {
     const keys = Object.keys(grouped);
@@ -448,22 +481,15 @@ export function FeatureToggleList({
   };
 
   /**
-   * Render a single feature row with tier lock and dependency indicators.
+   * Tier lock and dependency status of one feature.
    */
-  const renderFeatureRow = (fd: FeatureDefinition) => {
-    const state = featureState[fd.id];
-    if (!state) return null;
-
+  const getLock = (fd: FeatureDefinition) => {
     const tierLocked = isTierLocked(fd, planTier);
     const unmetDeps = getUnmetDeps(fd.key);
-    const hasUnmetDeps = unmetDeps.length > 0 && !state.enabled;
+    const hasUnmetDeps = unmetDeps.length > 0 && !featureState[fd.id]?.enabled;
     // Also lock if any unmet dependency is itself tier-locked (can never be enabled on this tier)
     const depsAreTierLocked = hasUnmetDeps && unmetDeps.some((dep) => isTierLocked(dep, planTier));
     const isLocked = tierLocked || depsAreTierLocked;
-    // BACKLOG-4149: the cap does not apply while Unlimited transactions is on. Follows the live
-    // (unsaved) toggle, not the saved props. The input stays editable: the cap still applies to
-    // any org on this plan whose override turns Unlimited off.
-    const unlimitedOn = allFeatures.some((f) => f.key === 'unlimited_transactions' && featureState[f.id]?.enabled === true);
 
     // Build tooltip text
     let tooltip = '';
@@ -476,6 +502,70 @@ export function FeatureToggleList({
       tooltip = `Requires ${unmetDeps.map((d) => d.name).join(', ')} to be enabled first`;
     }
 
+    return { tierLocked, unmetDeps, hasUnmetDeps, depsAreTierLocked, isLocked, tooltip };
+  };
+
+  const renderLockBadges = (fd: FeatureDefinition, lock: ReturnType<typeof getLock>) => (
+    <>
+      {lock.tierLocked && (
+        <span className="inline-flex items-center gap-1 text-xs text-gray-500" title={lock.tooltip}>
+          <Lock className="h-3 w-3" />
+          <span>{TIER_LABELS[fd.min_tier!] ?? fd.min_tier}+</span>
+        </span>
+      )}
+      {lock.depsAreTierLocked && !lock.tierLocked && (
+        <span className="inline-flex items-center gap-1 text-xs text-gray-500" title={lock.tooltip}>
+          <Lock className="h-3 w-3" />
+          <span>Blocked by tier</span>
+        </span>
+      )}
+      {lock.hasUnmetDeps && !lock.tierLocked && !lock.depsAreTierLocked && (
+        <span className="inline-flex items-center gap-1 text-xs text-amber-600" title={lock.tooltip}>
+          <Link2 className="h-3 w-3" />
+          <span>Requires {lock.unmetDeps.map((d) => d.name).join(', ')}</span>
+        </span>
+      )}
+    </>
+  );
+
+  const renderSwitch = (fd: FeatureDefinition, isLocked: boolean, labelId?: string) => {
+    const enabled = featureState[fd.id]?.enabled ?? false;
+    return (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-labelledby={labelId}
+        onClick={() => handleToggle(fd.id)}
+        disabled={!canManage || isLocked}
+        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+          enabled ? 'bg-primary-600' : 'bg-gray-200'
+        }`}
+      >
+        <span
+          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+            enabled ? 'translate-x-5' : 'translate-x-0'
+          }`}
+        />
+      </button>
+    );
+  };
+
+  /**
+   * Render a single feature row with tier lock and dependency indicators.
+   */
+  const renderFeatureRow = (fd: FeatureDefinition) => {
+    const state = featureState[fd.id];
+    if (!state) return null;
+
+    const lock = getLock(fd);
+    const { isLocked, tooltip } = lock;
+    // BACKLOG-4300: on a paired row the switch is the partner's, and the limit is editable
+    // whenever it applies. Follows the live (unsaved) switch; the limit keeps its value.
+    const unlimited = unlimitedOf[fd.id];
+    const unlimitedLock = unlimited && getLock(unlimited);
+    const limitOff = unlimited ? featureState[unlimited.id]?.enabled === true : !state.enabled;
+
     return (
       <div
         key={fd.id}
@@ -487,42 +577,22 @@ export function FeatureToggleList({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <p className="text-sm font-medium text-gray-900">{fd.name}</p>
-            {tierLocked && (
-              <span className="inline-flex items-center gap-1 text-xs text-gray-500" title={tooltip}>
-                <Lock className="h-3 w-3" />
-                <span>{TIER_LABELS[fd.min_tier!] ?? fd.min_tier}+</span>
-              </span>
-            )}
-            {depsAreTierLocked && !tierLocked && (
-              <span className="inline-flex items-center gap-1 text-xs text-gray-500" title={tooltip}>
-                <Lock className="h-3 w-3" />
-                <span>Blocked by tier</span>
-              </span>
-            )}
-            {hasUnmetDeps && !tierLocked && !depsAreTierLocked && (
-              <span className="inline-flex items-center gap-1 text-xs text-amber-600" title={tooltip}>
-                <Link2 className="h-3 w-3" />
-                <span>Requires {unmetDeps.map((d) => d.name).join(', ')}</span>
-              </span>
-            )}
+            {renderLockBadges(fd, lock)}
           </div>
           {fd.description && (
             <p className="text-xs text-gray-500 mt-0.5">{fd.description}</p>
           )}
           <p className="text-xs text-gray-400 mt-0.5 font-mono">{fd.key}</p>
-          {fd.key === 'max_transaction_size' && unlimitedOn && (
-            <p className="text-xs text-gray-500 mt-0.5">Not applied while Unlimited transactions is on.</p>
-          )}
         </div>
 
-        <div className="flex items-center gap-4 shrink-0">
+        <div className={`flex ${unlimited ? 'items-start' : 'items-center'} gap-4 shrink-0`}>
           {/* Value input for non-boolean types */}
           {fd.value_type === 'integer' && (
             <input
               type="number"
               value={state.value ?? ''}
               onChange={(e) => handleValueChange(fd.id, e.target.value)}
-              disabled={!canManage || !state.enabled || isLocked}
+              disabled={!canManage || limitOff || isLocked}
               className="w-24 rounded-md border border-gray-300 px-2 py-1 text-sm text-gray-900 shadow-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:opacity-50 disabled:bg-gray-50"
             />
           )}
@@ -537,22 +607,21 @@ export function FeatureToggleList({
           )}
 
           {/* Toggle switch */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={state.enabled}
-            onClick={() => handleToggle(fd.id)}
-            disabled={!canManage || isLocked}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
-              state.enabled ? 'bg-primary-600' : 'bg-gray-200'
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                state.enabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+          {unlimited ? (
+            <div className="w-64 max-md:w-40" title={unlimitedLock?.tooltip || undefined}>
+              <div className="flex min-h-[30px] items-center justify-end gap-2">
+                <span id={`${unlimited.id}-label`} className="text-sm text-gray-700">Unlimited</span>
+                {unlimitedLock && renderLockBadges(unlimited, unlimitedLock)}
+                {renderSwitch(unlimited, unlimitedLock?.isLocked ?? false, `${unlimited.id}-label`)}
+              </div>
+              {/* Always shown: the switch does more than lift this limit. */}
+              {unlimited.description && (
+                <p className="text-xs text-gray-500 mt-0.5 text-right">{unlimited.description}</p>
+              )}
+            </div>
+          ) : (
+            renderSwitch(fd, isLocked)
+          )}
         </div>
       </div>
     );
@@ -564,16 +633,21 @@ export function FeatureToggleList({
   const renderCategorySection = (category: string) => {
     const categoryFeatures = grouped[category];
     if (!categoryFeatures) return null;
+    const shownFeatures = categoryFeatures.filter((fd) => shownIds.has(fd.id));
+    if (shownFeatures.length === 0) return null;
 
     // Split features into platform groups and regular features
-    const platformFeatures = categoryFeatures.filter((fd) => isPlatformKey(fd.key));
-    const regularFeatures = categoryFeatures.filter((fd) => !isPlatformKey(fd.key));
+    const platformFeatures = shownFeatures.filter((fd) => isPlatformKey(fd.key));
+    const regularFeatures = shownFeatures.filter((fd) => !isPlatformKey(fd.key));
 
     const hasPlatformGroups = platformFeatures.length > 0;
     const brokerFeatures = platformFeatures.filter((fd) => getPlatformGroup(fd.key) === 'broker');
     const desktopFeatures = platformFeatures.filter((fd) => getPlatformGroup(fd.key) === 'desktop');
 
-    const toggleableFeatures = categoryFeatures.filter((fd) => !isTierLocked(fd, planTier));
+    // A paired row stays out of Select All: flipping Unlimited changes what the limit means,
+    // and the limit has no on/off switch of its own.
+    const selectableFeatures = categoryFeatures.filter((fd) => !unlimitedOf[fd.id]);
+    const toggleableFeatures = selectableFeatures.filter((fd) => !isTierLocked(fd, planTier));
 
     return (
       <Card key={category} padding="none">
@@ -583,8 +657,13 @@ export function FeatureToggleList({
           </h3>
           {canManage && toggleableFeatures.length > 0 && (
             <button
-              onClick={() => handleToggleCategory(categoryFeatures)}
-              className="text-xs font-medium text-primary-600 hover:text-primary-700 transition-colors"
+              onClick={() => handleToggleCategory(selectableFeatures)}
+              // Bulk changes skip the dependency confirmation, so they are off while rows are hidden.
+              disabled={searching}
+              title={searching ? 'Clear the search to select all' : undefined}
+              className={`text-xs font-medium ${
+                searching ? 'text-gray-400 cursor-not-allowed' : 'text-primary-600 hover:text-primary-700'
+              } transition-colors`}
             >
               {toggleableFeatures.every((fd) => featureState[fd.id]?.enabled) ? 'Deselect All' : 'Select All'}
             </button>
@@ -670,8 +749,23 @@ export function FeatureToggleList({
         </Card>
       )}
 
+      {allFeatures.length > 0 && (
+        <FeatureSearchBox
+          query={query}
+          onQueryChange={setQuery}
+          shownCount={shownIds.size}
+          totalCount={rowFeatures.length}
+        />
+      )}
+
       {/* Feature groups */}
       {sortedCategories.map(renderCategorySection)}
+
+      {searching && shownIds.size === 0 && (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
+          <p className="text-gray-500 text-sm">No features match your search.</p>
+        </div>
+      )}
 
       {allFeatures.length === 0 && (
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
