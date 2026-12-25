@@ -7,8 +7,9 @@ claims) are BACKLOG-4276 T1's, pinned by md5; the fixtures are this file's.
 
 TWO MODES, read from the ledger by the fixture and written into every answer (meta.mode):
   a  production's state: the newest version is 20261220190000
-  b  the hosted test database: the thirteen later versions are present as well
-Any other ledger stops the call (no answer). The units are the same in both; the migration's own pre-check has no upper
+  b  the hosted test database: the fourteen later versions of gen.py KNOWN_LATER are present as well
+Any other ledger is a named problem: the call answers mode 'refused' with the versions it does not know or misses, runs no
+unit, and the judge prints them (so a version added to that database is seen at s0). The units are the same in both; the migration's own pre-check has no upper
 bound on the ledger and pins the same bodies in both, so nothing it checks is skipped in b. Only in b are the later
 versions' own pins read (R_later_pins); in a that check answers 'NOT RUN: mode a' and the judge accepts that word in
 mode a only.
@@ -235,6 +236,27 @@ BEGIN
   END;
   RETURN t;
 END $h$;
+-- the same, with one known later version's ledger row written again after this migration's: what a database looks like where
+-- that version was applied later
+CREATE FUNCTION pg_temp.rb_probe_after(stmts text[], ver text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE t text;
+BEGIN
+  BEGIN
+    INSERT INTO supabase_migrations.schema_migrations (version, name, statements) VALUES (ver, 'fx4276tc_later', ARRAY[]::text[])
+        ON CONFLICT (version) DO UPDATE SET version = excluded.version;
+    t := pg_temp.run(stmts);
+    RAISE EXCEPTION 'undo-probe';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-probe' THEN t := 'PROBE ' || SQLSTATE || ' ' || left(SQLERRM, 200); END IF;
+  END;
+  RETURN t;
+END $h$;
+-- what the ledger holds above {{PREV}} that this kit does not know, and what it knows and misses there
+CREATE FUNCTION pg_temp.fx_ledger() RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT jsonb_build_object(
+    'unknown', (SELECT coalesce(jsonb_agg(m.version ORDER BY m.version), '[]') FROM supabase_migrations.schema_migrations m WHERE m.version > '{{PREV}}' AND m.version <> ALL (ARRAY[{{LATER}}])),
+    'missing', (SELECT coalesce(jsonb_agg(k ORDER BY k), '[]') FROM unnest(ARRAY['{{PREV}}', {{LATER}}]) k WHERE NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = k)))
+$h$;
 CREATE FUNCTION pg_temp.fx_mode() RETURNS text LANGUAGE sql VOLATILE AS $h$
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{{PREV}}')
                 OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{{V}}') THEN 'refused'
@@ -258,7 +280,10 @@ FIXTURES = r"""DO $fx$
 DECLARE r jsonb; ua text; v_mode text;
 BEGIN
   v_mode := pg_temp.fx_mode();
-  PERFORM pg_temp.fx_check('the ledger is mode a or mode b', v_mode IN ('a', 'b'), (SELECT max(m.version) FROM supabase_migrations.schema_migrations m));
+  IF v_mode NOT IN ('a', 'b') THEN
+    RAISE EXCEPTION '{{MARK}} %', jsonb_build_object('meta', jsonb_build_object('call', '{{CALL}}', 'mode', v_mode, 'migration_md5', '{{MIG_MD5}}',
+      'rollback_md5', '{{RB_MD5}}', 'ledger', pg_temp.fx_ledger()), 'units', '{}'::jsonb)::text;
+  END IF;
   PERFORM pg_temp.put_tx('mode', v_mode);
   PERFORM pg_temp.fx_check('approval page is 4', (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id) = 4, NULL);
   PERFORM pg_temp.put('RUN', gen_random_uuid());
@@ -529,6 +554,8 @@ CHECK_BODY = (
     + "  INSERT INTO supabase_migrations.schema_migrations (version, name, statements) VALUES ('20261220250000', 'fx4276tc_unknown', ARRAY[]::text[]);\n"
     + "  t := pg_temp.rb_probe(%(RB)s);\n  DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261220250000' AND name = 'fx4276tc_unknown' AND pg_temp.s('RUN') IS NOT NULL;\n"
     + P('TC_rb_refuses_unknown_later', "t LIKE 'ERR P0001 ROLLBACK {V} REFUSED%%20261220250000%%'", 't')
+    + "  t := pg_temp.rb_probe_after(%(RB)s, '{LAST}');\n"
+    + P('TC_rb_refuses_known_applied_after', "t LIKE 'ERR P0001 ROLLBACK {V} REFUSED%%{LAST}%%'", 't')
     + "  t := pg_temp.run(%(RB)s);\n  d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());\n"
     + P('TC_rb_runs', "t = 'ok' AND d = '{\"added\": [], \"removed\": [], \"body\": [], \"facts\": []}'::jsonb", 'jsonb_build_array(t, d)')
     + "  a := pg_temp.vchain('K_AFTER', 'AG', 'mcp:read');\n" + P('TC_rb_connects_as_before', "a #>> '{exchange,scope}' = 'mcp:read' AND NOT (a -> 'view') ? 'team'", 'a')
@@ -555,6 +582,23 @@ R_BODY = (
     + P('R_readers_team_only_refused', f"pg_temp.cn('K_RBK') = {CONN('mcp:team', 'true')} AND pg_temp.both_err(a, 'not_connected')", 'jsonb_build_array(c, a)')
     + "  PERFORM pg_temp.cloud('BC', false, NULL);\n  a := pg_temp.readers('K_RBC');\n  PERFORM pg_temp.cloud('BC', true, NULL);\n"
     + P('R_readers_cloud_lost', "pg_temp.both_err(a, 'not_entitled')", 'a')
+    + "  -- the rollback file's own statements, with every later version still in the ledger: this call's rows with team access go\n"
+    + "  -- first (the file refuses while any is there)\n"
+    + "  u := (SELECT string_agg(m.version, ',' ORDER BY m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}');\n"
+    + "  DELETE FROM public.mcp_connections WHERE user_id IN (SELECT v FROM pg_temp.t_fx) AND team_access;\n"
+    + "  DELETE FROM public.ai_app_connect_notices WHERE user_id IN (SELECT v FROM pg_temp.t_fx);\n"
+    + "  t := pg_temp.run(%(RB)s);\n"
+    + P('R_rollback_runs', "t = 'ok'", 't')
+    + PL('R_rollback_bodies', "NOT EXISTS (SELECT 1 FROM pg_temp.t_eight e WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(e.sig)) IS DISTINCT FROM e.pre)",
+         "(SELECT jsonb_agg(e.sig) FROM pg_temp.t_eight e WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(e.sig)) IS DISTINCT FROM e.pre)")
+    + "  d := pg_temp.inv_diff((pg_temp.tx('inventory'))::jsonb, pg_temp.inventory());\n"
+    + PL('R_rollback_inventory_as_before', "d = '{\"added\": [], \"removed\": [], \"body\": [], \"facts\": []}'::jsonb", 'd')
+    + "  IF pg_temp.tx('mode') = 'b' THEN\n"
+    + "    b := (SELECT coalesce(jsonb_agg(jsonb_build_array(x.sig, left(x.want, 8), left(x.got, 8)) ORDER BY x.sig), '[]') FROM (SELECT q.*, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(q.sig)) AS got FROM pg_temp.t_pins q) x WHERE x.got IS DISTINCT FROM x.want);\n"
+    + PL('R_rollback_later_pins', "b = '[]'::jsonb AND (SELECT count(*) FROM pg_temp.t_pins) = %(NPINS)s", 'b')
+    + "  ELSE\n    res := res || jsonb_build_object('R_rollback_later_pins', 'NOT RUN: mode a');\n  END IF;\n"
+    + P('R_rollback_ledger', "NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V}') AND u IS NOT DISTINCT FROM (SELECT string_agg(m.version, ',' ORDER BY m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V}')"
+        " AND (pg_temp.tx('mode') = 'a' OR u = '{ALL_LATER}')", 'u')
     + "  RETURN res;\n")
 
 
@@ -574,9 +618,9 @@ def mutations():
     # the backfill is inside the migration, so these two run an edited migration instead of a statement on top of it. The
     # connection line alone cannot be lost silently (the CHECK then refuses the row and the apply fails): this variant
     # loses the CHECK and its post-check row as well
-    no_conn = E(E(E(G.MIGRATION, G.BACKFILL_CONN, '', 'M_backfill_connection update'), G.CONN_CHECK, '', 'M_backfill_connection check'),
+    no_conn = E(E(E(G.APPLY, G.BACKFILL_CONN, '', 'M_backfill_connection update'), G.CONN_CHECK, '', 'M_backfill_connection check'),
                 G.OBJECT_ROWS[3] + ',\n', '', 'M_backfill_connection post row')
-    no_note = E(G.MIGRATION, G.BACKFILL_NOTE, '', 'M_backfill_notices')
+    no_note = E(G.APPLY, G.BACKFILL_NOTE, '', 'M_backfill_notices')
     return {
         'M_backfill_connection': ('', RB, ['TC_backfill_connection', 'TC_backfilled_team_tools'], no_conn),
         'M_backfill_notices': ('', RB, ['TC_backfill_notices'], no_note),
@@ -632,7 +676,8 @@ def mutations():
         'M_keys_error_escapes': (E(E(N['mcp_list_my_connection_access'], G.LIST_HANDLER('v_templates'), '', 'M_keys_error_escapes tpl'), G.LIST_HANDLER('v_team'), '', 'M_keys_error_escapes team'), RB, ['TC_keys_fail_closed']),
         'M_rb_ignores_team_rows': ('', E(RB, G.RB_TEAM, '', 'M_rb_ignores_team_rows'), ['TC_rb_refuses_team_rows']),
         'M_rb_ignores_due_notice': ('', E(RB, G.RB_NOTICE, '', 'M_rb_ignores_due_notice'), ['TC_rb_refuses_due_notice']),
-        'M_rb_ignores_later': ('', E(RB, G.RB_LATER, '', 'M_rb_ignores_later'), ['TC_rb_refuses_unknown_later']),
+        'M_rb_ignores_order': ('', E(RB, G.RB_ORDER, '', 'M_rb_ignores_order'), ['TC_rb_refuses_known_applied_after']),
+        'M_rb_ignores_later': ('', E(RB, G.RB_LATER, '', 'M_rb_ignores_later'), ['TC_rb_refuses_unknown_later', 'TC_rb_refuses_known_applied_after']),
     }
 
 
@@ -644,6 +689,8 @@ def r_mutations():
     enter = mutations()['M_enter_answer_changed'][0]
     return {'M_r_later_body_touched': (touched, G.ROLLBACK, ['R_later_pins', 'R_inventory_exact']),
             'M_r_body_not_the_fix': (off, G.ROLLBACK, ['R_eight_bodies']),
+            'M_r_rollback_body_off': ('', G.edit(G.ROLLBACK, G.OLD['_mcp_conn_team'], G.OLD['_mcp_conn_team'].replace('/*TEAMCONN:scope*/', '/*TEAMCONN:other*/'), 'M_r_rollback_body_off'),
+                                      ['R_rollback_runs', 'R_rollback_bodies', 'R_rollback_inventory_as_before', 'R_rollback_ledger']),
             'M_r_enter_answer_changed': (enter, G.ROLLBACK, ['R_readers_personal', 'R_readers_both', 'R_eight_bodies'])}
 
 
@@ -654,12 +701,12 @@ def muts_of(call):
 # send order
 CALLS = {
     's0': (['M_team_only_as_read'], 'harness-4276tc-s0-structure.sql'),
-    'r': (['M_r_later_body_touched', 'M_r_body_not_the_fix', 'M_r_enter_answer_changed'], 'harness-4276tc-r-rehearsal.sql'),
+    'r': (['M_r_later_body_touched', 'M_r_body_not_the_fix', 'M_r_enter_answer_changed', 'M_r_rollback_body_off'], 'harness-4276tc-r-rehearsal.sql'),
     'c1': (['M_backfill_connection', 'M_team_access_raisable', 'M_approve_no_team_check', 'M_approve_loose_rule', 'M_view_loose_rule', 'M_view_single_org'], 'harness-4276tc-controls-1.sql'),
     'c2': (['M_lost_between_granted', 'M_half_lost_granted', 'M_gained_granted', 'M_unstamped_ok', 'M_uncertain_cloud_team_only', 'M_lapsed_not_off'], 'harness-4276tc-controls-2.sql'),
     'c3': (['M_exchange_keeps_old', 'M_exchange_deletes_other_app', 'M_exchange_same_kind_only', 'M_notice_bumped', 'M_enter_answer_changed'], 'harness-4276tc-controls-3.sql'),
     'c4': (['M_backfill_notices', 'M_enter_personal_reaches_team', 'M_enter_still_scope', 'M_conn_team_still_scope', 'M_team_access_no_personal', 'M_view_no_team_key'], 'harness-4276tc-controls-4.sql'),
-    'c5': (['M_notice_underdisclosed', 'M_access_list_no_team', 'M_rb_ignores_team_rows', 'M_rb_ignores_due_notice', 'M_rb_ignores_later'], 'harness-4276tc-controls-5.sql'),
+    'c5': (['M_notice_underdisclosed', 'M_access_list_no_team', 'M_rb_ignores_team_rows', 'M_rb_ignores_due_notice', 'M_rb_ignores_later', 'M_rb_ignores_order'], 'harness-4276tc-controls-5.sql'),
     'c6': (['M_tpl_no_version', 'M_tpl_no_feature', 'M_tpl_ignores_todos', 'M_tpl_never', 'M_keys_error_escapes'], 'harness-4276tc-controls-6.sql'),
     'c7': (['M_team_key_ignores_grant', 'M_team_key_loose', 'M_team_key_only_both', 'M_team_key_anyone', 'M_team_key_never'], 'harness-4276tc-controls-7.sql'),
 }
@@ -669,7 +716,7 @@ MIG_REF = "(SELECT v FROM pg_temp.t_sql WHERE k = 'mig')"
 def unit_fn(call, fname, rbkey, extra='', migkey='mig'):
     m = MIG_REF.replace("'mig'", f"'{migkey}'") + (' || ' + H1.arr(H1.statements(extra), '$m$') if extra else '')
     sub = {'MIG': m, 'COMMITTED': MIG_REF, 'RB': f"(SELECT v FROM pg_temp.t_sql WHERE k = '{rbkey}')", 'NPINS': len(G.LATER['checked'])}
-    body = (R_BODY if call == 'r' else CHECK_BODY).replace('{V}', G.V).replace('{LAST}', G.KNOWN_LATER[-1]) % sub
+    body = (R_BODY if call == 'r' else CHECK_BODY).replace('{V}', G.V).replace('{LAST}', G.KNOWN_LATER[-1]).replace('{ALL_LATER}', ','.join(G.KNOWN_LATER)) % sub
     return (f"CREATE FUNCTION pg_temp.{fname}() RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
             "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; applied text; t text; u text; t0 timestamptz; t1 timestamptz;\n"
             "BEGIN\n" + body + "END $h$;\n")
@@ -705,10 +752,10 @@ def units_block(call, names):
 
 
 def pins_tables():
-    eight = ',\n'.join(f"  ({lit(G.ALL_SIG[f])}, '{G.ALL_PINS[f]}', {str(f in G.ADDED).lower()})" for f in G.ALL_SIG)
+    eight = ',\n'.join(f"  ({lit(G.ALL_SIG[f])}, '{G.ALL_PINS[f]}', {str(f in G.ADDED).lower()}, {lit(G.PRE_PINS[f]) if f in G.PRE_PINS else 'NULL'})" for f in G.ALL_SIG)
     pins = ',\n'.join(f"  ({lit(p['sig'])}, '{p['md5']}', {lit('; '.join(x['src'] for x in p['pins']) or 'computed from ' + p['writer']['src'])})" for p in G.LATER['checked'])
     unc = ',\n'.join(f"  ({lit(p['sig'] or '-')}, '{','.join(sorted({x['md5'][:8] for x in p['pins']}))}', {lit(p['why'])}, {lit('; '.join(x['src'] for x in p['pins']))})" for p in G.LATER['unchecked'])
-    return ("CREATE TEMP TABLE t_eight (sig text, want text, added boolean) ON COMMIT DROP;\nINSERT INTO pg_temp.t_eight VALUES\n" + eight + ";\n"
+    return ("CREATE TEMP TABLE t_eight (sig text, want text, added boolean, pre text) ON COMMIT DROP;\nINSERT INTO pg_temp.t_eight VALUES\n" + eight + ";\n"
             f"-- every body the later versions pin, from their files at {G.LATER['source_commit']} (later-pins.json): signature, md5, file:line\n"
             "CREATE TEMP TABLE t_pins (sig text, want text, src text) ON COMMIT DROP;\nINSERT INTO pg_temp.t_pins VALUES\n" + pins + ";\n"
             "-- pins of theirs that are NOT checked, with the reason\n"
@@ -732,7 +779,7 @@ def files():
     helpers = (HELPERS.replace('{{PREV}}', G.PREV).replace('{{V}}', G.V).replace('{{LATER}}', _arr(G.KNOWN_LATER)))
     for call, (grp, fname) in CALLS.items():
         muts, units = muts_of(call), ['clean'] + grp
-        mig = G.APPLY if call == 'r' else G.MIGRATION
+        mig = G.APPLY   # with its ledger row: the rollback reads it
         rbs, variants = {'rb': G.ROLLBACK}, {}
         fns = unit_fn(call, 'u_clean', 'rb')
         for u in grp:
@@ -742,7 +789,7 @@ def files():
             key = 'rb' if rb == G.ROLLBACK else 'rb:' + u
             rbs[key] = rb
             fns += unit_fn(call, 'u_' + u.lower(), key, extra, 'mig:' + u if len(muts[u]) == 4 else 'mig')
-        rows = [f"('mig', {H1.arr(H1.statements(mig), '$m$')})"] + ([] if call == 'r' else [f"('{k}', {H1.arr(H1.statements(v), '$r$')})" for k, v in rbs.items()])
+        rows = [f"('mig', {H1.arr(H1.statements(mig), '$m$')})"] + [f"('{k}', {H1.arr(H1.statements(v), '$r$')})" for k, v in rbs.items()]
         rows += [f"('{k}', {H1.arr(H1.statements(v), '$m$')})" for k, v in variants.items()]
         if call != 'r':
             rows.append(f"('reason', {H1.arr(H1.statements(REASON), '$m$')})")
@@ -754,7 +801,7 @@ def files():
             f"-- Migration {G.V} (md5 {G.MIG_MD5}) as committed or with one named mutation on top. Units: {', '.join(units)}.\n"
             f"-- Answer: ERROR P0001 {MARK} <json>; read it with: python3 -I {G.REL}/gen.py judge <saved answers> {call}\n"
             + helpers + store + (pins_tables() if call == 'r' else '')
-            + "SELECT pg_temp.put_tx('fx0', clock_timestamp()::text);\n" + FIXTURES + BEFORE + "SELECT pg_temp.put_tx('fx1', clock_timestamp()::text);\n"
+            + "SELECT pg_temp.put_tx('fx0', clock_timestamp()::text);\n" + FIXTURES.replace('{{MARK}}', MARK).replace('{{CALL}}', call).replace('{{MIG_MD5}}', G.MIG_MD5).replace('{{RB_MD5}}', G.md5(G.ROLLBACK)) + BEFORE + "SELECT pg_temp.put_tx('fx1', clock_timestamp()::text);\n"
             + fns + units_block(call, units))
     return out
 
@@ -904,11 +951,11 @@ def static_problems(files_, readme=None):
                 bad.append(f'{p}: a write not keyed to a settings row or to rows of this call: {m.group(0)[:110]!r}')
         if 'COMMIT' in re.sub(r'ON COMMIT DROP|COMMITTED', '', own):
             bad.append(f'{p}: COMMIT in the harness')
-        if own.count('RAISE EXCEPTION \'' + MARK) != 1 or not own.rstrip().endswith(f'$units{call}$;'):
-            bad.append(f'{p}: does not end in the one answer RAISE')
+        if own.count('RAISE EXCEPTION \'' + MARK) != 2 or "IF v_mode NOT IN ('a', 'b') THEN\n    RAISE EXCEPTION '" + MARK not in own or not own.rstrip().endswith(f'$units{call}$;'):
+            bad.append(f'{p}: does not end in the answer RAISE, or does not answer an unknown ledger')
         if not re.search(r"SET LOCAL statement_timeout = '45s';\nSET LOCAL lock_timeout = '3s';", t) or "set_config('transaction_timeout', '50s', true)" not in t or t.index('$cap$;') > t.index('CREATE TEMP TABLE'):
             bad.append(f'{p}: the time limits are not set before anything else')
-        committed = f"('mig', {H1.arr(H1.statements(G.APPLY if call == 'r' else G.MIGRATION), '$m$')})"
+        committed = f"('mig', {H1.arr(H1.statements(G.APPLY), '$m$')})"
         if t.count(committed) != 1 or t.count('applied := pg_temp.run(' + MIG_REF) != 1 + sum(len(muts_of(call)[u]) == 3 for u in grp):
             bad.append(f'{p}: a unit does not run the committed statements first')
         if f"'migration_md5', '{G.MIG_MD5}'" not in t:
@@ -962,7 +1009,11 @@ def _answers(text):
             bad.append(f"{meta.get('call')}: answered more than once in this file")
         if (meta.get('migration_md5'), meta.get('rollback_md5')) != (G.MIG_MD5, G.md5(G.ROLLBACK)):
             bad.append(f"{meta.get('call')}: the migration or rollback md5 is not this kit's")
-        if meta.get('mode') not in ('a', 'b'):
+        if meta.get('mode') == 'refused':
+            led = meta.get('ledger') or {}
+            bad.append(f"{meta.get('call')}: LEDGER NOT KNOWN, no unit ran: later version(s) this kit does not know: {', '.join(led.get('unknown') or []) or 'none'};"
+                       f" known version(s) not there: {', '.join(led.get('missing') or []) or 'none'}. Add them to KNOWN_LATER (gen.py) and re-derive later-pins.json before anything else is sent")
+        elif meta.get('mode') not in ('a', 'b'):
             bad.append(f"{meta.get('call')}: the answer does not say its mode")
         out[meta.get('call')] = a
     return out, bad
@@ -984,10 +1035,12 @@ def judge(text, only=None):
         if a is None:
             bad.append(f'{call}: no answer')
             continue
+        if a['meta'].get('mode') == 'refused':
+            continue
         mode, units, names, muts = a['meta'].get('mode'), a.get('units', {}), check_names(call), muts_of(call)
         if call == 'r' and (not a['meta'].get('pins_not_checked') or a['meta'].get('pins_checked') != (len(G.LATER['checked']) if mode == 'b' else 0)):
             bad.append('r: the answer does not count the pins it checked and list the ones it did not')
-        na = {'R_later_pins'} if mode == 'a' else set()
+        na = {'R_later_pins', 'R_rollback_later_pins'} if mode == 'a' else set()
         if set(units) != {'clean', *CALLS[call][0]}:
             bad.append(f'{call}: units {sorted(set(units) ^ {"clean", *CALLS[call][0]})} missing or unknown')
         for u, got in units.items():
@@ -1027,7 +1080,7 @@ def report(text, only=None):
 def _good(mode='b'):
     out = {}
     for call, (grp, _) in CALLS.items():
-        na = {'R_later_pins'} if mode == 'a' else set()
+        na = {'R_later_pins', 'R_rollback_later_pins'} if mode == 'a' else set()
         clean = {c: (NOT_RUN if c in na else 'PASS') for c in check_names(call)}
         units = {'clean': clean, **{u: {**clean, **{c: 'FAIL: x' for c in muts_of(call)[u][2] if c not in na}} for u in grp}}
         meta = {'call': call, 'mode': mode, 'migration_md5': G.MIG_MD5, 'rollback_md5': G.md5(G.ROLLBACK)}
@@ -1065,6 +1118,8 @@ def static_plants():
         ('a tx key nothing writes', first(s0, "pg_temp.tx('readers_before')", "pg_temp.tx('reader_before')"), None, "looks up 'reader_before'"),
         ('an alias that is a variable', first(s0, "FROM unnest(ARRAY['AG', 'BC', 'BK']) w)", "FROM unnest(ARRAY['AG', 'BC', 'BK']) u)"), None, 'the alias u is also a variable'),
         ('a call without its absolute time limit', first(s0, "    PERFORM set_config('transaction_timeout', '50s', true);\n", "    NULL;\n"), None, 'time limits are not set'),
+        ('a call that stops without naming the ledger', first(s0, "  IF v_mode NOT IN ('a', 'b') THEN\n    RAISE EXCEPTION '" + MARK + " %'", "  IF v_mode NOT IN ('a', 'b') THEN\n    RAISE EXCEPTION '%'"), None, 'does not answer an unknown ledger'),
+        ('a rollback that lets a later version applied after it stay', first(rk, G.RB_ORDER, ''), None, 'a refusal is missing'),
         ('a write to rows of other people', first(s0, "  DELETE FROM public.ai_app_connect_notices WHERE user_id IN (SELECT v FROM pg_temp.t_fx);\n", "  DELETE FROM public.ai_app_connect_notices WHERE team;\n"), None, 'not keyed'),
         ('the migration file under another version', moved(mk), None, 'migration file name says'),
         ('the apply file under another version', moved(ap), None, 'apply file name says'),
@@ -1134,6 +1189,12 @@ def selftest(green_ok=False):
     every = 'FAIL: ' + json.dumps([[e['sig'], e['md5'][:8], '00000000'] for e in G.LATER['checked']])
     shown = '\n'.join(report(but('r', 'clean', 'R_later_pins', every), 'r')[1])
     say(all(e['sig'] in shown for e in G.LATER['checked']), f"judge: a failing list prints every name ({len(G.LATER['checked'])}; {len(every)} characters)")
+    # a later version the kit does not know, or one it knows and the database misses: named, at s0, and nothing else said
+    for what, led, words in (('a later version the kit does not know', {'unknown': ['20270103100000'], 'missing': []}, 'does not know: 20270103100000;'),
+                             ('a known version missing from the ledger', {'unknown': [], 'missing': ['20261222120000']}, 'not there: 20261222120000.')):
+        a = {'meta': {**good['s0']['meta'], 'mode': 'refused', 'ledger': led}, 'units': {}}
+        got = judge(_saved([a]), 's0')
+        say(len(got) == 1 and 'LEDGER NOT KNOWN' in got[0] and words in got[0], 'judge: ' + what + ' is the one named problem at s0', got[0] if got else 'green')
     # the pin rule: a pre-check pin of the migration that itself replaces the function (the shape that went wrong), a pin
     # older than the last writer, a pin with another md5, an entry that hides that it was computed
     pick = lambda want: next(i for i, e in enumerate(G.LATER['checked']) if want(e))
@@ -1156,7 +1217,7 @@ def selftest(green_ok=False):
         for u, mut in muts_of(call).items():
             stmt, rb, red = mut[:3]
             if len(mut) == 4:   # an edited migration: name a line it lost
-                gone = [f'- {l.strip()}' for l in G.MIGRATION.split('\n') if l.strip() and l not in set(mut[3].split('\n'))]
+                gone = [f'- {l.strip()}' for l in G.APPLY.split('\n') if l.strip() and l not in set(mut[3].split('\n'))]
                 say(bool(gone) and bool(red), f'MUTATION APPLIED {u} -> {", ".join(red)}', gone[0] if gone else 'no line changed')
                 continue
             base, text = (G.MIGRATION, stmt) if stmt else (G.ROLLBACK, rb)

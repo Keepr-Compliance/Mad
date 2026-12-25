@@ -42,7 +42,8 @@ MIG = f'supabase/migrations/{V}_{NAME}.sql'
 # version is applied out of order there). None of them writes one of the eight functions or an object of this file.
 KNOWN_LATER = ['20261221100000', '20261221110000', '20261221115000', '20261222100000', '20261222110000', '20261222120000',
                '20261222130000', '20261229100000', '20261229110000', '20261230100000', '20261230110000', '20261231100000',
-               '20270101100000']
+               '20270101100000', '20270102100000']
+LAST_FINAL_V = '20270101100000'   # what postcheck-final-4297p1.sql covers (20270102100000 has no named final)
 
 
 def _load(name, path):
@@ -529,10 +530,21 @@ RB_NOTICE = ("  SELECT count(*) INTO n FROM public.ai_app_connect_notices x WHER
              "  IF n > 0 THEN                                                                                  /*RB:due_notice*/\n"
              "    bad := bad || (n || ' due connect notice(s) with team access; let the notice job send them, then run this file again');\n"
              "  END IF;\n")
-RB_LATER = ("  SELECT string_agg(m.version, ', ' ORDER BY m.version) INTO v FROM supabase_migrations.schema_migrations m\n"
-            f"   WHERE m.version > '{V}' AND m.version <> ALL (ARRAY[" + ', '.join(lit(x) for x in KNOWN_LATER) + "]);\n"
+# A later version may stay only when BOTH hold: it is in KNOWN_LATER, and its ledger row is OLDER than this migration's own
+# (age(xmin): the transaction that wrote the row). That is true only where this migration was applied below versions that
+# were there first, the hosted test database. Where versions are applied in order (production) every later row is newer than
+# this one's, so any later version refuses, known or not. Rows written by one transaction are equally old: refused as well.
+RB_ORDER = ("\n                  AND pg_catalog.age(m.xmin) > (SELECT pg_catalog.age(f.xmin) FROM supabase_migrations.schema_migrations f"
+            f" WHERE f.version = '{V}')   /*RB:order*/")
+RB_LATER = ("  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '" + V + "') THEN   /*RB:own_row*/\n"
+            f"    bad := bad || 'ledger {V} missing'::text;\n"
+            "  END IF;\n"
+            "  SELECT string_agg(m.version, ', ' ORDER BY m.version) INTO v FROM supabase_migrations.schema_migrations m\n"
+            f"   WHERE m.version > '{V}'\n"
+            "     AND NOT (m.version = ANY (ARRAY[" + ', '.join(lit(x) for x in KNOWN_LATER) + "])" + RB_ORDER + "\n"
+            "             );\n"
             "  IF v IS NOT NULL THEN                                                                          /*RB:later*/\n"
-            "    bad := bad || ('later version(s) in the ledger this file does not know: ' || v);\n"
+            "    bad := bad || ('later version(s) in the ledger, applied after this migration or not known to this file: ' || v);\n"
             "  END IF;\n")
 RB_PRE = f"""DO $pre4276tcrb$
 DECLARE bad text[] := '{{}}'; v text; r record; n bigint;
@@ -576,8 +588,11 @@ def rollback():
             f"-- Undoes {MIG}: the eight replaced functions back byte for byte, the two new\n"
             "-- functions, the trigger, the three columns and their checks dropped, the ledger row deleted. Requests shown since\n"
             "-- the migration are expired (a person connects again).\n"
-            "-- REFUSES, changing nothing: a body that is not this migration's; a later version it does not know; any connection\n"
-            "-- with team access; a due connect notice with team access. What to do then: README.md, section Rollback.\n"
+            "-- REFUSES, changing nothing: a body that is not this migration's; no ledger row of its own; any later version applied\n"
+            "-- AFTER this migration, or one this file does not know; any connection with team access; a due connect notice with\n"
+            "-- team access. What to do then: README.md, section Rollback.\n"
+            "-- Later versions that were in the ledger BEFORE this migration (the hosted test database, where it was applied below\n"
+            "-- them) may stay. Told apart by the age of the ledger rows; where versions are applied in order there are none.\n"
             f"-- ORDER: before any rollback of 20261220150000 to {PREV}, and before the portal is rolled back.\n"
             "-- Locks until commit: ACCESS EXCLUSIVE on mcp_authorization_requests, mcp_connections, ai_app_connect_notices.\n"
             "SET LOCAL lock_timeout = '3s';\n" + LOCKS + RB_PRE + '\n' + RB_EXPIRE
@@ -726,7 +741,7 @@ def later_pins(ref):
     for n in files:
         lines = git('show', f'{sha}:{n}').split('\n')
         post_from = next((i for i, l in enumerate(lines) if re.match(r'DO \$post', l)), 0 if 'postcheck-' in n else len(lines))
-        version = KNOWN_LATER[-1] if 'final-' in n else re.search(r'\d{14}', n).group(0)
+        version = LAST_FINAL_V if 'final-' in n else re.search(r'\d{14}', n).group(0)
         for i, l in enumerate(lines):
             if l.startswith('--'):
                 continue
@@ -741,12 +756,12 @@ def later_pins(ref):
                 else:
                     odd.append(pin)
     assert not odd, ('a pin with no function named near it', odd)
-    ours = {norm_sig(s) for s in SIG.values()}
+    ours = {norm_sig(s) for s in ALL_SIG.values()}
     checked, unchecked, wrong = [], [], []
     for sig, pins in sorted(by.items()):
         w = writer.get(sig)
         if sig in ours:
-            unchecked.append({'sig': sig, 'pins': pins, 'why': 'one of the eight: this migration replaces it; checked against the new body instead'})
+            unchecked.append({'sig': sig, 'pins': pins, 'why': 'one of the ten this migration writes: checked against its new body instead (R_eight_bodies)'})
         elif w is None:
             unchecked.append({'sig': sig, 'pins': pins, 'why': 'no migration on the ref writes it at top level, so its last writer is not known'})
         elif w['md5'] is None:
@@ -807,6 +822,7 @@ def version_problems(files, on_disk=None):
             'migration pre-check': re.findall(r'IF EXISTS \(SELECT 1 FROM ' + led + r" m WHERE m\.version = '(\d+)'", text['migration']),
             'apply ledger INSERT': re.findall(r'INSERT INTO ' + led + r" \(version, name, statements\)\s+VALUES \('(\d+)'", text['apply']),
             'post-check ledger row': re.findall(led + r" m WHERE m\.version = '(\d+)'", text['post-check']),
+            'rollback own ledger row': re.findall(r'IF NOT EXISTS \(SELECT 1 FROM ' + led + r" m WHERE m\.version = '(\d+)'\) THEN   /\*RB:own_row", text['rollback']),
             'rollback ledger DELETE': re.findall(r'DELETE FROM ' + led + r" WHERE version = '(\d+)';", text['rollback'])}
     bad += [f'version: {what} says {got}, the kit says {V}' for what, got in seen.items() if got != [V]]
     if re.findall(r'NOT EXISTS \(SELECT 1 FROM ' + led + r" m WHERE m\.version = '(\d+)'", text['migration']) != [PREV]:
@@ -857,7 +873,7 @@ def static_problems(files):
     at = [rb.find(x) for x in rb_order]
     if -1 in at or at != sorted(at):
         bad.append('rollback: order is not lock, pre-check, expire, restore, drop, ledger, post-check')
-    if not all(m in rb.split('$pre4276tcrb$;')[0] for m in ('/*RB:team_rows*/', '/*RB:due_notice*/', '/*RB:later*/', '/*RB:bodies*/')):
+    if not all(m in rb.split('$pre4276tcrb$;')[0] for m in ('/*RB:team_rows*/', '/*RB:due_notice*/', '/*RB:later*/', '/*RB:order*/', '/*RB:own_row*/', '/*RB:bodies*/')):
         bad.append('rollback: a refusal is missing')
     for sig, pin in {**{SIG[f]: PRE_PINS[f] for f in SIG}, **DEP_PINS}.items():
         if f"({lit(sig)}, '{pin}')" not in mig.split('$pre4276tc$;')[0]:
