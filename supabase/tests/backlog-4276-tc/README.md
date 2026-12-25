@@ -71,6 +71,24 @@ ones (coordinator ruling); the same file and the same pins are used there and on
 - any connection, active or pending, has team access;
 - a due connect notice has team access.
 
+**The production rule, in plain words.** On production this rollback works only while 20261220200000 is the newest migration.
+As soon as any later one has been applied, undo the later ones first, newest first.
+
+**Never write this migration's ledger row again on production** (no `supabase migration repair` for 20261220200000, no manual
+insert or update). The rollback compares the age of ledger rows; a re-written row would look newer than the versions applied after it.
+
+**The one read for the production card**, before this rollback is sent: the ledger row and the function the migration created
+were written by the same transaction.
+
+```sql
+SELECT (SELECT m.xmin FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220200000')
+     = (SELECT p.xmin FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connect_offer(text)')) AS same_transaction;
+```
+
+`true`: go on. `false` or empty: stop, do not run the rollback. A later change of that function's grants also gives `false`.
+
+**The file for both databases is md5 `2981c9bb7b790eb88ad406770e450846`.** An earlier one, `1d6e7ba9`, has no order rule: do not use it.
+
 **Later versions: one rule, two outcomes.** A later version may stay only when it is in `KNOWN_LATER` AND its ledger row is older
 than this migration's own row. The age is that of the transaction that wrote the row (`age(xmin)`).
 - Hosted test database: this version was applied below fourteen versions that were already there, so their rows are older and the
@@ -112,7 +130,9 @@ modes, so mode b skips none of them. The call `r` is the rehearsal that must be 
   names file:line for each). `later-pins.json` is derived by rule: the last migration that writes a function decides its
   body; a pin in a migration's pre-check describes the body before it, so it counts only when neither that migration nor a
   later one writes the function; a function left without a pin that counts takes the md5 of its last writer's text
-  (`computed`). `gen.py check` refuses a list that breaks the rule. A failing list in this call's answer is never cut;
+  (`computed`). `gen.py check` refuses a list that breaks the rule, and
+  prints how far the tree it runs in can verify it: MODE FULL on a tree with every later migration, MODE PARTIAL elsewhere, with
+  the versions that are absent, the number of pins it could not verify and the commit they were read from. A failing list in this call's answer is never cut;
 - `list_deal_messages` and `get_message` answer as before for a personal connection, the same for a combined one, refuse a
   team-only one (`not_connected`), and answer `not_entitled` with Keepr Cloud off;
 - then the rollback file's own statements run with every later version still in the ledger (`R_rollback_*`): it succeeds, the eight
@@ -210,6 +230,9 @@ All rolled back. `gen.py footprint` prints the derived list; `check` fails when 
   turning Keepr Cloud off writes for the fixture person.
 
 ## Cumulative post-checks on the branch that holds the later versions
+
+These files are on `int-portal/ai-access-controls`. A tree without the later versions has only `postcheck-20261220200000.sql`
+and `postcheck-final-4276tc.sql` of them, which are the ones for production straight after this migration.
 
 `supabase/tests/backlog-4263-prod/gen.py`, run on a tree that holds every version through 20270102100000, writes the state
 after every lane migration in version order. No version after 20261220200000 writes a function, column, check or trigger that this

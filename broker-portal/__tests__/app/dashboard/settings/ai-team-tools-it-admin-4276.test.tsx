@@ -126,11 +126,13 @@ describe('narrow and wide', () => {
     render(<AiTeamToolsCard initial={ON} canChange={canChange} />);
     const sw = screen.getByRole('switch', { name: TITLE });
     const line = screen.getByTestId('ai-team-tools-last-change');
-    const row = sw.parentElement as HTMLElement;
+    // The switch stands next to the saving text in a group of its own; the group is in the row.
+    const group = sw.parentElement as HTMLElement;
+    const row = group.parentElement as HTMLElement;
     expect(row.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex', 'items-center', 'justify-between']));
     expect(sw.className.split(/\s+/)).toContain('flex-shrink-0');
     const hiding = /^(max-|min-)?(sm|md|lg|xl):hidden$|^hidden$/;
-    for (const el of [sw, line, row, line.parentElement as HTMLElement]) {
+    for (const el of [sw, line, group, row, line.parentElement as HTMLElement]) {
       expect(el.className.split(/\s+/).filter((c) => hiding.test(c))).toEqual([]);
     }
   });

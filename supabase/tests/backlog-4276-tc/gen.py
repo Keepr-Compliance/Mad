@@ -797,6 +797,35 @@ def later_pin_problems(d):
     return bad
 
 
+
+def tree_pins(d, migdir=None):
+    """(the line `check` prints, problems): how far this tree can verify later-pins.json. A tree that holds every later
+    migration re-reads every last writer and that nothing later writes the function. A tree without some of them re-reads the
+    writers it holds; the other entries are data taken from source_commit, and the line says how many and why."""
+    migdir = migdir or os.path.join(REPO, 'supabase', 'migrations')
+    disk = sorted(f for f in os.listdir(migdir) if re.fullmatch(r'\d+_.*\.sql', f) and f[:14] != V
+                  and f[:14] <= KNOWN_LATER[-1])   # the list is the state at that version; a newer migration may change a body
+    absent = [v for v in KNOWN_LATER if not any(f.startswith(v + '_') for f in disk)]
+    writer = {}
+    for f in disk:
+        for sig, line, h in definitions(open(os.path.join(migdir, f), encoding='utf-8').read().replace('\r\n', '\n')):
+            writer[sig] = {'version': re.match(r'\d+', f).group(0), 'src': f'supabase/migrations/{f}:{line}', 'md5': h}
+    bad, read, carried = [], 0, 0
+    for e in d['checked']:
+        w, here = e['writer'], writer.get(e['sig'])
+        if w['version'] in absent:
+            carried += 1
+            continue
+        read += 1
+        if here is None or (here['src'], here['md5']) != (w['src'], e['md5']):
+            bad.append(f"later-pins.json: {e['sig']}: this tree's last writer is {here and here['src']} ({here and here['md5']}), the list says {w['src']} ({e['md5']})")
+    if not absent:
+        return f'LATER PINS, MODE FULL: this tree holds all {len(KNOWN_LATER)} later migrations; {read} of {len(d["checked"])} pins re-read from their last writer', bad
+    return (f"LATER PINS, MODE PARTIAL: {len(absent)} of {len(KNOWN_LATER)} later migrations are not in this tree ({', '.join(absent)}). {read} of {len(d['checked'])} pins re-read here"
+            f" from their last writer; {carried} NOT VERIFIED HERE, carried as data from commit {d['source_commit']}: their last writer is one of the absent files."
+            " That no absent file writes one of the others is not verified here either", bad)
+
+
 LATER = json.loads(rd(LATER_P)) if os.path.exists(os.path.join(REPO, LATER_P)) else {'source_commit': '-', 'files': [], 'checked': [], 'unchecked': []}
 
 FILES = {MIG: MIGRATION, f'{REL}/apply-{V}.sql': APPLY, f'{REL}/rollback-{V}.sql': ROLLBACK, PC_P: POSTCHECK}
@@ -909,6 +938,9 @@ def main(argv):
             elif not os.path.exists(fp) or open(fp, encoding='utf-8').read() != t:
                 bad.append(f'{p} differs from what gen.py writes')
         bad += static_problems(files)
+        line, more = tree_pins(LATER)
+        bad += more
+        print(line)
         print('\n'.join(bad) if bad else f'static rules OK ({len(files)} files)' + ('; all generated files match' if cmd == 'check' else ''))
         return 1 if bad else 0
     if cmd == 'bodies':

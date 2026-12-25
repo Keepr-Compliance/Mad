@@ -18,6 +18,7 @@ import importlib.util
 import json
 import os
 import re
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location('harness_t1_4276tc', os.path.join(HERE, '..', 'backlog-4276', 'harness_t1.py'))
@@ -1212,6 +1213,22 @@ def selftest(green_ok=False):
         got = pin_plant(i, change)
         say(any(words in g for g in got), 'pin rule red: ' + what, got[0] if got else 'green')
     say(G.later_pin_problems(G.LATER) == [], 'pin rule: the committed list is clean')
+    # what this tree can verify of the list is said, never skipped in silence
+    line, probs = G.tree_pins(G.LATER)
+    say(not probs, 'pins against this tree: ' + line.split(':')[0], probs[0] if probs else '')
+    here = next(i for i, e in enumerate(G.LATER['checked']) if e['writer']['version'] < G.V)
+    d = cp(G.LATER)
+    d['checked'][here]['md5'] = '0' * 32
+    say(any('last writer is' in g for g in G.tree_pins(d)[1]), 'pins against this tree red: a wrong md5 of a writer this tree holds')
+    with tempfile.TemporaryDirectory() as tmp:
+        empty = G.tree_pins(G.LATER, tmp)
+        say('MODE PARTIAL: 14 of 14' in empty[0] and all(v in empty[0] for v in G.KNOWN_LATER) and G.LATER['source_commit'] in empty[0],
+            'pins against a tree without the later migrations: mode, versions and source commit printed')
+        for v in G.KNOWN_LATER:   # every later file there, one of them writing a function the list says an earlier one wrote last
+            with open(os.path.join(tmp, f'{v}_x.sql'), 'w', encoding='utf-8') as f:
+                f.write('CREATE OR REPLACE FUNCTION public._mcp_impersonating(p_user_id uuid)\nRETURNS boolean LANGUAGE sql AS $fn$ SELECT true $fn$;\n' if v == G.KNOWN_LATER[-1] else '')
+        full = G.tree_pins(G.LATER, tmp)
+        say('MODE FULL' in full[0] and any('_mcp_impersonating(uuid)' in g and G.KNOWN_LATER[-1] in g for g in full[1]), 'pins against a full tree red: a later writer the list does not know')
     # every mutation is applied to the committed text: at least one line differs, and it is printed
     for call in ('s0', 'r'):
         for u, mut in muts_of(call).items():

@@ -11,7 +11,7 @@
  *
  * No optimistic flip: a click disables the switch until the action answers, and the card then shows the database's
  * read (lib/actions/aiTeamTools.ts reads the switch back after writing it). A refused or failed change leaves the
- * previous state and says so.
+ * previous state and says so. While the action runs, the card says it is saving.
  *
  * The plan: when it does not include ai_team_tools, the card renders nothing (BACKLOG-4276 follow-up).
  */
@@ -28,6 +28,7 @@ const LINE = PENDING_WORDING.ai_team_switch_line.text;
 const LAST_CHANGE = PENDING_WORDING.ai_team_switch_last_change.text;
 const UNCONFIRMED = PENDING_WORDING.ai_team_switch_unconfirmed.text;
 const FAILED = PENDING_WORDING.ai_team_switch_failed.text;
+const SAVING = PENDING_WORDING.ai_team_switch_saving.text;
 
 /** Date only, in UTC, so the server render and the browser render match. */
 function formatDay(at: string): string {
@@ -81,25 +82,32 @@ export function AiTeamToolsCard({ initial, canChange = false }: { initial: AiTea
               </p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={canChange ? toggle : undefined}
-            disabled={disabled}
-            className={`relative inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-              canChange ? 'cursor-pointer' : ''
-            } ${state.enabled ? 'bg-primary-600' : 'bg-gray-200'}`}
-            role="switch"
-            aria-checked={state.enabled}
-            aria-readonly={canChange ? undefined : true}
-            aria-label={TITLE}
-            data-testid="ai-team-tools-switch"
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                state.enabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+          <div className="flex items-center gap-2">
+            {/* Always mounted, so screen readers announce the text when it appears. */}
+            <span className="text-sm text-gray-500" aria-live="polite" data-testid="ai-team-tools-saving">
+              {saving ? SAVING : ''}
+            </span>
+            <button
+              type="button"
+              onClick={canChange ? toggle : undefined}
+              disabled={disabled}
+              className={`relative inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                canChange ? 'cursor-pointer' : ''
+              } ${state.enabled ? 'bg-primary-600' : 'bg-gray-200'}`}
+              role="switch"
+              aria-checked={state.enabled}
+              aria-readonly={canChange ? undefined : true}
+              aria-busy={saving}
+              aria-label={TITLE}
+              data-testid="ai-team-tools-switch"
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                  state.enabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </CardContent>
     </Card>
