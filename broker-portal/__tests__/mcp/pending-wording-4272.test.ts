@@ -366,7 +366,8 @@ describe('the pending-wording registry', () => {
     ['groups_part_label', 'Role for {name} in {group}'],
     // BACKLOG-4293 G-39: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77)
     ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
-    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-*: approved by the owner on 2026-12-25 (pm_comments 3eea3b15)
+    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, S2, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
+    // 3eea3b15). CONN-P1 has its own line below.
     ['deals_title', 'My deals'],
     ['deals_subtitle', 'Your Keepr Cloud deals. To make changes, use the Keepr app.'],
     ['deals_empty', 'No deals yet'],
@@ -441,7 +442,7 @@ describe('the pending-wording registry', () => {
     ['ai_conn_apps_empty_off', 'You have no AI apps connected.'],
   ];
 
-  it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
+  it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
     const e = (PENDING_WORDING as Record<string, PendingText>)[key];
     expect(e.text).toBe(text);
     expect(e.approved).toBe(true);

@@ -169,7 +169,10 @@ export const PENDING_WORDING: {
   readonly deals_messages_hidden: PendingText;
   readonly deals_unknown_sender: PendingText;
   readonly deals_unknown_date: PendingText;
-  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). Approved by the owner on 2026-12-25; NOT SERVED YET
+  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, S2, R1, R2, D1 approved by the
+  // owner (pm_comments 3eea3b15), CONN-P1 by the lane under the owner's delegation of wording (pm_comments 76adb553).
+  // Served today: CONN-R1 to the AI app, CONN-R2 on the approval page, CONN-D1 and CONN-P1 on the AI apps page and the
+  // My Account card. CONN-S1 and CONN-S2 wait for the settings card.
   readonly ai_conn_switch_title: PendingText;
   readonly ai_conn_switch_line: PendingText;
   readonly ai_conn_refused_tool: PendingText;
@@ -1044,7 +1047,8 @@ export const PENDING_WORDING: {
     text: 'Unknown date',
     approved: true,
   },
-  // BACKLOG-4297: approved by the owner on 2026-12-25. CONN-S1 and CONN-S2 wait for the settings card.
+  // BACKLOG-4297: CONN-S1, S2, R1, R2, D1 were approved by the owner on 2026-12-25 (pm_comments 3eea3b15); CONN-P1 has its
+  // own line. CONN-S1 and CONN-S2 wait for the settings card; the others are served where `servedAt` says.
   ai_conn_switch_title: {
     id: 'CONN-S1',
     servedAt: 'NOT SERVED YET: the brokerage settings card for the AI app connections switch (title)',
