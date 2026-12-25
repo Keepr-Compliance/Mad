@@ -60,7 +60,7 @@ revisions must write it first for such a row.
 revisions are counted only while it is on.
 
 `outcome` also allows `lost` (an edit that did not win) and `held` (a value sent back from a deal that may not change); nothing
-writes them yet. They are allowed now because adding one later means replacing the CHECK (the whole table is read again under an
+writes them yet. `added` is allowed for later phases; phase 1 never writes it. They are allowed now because adding one later means replacing the CHECK (the whole table is read again under an
 exclusive lock) whose value list the cumulative production post-check holds as a must. An operation id is NOT here: a nullable
 column can be added later without rewriting the table.
 
@@ -99,7 +99,7 @@ for 30 days (`PURGE:gone`). A no may be meant to cover those too; ask.
 | 2 | `harness-4294-controls-1.sql` | clean, 10 mutations (deals, answers) |
 | 3 | `harness-4294-controls-2.sql` | clean, 9 mutations (people, erasure) |
 | 4 | `harness-4294-controls-3.sql` | clean, 10 mutations (purge, access, rollback) |
-| 5 | `harness-4294-controls-4.sql` | clean, 10 mutations (parts of a person, revisions, outcomes, the id sequence) |
+| 5 | `harness-4294-controls-4.sql` | clean, 12 mutations (parts of a person, revisions, outcomes, the id sequence) |
 
 For the hosted test database only: every file refuses elsewhere. Each is one call ending in `RAISE EXCEPTION 'CONTROLS-ANSWER
 <json>'`, so nothing persists. Limits: 25 s per statement (all units of a call are one statement), lock_timeout 3 s.
@@ -118,7 +118,7 @@ model. It is not PostgreSQL. `selftest` fails unless the committed text is green
 
 | Checks | Mutation run offline |
 |---|---|
-| `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard`, `C_phone_alone`, `C_no_false_gap`, `C_gap_*` | yes, red |
+| `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard`, `C_phone_alone`, `C_no_false_gap`, `C_gap_*`, `C_never_added` | yes, red |
 | `C_outcomes`, `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** |
 | the lock order | the text rule in `check` was run (red); the deadlock itself is decided only by the two-session files |
 
@@ -174,4 +174,4 @@ The release list, any desktop change, and the production stage in `../backlog-42
 branch can be green: until then its `gen.py check`, the two kits that load it (`../backlog-4272-rehearsal/`) and
 `broker-portal/__tests__/migrations/mcp-prod-postchecks-4263.test.ts` are red, because they list every cloud migration. It needs at
 least: the DO tags `$pre4294$`, `$cron4294$`, `$post4294$`; the version in `apply-order.txt`; a new named final, with
-`final-4293p2b` frozen; and the CHECK texts of `cloud_deal_history`.
+`final-4275trim` frozen; and the CHECK texts of `cloud_deal_history`.

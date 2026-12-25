@@ -63,6 +63,7 @@ class Model:
         d, y, t, a, p = (stmts[f] for f in M.REPLACED + M.ADDED)
         on = g('cloud_upsert_deal', r'v_hist := ([^;]*);').group(1)
         self.d_first, self.d_switch, self.d_extra = 'd.version > 0' not in on, M.SWITCH in on, "'part_meta', d.part_meta)" in d
+        self.d_added, self.p_added = "'added'" in d, "'added'" in y
         self.d_always = "IF v_status = 'applied' THEN" not in d
         self.p_switch = M.SWITCH in g('cloud_upsert_parties', r'v_on := ([^;]*);').group(1)
         self.p_first = 'cur.version > 0' not in g('cloud_upsert_parties', r'v_hist := ([^;]*);').group(1)
@@ -151,7 +152,9 @@ class Model:
                     x['old'] = {k: v for k, v in x['old'].items() if k not in self.erase_copy}
         if (self.on or not switch) and (before['version'] > 0 or first):
             row['part_meta'] = self.add(owner, who, before, row, 'restored' if before['removed_at'] is not None else 'changed')
-        elif who == 'deal' and self.d_fresh and '_row' in row['part_meta']:
+        if self.on and row['version'] == 1 and (self.d_added if who == 'deal' else self.p_added):
+            self.hist.append(dict(owner=owner, who=who, part='created', rev=1, old=None, new=None, outcome='added', at=NOW))
+        if who == 'deal' and not (self.on or not switch) and self.d_fresh and '_row' in row['part_meta']:
             row['part_meta']['_row']['version'] = row['version']
         return status
 
@@ -313,6 +316,8 @@ def run_model(extra):
     m.up('BC', 'deal_first')
     m.up('BC', 'deal_price')
 
+    res['C_never_added'] = len(m.deals) == 2 and not any(h['outcome'] == 'added' for h in m.hist)
+
     def add_as(who, owner):
         x = copy.deepcopy(m)
         x.uid = who
@@ -402,6 +407,7 @@ def static_problems(files, readme=None):
         bad.append('migration: the withheld list is not used three times, or part_meta names a clock "at"')
     if 'must require deal_history' not in mig or 'must require `deal_history`' not in readme or 'DOES NOT ARBITRATE' not in mig or 'does not arbitrate' not in readme:
         bad.append('the two written rules (deal_edits requires deal_history; records, does not arbitrate) are not in the migration and the README')
+    bad += [f'{fn}: writes the outcome {o}, which is for later phases' for fn, s in M.NEW.items() for o in ('added', 'lost', 'held') if f"'{o}'" in s]
     # one version
     disk = [f for f in os.listdir(os.path.join(M.REPO, 'supabase', 'migrations')) if f.endswith(f'_{M.NAME}.sql')]
     if disk not in ([], [f'{V}_{M.NAME}.sql']):

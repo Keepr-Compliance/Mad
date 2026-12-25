@@ -404,12 +404,14 @@ CHECK_BODY = (
     + "  -- another person's rows, and who may write or read\n"
     + "  a := pg_temp.up('BC', 'deal_first', NULL);\n  a := pg_temp.up('BC', 'deal_price', NULL);\n"
     + P('C_owner_guard', "pg_temp.hn('BC') = 1 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501'", "jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC'))")
+    + P('C_never_added', "(SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added')",
+        "(SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added')")
     + P('C_no_api_role', "NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) x WHERE has_table_privilege(x::name, 'public.cloud_deal_history'::regclass, '" + M.ALL_PRIVS + "')"
         " OR has_sequence_privilege(x::name, 'public.cloud_deal_history_id_seq'::regclass, 'USAGE, SELECT, UPDATE')"
         " OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_add'] + "'::regprocedure, 'EXECUTE') OR has_function_privilege(x::name, '" + M.SIG['_cloud_deal_history_purge'] + "'::regprocedure, 'EXECUTE'))", "'privileges'")
     + "  -- what a later phase will write is allowed, nothing writes it yet, and an unknown outcome is refused\n"
-    + P('C_outcomes', "pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held'))",
-        "jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'other'))")
+    + P('C_outcomes', "pg_temp.outcome('AG', 'lost') = 'ok' AND pg_temp.outcome('AG', 'held') = 'ok' AND pg_temp.outcome('AG', 'added') = 'ok' AND pg_temp.outcome('AG', 'other') = '23514' AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome IN ('lost', 'held'))",
+        "jsonb_build_array(pg_temp.outcome('AG', 'lost'), pg_temp.outcome('AG', 'held'), pg_temp.outcome('AG', 'added'), pg_temp.outcome('AG', 'other'))")
     + "  -- the erasers\n"
     + "  b := pg_temp.erased('AG', 'off');\n"
     + P('C_turn_off_erases', "b -> 'left' = '0'::jsonb AND b -> 'deals' = '0'::jsonb", "b")
@@ -450,6 +452,9 @@ def mutations():
     one = "      ('party', 'identity', ARRAY[" + ', '.join(f"'{f}'" for p in M.IDENTITY for f in M.PARTS['party'][p]) + '])'
     hidden = "    ELSE\n      UPDATE public.cloud_deals SET part_meta = jsonb_set(part_meta, '{_row,version}', to_jsonb(d.version)) WHERE id = d.id AND part_meta ? '_row';\n    END IF;\n"
     outcome = "ALTER TABLE public.cloud_deal_history DROP CONSTRAINT cloud_deal_history_outcome_check;\n"
+    # a first save that writes a row of its own: the build a later phase might want, not this one
+    first = lambda ent, deal, row, by: (f"      IF {row}.version = 1 AND {M.SWITCH} THEN\n        INSERT INTO public.cloud_deal_history (owner_user_id, cloud_deal_id, entity, entity_id, part, rev, outcome, changed_by)\n"
+                                        f"        VALUES (v_uid, {deal}, '{ent}', {row}.id, 'created', 1, 'added', 'desktop:' || {by}::text);\n      END IF;\n")
     whole = A(M.part_row('deal', 'sale_price'), "('deal', 'sale_price', ARRAY['details'])")
     out = {
         'M_switch_ignored_deal': (D(M.DEAL_ON, "    v_hist := d.version > 0;\n"), ['C_off_no_history']),
@@ -458,6 +463,8 @@ def mutations():
         'M_answer_key': (D("    'restored', v_restored)));\n", "    'restored', v_restored, 'part_meta', d.part_meta)));\n"), ['C_off_same', 'C_on_same']),
         'M_first_save_kept': (D(M.DEAL_ON, M.DEAL_ON.replace('d.version > 0 AND ', '')), ['C_deal_first_none']),
         'M_first_person_kept': (Y("v_hist := v_on AND cur.version > 0;", "v_hist := v_on;"), ['C_people_first_none']),
+        'M_first_deal_added': (D(M.DEAL_ADD, M.DEAL_ADD + first('deal', 'd.id', 'd', 'v_inst')), ['C_never_added', 'C_deal_first_none']),
+        'M_first_person_added': (Y(M.PARTY_ADD, M.PARTY_ADD + first('party', 'v_deal', 'cur', 'p_source_install_id')), ['C_never_added', 'C_people_first_none']),
         'M_whole_details': (whole, ['C_deal_price_one_row']),
         'M_address_split': (A(M.part_row('deal', 'address'), ', '.join(f"('deal', '{f}', ARRAY['{f}'])" for f in M.PARTS['deal']['address'])), ['C_deal_address_one_part']),
         # the comparison dropped: a row is written for every part of every save (the likely build that compares hashes)
@@ -514,7 +521,7 @@ CALLS = {
     'c3': (['M_purge_no_copy_rule', 'M_purge_no_gone_rule', 'M_purge_no_50', 'M_purge_no_age', 'M_table_readable', 'M_add_callable', 'M_no_cascade', 'M_no_link_to_deal',
             'M_rb_on_ignored', 'M_rb_rows_ignored'], 'harness-4294-controls-3.sql'),
     'c4': (['M_identity_one_part', 'M_meta_at', 'M_withheld_company_kept', 'M_gap_ignored', 'M_gap_hidden', 'M_row_version_stale', 'M_removal_not_counted',
-            'M_lost_refused', 'M_outcome_free', 'M_sequence_usable'], 'harness-4294-controls-4.sql'),
+            'M_lost_refused', 'M_outcome_free', 'M_sequence_usable', 'M_first_deal_added', 'M_first_person_added'], 'harness-4294-controls-4.sql'),
 }
 TIMEOUT_S = 25
 

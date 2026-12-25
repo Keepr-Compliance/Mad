@@ -260,7 +260,7 @@ TABLES = ("ALTER TABLE public.cloud_release_switches ADD COLUMN deal_history boo
           "  rev               bigint NOT NULL,\n"
           "  old_value         jsonb NULL,\n"
           "  new_value         jsonb NULL,\n"
-          "  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost', 'held')),\n"
+          "  outcome           text NOT NULL CHECK (outcome IN ('changed', 'removed', 'restored', 'lost', 'held', 'added')),\n"
           "  changed_by        text NOT NULL,\n"
           "  received_at       timestamptz NOT NULL DEFAULT now(),\n"
           "  source_updated_at timestamptz NULL,\n"
@@ -315,7 +315,7 @@ HEADER = f"""-- ================================================================
 --   difference and raises floor above every revision given before, for every part, so an earlier base is never current again.
 -- RULE FOR LATER: a switch that lets deals or people be edited elsewhere (deal_edits) must require deal_history: revisions are
 --   counted only while deal_history is on.
--- Allowed now, written by nothing yet: the outcomes 'lost' and 'held' (a later version would have to replace the CHECK).
+-- Allowed now, written by nothing yet: the outcomes 'lost', 'held' and 'added' (a later version would have to replace the CHECK).
 -- New columns: cloud_deals.part_meta, cloud_deal_parties.part_meta (jsonb, default an empty object).
 -- New table cloud_deal_history: RLS on, no policy, no privilege for PUBLIC, anon, authenticated or service_role (nor on its id sequence). Its rows go
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
@@ -373,7 +373,7 @@ API = ('public', 'anon', 'authenticated', 'service_role')
 cls = lambda t: f"pg_catalog.to_regclass('public.{t}')"
 proc = lambda fn: f"pg_catalog.to_regprocedure({lit(SIG[fn])})"
 FK_DEF = 'FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES cloud_deals(id, owner_user_id) ON DELETE CASCADE'
-OUTCOME_DEF = "CHECK ((outcome = ANY (ARRAY['changed'::text, 'removed'::text, 'restored'::text, 'lost'::text, 'held'::text])))"
+OUTCOME_DEF = "CHECK ((outcome = ANY (ARRAY['changed'::text, 'removed'::text, 'restored'::text, 'lost'::text, 'held'::text, 'added'::text])))"
 ALL_PRIVS = 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
 
 
