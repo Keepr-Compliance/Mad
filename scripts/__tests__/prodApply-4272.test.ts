@@ -448,7 +448,7 @@ describe("RELEASE-LIST.txt", () => {
     expect(pins).toHaveLength(18);
     for (const m of pins) expect([m[1], pre.includes(`\n    ('${m[1]}', '${m[2]}')`)]).toEqual([m[1], true]);
     const terms = (text: string) => text.slice(text.indexOf("term(k, ok) AS (VALUES\n"), text.indexOf("\nbad(d) AS (")).split("\n").slice(1)
-      .map((l) => (/^ {4}\('[^']*', (.*?)\)\)?,$/.exec(l) as RegExpExecArray)[1]);
+      .map((l, i, all) => (/^ {4}\('[^']*', (.*)\),$/.exec(i === all.length - 1 ? l.replace(/\)\),$/, "),") : l) as RegExpExecArray)[1]);
     const term = (text: string, expr: string) => terms(text).some((x) => x.includes(expr));
     expect([terms(pre).length, terms(post).length]).toEqual([10, 5]);
     // whole terms, so nothing can be added to one that makes it always hold
