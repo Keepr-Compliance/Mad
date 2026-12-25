@@ -4,6 +4,7 @@
  * not approved yet. The BACKLOG-4276 PR-3 entries (TEAM-*: the team tools' texts, the approval page's team wording
  * (version 4) and the team connect e-mail line) are drafts, not approved yet. So are the BACKLOG-4276 PR-4 entries
  * (TEAM-S*: the brokerage switch card (TEAM-S4 is registered but not served); TEAM-N1: the agents' notice, not served yet).
+ * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): G-1..G-38 approved on 2026-12-25; G-39 is not approved yet.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -21,6 +22,8 @@ export interface PendingText {
   /** Where the text is served (one place). */
   readonly servedAt: string;
   readonly text: string;
+  /** The form for exactly one, when the text counts something. */
+  readonly one?: string;
   readonly approved: boolean;
 }
 
@@ -82,6 +85,46 @@ export const PENDING_WORDING: {
   readonly ai_team_switch_unconfirmed: PendingText;
   readonly ai_team_switch_failed: PendingText;
   readonly ai_team_agent_notice: PendingText;
+  // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). G-1..G-38 approved by the owner on 2026-12-25; G-39 is NOT approved
+  readonly groups_title: PendingText;
+  readonly groups_line: PendingText;
+  readonly groups_empty: PendingText;
+  readonly groups_add: PendingText;
+  readonly groups_window_line: PendingText;
+  readonly groups_name_label: PendingText;
+  readonly groups_first_notice: PendingText;
+  readonly groups_edit: PendingText;
+  readonly groups_part_reviewer: PendingText;
+  readonly groups_not_listed: PendingText;
+  readonly groups_agent_count: PendingText;
+  readonly groups_reviewers: PendingText;
+  readonly groups_no_reviewer: PendingText;
+  readonly groups_archive: PendingText;
+  readonly groups_archive_title: PendingText;
+  readonly groups_archive_line: PendingText;
+  readonly groups_archive_last_line: PendingText;
+  readonly groups_column: PendingText;
+  readonly groups_filter_all: PendingText;
+  readonly groups_none: PendingText;
+  readonly groups_name_reviewer: PendingText;
+  readonly groups_card_line: PendingText;
+  readonly groups_menu: PendingText;
+  readonly groups_person_title: PendingText;
+  readonly groups_person_add: PendingText;
+  readonly groups_person_choose: PendingText;
+  readonly groups_agent_ungrouped: PendingText;
+  readonly groups_broker_ungrouped: PendingText;
+  readonly groups_err_name: PendingText;
+  readonly groups_err_name_taken: PendingText;
+  readonly groups_err_people_not_saved: PendingText;
+  readonly groups_err_member_gone: PendingText;
+  readonly groups_err_archived: PendingText;
+  readonly groups_err_not_allowed: PendingText;
+  readonly groups_err_too_many: PendingText;
+  readonly groups_load_failed: PendingText;
+  readonly groups_filter_label: PendingText;
+  readonly groups_part_label: PendingText;
+  readonly groups_err_changed: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -408,5 +451,245 @@ export const PENDING_WORDING: {
     servedAt: 'NOT SERVED YET: the one-time notice to a brokerage\'s agents when the switch is turned on. No notice queue or sender exists for it; a later PR adds them',
     text: 'Your brokerage turned on AI team tools. Its admins and brokers can now use an AI app to read the deals you submit for review.',
     approved: true,
+  },
+  // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
+  // Read through lib/groups/texts.ts. Seen by a brokerage's admins and IT admins only.
+  groups_title: {
+    id: 'G-1',
+    servedAt: 'lib/groups/texts.ts; Settings: title of the new card, always there',
+    text: 'Groups',
+    approved: true,
+  },
+  groups_line: {
+    id: 'G-2',
+    servedAt: 'lib/groups/texts.ts; Settings: line under the card title',
+    text: 'Reviewers see the deals submitted by people in their groups. Admins see all deals.',
+    approved: true,
+  },
+  groups_empty: {
+    id: 'G-3',
+    servedAt: 'lib/groups/texts.ts; Settings: when the brokerage has no active group, above any archived ones',
+    text: 'There are no active groups. Brokers see the deals of every agent.',
+    approved: true,
+  },
+  groups_add: {
+    id: 'G-4',
+    servedAt: 'lib/groups/texts.ts; Settings: button on the card, and the title of the window it opens',
+    text: 'Add group',
+    approved: true,
+  },
+  groups_window_line: {
+    id: 'G-5',
+    servedAt: 'lib/groups/texts.ts; Add and Edit group window: line under the title',
+    text: 'Pick agents, and the brokers or admins who review their deals.',
+    approved: true,
+  },
+  groups_name_label: {
+    id: 'G-6',
+    servedAt: 'lib/groups/texts.ts; Add and Edit group window: label of the name field',
+    text: 'Group name',
+    approved: true,
+  },
+  groups_first_notice: {
+    id: 'G-7',
+    servedAt: 'lib/groups/texts.ts; Add group window, above the buttons, only while the brokerage has no active group',
+    text: 'When you save this group, brokers will see only the deals of people in their own groups. A broker in no group sees only their own deals. Agents in no group are seen only by admins.',
+    approved: true,
+  },
+  groups_edit: {
+    id: 'G-8',
+    servedAt: 'lib/groups/texts.ts; Title of the window for an existing group',
+    text: 'Edit group',
+    approved: true,
+  },
+  groups_part_reviewer: {
+    id: 'G-9',
+    servedAt: 'lib/groups/texts.ts; Group windows: the choice next to "Agent" for a broker or an admin',
+    text: 'Reviewer',
+    approved: true,
+  },
+  groups_not_listed: {
+    id: 'G-10',
+    servedAt: 'lib/groups/texts.ts; Add and Edit group window: line under "Add a person"',
+    text: 'Not listed? People appear here after they accept their invite.',
+    approved: true,
+  },
+  groups_agent_count: {
+    id: 'G-11',
+    servedAt: 'lib/groups/texts.ts; Settings: under each group name. For one: "1 agent"',
+    text: '{n} agents',
+    one: '1 agent',
+    approved: true,
+  },
+  groups_reviewers: {
+    id: 'G-12',
+    servedAt: 'lib/groups/texts.ts; Settings: beside each group. For one: "Reviewer: {name}". Three names, then "+2 more"',
+    text: 'Reviewers: {names}',
+    one: 'Reviewer: {name}',
+    approved: true,
+  },
+  groups_no_reviewer: {
+    id: 'G-13',
+    servedAt: 'lib/groups/texts.ts; Settings: beside a group that has no reviewer',
+    text: 'No reviewer yet',
+    approved: true,
+  },
+  groups_archive: {
+    id: 'G-14',
+    servedAt: 'lib/groups/texts.ts; Edit group window: button, and the confirm button of the question that follows',
+    text: 'Archive group',
+    approved: true,
+  },
+  groups_archive_title: {
+    id: 'G-15',
+    servedAt: 'lib/groups/texts.ts; Title of the archive question',
+    text: 'Archive {group}?',
+    approved: true,
+  },
+  groups_archive_line: {
+    id: 'G-16',
+    servedAt: 'lib/groups/texts.ts; Archive question, while another group stays active',
+    text: 'Its reviewers stop seeing deals through this group. You cannot restore it.',
+    approved: true,
+  },
+  groups_archive_last_line: {
+    id: 'G-17',
+    servedAt: 'lib/groups/texts.ts; Archive question, for the last active group',
+    text: 'This is your last group. Brokers will see the deals of every agent again. You cannot restore it.',
+    approved: true,
+  },
+  groups_column: {
+    id: 'G-18',
+    servedAt: 'lib/groups/texts.ts; Users: column title. On a phone: name of the filter',
+    text: 'Group',
+    approved: true,
+  },
+  groups_filter_all: {
+    id: 'G-19',
+    servedAt: 'lib/groups/texts.ts; Users: first choice of the Group filter',
+    text: 'All Groups',
+    approved: true,
+  },
+  groups_none: {
+    id: 'G-20',
+    servedAt: 'lib/groups/texts.ts; Users: badge on an agent or a broker who is in no active group, and a choice in the Group filter',
+    text: 'No group',
+    approved: true,
+  },
+  groups_name_reviewer: {
+    id: 'G-21',
+    servedAt: 'lib/groups/texts.ts; Users: in the Group column, when the person reviews that group',
+    text: '{group} (reviewer)',
+    approved: true,
+  },
+  groups_card_line: {
+    id: 'G-22',
+    servedAt: 'lib/groups/texts.ts; Users, card view and phone. For one: "Group: {name}"',
+    text: 'Groups: {names}',
+    one: 'Group: {name}',
+    approved: true,
+  },
+  groups_menu: {
+    id: 'G-23',
+    servedAt: 'lib/groups/texts.ts; Users: choice in a person\'s three-dot menu, once a group exists',
+    text: 'Edit Groups',
+    approved: true,
+  },
+  groups_person_title: {
+    id: 'G-24',
+    servedAt: 'lib/groups/texts.ts; Title of the window that choice opens',
+    text: 'Edit Groups for {name}',
+    approved: true,
+  },
+  groups_person_add: {
+    id: 'G-25',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window: label of the picker',
+    text: 'Add to a group',
+    approved: true,
+  },
+  groups_person_choose: {
+    id: 'G-26',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window: text inside the empty picker',
+    text: 'Choose a group',
+    approved: true,
+  },
+  groups_agent_ungrouped: {
+    id: 'G-27',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window, while an agent has no group',
+    text: 'Only admins see this agent\'s deals.',
+    approved: true,
+  },
+  groups_broker_ungrouped: {
+    id: 'G-28',
+    servedAt: 'lib/groups/texts.ts; Edit Groups window, while a broker has no group',
+    text: 'This broker sees only their own deals.',
+    approved: true,
+  },
+  groups_err_name: {
+    id: 'G-29',
+    servedAt: 'lib/groups/texts.ts; Group windows: the name is empty or too long',
+    text: 'Enter a name of 1 to 80 characters.',
+    approved: true,
+  },
+  groups_err_name_taken: {
+    id: 'G-30',
+    servedAt: 'lib/groups/texts.ts; Group windows: another active group has this name',
+    text: 'A group with this name already exists.',
+    approved: true,
+  },
+  groups_err_people_not_saved: {
+    id: 'G-31',
+    servedAt: 'lib/groups/texts.ts; Add group window: the first step worked and the second failed',
+    text: 'The group was created, but its people were not saved. Try again.',
+    approved: true,
+  },
+  groups_err_member_gone: {
+    id: 'G-32',
+    servedAt: 'lib/groups/texts.ts; Group windows: a person was removed meanwhile',
+    text: 'Someone in this list is no longer in your brokerage. Reload the page.',
+    approved: true,
+  },
+  groups_err_archived: {
+    id: 'G-33',
+    servedAt: 'lib/groups/texts.ts; Group windows: another admin archived it meanwhile',
+    text: 'This group was archived. Reload the page.',
+    approved: true,
+  },
+  groups_err_not_allowed: {
+    id: 'G-34',
+    servedAt: 'lib/groups/texts.ts; Group windows: the person lost their admin role meanwhile',
+    text: 'You cannot change groups for this brokerage. Reload the page.',
+    approved: true,
+  },
+  groups_err_too_many: {
+    id: 'G-35',
+    servedAt: 'lib/groups/texts.ts; Group windows: more than 500 people chosen',
+    text: 'A group can have up to 500 people.',
+    approved: true,
+  },
+  groups_load_failed: {
+    id: 'G-36',
+    servedAt: 'lib/groups/texts.ts; Settings: inside the card. Users: above the list, and the Group column stays away',
+    text: 'Groups could not be loaded.',
+    approved: true,
+  },
+  groups_filter_label: {
+    id: 'G-37',
+    servedAt: 'lib/groups/texts.ts; Users: name of the desktop Group filter (screen reader only)',
+    text: 'Filter by group',
+    approved: true,
+  },
+  groups_part_label: {
+    id: 'G-38',
+    servedAt: 'lib/groups/texts.ts; Group windows: name of the Agent or Reviewer choice (screen reader only)',
+    text: 'Role for {name} in {group}',
+    approved: true,
+  },
+  // Not one of the 38 texts of the approved design: a draft, NOT approved.
+  groups_err_changed: {
+    id: 'G-39',
+    servedAt: 'lib/groups/texts.ts; group windows: someone else changed the group while the window was open (nothing is overwritten)',
+    text: 'Someone changed this group while you were editing. Close this window and open it again.',
+    approved: false,
   },
 };

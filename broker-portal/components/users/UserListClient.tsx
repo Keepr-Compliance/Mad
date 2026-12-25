@@ -16,7 +16,7 @@ import { useState, useMemo, useCallback } from 'react';
 import { LayoutGrid, List, Plus, Users } from 'lucide-react';
 // Checkbox kept on design-system (native input; @keepr/ui's is Radix — Tier-2).
 import { Checkbox } from '@keepr/design-system';
-import { Button } from '@keepr/ui';
+import { AlertBanner, Button } from '@keepr/ui';
 import UserCard from './UserCard';
 import UserTableRow from './UserTableRow';
 import UserSearchFilter from './UserSearchFilter';
@@ -29,6 +29,7 @@ import RemoveUserModal from './RemoveUserModal';
 import ReactivateUserModal from './ReactivateUserModal';
 import UnassignLicenseModal from './UnassignLicenseModal';
 import OutOfLicensesNotice from './OutOfLicensesNotice';
+import EditGroupsModal from './EditGroupsModal';
 import { EmptyState, SearchIcon } from '@/components/ui/EmptyState';
 import { formatUserDisplayName } from '@/lib/utils/userDisplay';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -37,8 +38,12 @@ import { setMemberLicense } from '@/lib/actions/memberLicense';
 import type { MemberLicenseAction } from '@/lib/users/memberLicenseActions';
 import { useRouter } from 'next/navigation';
 import type { OrganizationMember, Role } from '@/lib/types/users';
+import { canEditGroupsOf, groupsOfMember, isUngrouped, liveGroups, type BrokerageGroup, type MemberGroups } from '@/lib/groups/model';
+import { GROUP_TEXT } from '@/lib/groups/texts';
 
 type ViewMode = 'cards' | 'list';
+
+const NO_GROUPS: BrokerageGroup[] = [];
 
 interface UserListClientProps {
   initialMembers: OrganizationMember[];
@@ -50,6 +55,10 @@ interface UserListClientProps {
   /** BACKLOG-3851 PR-2g: the organization has a free licence (null = not known). */
   orgHasFreeSeat?: boolean | null;
   readOnly?: boolean;
+  /** BACKLOG-4293: the brokerage's groups. Without an active one this page is as it was before groups. */
+  groups?: BrokerageGroup[];
+  /** BACKLOG-4293: the groups could not be read: says so, and shows no Group column. */
+  groupsFailed?: boolean;
 }
 
 export default function UserListClient({
@@ -60,10 +69,13 @@ export default function UserListClient({
   organizationName = null,
   orgHasFreeSeat = null,
   readOnly = false,
+  groups = NO_GROUPS,
+  groupsFailed = false,
 }: UserListClientProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [groupChoice, setGroupChoice] = useState<string>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
@@ -73,6 +85,7 @@ export default function UserListClient({
   const [removeMember, setRemoveMember] = useState<OrganizationMember | null>(null);
   const [, setResendingId] = useState<string | null>(null);
   const [resendResult, setResendResult] = useState<{ memberId: string; success: boolean; error?: string } | null>(null);
+  const [groupsMember, setGroupsMember] = useState<OrganizationMember | null>(null);
   // BACKLOG-3851: licence actions and the out-of-licenses prompt.
   const router = useRouter();
   const [reactivateMember, setReactivateMember] = useState<OrganizationMember | null>(null);
@@ -119,9 +132,26 @@ export default function UserListClient({
     else setReactivateMember(member);
   }, [handleAssign]);
 
+  const activeGroups = useMemo(() => liveGroups(groups), [groups]);
+  const hasGroups = activeGroups.length > 0;
+  const groupOptions = useMemo(
+    () => [
+      { value: 'all', label: GROUP_TEXT.allGroups },
+      ...activeGroups.map((g) => ({ value: g.id, label: g.name })),
+      { value: 'none', label: GROUP_TEXT.noGroup },
+    ],
+    [activeGroups]
+  );
+  // A chosen group that was archived meanwhile is no longer a choice.
+  const groupFilter = hasGroups && groupOptions.some((o) => o.value === groupChoice) ? groupChoice : 'all';
+  const memberGroups = (member: OrganizationMember): MemberGroups | undefined =>
+    hasGroups ? { list: groupsOfMember(member, activeGroups), ungrouped: isUngrouped(member, activeGroups) } : undefined;
+  const editGroupsOf = (member: OrganizationMember) =>
+    canEditGroupsOf(member, activeGroups) ? () => setGroupsMember(member) : undefined;
+
   // The one match rule, shared by the list and by the phone sheets' "Show N".
   const matchesMember = useCallback(
-    (member: OrganizationMember, search: string, role: string, status: string) => {
+    (member: OrganizationMember, search: string, role: string, status: string, group: string) => {
       const searchLower = search.toLowerCase();
       const displayName =
         member.user?.display_name ||
@@ -139,25 +169,32 @@ export default function UserListClient({
       const matchesRole = role === 'all' || member.role === role;
       const matchesStatus = status === 'all' || member.license_status === status;
 
-      return matchesSearch && matchesRole && matchesStatus;
+      const matchesGroup =
+        group === 'all' ||
+        (group === 'none'
+          ? isUngrouped(member, activeGroups)
+          : groupsOfMember(member, activeGroups).some((g) => g.id === group));
+
+      return matchesSearch && matchesRole && matchesStatus && matchesGroup;
     },
-    []
+    [activeGroups]
   );
 
   const filteredMembers = useMemo(
-    () => initialMembers.filter((m) => matchesMember(m, searchQuery, roleFilter, statusFilter)),
-    [initialMembers, searchQuery, roleFilter, statusFilter, matchesMember]
+    () => initialMembers.filter((m) => matchesMember(m, searchQuery, roleFilter, statusFilter, groupFilter)),
+    [initialMembers, searchQuery, roleFilter, statusFilter, groupFilter, matchesMember]
   );
 
   const countFor = useCallback(
-    (role: string, status: string) =>
-      initialMembers.filter((m) => matchesMember(m, searchQuery, role, status)).length,
+    (role: string, status: string, group: string = 'all') =>
+      initialMembers.filter((m) => matchesMember(m, searchQuery, role, status, group)).length,
     [initialMembers, searchQuery, matchesMember]
   );
 
   const hasFilters =
-    searchQuery !== '' || roleFilter !== 'all' || statusFilter !== 'all';
-  const hasChipFilters = roleFilter !== 'all' || statusFilter !== 'all';
+    searchQuery !== '' || roleFilter !== 'all' || statusFilter !== 'all' || groupFilter !== 'all';
+  const hasChipFilters = roleFilter !== 'all' || statusFilter !== 'all' || groupFilter !== 'all';
+  const groupControl = hasGroups ? { value: groupFilter, onChange: setGroupChoice, options: groupOptions } : undefined;
   const canManage =
     !readOnly && (currentUserRole === 'admin' || currentUserRole === 'it_admin');
 
@@ -257,6 +294,9 @@ export default function UserListClient({
         </div>
       )}
 
+      {/* BACKLOG-4293 */}
+      {groupsFailed && <AlertBanner variant="destructive">{GROUP_TEXT.loadFailed}</AlertBanner>}
+
       <UserPhoneFilters
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -268,7 +308,9 @@ export default function UserListClient({
         total={initialMembers.length}
         countFor={countFor}
         hasFilters={hasChipFilters}
+        group={groupControl}
         onClearAll={() => {
+          setGroupChoice('all');
           setRoleFilter('all');
           setStatusFilter('all');
         }}
@@ -283,6 +325,7 @@ export default function UserListClient({
           onRoleChange={setRoleFilter}
           statusFilter={statusFilter}
           onStatusChange={setStatusFilter}
+          group={groupControl}
         />
       </div>
 
@@ -321,6 +364,8 @@ export default function UserListClient({
                   onRemove={setRemoveMember}
                   callerRole={currentUserRole}
                   onLicenseAction={handleLicenseAction}
+                  groups={memberGroups(member)}
+                  onEditGroups={editGroupsOf(member)}
                 />
               ))}
             </div>
@@ -338,6 +383,7 @@ export default function UserListClient({
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">User</th>
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Role</th>
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                    {hasGroups && <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{GROUP_TEXT.column}</th>}
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Joined</th>
                     {canManage && <th className="w-12 px-4 py-3" />}
                   </tr>
@@ -357,6 +403,8 @@ export default function UserListClient({
                       onRemove={() => setRemoveMember(member)}
                       callerRole={currentUserRole}
                       onLicenseAction={(action) => handleLicenseAction(member, action)}
+                      groups={memberGroups(member)}
+                      onEditGroups={editGroupsOf(member)}
                     />
                   ))}
                 </tbody>
@@ -425,6 +473,17 @@ export default function UserListClient({
           onClose={() => setUnassignMember(null)}
           memberId={unassignMember.id}
           memberName={formatUserDisplayName(unassignMember.user ?? null, unassignMember.invited_email)}
+        />
+      )}
+
+      {/* BACKLOG-4293: Edit Groups */}
+      {groupsMember?.user_id && (
+        <EditGroupsModal
+          userId={groupsMember.user_id}
+          memberName={formatUserDisplayName(groupsMember.user ?? null, groupsMember.invited_email)}
+          role={groupsMember.role}
+          groups={activeGroups}
+          onClose={() => setGroupsMember(null)}
         />
       )}
 

@@ -7,12 +7,17 @@
  * ("Showing X of Y users", Invite user, Clear filters) from @keepr/ui, with a
  * bottom sheet per filter. State stays in UserListClient; this only presents it.
  * The filters and their options are the desktop ones (UserSearchFilter).
+ *
+ * BACKLOG-4293: PhoneFilterBar holds two named filters, so the Group filter is
+ * the kit's FilterButton in the bar's square `trailing` slot, with the same
+ * bottom sheet. No side padding: the count and the icon must fit 44px.
  */
 
 import { useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
-import { BottomSheet, Button, PhoneClearFilters, PhoneFilterBar, PhoneResultsRow } from '@keepr/ui';
+import { BottomSheet, Button, FilterButton, PhoneClearFilters, PhoneFilterBar, PhoneResultsRow } from '@keepr/ui';
 import { ROLE_LABELS, LICENSE_STATUS_LABELS } from '@/lib/types/users';
+import { GROUP_TEXT } from '@/lib/groups/texts';
 
 export const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'all', label: 'All Roles' },
@@ -34,8 +39,10 @@ interface Props {
   /** Members matching (X) and all members (Y). */
   shown: number;
   total: number;
-  /** Members that would match a role and status, with the search applied. */
-  countFor: (role: string, status: string) => number;
+  /** Members that would match a role, status and group, with the search applied. */
+  countFor: (role: string, status: string, group?: string) => number;
+  /** BACKLOG-4293: present when the brokerage has an active group. */
+  group?: { value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }> };
   hasFilters: boolean;
   onClearAll: () => void;
   /** Present only when the viewer may invite. */
@@ -46,17 +53,27 @@ function usersText(n: number): string {
   return `${n} user${n === 1 ? '' : 's'}`;
 }
 
+type Sheet = 'role' | 'status' | 'group';
+
 export default function UserPhoneFilters(p: Props) {
-  const [sheet, setSheet] = useState<'role' | 'status' | null>(null);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
   const [pending, setPending] = useState('all');
 
-  function open(which: 'role' | 'status') {
-    setPending(which === 'role' ? p.roleFilter : p.statusFilter);
+  const group = p.group?.value ?? 'all';
+
+  function open(which: Sheet) {
+    setPending(which === 'role' ? p.roleFilter : which === 'status' ? p.statusFilter : group);
     setSheet(which);
   }
 
-  const options = sheet === 'status' ? STATUS_OPTIONS : ROLE_OPTIONS;
-  const shownInSheet = sheet === 'role' ? p.countFor(pending, p.statusFilter) : p.countFor(p.roleFilter, pending);
+  const options = sheet === 'status' ? STATUS_OPTIONS : sheet === 'group' ? (p.group?.options ?? []) : ROLE_OPTIONS;
+  const sheetTitle = sheet === 'status' ? 'Status' : sheet === 'group' ? GROUP_TEXT.column : 'Role';
+  const countIn = (value: string) =>
+    sheet === 'role'
+      ? p.countFor(value, p.statusFilter, group)
+      : sheet === 'group'
+        ? p.countFor(p.roleFilter, p.statusFilter, value)
+        : p.countFor(p.roleFilter, value, group);
   const label = (opts: typeof ROLE_OPTIONS, v: string) => opts.find((o) => o.value === v)?.label ?? v;
 
   const action: ReactNode = (
@@ -98,6 +115,17 @@ export default function UserPhoneFilters(p: Props) {
           onClick: () => open('status'),
         },
       ]}
+      trailing={
+        p.group ? (
+          <FilterButton
+            label={GROUP_TEXT.column}
+            count={group === 'all' ? 0 : 1}
+            expanded={sheet === 'group'}
+            onClick={() => open('group')}
+            className="px-0"
+          />
+        ) : undefined
+      }
       results={
         <PhoneResultsRow
           shown={p.shown}
@@ -110,7 +138,7 @@ export default function UserPhoneFilters(p: Props) {
       <BottomSheet
         open={sheet !== null}
         onOpenChange={(o) => !o && setSheet(null)}
-        title={sheet === 'status' ? 'Status' : 'Role'}
+        title={sheetTitle}
         headerAction={
           <button
             type="button"
@@ -126,17 +154,18 @@ export default function UserPhoneFilters(p: Props) {
             onClick={() => {
               if (sheet === 'role') p.onRoleChange(pending);
               if (sheet === 'status') p.onStatusChange(pending);
+              if (sheet === 'group') p.group?.onChange(pending);
               setSheet(null);
             }}
             className="flex min-h-12 w-full items-center justify-center rounded-lg bg-primary-600 text-base font-semibold text-white"
           >
-            Show {usersText(shownInSheet)}
+            Show {usersText(countIn(pending))}
           </button>
         }
       >
         {sheet ? (
           <fieldset className="divide-y divide-gray-100 overflow-hidden rounded-lg border border-gray-200">
-            <legend className="sr-only">{sheet === 'status' ? 'Status' : 'Role'}</legend>
+            <legend className="sr-only">{sheetTitle}</legend>
             {options.map((o) => (
               <label
                 key={o.value}
@@ -153,7 +182,7 @@ export default function UserPhoneFilters(p: Props) {
                 />
                 <span className="flex-1 truncate">{o.label}</span>
                 <span className="text-sm text-gray-500">
-                  {sheet === 'role' ? p.countFor(o.value, p.statusFilter) : p.countFor(p.roleFilter, o.value)}
+                  {countIn(o.value)}
                 </span>
               </label>
             ))}
