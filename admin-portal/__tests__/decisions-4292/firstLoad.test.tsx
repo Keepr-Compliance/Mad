@@ -239,6 +239,17 @@ describe('the text of an error never reaches the page', () => {
     expect(!!retryButton()).toBe(sentence === LOAD_FAILED_TEXT);
   });
 
+  it.each(pages)('%s: "Try again" makes the call again', async (_p, fn, ui) => {
+    resetRpc({ ...answers, [fn]: fail(FX.err_key_with_text) });
+    render(ui());
+    await flush(1_000);
+    const before = calls(fn);
+    fireEvent.click(retryButton() as HTMLElement);
+    await flush(1_000);
+    expect(calls(fn)).toBeGreaterThan(before);
+    expect(retryButton()).toBeTruthy();
+  });
+
   const malformed: Array<[string, unknown]> = [
     ['null', null],
     ['a string', 'nope'],

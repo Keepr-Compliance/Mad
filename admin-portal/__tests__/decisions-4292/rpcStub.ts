@@ -30,6 +30,8 @@ export function stubClient() {
     auth: { getSession: async () => ({ data: { session: rpcState.session }, error: null }) },
     rpc: async (fn: string, params?: Record<string, unknown>) => {
       rpcState.calls.push({ fn, params });
+      // Ends an endless retry with a failing test instead of a hanging run.
+      if (rpcState.calls.length > 300) return { data: null, error: { message: 'stub: more than 300 calls' } };
       const h = rpcState.handlers[fn];
       return h ? h(params) : { data: null, error: null };
     },
