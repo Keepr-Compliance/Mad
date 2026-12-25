@@ -384,6 +384,46 @@ describe("SF-1: polls reuse the address; Settings open and Open read it again", 
   });
 });
 
+// ------------------------------------------------------------ BACKLOG-4297: the brokerage's request and its timer
+
+describe("BACKLOG-4297: the brokerage request ends after 5 s", () => {
+  const PROBE = { service: "on", address: "x" } as const;
+  const TODAY = { success: true, service: "on", address: "x", connected: { claude: false, chatgpt: false } };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  // the two ways an aborted request can come back: supabase-js returns an error; another transport may throw
+  it.each<[string, "returns" | "throws"]>([
+    ["the aborted request comes back as an error", "returns"],
+    ["the aborted request throws", "throws"],
+  ])("%s: its signal is aborted at 5 s, not before, and nothing is said to be off", async (_label, shape) => {
+    const signals: AbortSignal[] = [];
+    const client = new CloudClient(async (fn, _args, signal) => {
+      if (fn === "mcp_list_my_connections") return listOk([]);
+      signals.push(signal);
+      return new Promise<RpcResponse>((resolve, reject) => {
+        signal.addEventListener("abort", () =>
+          shape === "returns" ? resolve({ data: null, error: { code: "" }, status: 0 }) : reject(new Error("aborted")),
+        );
+      });
+    }, 30_000);
+    const p = aiAppsStatus({ ...harness().deps, client }, PROBE);
+    await jest.advanceTimersByTimeAsync(BROKERAGE_ANSWER_TIMEOUT_MS - 1);
+    expect(signals.map((s) => s.aborted)).toEqual([false]);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+    expect(await p).toStrictEqual(TODAY);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("an answer in time leaves no timer behind", async () => {
+    const h = harness({ rpc: (fn) => (fn === "mcp_list_my_connections" ? listOk([]) : { data: { ok: true, allowed: false }, error: null, status: 200 }) });
+    expect(await aiAppsStatus(h.deps, PROBE)).toStrictEqual({ ...TODAY, brokerageOff: true });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
 // ------------------------------------------------------------ BACKLOG-4297: the brokerage has turned connections off
 // No database has get_my_ai_connections_allowed yet: its answers follow the plan (pm_comments daa133c3), not a capture.
 

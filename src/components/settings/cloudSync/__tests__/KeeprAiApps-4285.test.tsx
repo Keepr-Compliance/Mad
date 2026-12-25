@@ -498,6 +498,12 @@ describe("KeeprAiApps", () => {
       expect(line()).toBe(LINE);
     });
 
+    it("it also comes before the AI connection switched off on the server", async () => {
+      svc.aiAppsStatus.mockResolvedValue(off({ ...NONE, service: "off", address: null }));
+      await mount();
+      expect(line()).toBe(LINE);
+    });
+
     it("AI apps unavailable in this build stays first", async () => {
       await mount({ ...VIEW, aiAppsAvailable: false });
       expect(line()).toBe(C.aiOff);

@@ -34,7 +34,7 @@ export const MCP_PATH = "/api/mcp";
 export const METADATA_TIMEOUT_MS = 10_000;
 export const METADATA_BODY_CAP = 16 * 1024;
 const RESOURCE_MAX_CHARS = 200;
-/** The longest the status waits for the brokerage's answer; the list may still take its own time. */
+/** The longest the brokerage's answer is waited for, and its request kept open; the list may still take its own time. */
 export const BROKERAGE_ANSWER_TIMEOUT_MS = 5_000;
 
 /** The subset of fetch this module uses (Electron `net.fetch` in production). */
@@ -169,7 +169,7 @@ export async function brokerageTurnedOff(client: CloudClient): Promise<boolean> 
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), BROKERAGE_ANSWER_TIMEOUT_MS);
     });
-    const res = await Promise.race([client.call("get_my_ai_connections_allowed", {}), late]);
+    const res = await Promise.race([client.call("get_my_ai_connections_allowed", {}, BROKERAGE_ANSWER_TIMEOUT_MS), late]);
     if (res === null || res.kind !== "ok") return false;
     return Object.keys(res.body).length === 2 && res.body.ok === true && res.body.allowed === false;
   } catch {
