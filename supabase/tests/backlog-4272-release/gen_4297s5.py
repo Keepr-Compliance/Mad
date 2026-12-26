@@ -7,7 +7,7 @@ Writes and checks, in this folder:
                             card's conditions, and the settings the last cumulative post-check pins (cut from that file).
   check-c03-, -c05-, -c06-, -c08-, -c09-4297s5.sql   reads, raise: the kit's post-check of that version, every pre-check term of the
                             next one, the conditions, one transaction wrote it all.
-  postread-4297s5.sql       read, raises: the ledger, the thirteen replaced functions with EXECUTE per role, the conditions.
+  postread-4297s5.sql       read, raises: the ledger, the thirteen replaced functions with their access lists, the conditions.
   survey-*-4297s5.sql       the seven reads again, word for word, answering the red terms in a row instead of raising: listed first, on an arm of
                             their own (tracker rows 8f1776ba, c405d1ba). Read-only on any database; expected-reads-4297s5.txt says what each answers on the hosted test database and on production.
   rollback-preread-4297s5-*.sql, rollback-guarded-*.sql, marker-read-4297s5.sql, readback-4297s5.sql   never listed.
@@ -23,6 +23,7 @@ import functools
 import json
 import os
 import re
+import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -83,7 +84,7 @@ for _v, _n in zip(VERSIONS, (*VERSIONS[1:], None)):
     ENTRIES.append(('read', CHECK[_v], f'card check of {_v}, and the pre-check of {_n}; raises') if _n else ('read', KITPOST[_v], f"the kit's own post-check of {_v}; raises"))
     ENTRIES.append(('read', PER[_v], f'cumulative post-check of {_v}; raises'))
     if not _n:
-        ENTRIES.append(('read', POSTREAD, 'post-read: ledger, the thirteen replaced functions, EXECUTE per role, the conditions; raises'))
+        ENTRIES.append(('read', POSTREAD, 'post-read: ledger, the thirteen replaced functions, their access lists, the conditions; raises'))
     ENTRIES.append(('read', FIN[_v], f'cumulative post-check, state through {_v}; raises'))
 B_FIRST = [p for _, p, _ in ENTRIES].index(APPLY[MOVE]) - 1
 SITTINGS = {'reads': ENTRIES[:A_FIRST], '5A': ENTRIES[A_FIRST:B_FIRST], '5B': ENTRIES[B_FIRST:]}
@@ -240,14 +241,22 @@ def replaced():
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def final_rights():
+    """{(signature, role): 'true' | 'false'}: whether the function's own access list names the role, as the last final pins it"""
+    return {(s, r): w for s, r, w in re.findall(r"^    \('(public\.\w+\([^']*\))', '(\w+)', '(true|false)', 'function execute api role'\)", rt(FIN[DISC]), re.M)}
+
+
+def execute_term(s, r, want):
+    """an entry of the function's own access list that names the role: what the finals read. A right that comes through a membership is not in it. No function: red"""
+    grantee = '0' if r == 'PUBLIC' else f"pg_catalog.to_regrole('{r}')::oid"
+    return (f"{s} EXECUTE granted to {r} itself: {want}",
+            f"(SELECT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a WHERE a.privilege_type = 'EXECUTE' AND a.grantee = {grantee})"
+            f" FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{s}')) IS {want.upper()}")
+
+
 def execute_terms():
-    t, out = rt(FIN[DISC]), []
-    for _, s, _ in replaced():
-        for r in ROLES:
-            m = re.search(rf"^    \({re.escape(sql_lit(s))}, '{r}', '(true|false)', 'function execute api role'\)", t, re.M)
-            assert m, (s, r)
-            out.append((f"{s} execute {r}: {m.group(1)}", f"has_function_privilege('{r.lower()}', pg_catalog.to_regprocedure('{s}'), 'EXECUTE') = {m.group(1)}"))
-    return out
+    return [execute_term(s, r, final_rights()[s, r]) for _, s, _ in replaced() for r in ROLES]
 
 
 def same_tx(v):
@@ -386,7 +395,7 @@ def check_text(v):
 def postread_text():
     return raising_read(POSTREAD, f"-- README.md: read after the last apply and its post-checks; read-only.\n"
                         f"-- Guards: the ledger ends at {DISC} with {rows_after(DISC)} rows; one transaction wrote each migration; the thirteen replaced\n"
-                        "-- functions have the new bodies, and EXECUTE per role is what it was; one rule's text; the card's conditions.\n", 'POSTREAD 4297S5', postread_terms(), DISC)
+                        "-- functions have the new bodies, and their access lists name the same roles; one rule's text; the card's conditions.\n", 'POSTREAD 4297S5', postread_terms(), DISC)
 
 
 def rb_preread_text(v):
@@ -532,6 +541,9 @@ A final describes the state through one version. It is read right after that ver
 - **P10.** The seven reads were answered as expected by the hosted test database (state `test-10`), any difference explained; and by production, as entries {seq(0)} to
   {seq(A_FIRST - 1)}, on the day of 5A and before it.
 
+- **P11.** Nobody switches the erase job to live from {a[TRIM]} on until the read-backs of this release are done, the one after the main merge included. The reads do not
+  prevent it: they look at the runs on record, so they only notice a live run afterwards.
+
 ### Conditions every read holds
 
 | condition | where | when it does not hold |
@@ -543,7 +555,7 @@ A final describes the state through one version. It is read right after that ver
 | brokerages with AI app connections off: 0 | every read | stop |
 | no plan row of the key, enabled or not; no plan created and no plan feature saved since {a[SWITCH]} | from {at(CHECK[SWITCH])} on, so {seq(B_FIRST)} asks it between the sittings | stop |
 | the deal history switch is off and its table is empty | from {at(CHECK[HIST])} on | stop |
-| the thirteen replaced functions have the new bodies, EXECUTE per role unchanged | {at(POSTREAD)} | stop |
+| the thirteen replaced functions have the new bodies, and their access lists name the same roles as before | {at(POSTREAD)} | stop |
 
 A plan that is created gets a row of the key that is not enabled. That is no grant, but it breaks P6, and the rollback of {SWITCH} then refuses.
 `plan_changes_last_24_hours` counts plans created and plan features saved in the admin log, before {a[SWITCH]} too.
@@ -570,6 +582,8 @@ On the hosted test database one term is red in every read for a reason of its ow
 
 **On the hosted test database first**, one read-only sitting of the same seven files on its own note, once {DISC} is applied there. Each answer is judged with
 `gen_4297s5.py judge-survey test-10 <read> <answer>`. A difference: stop and explain; this card does not go to production until it is explained.
+Read there on 2026-12-26 (tracker row cfc84efd): the first six were red in exactly their expected terms. `{os.path.basename(SURVEY['postread'])}` was not: seven of its
+EXECUTE terms asked for the effective right, which counts memberships. They now read the function's own access list, as the finals do, and that file is read there again.
 
 ### Locks
 
@@ -584,7 +598,8 @@ On the hosted test database one term is red in every read for a reason of its ow
 | {a[NOTE]} | SHARE ROW EXCLUSIVE on `org_ai_connection_settings_audit` | a change of the switch |
 | {a[DISC]} | SHARE ROW EXCLUSIVE on `organizations`, then ACCESS EXCLUSIVE on `mcp_call_log` while its rows are read once | a change of a brokerage; every AI app call |
 
-The five applied so far took 1 to 2 s each on the hosted test database. {a[DISC]} has no figure yet. A desktop call gives up after 30 s.
+The first five took 1 to 2 s each on the hosted test database. {a[DISC]}, measured there on 2026-12-26 at 14:32:06 UTC: one call, HTTP 200, 0.8 s of wall time, with
+{TEST_LOG_ROWS} rows in `mcp_call_log`, no wait for a lock (tracker row c20e9d54). A desktop call gives up after 30 s.
 
 ### Stop conditions
 
@@ -601,6 +616,7 @@ The five applied so far took 1 to 2 s each on the hosted test database. {a[DISC]
 | {', '.join(at(FIN[v]) for v in VERSIONS)} | 22P02 `POSTCHECK final-... FAILED: ...`; or any other error | stop; report; no rollback |
 
 - The operator reads every answer, and the `elapsed_ms` of every apply, before the next `next`. No red is reinterpreted during a sitting.
+- The sender has one way past a red read, its command `accept`. It is not used on this card without the coordinator's go.
 - A check whose ONLY red term is an old transaction or a lock says nothing about the migration: stop, report; on the coordinator's word the
   same read is sent again under a new arm.
 - `report_only` of a final comes back as `ok`. One line is expected at each: the service_role grants of `submission_checklist_items`
@@ -620,6 +636,11 @@ counts plans created and plan features saved since {a[SWITCH]}.
    With `running` 0, an **apply** is applied when `ledger_row` is true and not applied when it is false. For a **rollback** it is the reverse.
 3. Report. On the coordinator's go: a new arm, one `state`, then `resolve <entry> applied --read <state answer>` when it was applied.
    `resolve <entry> not-applied` followed by `next` sends it again: only on a separate go.
+
+### Lost answer on a read inside 5A or 5B
+
+Never re-send it. Do not run `next`. One `state` read, then report. A read changes nothing, but what it would have refused is not known: the sitting does not
+continue until the answer of the lost read is known, on the coordinator's word.
 
 ### Rollback (not list entries)
 
@@ -767,7 +788,7 @@ def check():
         print(f'WAITS: the files of {DISC} are not in this tree; nothing of this card is written or listed')
         return 1 if f'\n# Entries {FIRST}-' in rt(LIST_PATH) or os.path.exists(os.path.join(REPO, PREREAD)) else 0
     bad = pin_problems()
-    bad = bad or static_problems() + list_problems(rt(LIST_PATH)) + limit_problems()
+    bad = bad or static_problems() + list_problems(rt(LIST_PATH)) + limit_problems() + model_problems() + pinned_problems() + log_size_problems() + effective_all()
     print('\n'.join(bad) if bad else f'the seven reads, sittings 5A and 5B: entries {seq(0)} to {seq(len(ENTRIES) - 1)}, the reads, the surveys, the two guarded rollbacks and the six draft lists match')
     return 1 if bad else 0
 
@@ -828,11 +849,11 @@ def holds(tag, k, e, state):
     writer = next((v for v in VERSIONS if sig and sig.group(1) in [x.split('(')[0] for x, _ in functions_of(v)]), None)
     old = {x.split('(')[0] for _, x, _ in replaced()}
     if sig and body:
-        if writer is None:
-            return True
+        if writer is None:                          # none of the six writes it, so its body stays: true in every state, if an earlier migration wrote it
+            return True if g76.writer(g76.fname(sig.group(1) + '('), TRIM) else None
         is_new = body.group(1) in [m5 for _, m5 in functions_of(writer)]
         return is_new == (writer in done)
-    if sig and writer and 'IS NULL' not in e:
+    if sig and writer and 'IS NULL' not in e and re.search(r'( execute (public|anon|authenticated|service_role|mcp_reader)| EXECUTE granted to \w+ itself: (true|false)| exact grants| owner (mode|definer) config)$', k):
         return sig.group(1) in old or writer in done
     fixed = {f'organization overrides naming {KEY}: 0': not override, 'functions naming the active computer': MOVE in done, 'cloud_deal_history no privilege public': True,
              'the log accepts the nine events as read': DISC not in done, 'feature ai_connections_switch absent': SWITCH not in done, 'feature ai_connections_switch': SWITCH in done,
@@ -849,7 +870,28 @@ def holds(tag, k, e, state):
         return TRIM in done
     if re.match(r'cloud_deal_history|cloud_deals\.part_meta|cloud_deal_parties\.part_meta', k):
         return HIST in done
-    return True
+    return True if always(k) else None
+
+
+# the terms that hold in every state, each with its reason; a term that is in no rule of the model makes check fail
+ALWAYS = {
+    'a rule of the card about data; red is a stop': [
+        'no run of the erase job on record is anything but a practice run', 'not: an erase run has already scrubbed rows: find out whose before applying this', f'enabled plan rows of {KEY}: 0',
+        'brokerages with AI app connections off: 0', 'no brokerage has connections off', PLAN_QUIET[0][0], LOG_SIZE[0][0], FRESH_RUN[0][0]],
+    'about the moment of the read, not about a migration': [s4.SEES[0], CANNOT_WRITE[0][0], *(s4.no_old(*t)[0] for t in LOCKED.values() if t)],
+    'tables, columns, rules and the extension of earlier migrations, which none of the six changes': [
+        'the account columns', 'the code columns', 'the connection columns', 'the log columns', 'the member columns', 'the name columns', 'the request columns', 'the switch columns', 'the token columns',
+        'the history table carries who, when, before and after', 'the call log accepts refused', 'ending a connection ends its codes and tokens, and nothing else refers to one', 'not: pg_cron is not installed',
+        'org_ai_connection_settings no API role, row security, no policy', 'org_ai_connection_settings_audit no API role, row security, no policy'],
+    'the reader role and its two functions, which are replaced and never dropped': [
+        'mcp_reader cannot create in schema public', '_mcp_r_list_deal_messages passes _mcp_reader_ok', '_mcp_r_get_message passes _mcp_reader_ok']}
+PINNED_WHY = 'a setting or a job the last final pins after the six, and none of the six writes'
+
+
+@functools.lru_cache(maxsize=None)
+def always(k):
+    """the reason a term holds in every state, or None"""
+    return next((why for why, names in ALWAYS.items() if k in names), PINNED_WHY if k in {n for n, _ in live_terms()} else None)
 
 
 @functools.lru_cache(maxsize=None)
@@ -878,8 +920,120 @@ def expected_text():
     return '\n'.join(out)
 
 
-# how many red terms each read is expected to answer, in the order of READS: a change of the model or of a term is seen here
-RED_PINNED = {'test-9': (28, 12, 9, 7, 7, 2, 5), 'test-10': (33, 11, 9, 7, 7, 7, 2), 'production': (0, 43, 15, 35, 12, 29, 25)}
+# the names of the terms of each read, and of the red ones in each state: (how many, md5 of the names, one a line). A term dropped, added or renamed,
+# and a change of the model, is seen here even when the numbers stay the same
+TERMS_PINNED = {'preread': (96, 'b6d72815e1e4a68dde4a63c67604bc1f'),
+                'check-c03': (78, '8b8349233b365faab4a38979dfe2435d'),
+                'check-c05': (51, '8024a09c04b0df6f291906c54dcf0b6e'),
+                'check-c06': (65, '70496312f355a139b9272685b0edf43e'),
+                'check-c08': (55, '84683b0f6821ccac17f02ce57ab51c94'),
+                'check-c09': (59, '4d91b03413c08548066f14dc1168083a'),
+                'postread': (97, '23167c6fc468cdbbb3332f869ae659cc')}
+RED_PINNED = {'test-9': {'preread': (28, '419c27f125933510b476853556f37dd0'),
+                           'check-c03': (12, '529d7b146644eb0a5742774b88aa3c99'),
+                           'check-c05': (9, '4ad400f5c36a5970facf2f6a6f081838'),
+                           'check-c06': (7, 'f4f9f2fe752ca9d527df55153f9dac88'),
+                           'check-c08': (7, 'cad646cf28c545959f28a644e85b293e'),
+                           'check-c09': (2, '5111d45daa468b75137385a7ba765aa4'),
+                           'postread': (5, 'cfc0f865566403de532488ab7f2ed76a')},
+              'test-10': {'preread': (33, '26370e8de391116e33f08b282eea2f07'),
+                           'check-c03': (11, 'd8a61c05e1e96e49fd22ea249f82b1c5'),
+                           'check-c05': (9, '4ad400f5c36a5970facf2f6a6f081838'),
+                           'check-c06': (7, 'f4f9f2fe752ca9d527df55153f9dac88'),
+                           'check-c08': (7, 'cad646cf28c545959f28a644e85b293e'),
+                           'check-c09': (7, 'e404e71535ca46f91360f9e356f43384'),
+                           'postread': (2, '5d745abd2238971c9b522b9ab40cc7e2')},
+              'production': {'preread': (0, 'd41d8cd98f00b204e9800998ecf8427e'),
+                           'check-c03': (43, 'f6e665dd9a9e58ac3dc7fc79616e9b0f'),
+                           'check-c05': (15, 'f2be1b9c0c1eaac1b707bec291becd40'),
+                           'check-c06': (35, '31abca770ed6e1e85102c2b795cb8478'),
+                           'check-c08': (12, '213cbe1348c7520eb99196c872f9572e'),
+                           'check-c09': (29, '4aa343cc3c280fbdcca532ba490838b1'),
+                           'postread': (25, '165f359f8f40149ac77c1d50f059dd7e')}}
+LOG_TERM = '(SELECT count(*) FROM public.mcp_call_log) <= 1010'
+
+
+named = lambda names: (len(names), md5('\n'.join(names)))
+
+
+def pinned_problems(terms=None, red=None):
+    terms, red = terms or (lambda n: [k for k, _ in terms_of_read(n)]), red or red_expected
+    bad = [f'{n}: the terms are {named(terms(n))}, pinned {TERMS_PINNED[n]}' for n in READS if named(terms(n)) != TERMS_PINNED[n]]
+    return bad + [f'{st}, {n}: the expected red terms are {named(red(n, st))}, pinned {ws[n]}' for st, ws in RED_PINNED.items() for n in READS if named(red(n, st)) != ws[n]]
+
+
+def log_size_problems(fb=rt):
+    """every read before the apply that reads mcp_call_log row by row asks its size (README, P8)"""
+    return [f'{p}: does not refuse above 1010 rows of mcp_call_log' for p in (PREREAD, *CHECK.values()) if f', {LOG_TERM}),\n' not in fb(p)]
+
+
+def model_problems(read=None):
+    """a term no rule of the model knows is an error, never a term that is taken to hold"""
+    read = read or terms_of_read
+    return [f'{n}: the model does not know the term {k!r}' for n in READS for k, e in read(n) if any(holds(n, k, e, st) is None for st in STATES)]
+
+
+# ------------------------------------------------------------------------------------------------ rights that come through a membership
+@functools.lru_cache(maxsize=None)
+def members():
+    """{role: the roles whose rights it has without asking}: every GRANT <role> TO <role> of the migrations that inherits; PUBLIC for everyone"""
+    out = {r: {'PUBLIC'} for r in ROLES if r != 'PUBLIC'}
+    for f in sorted(os.listdir(os.path.join(REPO, 'supabase/migrations'))):
+        if f.endswith('.sql'):
+            for parent, role, how in re.findall(r'^\s*GRANT\s+(\w+)\s+TO\s+(\w+)([^;]*);', rt(f'supabase/migrations/{f}'), re.M):
+                if 'INHERIT FALSE' not in how.upper():
+                    out.setdefault(role, {'PUBLIC'}).add(parent)
+    while any((more := {r: {x for p in ps for x in out.get(p, ())} - ps for r, ps in out.items()}).values()):
+        for r, x in more.items():
+            out[r] |= x
+    return out
+
+
+HAS = re.compile(r"\bhas_(\w+?)_privilege\('(\w+)', ")
+
+
+def effective_problems(name, terms):
+    """has_*_privilege answers the effective right. A term that expects none for a role although a role it is a member of has it can never hold"""
+    asked, bad = [], []
+    for k, e in terms:
+        no, yes = re.match(r'NOT has_', e) or re.search(r"(= false|IS FALSE|IS NOT DISTINCT FROM '\(none\)')$", e), re.search(r'(= true|IS TRUE)$', e)
+        for m in HAS.finditer(e):
+            i, depth = m.end(), 1
+            while depth:
+                depth += {'(': 1, ')': -1}.get(e[i], 0)
+                i += 1
+            if not (no or yes):
+                bad.append(f'{name}: {k!r}: cannot tell what it expects')
+            asked.append((k, (m.group(1), e[m.end():i - 1]), 'PUBLIC' if m.group(2) == 'public' else m.group(2), not no))
+    has = {(what, r) for _, what, r, yes in asked if yes}
+    for k, what, r, yes in asked:
+        sig = re.search(r"to_regprocedure\('([^']+)'\)", what[1]) if what[0] == 'function' else None
+        for parent in sorted(members().get(r, ())):
+            if not yes and ((what, parent) in has or sig and final_rights().get((sig.group(1), parent)) == 'true'):
+                bad.append(f'{name}: {k!r} expects no right, but {r} is a member of {parent}, which has it')
+    return bad
+
+
+effective_all = lambda: [b for n in READS for b in effective_problems(n, terms_of_read(n))] + [b for v in VERSIONS for b in effective_problems(f'rollback {v}', rb_terms(v))]
+
+
+def access_model(terms, more=(), less=(), gone=()):
+    """The names of the EXECUTE terms that are red, their own text run in SQLite over a model: one row for each entry of an access list, made from what the
+    last final pins, and memberships from the migrations. It shows what the text of a term tells apart. It is not PostgreSQL: aclexplode, acldefault (a function
+    without a list), to_regrole and has_function_privilege are replaced by the model."""
+    db = sqlite3.connect(':memory:')
+    db.executescript('CREATE TABLE pg_proc (oid); CREATE TABLE acl (fn, grantee, privilege_type);')
+    entries = {k for k, w in final_rights().items() if w == 'true'} | set(more)
+    db.executemany('INSERT INTO pg_proc VALUES (?)', [(s,) for s in {s for s, _ in final_rights()} - set(gone)])
+    db.executemany("INSERT INTO acl VALUES (?, ?, 'EXECUTE')", [(s, 0 if r == 'PUBLIC' else r) for s, r in entries - set(less)])
+    db.create_function('has_function_privilege', 3, lambda r, s, _: int(any((s, x) in entries - set(less) for x in {'PUBLIC' if r == 'public' else r} | members().get(r, set()))))
+    red = []
+    for k, e in terms:
+        e = e.replace("pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a WHERE ", 'acl a WHERE a.fn = p.oid AND ')
+        e = re.sub(r"pg_catalog\.to_regrole\(('\w+')\)::oid", r'\1', re.sub(r"pg_catalog\.to_regprocedure\(('[^']+')\)", r'\1', e)).replace('pg_catalog.', '')
+        if db.execute(f'SELECT ({e}) IS TRUE').fetchone()[0] != 1:
+            red.append(k)
+    return red
 
 
 def judge_survey(state, name, text):
@@ -949,7 +1103,30 @@ def selftest(green_ok=False):
               ('judge: the answer of the other database', lambda: judge_survey('production', 'preread', answer('preread', 'test-9')), 'database'),
               ('judge: one term more red', lambda: judge_survey('production', 'preread', answer('preread', 'production').replace('"red": []', '"red": ["brokerages with AI app connections off: 0"]')), 'not expected'),
               ('judge: one expected term holds', lambda: judge_survey('test-9', 'check-c09', answer('check-c09', 'test-9').replace(json.dumps(red_expected('check-c09', 'test-9')[0]) + ', ', '')), 'expected red, but holds')]
-    cases += [(f'expected {st}: {n}', (lambda a, b, w: lambda: [] if len(red_expected(a, b)) == w else [f'{len(red_expected(a, b))} red'])(n, st, w), '') for st, ws in RED_PINNED.items() for n, w in zip(READS, ws)]
+    swap = lambda n, st: red_expected(n, st) if (n, st) != ('preread', 'test-10') else sorted(red_expected(n, st)[1:] + ['mcp_settings.notice_version is 4'])
+    drop = lambda gone: lambda n: [k for k, _ in terms_of_read(n) if not k.startswith(gone)]
+    cases += [('pinned names: as written', pinned_problems, ''), ('pinned names: one expected red exchanged for another, as many as before', lambda: pinned_problems(red=swap), 'test-10, preread: the expected red'),
+              ('pinned names: the size condition dropped from every read', lambda: pinned_problems(terms=drop('mcp_call_log has at most')), 'check-c09: the terms'),
+              ('model: as written', model_problems, ''), ('model: a term it does not know', lambda: model_problems(lambda n: [*terms_of_read(n), ('something new', 'true')]), "does not know the term 'something new'"),
+              ('size condition: as written', log_size_problems, '')]
+    cases += [(f'size condition: not in {os.path.basename(p)}', (lambda q: lambda: log_size_problems(lambda x: rt(x).replace(LOG_TERM, 'true') if x == q else rt(x)))(p), 'does not refuse above 1010') for p in (PREREAD, *CHECK.values())]
+    cases += [(f'size condition: another limit in {os.path.basename(CHECK[NOTE])}', lambda: log_size_problems(lambda x: rt(x).replace('<= 1010)', '<= 10100)')), 'does not refuse above 1010')]
+    # the EXECUTE terms as they were until 2026-12-26: the effective right
+    was = [(f'{s} execute {r}: {w}', f"has_function_privilege('{r.lower()}', pg_catalog.to_regprocedure('{s}'), 'EXECUTE') = {w}") for _, s, _ in replaced() for r in ROLES for w in [final_rights()[s, r]]]
+    seven = [f'{s} execute mcp_reader: false' for _, s, _ in replaced() if final_rights()[s, 'authenticated'] == 'true']
+    own, exact = execute_terms(), lambda got, want: [] if got == want else [f'{len(got)} red: {got}']
+    cases += [('memberships: from the migrations', lambda: exact(sorted((r, sorted(p)) for r, p in members().items()),
+                                                                [('anon', ['PUBLIC']), ('authenticated', ['PUBLIC']), ('mcp_reader', ['PUBLIC', 'authenticated']), ('service_role', ['PUBLIC'])]), ''),
+              ('effective rights: every read as written', effective_all, ''),
+              ('effective rights: the terms as they were name exactly the seven', lambda: exact([b.split("'")[1] for b in effective_problems('old', was)], seven) + exact(len(seven), 7), ''),
+              ('effective rights: the terms as they were are refused', lambda: effective_problems('old', was), 'mcp_reader is a member of authenticated'),
+              ('access list, model: as pinned', lambda: access_model(own), ''),
+              ('access list, model: the terms as they were are red in the seven measured on the hosted test database', lambda: exact(access_model(was), seven), '')]
+    for _, f, _ in replaced():
+        for r in ROLES:
+            k, has = execute_term(f, r, final_rights()[f, r])[0], final_rights()[f, r] == 'true'
+            cases.append((f"access list, model: {f}: {'no entry' if has else 'an entry'} for {r}", (lambda q, h, n: lambda: exact(access_model(own, **{'less' if h else 'more': [q]}), [n]))((f, r), has, k), ''))
+    cases += [('access list, model: a function is gone', lambda: exact(access_model(own, gone=[replaced()[0][1]]), [k for k, _ in own[:5]]), '')]
     fin = rt(FIN[DISC])
     for old, new in (("('mcp_settings.notice_version', '4')", "('mcp_settings.notice_version', '6')"), ("'skips row security false, ", "'skips row security true, ")):
         t2 = fin.replace(old, new)

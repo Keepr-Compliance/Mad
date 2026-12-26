@@ -1188,7 +1188,7 @@ The plan reads ran for the admin only: that database has no broker they can use.
 
 On one day, each on a new arm: **the seven reads**, 504 to 510; **5A**, 511 to 523 (13 sends); **5B**, 524 to 537 (14 sends). Production starts at ledger 20270102100000, 389 rows,
 stands at 20270106100000, 392 rows, between them, and ends at 20270110100000, 395 rows. `RELEASE-LIST.txt` through entry 537 has md5
-`33f0a62a95c3a8fb0e82e84b60f5ce65`.
+`f90a5a516f234d84152e596c0fab1c7c`.
 
 | entry | sitting | kind | file | md5 | bytes | role |
 |---|---|---|---|---|---|---|
@@ -1198,7 +1198,7 @@ stands at 20270106100000, 392 rows, between them, and ends at 20270110100000, 39
 | 507 | reads | read | `supabase/tests/backlog-4272-release/survey-check-c06-4297s5.sql` | `984987ed0ea61a77fdbf3160ff3de9d3` | 19348 | the read check-c06, answering its red terms in a row: judged against expected-reads-4297s5.txt |
 | 508 | reads | read | `supabase/tests/backlog-4272-release/survey-check-c08-4297s5.sql` | `b02c207f1f0f23bd44ae9d72555ffb47` | 17775 | the read check-c08, answering its red terms in a row: judged against expected-reads-4297s5.txt |
 | 509 | reads | read | `supabase/tests/backlog-4272-release/survey-check-c09-4297s5.sql` | `b18859cee21a19c25516951acdffd587` | 23815 | the read check-c09, answering its red terms in a row: judged against expected-reads-4297s5.txt |
-| 510 | reads | read | `supabase/tests/backlog-4272-release/survey-postread-4297s5.sql` | `2a544a6048b958dc5e2bc15fc3fd3464` | 28221 | the read postread, answering its red terms in a row: judged against expected-reads-4297s5.txt |
+| 510 | reads | read | `supabase/tests/backlog-4272-release/survey-postread-4297s5.sql` | `1b64b6b834a4771fee67cd6dfe13ac85` | 41936 | the read postread, answering its red terms in a row: judged against expected-reads-4297s5.txt |
 | 511 | 5A | read | `supabase/tests/backlog-4272-release/preread-4297s5.sql` | `e6e8e18894523dba0bd722b2d049d635` | 34945 | pre-read: raises unless the database is in the state the six migrations need and every condition of the card holds |
 | 512 | 5A | apply | `supabase/tests/backlog-4275-trim/apply-20270103100000.sql` | `6c884338b6ff697cde389d58d61dc7cd` | 53101 | migration 20270103100000 unchanged and its ledger row (marker `pre4275trim`) |
 | 513 | 5A | read | `supabase/tests/backlog-4272-release/check-c03-4297s5.sql` | `51a946ff3d6b7b2fc02018d60fc72979` | 29188 | card check of 20270103100000, and the pre-check of 20270105100000; raises |
@@ -1224,7 +1224,7 @@ stands at 20270106100000, 392 rows, between them, and ends at 20270110100000, 39
 | 533 | 5B | apply | `supabase/tests/backlog-4305/apply-20270110100000.sql` | `656c04662d69d8d310cdd69134f85708` | 50690 | migration 20270110100000 unchanged and its ledger row (marker `pre4305`) |
 | 534 | 5B | read | `supabase/tests/backlog-4305/postcheck-20270110100000.sql` | `4d14bcc5f9dbff3515a2651d2ad91dcf` | 16554 | the kit's own post-check of 20270110100000; raises |
 | 535 | 5B | read | `supabase/tests/backlog-4263-prod/postcheck-20270110100000.sql` | `6328b2974eef1280901929d039d35f05` | 36809 | cumulative post-check of 20270110100000; raises |
-| 536 | 5B | read | `supabase/tests/backlog-4272-release/postread-4297s5.sql` | `4443711bc8c3c3e1f02343c3325afe82` | 28423 | post-read: ledger, the thirteen replaced functions, EXECUTE per role, the conditions; raises |
+| 536 | 5B | read | `supabase/tests/backlog-4272-release/postread-4297s5.sql` | `afebba600efa5592e7f152f8f63b8844` | 42145 | post-read: ledger, the thirteen replaced functions, their access lists, the conditions; raises |
 | 537 | 5B | read | `supabase/tests/backlog-4263-prod/postcheck-final-4305.sql` | `7bfcb4de2f9a3b24d1a07ce24c1039b5` | 312096 | cumulative post-check, state through 20270110100000; raises |
 
 The order is fixed: each migration refuses once its own or a later version is in the ledger, so one that is skipped can only come back
@@ -1266,6 +1266,9 @@ A final describes the state through one version. It is read right after that ver
 - **P10.** The seven reads were answered as expected by the hosted test database (state `test-10`), any difference explained; and by production, as entries 504 to
   510, on the day of 5A and before it.
 
+- **P11.** Nobody switches the erase job to live from 512 on until the read-backs of this release are done, the one after the main merge included. The reads do not
+  prevent it: they look at the runs on record, so they only notice a live run afterwards.
+
 ### Conditions every read holds
 
 | condition | where | when it does not hold |
@@ -1277,7 +1280,7 @@ A final describes the state through one version. It is read right after that ver
 | brokerages with AI app connections off: 0 | every read | stop |
 | no plan row of the key, enabled or not; no plan created and no plan feature saved since 516 | from 517 on, so 524 asks it between the sittings | stop |
 | the deal history switch is off and its table is empty | from 521 on | stop |
-| the thirteen replaced functions have the new bodies, EXECUTE per role unchanged | 536 | stop |
+| the thirteen replaced functions have the new bodies, and their access lists name the same roles as before | 536 | stop |
 
 A plan that is created gets a row of the key that is not enabled. That is no grant, but it breaks P6, and the rollback of 20270105100000 then refuses.
 `plan_changes_last_24_hours` counts plans created and plan features saved in the admin log, before 516 too.
@@ -1312,12 +1315,14 @@ python3 -I supabase/tests/backlog-4272-release/gen_4297s5.py judge-survey produc
 | `survey-check-c06-4297s5.sql` | `984987ed0ea61a77fdbf3160ff3de9d3` | 65 | 7 | 7 | 35 |
 | `survey-check-c08-4297s5.sql` | `b02c207f1f0f23bd44ae9d72555ffb47` | 55 | 7 | 7 | 12 |
 | `survey-check-c09-4297s5.sql` | `b18859cee21a19c25516951acdffd587` | 59 | 2 | 7 | 29 |
-| `survey-postread-4297s5.sql` | `2a544a6048b958dc5e2bc15fc3fd3464` | 97 | 5 | 2 | 25 |
+| `survey-postread-4297s5.sql` | `1b64b6b834a4771fee67cd6dfe13ac85` | 97 | 5 | 2 | 25 |
 
 On the hosted test database one term is red in every read for a reason of its own: the override of the plan key that the owner's test left on one brokerage.
 
 **On the hosted test database first**, one read-only sitting of the same seven files on its own note, once 20270110100000 is applied there. Each answer is judged with
 `gen_4297s5.py judge-survey test-10 <read> <answer>`. A difference: stop and explain; this card does not go to production until it is explained.
+Read there on 2026-12-26 (tracker row cfc84efd): the first six were red in exactly their expected terms. `survey-postread-4297s5.sql` was not: seven of its
+EXECUTE terms asked for the effective right, which counts memberships. They now read the function's own access list, as the finals do, and that file is read there again.
 
 ### Locks
 
@@ -1332,7 +1337,8 @@ On the hosted test database one term is red in every read for a reason of its ow
 | 529 | SHARE ROW EXCLUSIVE on `org_ai_connection_settings_audit` | a change of the switch |
 | 533 | SHARE ROW EXCLUSIVE on `organizations`, then ACCESS EXCLUSIVE on `mcp_call_log` while its rows are read once | a change of a brokerage; every AI app call |
 
-The five applied so far took 1 to 2 s each on the hosted test database. 533 has no figure yet. A desktop call gives up after 30 s.
+The first five took 1 to 2 s each on the hosted test database. 533, measured there on 2026-12-26 at 14:32:06 UTC: one call, HTTP 200, 0.8 s of wall time, with
+101 rows in `mcp_call_log`, no wait for a lock (tracker row c20e9d54). A desktop call gives up after 30 s.
 
 ### Stop conditions
 
@@ -1349,6 +1355,7 @@ The five applied so far took 1 to 2 s each on the hosted test database. 533 has 
 | 515, 519, 523, 528, 532, 537 | 22P02 `POSTCHECK final-... FAILED: ...`; or any other error | stop; report; no rollback |
 
 - The operator reads every answer, and the `elapsed_ms` of every apply, before the next `next`. No red is reinterpreted during a sitting.
+- The sender has one way past a red read, its command `accept`. It is not used on this card without the coordinator's go.
 - A check whose ONLY red term is an old transaction or a lock says nothing about the migration: stop, report; on the coordinator's word the
   same read is sent again under a new arm.
 - `report_only` of a final comes back as `ok`. One line is expected at each: the service_role grants of `submission_checklist_items`
@@ -1368,6 +1375,11 @@ counts plans created and plan features saved since 516.
    With `running` 0, an **apply** is applied when `ledger_row` is true and not applied when it is false. For a **rollback** it is the reverse.
 3. Report. On the coordinator's go: a new arm, one `state`, then `resolve <entry> applied --read <state answer>` when it was applied.
    `resolve <entry> not-applied` followed by `next` sends it again: only on a separate go.
+
+### Lost answer on a read inside 5A or 5B
+
+Never re-send it. Do not run `next`. One `state` read, then report. A read changes nothing, but what it would have refused is not known: the sitting does not
+continue until the answer of the lost read is known, on the coordinator's word.
 
 ### Rollback (not list entries)
 
