@@ -20,7 +20,6 @@ import {
   SELECT_PARTY_EMAILS_SQL,
   SELECT_PARTY_PHONES_SQL,
   SELECT_PARTY_ROWS_SQL,
-  SELECT_PARTY_SOURCE_LINKS_SQL,
   SELECT_USER_STATE_SQL,
   UNPARK_USER_MARKS_SQL,
   UPSERT_CHILD_STATE_SQL,
@@ -578,7 +577,6 @@ export interface DealChildRows {
   contacts: Array<Record<string, unknown>>;
   emails: Array<Record<string, unknown>>;
   phones: Array<Record<string, unknown>>;
-  sourceLinks: Array<Record<string, unknown>>;
 }
 
 /** Every local row the child projections of one deal read. */
@@ -589,7 +587,6 @@ export function readDealChildren(db: SqlDb, transactionId: string): DealChildRow
     contacts: all(SELECT_PARTY_CONTACTS_SQL),
     emails: all(SELECT_PARTY_EMAILS_SQL),
     phones: all(SELECT_PARTY_PHONES_SQL),
-    sourceLinks: all(SELECT_PARTY_SOURCE_LINKS_SQL),
   };
 }
 

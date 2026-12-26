@@ -439,8 +439,6 @@ export const SELECT_PARTY_EMAILS_SQL = `SELECT e.id, ${PARTY_EMAIL_COLUMNS.map((
   FROM contact_emails e WHERE e.contact_id IN (${PARTY_CONTACT_IDS})`;
 export const SELECT_PARTY_PHONES_SQL = `SELECT p.id, ${PARTY_PHONE_COLUMNS.map((c) => `p.${c}`).join(", ")}
   FROM contact_phones p WHERE p.contact_id IN (${PARTY_CONTACT_IDS})`;
-export const SELECT_PARTY_SOURCE_LINKS_SQL = `SELECT ${PARTY_SOURCE_LINK_COLUMNS.map((c) => `l.${c}`).join(", ")}
-  FROM contact_source_links l WHERE l.contact_id IN (${PARTY_CONTACT_IDS})`;
 
 /** Child state rows of one deal, plus any row of these local ids recorded under another deal (a move). */
 export const SELECT_CHILD_STATE_SQL = `SELECT entity, local_id, transaction_id, cloud_id, content_hash, hash_version, removed, last_status
