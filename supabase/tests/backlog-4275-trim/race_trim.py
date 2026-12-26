@@ -10,6 +10,7 @@ Each body is written as a list of STEPS (below). The files are rendered from it,
 steps, their own conditions and statements, in SQLite: every refusal is shown with the mutation that removes it. SQLite, not
 PostgreSQL: it says nothing about locks, triggers or rights."""
 import copy
+import hashlib
 import json
 import re
 import sqlite3
@@ -58,6 +59,11 @@ COUNT = """  v_have := '{}';
 """
 MARKED = 'SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.user_id = v_z AND s.files_over_since IS NOT NULL'
 
+# another race sitting's person: any @example.test account but the reserved one. One account of the hosted test database is on the
+# record as reserved (tracker, BACKLOG-2710); it is also the account the test-database guard looks for, by the md5 of its id
+RESERVED = '53a385187695375e2e8695625a20a77a'
+OTHER = f"FROM auth.users u WHERE lower(u.email) LIKE '%@example.test' AND md5(u.id::text) <> '{RESERVED}'"
+
 # not _cloud_erase_job_live(): that one also asks for scope_step_at, which a live run does not set today
 LIVE = "EXISTS (SELECT 1 FROM public.cloud_blob_erase_runs run WHERE run.mode = 'live' AND run.started_at > now() - interval '2 days')"
 
@@ -75,6 +81,7 @@ STEPS = {
         ('count',),
         ('refuse', 'exists', "v_have IS DISTINCT FROM '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail)"
                              " OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail)", 'the fixture id or address is already there: %', 'v_have'),
+        ('refuse', 'other', f'EXISTS (SELECT 1 {OTHER})', 'another fixture person is there, wait until its teardown: % account(s) at example.test', f'(SELECT count(*) {OTHER})'),
         ('sql', "INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)\n"
                 "  VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{\"provider\":\"email\"}', '{}', now(), now())"),
         ('sql', "INSERT INTO public.cloud_autosave_settings (user_id, files_over_since, files_over_limit_mb, files_over_seen_at)\n"
@@ -192,7 +199,7 @@ KEYS = [('auth.users', 'id'), ('public.users', 'id'), ('public.cloud_autosave_se
 
 
 def sq(e, v):
-    for a, b in (('{V}', v), ('::jsonb', ''), ('extract(minute FROM clock_timestamp())', ':minute'), ("current_setting('session_replication_role')", ':repl'),
+    for a, b in (('{V}', v), ('::jsonb', ''), ('::text', ''), ('extract(minute FROM clock_timestamp())', ':minute'), ("current_setting('session_replication_role')", ':repl'),
                  ('IS DISTINCT FROM', 'IS NOT'), ("now() - interval '2 days'", '0'), ("now() - interval '1 hour'", '1'), ('now()', '2')):
         e = e.replace(a, b)
     e = re.sub(r"'[^']*'|\b(auth|public|supabase_migrations)\.(\w+)", lambda m: f'{m.group(1)}_{m.group(2)}' if m.group(1) else m.group(0), e)   # not inside a literal
@@ -203,6 +210,7 @@ def sq(e, v):
 def model_run(steps, rows, v, minute=5, live=0, applied=True, settable=True):
     """('done' or 'refused: <name>', the rows after it) of one file over rows {table: [(id, email or None)]}"""
     db = sqlite3.connect(':memory:', isolation_level=None)
+    db.create_function('md5', 1, lambda x: RESERVED if x == 'u-reserved' else hashlib.md5(str(x).encode()).hexdigest())
     cols = {'auth_users': 'id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at', 'public_users': 'id, email',
             'public_cloud_autosave_settings': 'user_id, files_over_since, files_over_limit_mb, files_over_seen_at', 'public_member_addons': 'user_id', 'auth_identities': 'user_id',
             'supabase_migrations_schema_migrations': 'version', 'public_cloud_blob_erase_runs': 'mode, started_at'}
@@ -244,7 +252,7 @@ def model_run(steps, rows, v, minute=5, live=0, applied=True, settable=True):
 
 
 ACC, SET = {'auth.users': [(ID, MAIL)]}, {'public.cloud_autosave_settings': [(ID,)]}
-OTHER = {'auth.users': [('u-other', 'someone@example.test')], 'public.cloud_autosave_settings': [('u-other',)]}
+BASE = {'auth.users': [('u-1', 'someone@example.com')], 'public.cloud_autosave_settings': [('u-1',)]}
 BOTH = json.loads(MADE)
 
 
@@ -261,21 +269,23 @@ def cases(v):
     fx = plus(ACC, SET)
     extra = plus(fx, {'public.member_addons': [(ID,)]})
     return {
-        'setup, nothing there': ('setup', OTHER, {}, 'done', BOTH),
-        'setup in minute 10': ('setup', OTHER, {'minute': 10}, 'done', BOTH),
-        'setup in minute 11': ('setup', OTHER, {'minute': 11}, 'refused: minute', {}),
-        'setup, triggers may not be switched off': ('setup', OTHER, {'settable': False}, 'refused: 42501', {}),
-        'setup, migration not applied': ('setup', OTHER, {'applied': False}, 'refused: migration', {}),
-        'setup, a live erase run': ('setup', OTHER, {'live': 1}, 'refused: live', {}),
-        'setup on an existing id': ('setup', plus(OTHER, {'auth.users': [(ID, 'x@example.test')]}), {}, 'refused: exists', {'auth.users.id': 1}),
-        'setup on an existing address': ('setup', plus(OTHER, {'auth.users': [('u-2', MAIL.upper())]}), {}, 'refused: exists', {}),
-        'setup on a leftover profile': ('setup', plus(OTHER, {'public.users': [(ID, None)]}), {}, 'refused: exists', {'public.users.id': 1}),
-        'setup sent twice': ('setup', plus(OTHER, fx), {}, 'refused: exists', BOTH),
-        'teardown': ('teardown', plus(OTHER, fx), {}, 'done', {}),
-        'teardown with one extra foreign-key row': ('teardown', plus(OTHER, extra), {}, 'refused: found', {**BOTH, 'public.member_addons.user_id': 1}),
-        'teardown with a profile': ('teardown', plus(OTHER, fx, {'public.users': [(ID, MAIL)]}), {}, 'refused: found', {**BOTH, 'public.users.id': 1}),
-        'teardown sent twice': ('teardown', OTHER, {}, 'refused: found', {}),
-        'teardown, the account has another address': ('teardown', plus(OTHER, SET, {'auth.users': [(ID, 'x@example.test')]}), {}, 'refused: account', BOTH),
+        'setup, nothing there': ('setup', BASE, {}, 'done', BOTH),
+        'setup in minute 10': ('setup', BASE, {'minute': 10}, 'done', BOTH),
+        'setup in minute 11': ('setup', BASE, {'minute': 11}, 'refused: minute', {}),
+        'setup, triggers may not be switched off': ('setup', BASE, {'settable': False}, 'refused: 42501', {}),
+        'setup, migration not applied': ('setup', BASE, {'applied': False}, 'refused: migration', {}),
+        'setup, a live erase run': ('setup', BASE, {'live': 1}, 'refused: live', {}),
+        "setup while another race's person is there": ('setup', plus(BASE, {'auth.users': [('u-2', 'fx-other-race@Example.test')]}), {}, 'refused: other', {}),
+        'setup with the reserved account at such an address': ('setup', plus(BASE, {'auth.users': [('u-reserved', 'r@example.test')]}), {}, 'done', BOTH),
+        'setup on an existing id': ('setup', plus(BASE, {'auth.users': [(ID, 'x@example.test')]}), {}, 'refused: exists', {'auth.users.id': 1}),
+        'setup on an existing address': ('setup', plus(BASE, {'auth.users': [('u-2', MAIL.upper())]}), {}, 'refused: exists', {}),
+        'setup on a leftover profile': ('setup', plus(BASE, {'public.users': [(ID, None)]}), {}, 'refused: exists', {'public.users.id': 1}),
+        'setup sent twice': ('setup', plus(BASE, fx), {}, 'refused: exists', BOTH),
+        'teardown': ('teardown', plus(BASE, fx), {}, 'done', {}),
+        'teardown with one extra foreign-key row': ('teardown', plus(BASE, extra), {}, 'refused: found', {**BOTH, 'public.member_addons.user_id': 1}),
+        'teardown with a profile': ('teardown', plus(BASE, fx, {'public.users': [(ID, MAIL)]}), {}, 'refused: found', {**BOTH, 'public.users.id': 1}),
+        'teardown sent twice': ('teardown', BASE, {}, 'refused: found', {}),
+        'teardown, the account has another address': ('teardown', plus(BASE, SET, {'auth.users': [(ID, 'x@example.test')]}), {}, 'refused: account', BOTH),
     }
 
 
@@ -292,8 +302,11 @@ def mutants():
         'setup without the live-run check': ('setup', without('setup', 'live'), ['setup, a live erase run']),
         'setup without the check for an existing id or address': ('setup', without('setup', 'exists'),
                                                                  ['setup on an existing id', 'setup on an existing address', 'setup on a leftover profile', 'setup sent twice']),
-        'setup without both of its row checks': ('setup', [s for s in without('setup', 'exists') if s[1:2] != ('made',)],
-                                                 ['setup on an existing id', 'setup on an existing address', 'setup on a leftover profile', 'setup sent twice']),
+        "setup without the check for another race's person": ('setup', without('setup', 'other'), ["setup while another race's person is there"]),
+        'setup that does not know the reserved account': ('setup', swap('setup', f" AND md5(u.id::text) <> '{RESERVED}'", ''), ['setup with the reserved account at such an address']),
+        'setup without any check of accounts and rows': ('setup', [s for s in without('setup', 'exists') if s[1:2] not in (('made',), ('other',))],
+                                                         ["setup while another race's person is there", 'setup on an existing id', 'setup on an existing address',
+                                                          'setup on a leftover profile', 'setup sent twice']),
         'teardown without the count of the rows found': ('teardown', without('teardown', 'found'), ['teardown sent twice', 'teardown with one extra foreign-key row', 'teardown with a profile']),
         'teardown without both of its row checks': ('teardown', [s for s in without('teardown', 'found') if s[1:2] != ('left',)],
                                                     ['teardown with one extra foreign-key row', 'teardown with a profile', 'teardown sent twice']),

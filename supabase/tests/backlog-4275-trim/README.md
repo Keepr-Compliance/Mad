@@ -180,6 +180,10 @@ after; the teardown refuses unless it is exactly those two, deletes them by id a
 
 The state read may also be sent between the steps: with the fixture there it answers `clean` false, the two rows, `marked` 1.
 
+One race sitting at a time: the setup refuses while any other `@example.test` account exists (another kit's race person). One account
+does not count: the reserved test account of the hosted test database, the same one the test-database guard looks for (by the md5
+of its id). Two setups sent at the same moment do not see each other: one caller.
+
 Stop rules. The setup refuses after minute 10, the race steps after minute 16; the teardown never refuses for the time. After any
 stop, the teardown is the only next send, then the state read. A lost answer of 2 or 7: send the state read, never the file again.
 If the teardown refuses, stop and report the rows it names; no delete by hand.
@@ -189,7 +193,7 @@ If the teardown refuses, stop and report the rows it names; no delete by hand.
 and NULL clears the mark and goes on to the next person (:227-230): nothing is deleted, no row is added. The setup refuses when a live
 run was recorded in the last two days.
 
-Offline, `selftest` runs the setup's and the teardown's own conditions and statements in SQLite: 15 cases, eight mutations, each red on
+Offline, `selftest` runs the setup's and the teardown's own conditions and statements in SQLite: 17 cases, ten mutations, each red on
 the cases it must break. It does not test triggers, rights, locks or the catalogue query of the count.
 
 ## Apply card notes

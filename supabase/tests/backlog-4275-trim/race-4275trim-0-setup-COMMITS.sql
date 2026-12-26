@@ -63,6 +63,9 @@ BEGIN
   IF v_have IS DISTINCT FROM '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail) OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail) THEN   /*RACE:exists*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: the fixture id or address is already there: %', v_have;
   END IF;
+  IF EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) LIKE '%@example.test' AND md5(u.id::text) <> '53a385187695375e2e8695625a20a77a') THEN   /*RACE:other*/
+    RAISE EXCEPTION 'race setup REFUSED, nothing kept: another fixture person is there, wait until its teardown: % account(s) at example.test', (SELECT count(*) FROM auth.users u WHERE lower(u.email) LIKE '%@example.test' AND md5(u.id::text) <> '53a385187695375e2e8695625a20a77a');
+  END IF;
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
   INSERT INTO public.cloud_autosave_settings (user_id, files_over_since, files_over_limit_mb, files_over_seen_at)
