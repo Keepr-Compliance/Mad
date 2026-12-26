@@ -3,8 +3,10 @@
 `gen.py` writes the migration `supabase/migrations/20270106100000_backlog_4294_deal_history.sql` and every `.sql` file here
 from `migration.py` (the texts) and `harness.py` (the calls and mutations). Do not hand-edit them.
 
-**No PostgreSQL has parsed any of these files yet.** What has run is offline: `gen.py check`, `selftest` and `model`, and the
-jest suite below. The first send of s0 is the first time a database reads them.
+**State.** The seven rolled-back calls ran on the hosted test database on 2026-12-26, from commit 0ab3a0af8: 59 units (7 clean, 52
+mutations), every file judged on its own and all together, green on first contact; the database was as before afterwards. The
+slowest unit took 1637 ms, in c2. 11 times that is 18.0 s against the 20 s rule below: there is room, but not much. So a re-send
+after any change of a text measures again, and c2 is split if it is over. Not run there: the two-session files, `variant.py`.
 
 | File | What it is |
 |---|---|
@@ -89,11 +91,17 @@ version** is in the ledger. If another block's migration reaches the test databa
 version before it is applied anywhere: change `V` and `RANGE_END` in `migration.py`, the path in the jest suite and in
 `broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send s0 to c6 again.
 
-## If the answer to question 3 is no
+## Question 3, answered yes
+
+**Decided by the owner on 2026-12-26 (decision 2 = A): the copy of a removed person stays 30 days. The migration stays as built.**
+The two noes below were not taken; they are kept as written in case the question comes back before the migration is applied
+anywhere. After that, a change needs a new migration.
 
 Question 3: may a removed person's details stay online for 30 days, so that a removal can be undone? This is built as yes, in
 one piece marked `REMOVED-PERSON` in the migration. **What is kept as built, with the switch on:** the copy made at the removal,
 and the earlier values of that person (an old phone number, an old note); both go 30 days after the removal.
+
+### If the answer to question 3 is no
 
 There are two different noes. `variant.py` makes either change to the kit's sources; it stops when a place does not match exactly
 once. Only before the migration is applied anywhere:
@@ -105,7 +113,7 @@ once. Only before the migration is applied anywhere:
 
 Both were run on a copy when this was written: files written, `check` and `selftest` green. Neither has run on PostgreSQL.
 
-### "No copy" (`copy`): no values are kept at the removal; earlier values stay up to 30 days after it
+#### "No copy" (`copy`): no values are kept at the removal; earlier values stay up to 30 days after it
 
 - `cloud_tombstone` stays replaced. The history says that the person was removed, and when, with no value (`old_value` NULL). The
   revisions go on being counted, so nothing else about them changes.
@@ -117,7 +125,7 @@ Both were run on a copy when this was written: files written, `check` and `selft
   `M_lifted_by_removal`, `M_null_contact_masked`, `M_null_contact_erased`, `M_restore_from_copy`. `C_restore_withheld` is then
   turned red by `M_withheld_kept`.
 
-### "No trace" (`trace`): neither the copy nor any earlier value of a removed person
+#### "No trace" (`trace`): neither the copy nor any earlier value of a removed person
 
 - All of the above, and the marked block first deletes the history of that person on that deal, whatever the switch says. With the
   switch on, what is left is one row that says a person was removed, and when; it names nobody, and goes after 30 days.
@@ -144,7 +152,8 @@ For the hosted test database only: every file refuses elsewhere. Each is one cal
 2. Send s0 and save the answer as received. `gen.py judge answers.txt s0` must print `s0: structure OK`. Otherwise stop.
 3. s0 prints `unit_ms`. If 11 times its slowest unit (no call has more than 11 units) is over 20 s, do not send c1 to c6 as they
    are. s0 has only 2 units: read `unit_ms` of c1 as well, and go on only if 11 times the slowest unit seen so far is under 20 s.
-4. Send c1 to c6 one at a time, all answers in one file. `gen.py judge answers.txt` must exit 0.
+4. Send c1 to c6 one at a time, all answers in one file. After each, `gen.py judge answers.txt cN` for that call alone; after the
+   last, `gen.py judge answers.txt` must exit 0. (Before all are in, that form prints `cN: no answer` for the missing ones.)
 
 **Is each mutation in effect?** Every unit answers `units.<name>.live`, read from the database after its statements ran: the md5 of
 the five live function bodies, what the API roles may do with the table (`table`), its id sequence (`sequence`) and the internal
@@ -163,7 +172,7 @@ model. It is not PostgreSQL. `selftest` fails unless the committed text is green
 | Checks | Mutation run offline |
 |---|---|
 | `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard`, `C_phone_alone`, `C_no_false_gap`, `C_gap_*`, `C_never_added`, `C_restore_withheld`, `C_null_contact` | yes, red |
-| `C_outcomes`, `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** |
+| `C_outcomes`, `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** (run there on 2026-12-26: green, each mutation red) |
 | the purge's id order with SKIP LOCKED, and the erase's id order | text rules only (one planted, red); that no deadlock is left is **database only**, no two-session file is written for it |
 | the lock order | the text rule in `check` was run (red); the deadlock itself is decided only by the two-session files |
 
@@ -187,8 +196,8 @@ Everything below is rolled back.
 
 - **Table locks, per unit:** the migration's ALTER TABLEs take ACCESS EXCLUSIVE on `cloud_release_switches`, `cloud_deals` and
   `cloud_deal_parties` until the unit is undone. During that time every Keepr Cloud save and every AI-app or web read of deals on
-  that database waits. Nothing is rewritten or scanned. Estimate, not measured: under 1 s per unit, so up to 11 s in one call with
-  short gaps between units. `unit_ms` in the answer is the upper bound.
+  that database waits. Nothing is rewritten or scanned. Measured on 2026-12-26: whole units of up to
+  1.6 s and calls of 2.6 to 11.7 s, with short gaps between units; the locks are held for less than the unit.
 - `auth.users` gets only row writes (the fixture people). No table lock on it.
 - Row locks for the whole call: the row of `mcp_settings`, and the shared `mcp_rate_counters` row of app registrations.
 - Inserted, updated or deleted by the calls themselves: `auth.users`, `users`, `organizations`, `organization_plans`,
@@ -201,10 +210,26 @@ Everything below is rolled back.
 
 A real apply holds the same three table locks once, until its commit.
 
+## Apply
+
+Read the ledger first: `apply-20270106100000.sql` refuses when 20270106100000 or any later version is in it. Send the file as ONE
+call: it holds no BEGIN or COMMIT, so only one call makes it one transaction. Then, in this order:
+
+1. `postcheck-20270106100000.sql` of this folder: `all_ok` true, `failed` empty.
+2. The cumulative files (last section), before any other migration.
+3. Read the live switch and the table; the post-check files read only the column and its default:
+   `SELECT w.deal_history FROM public.cloud_release_switches w;` must be `false`, and
+   `SELECT count(*) FROM public.cloud_deal_history;` must be 0.
+
 ## Two sessions
 
 `race-4294-a-people.sql` and `race-4294-b-todo.sql` show that saving a person and sending a todo change for the same deal do not
-deadlock. They need the migration committed on the test database, a deal with a person there, and their own before-note.
+deadlock. **They must run before the switch is turned on.** They need:
+- the migration applied (committed) on the test database;
+- a committed live deal with a live person, both saved at least once, of an entitled account with Keepr Cloud on, whose active
+  computer is the one that saved the deal. Without one both files answer `no committed deal with a person on an active computer`
+  and prove nothing; on 2026-12-26 the test database held no cloud deal;
+- two sessions, B two seconds after A, and their own before-note.
 
 ## Rollback
 
@@ -212,6 +237,10 @@ deadlock. They need the migration committed on the test database, a deal with a 
 and while history rows exist unless their exact number is acknowledged in the same call:
 `SET LOCAL keepr.rollback_4294_ack_history_rows = '<n>';`. The rows are lost, on purpose: a copy set aside would keep people's
 details where turning Keepr Cloud off could not erase them.
+
+**Run it only while 20270106100000 is the highest version in the ledger: read the ledger first.** The file itself refuses later
+versions only up to 20270106190000. A later migration would not stop it, and the apply file could then never fill the gap, because
+it refuses any later version.
 
 ## Not in this kit
 
