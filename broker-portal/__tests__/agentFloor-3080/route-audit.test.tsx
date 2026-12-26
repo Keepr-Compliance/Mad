@@ -403,7 +403,7 @@ const REFUSED_PAGES: Record<string, PageEntry> = {
     refused: { redirect: '/dashboard' },
   },
   'app/dashboard/users/page.tsx': {
-    invoke: async () => (await import('@/app/dashboard/users/page')).default(),
+    invoke: async () => (await import('@/app/dashboard/users/page')).default({}),
     refused: { redirect: '/dashboard' },
   },
   'app/dashboard/users/[id]/page.tsx': {

@@ -40,7 +40,7 @@ import { MAX_GROUP_PEOPLE, canBeReviewer, canJoinGroup, partOf, type BrokerageGr
 import { EARLIER_SAVED, GROUP_TEXT, archiveTitleText, groupErrorText, nameErrorText, partLabelText } from '@/lib/groups/texts';
 import { ROLE_LABELS, type Role } from '@/lib/types/users';
 
-/** The People card's hues, on the same page. */
+/** The People card's hues. */
 const ROLE_HUES: Record<Role, BadgeHue> = { admin: 'purple', it_admin: 'blue', agent: 'green', broker: 'amber' };
 
 export interface GroupDialogProps {

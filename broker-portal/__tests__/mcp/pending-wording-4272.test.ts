@@ -246,6 +246,7 @@ describe('the pending-wording registry', () => {
       ['groups_filter_label', 'G-37'], // BACKLOG-4293 phase 5
       ['groups_part_label', 'G-38'], // BACKLOG-4293 phase 5
       ['groups_err_changed', 'G-39'], // BACKLOG-4293 phase 5
+      ['groups_sections', 'G-40'], // BACKLOG-4293
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // So is the card's one-word saving text.
@@ -371,6 +372,8 @@ describe('the pending-wording registry', () => {
     ['groups_part_label', 'Role for {name} in {group}'],
     // BACKLOG-4293 G-39: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77)
     ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
+    // BACKLOG-4293 G-40: approved by the lane on 2026-12-26 (tracker row a3f00152)
+    ['groups_sections', 'Users and groups'],
     // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
     // 3eea3b15). CONN-P1 has its own line below.
     ['deals_title', 'My deals'],
@@ -602,9 +605,9 @@ describe('the pending-wording registry', () => {
     for (const k of keys) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(true);
   });
 
-  it('the BACKLOG-4293 groups texts: all 39 are approved', () => {
+  it('the BACKLOG-4293 groups texts: all 40 are approved', () => {
     const groups = ENTRIES.filter(([k]) => k.startsWith('groups_'));
-    expect(groups).toHaveLength(39);
+    expect(groups).toHaveLength(40);
     expect(groups.filter(([, e]) => !e.approved).map(([k]) => k)).toEqual([]);
     // The forms for exactly one, as the approved design gives them.
     expect(groups.filter(([, e]) => e.one !== undefined).map(([, e]) => [e.id, e.one])).toEqual([
