@@ -204,9 +204,9 @@ describe('the pending-wording registry', () => {
       ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297
       ['ai_conn_apps_empty_off', 'CONN-P1'], // BACKLOG-4297
       ['ai_conn_switch_off_title', 'CONN-S3'], // BACKLOG-4297
-      ['ai_conn_switch_off_line', 'CONN-S4'], // BACKLOG-4297
       ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
       ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
+      ['ai_conn_team_tools_note', 'CONN-S7'], // BACKLOG-4297
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -282,7 +282,8 @@ describe('the pending-wording registry', () => {
     ['consent_v4_team_scope', 'It can read the deals the agents of your brokerage submitted for review in Keepr: each deal\'s address, type, prices, dates and status, the brokerage\'s own checklist checks, which required items are still missing, the review notes written in the brokerage, and reports counted from them. It sees how many emails and files were submitted with a deal, but not what they say. It cannot read anyone\'s personal Keepr data, yours included: deals saved to Keepr Cloud, todos, emails, texts, files or contacts. It cannot change, send or delete anything.'],
     ['consent_v4_team_agreement', 'What it reads, including agents\' names and the brokerage\'s review notes, is sent to {provider}. What {provider} does with it is covered by your agreement with {provider}.'],
     ['connect_email_team', 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.'],
-    ['ai_team_switch_title', 'AI Tools connected'],
+    // TEAM-S1 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    ['ai_team_switch_title', 'AI tools for brokers and admins'],
     ['ai_team_switch_line', 'When on, your admins, IT admins and brokers can connect an AI app that reads the deals your agents submitted for review.'],
     ['ai_team_switch_last_change', 'Last changed by {who} on {when}.'],
     ['ai_team_switch_plan_off', 'Your plan does not include AI team tools.'],
@@ -438,19 +439,21 @@ describe('the pending-wording registry', () => {
     ['deals_unknown_sender', 'Unknown'],
     ['deals_unknown_date', 'Unknown date'],
     ['ai_conn_switch_title', 'Allow AI app connections'],
-    ['ai_conn_switch_line', 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.'],
+    // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
     // BACKLOG-4297 CONN-P1: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 76adb553)
     ['ai_conn_apps_empty_off', 'You have no AI apps connected.'],
-    // BACKLOG-4297 CONN-S3..S5: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments fa0131a1;
+    // BACKLOG-4297 CONN-S3 and CONN-S5 (CONN-S4 is retired): approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments fa0131a1;
     // the delegation: db50d65e on BACKLOG-4276)
     ['ai_conn_switch_off_title', 'Turn off AI app connections?'],
-    ['ai_conn_switch_off_line', 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.'],
     ['ai_conn_switch_off_confirm', 'Turn off AI connections'],
     // BACKLOG-4297 CONN-S6: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 6eec0ea9)
     ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
+    // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    ['ai_conn_team_tools_note', 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
@@ -624,9 +627,9 @@ describe('the pending-wording registry', () => {
       ai_conn_desktop_off: ['lib/mcp/account/messages.ts'],
       ai_conn_apps_empty_off: ['lib/mcp/account/messages.ts'],
       ai_conn_switch_off_title: ['components/settings/AiConnectionsCard.tsx'],
-      ai_conn_switch_off_line: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_off_confirm: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_not_in_plan: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_team_tools_note: ['components/settings/AiTeamToolsCard.tsx'],
     };
     expect(Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'))).toEqual(Object.keys(files));
     for (const [k, places] of Object.entries(files)) {

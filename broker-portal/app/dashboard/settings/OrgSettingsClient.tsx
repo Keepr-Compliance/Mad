@@ -111,6 +111,9 @@ export default function OrgSettingsClient({
   const [jitEnabled, setJitEnabled] = useState(false);
   const [savingJit, setSavingJit] = useState(false);
 
+  // BACKLOG-4297: what the AI app connections card shows, for the note on the AI team tools card. null = not known.
+  const [connectionsEnabled, setConnectionsEnabled] = useState<boolean | null>(aiConnections?.enabled ?? null);
+
   const desktopClientId = process.env.NEXT_PUBLIC_DESKTOP_CLIENT_ID || '';
 
   const showJit = features.jit.policy !== 'hidden';
@@ -458,11 +461,13 @@ export default function OrgSettingsClient({
       )}
 
       {/* AI app connections — BACKLOG-4297. For an admin and an IT admin, who both change it; never in a support session. */}
-      {aiConnections && !isImpersonating && <AiConnectionsCard initial={aiConnections} />}
+      {aiConnections && !isImpersonating && <AiConnectionsCard initial={aiConnections} onEnabledChange={setConnectionsEnabled} />}
 
       {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,
           q27); never during a support session (the switch's functions refuse one, and the action blocks writes). */}
-      {aiTeamTools && !isImpersonating && <AiTeamToolsCard initial={aiTeamTools} canChange={aiTeamToolsCanChange} />}
+      {aiTeamTools && !isImpersonating && (
+        <AiTeamToolsCard initial={aiTeamTools} canChange={aiTeamToolsCanChange} connectionsOff={connectionsEnabled === false} />
+      )}
 
       {/* Groups — BACKLOG-4293. Never in a support session (its client has no grant on the group tables). */}
       {groups.status !== 'absent' && !isImpersonating && <GroupsCard data={groups} />}
