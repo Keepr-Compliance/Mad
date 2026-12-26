@@ -2151,7 +2151,7 @@ input a8d67bb62e61a8ea1e66df9e83140f71 supabase/tests/backlog-4273-req/harness-r
 input 4fd88ea22029ef29579e034551481b21 supabase/tests/backlog-4273-req/harness-req-rollback-alone.sql
 input e53a8613a36350ac2b2d0cbc43208545 supabase/tests/backlog-4273-req/harness-req-rollback.sql
 input 9ccc05877a8531960b7e9752146dad82 supabase/tests/backlog-4273-req/rollback-20261207100000.sql
-input 439710066f5198f28eb0971cc530067b supabase/tests/backlog-4275-trim/apply-20270103100000.sql
+input 6c884338b6ff697cde389d58d61dc7cd supabase/tests/backlog-4275-trim/apply-20270103100000.sql
 input b9fa19115eb05e1c12ec68e41b6ac309 supabase/tests/backlog-4275-trim/harness-4275trim-controls-1.sql
 input 4e15ce4325eca495a65d3a963d829d07 supabase/tests/backlog-4275-trim/harness-4275trim-controls-2.sql
 input 5caab91187797ed6c1ccb1fc14c3cbf5 supabase/tests/backlog-4275-trim/harness-4275trim-controls-3.sql
@@ -2310,7 +2310,7 @@ input b6050778dd5edcbdeeac142bb0de959d supabase/tests/backlog-4293-p2b/harness-4
 input 4608bad54adba60eb1a1ee71848f6736 supabase/tests/backlog-4293-p2b/harness-4293p2b-s0-structure.sql
 input bd45a16c21d1f0201f50b58dc9bf0b6e supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql
 input c2e9f7af48671ed46291193c96e33531 supabase/tests/backlog-4293-p2b/rollback-20270102100000.sql
-input 4ac0ce3125c799ee4a4ce529e0a80a8c supabase/tests/backlog-4294-p2/apply-20270108100000.sql
+input 97ad68e5693c5f87316e1a1893f6ed60 supabase/tests/backlog-4294-p2/apply-20270108100000.sql
 input d51bb954846c9bb80ef6ce78f6d8f879 supabase/tests/backlog-4294-p2/harness-4294p2-controls-1.sql
 input e51c00ba2b37175ba6d555c337d309b4 supabase/tests/backlog-4294-p2/harness-4294p2-controls-2.sql
 input 5e2619aca7c830ff8b2c29dbeb210f0c supabase/tests/backlog-4294-p2/harness-4294p2-controls-3-job.sql
@@ -2318,7 +2318,7 @@ input 3b71417f49a6c728d8aa4152ae9c1b36 supabase/tests/backlog-4294-p2/harness-42
 input 47b5d876f972ecf0fb7facc982ffcaf4 supabase/tests/backlog-4294-p2/harness-4294p2-s0-structure.sql
 input 25b2b036a7f570b946de058c3132f131 supabase/tests/backlog-4294-p2/postcheck-20270108100000.sql
 input 1845d5901c5fb57895aa6ce942f6a81d supabase/tests/backlog-4294-p2/rollback-20270108100000.sql
-input d0bc46cbe9c71100d7b8ac8eea93db02 supabase/tests/backlog-4294/apply-20270106100000.sql
+input ffa7dab09e336c5e7ef0c5866b4ce4f3 supabase/tests/backlog-4294/apply-20270106100000.sql
 input 75473651e70721dbf661e7d3eda42fec supabase/tests/backlog-4294/harness-4294-controls-1.sql
 input cca66fb6fa6bb3ad8538868ab86737cf supabase/tests/backlog-4294/harness-4294-controls-2.sql
 input 33264810661100eafe325941ff75b8db supabase/tests/backlog-4294/harness-4294-controls-3.sql
