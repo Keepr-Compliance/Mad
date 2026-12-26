@@ -92,7 +92,7 @@ unit after 20 s. If a call skips a unit for time, split it (a new file, a new md
 |---|---|
 | `harness-*` (all ten), `apply-*`, `rollback-*` | **yes**: ACCESS EXCLUSIVE on `cloud_message_files` and `cloud_autosave_settings` (ALTER TABLE). In a harness call each unit holds both until it is undone, and the units run back to back |
 | `postcheck-*` | no |
-| `race-*` | no: the fixture person's own rows; one settings row for up to 12 s in 1a and 2a |
+| `race-*` | no: the fixture person's own rows; one settings row for up to 12 s in 1a and 2a. 1b and 2a run the whole claim, undone at the end: they also lock its rows (old run rows and leases, one removed message with its files and links, one removed link, one removed file row, two blobs) and the settings row of EVERY person who is marked or over the limit, for 12 s in 2a |
 
 `cloud_autosave_settings` is read by every Keepr Cloud call: the desktop's state read and saves wait while a harness call
 runs. Estimates are reasoned from the 4275 kits' measured units, not measured here. Each unit reports the modes held (`I_locks`).
@@ -193,7 +193,22 @@ If the teardown refuses, stop and report the rows it names; no delete by hand.
 and NULL clears the mark and goes on to the next person (:227-230): nothing is deleted, no row is added. The setup refuses when a live
 run was recorded in the last two days.
 
-Offline, `selftest` runs the setup's and the teardown's own conditions and statements in SQLite: 17 cases, ten mutations, each red on
+**What ran.** The pair of sessions ran green and clean on the hosted test database on 2026-12-26, 06:01 UTC, with these files:
+
+| File (`race-4275trim-...`) | md5 that ran | md5 now |
+|---|---|---|
+| `state-read` | e7dd5b3fb9544d4288a823a37d19ad72 | the same |
+| `0-setup-COMMITS` | b935ece6606a9624e4451584c0342e09 | 0f8d77ef60706782448c22b130a5423d: **has not run on a hosted database** |
+| `1a-upload-holds` | 3e4369d936d270b231586e851e0fbf2f | the same |
+| `1b-trim-skips` | 6549f773a9437a7a655cdee07b60ea61 | the same |
+| `2a-trim-holds` | 7722a921695dc0b7d3bef4479fbf6599 | the same |
+| `2b-upload-waits` | ad7ff0141e791456a81ca585264cddee | the same |
+| `9-teardown-COMMITS` | b7fff0a0a07b7b25bc2bba304a126354 | the same |
+
+The setup was changed after that sitting: the account's four token columns are now written as empty text (they were NULL). Nothing else in
+it moved. The next sitting is the first run of the present setup. The sitting is evidence for the test database only.
+
+Offline, `selftest` runs the setup's and the teardown's own conditions and statements in SQLite: 17 cases, 14 mutations, each red on
 the cases it must break. It does not test triggers, rights, locks or the catalogue query of the count.
 
 ## Apply card notes
@@ -212,4 +227,4 @@ the cases it must break. It does not test triggers, rights, locks or the catalog
 
 ## Not proven without PostgreSQL
 
-The two-session files: rights on every table the count reads, the locks, the waits and the timings.
+The present setup file (see *What ran*): its changed INSERT.

@@ -63,6 +63,9 @@ MARKED = 'SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.user_id 
 RACERS = "FROM auth.users u WHERE lower(u.email) LIKE 'race-%@example.test'"
 assert re.fullmatch(r'race-[a-z0-9]+@example\.test', MAIL)
 
+# the account columns the auth service writes as empty text and that have no default: a NULL there can break its account list
+TOKENS = ('confirmation_token', 'recovery_token', 'email_change_token_new', 'email_change')
+
 # not _cloud_erase_job_live(): that one also asks for scope_step_at, which a live run does not set today
 LIVE = "EXISTS (SELECT 1 FROM public.cloud_blob_erase_runs run WHERE run.mode = 'live' AND run.started_at > now() - interval '2 days')"
 
@@ -81,8 +84,10 @@ STEPS = {
         ('refuse', 'exists', "v_have IS DISTINCT FROM '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail)"
                              " OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail)", 'the fixture id or address is already there: %', 'v_have'),
         ('refuse', 'other', f'EXISTS (SELECT 1 {RACERS})', 'the account of a race sitting is there, wait until its teardown: %', f"(SELECT string_agg(u.email, ', ' ORDER BY u.email) {RACERS})"),
-        ('sql', "INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)\n"
-                "  VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{\"provider\":\"email\"}', '{}', now(), now())"),
+        ('sql', "INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at,\n"
+                f"                          {', '.join(TOKENS)})\n"
+                "  VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{\"provider\":\"email\"}', '{}', now(), now(),\n"
+                "          '', '', '', '')"),
         ('sql', "INSERT INTO public.cloud_autosave_settings (user_id, files_over_since, files_over_limit_mb, files_over_seen_at)\n"
                 "  VALUES (v_z, now() - interval '1 hour', 1, now())"),
         ('sql', 'SET LOCAL session_replication_role = origin'),
@@ -102,6 +107,9 @@ STEPS = {
 # a message goes into a quoted SQL literal and has one value: no quote, one place
 for _s in (x for _x in STEPS.values() for x in _x if x[0] == 'refuse'):
     assert "'" not in _s[3] and _s[3].count('%') == 1, ('a refusal text that breaks its RAISE', _s[1])
+# so does the name of a 'one' step
+for _s in (x for _x in STEPS.values() for x in _x if x[0] == 'one'):
+    assert "'" not in _s[1] and '%' not in _s[1], ('a step name that breaks its RAISE', _s[1])
 
 CLEAN = "v_have = '{}'::jsonb"
 
@@ -213,14 +221,16 @@ def sq(e, v):
 def model_run(steps, rows, v, minute=5, live=0, applied=True, settable=True):
     """('done' or 'refused: <name>', the rows after it) of one file over rows {table: [(id, email or None)]}"""
     db = sqlite3.connect(':memory:', isolation_level=None)
-    cols = {'auth_users': 'id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at', 'public_users': 'id, email',
+    cols = {'auth_users': 'id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, '
+                           + ', '.join(f"{t} NOT NULL" for t in TOKENS), 'public_users': 'id, email',
             'public_cloud_autosave_settings': 'user_id, files_over_since, files_over_limit_mb, files_over_seen_at', 'public_member_addons': 'user_id', 'auth_identities': 'user_id',
             'supabase_migrations_schema_migrations': 'version', 'public_cloud_blob_erase_runs': 'mode, started_at'}
     for t, c in cols.items():
         db.execute(f'CREATE TABLE {t} ({c})')
     for t, rs in rows.items():
         for r in rs:
-            db.execute(f"INSERT INTO {t.replace('.', '_')} ({'id, email' if t.endswith('.users') else 'user_id'}) VALUES ({','.join('?' * len(r))})", r)
+            tok = TOKENS if t == 'auth.users' else ()   # the other accounts have empty texts there
+            db.execute(f"INSERT INTO {t.replace('.', '_')} ({', '.join((('id', 'email') if t.endswith('.users') else ('user_id',)) + tok)}) VALUES ({','.join('?' * len(r + tok))})", r + ('',) * len(tok))
     if applied:
         db.execute('INSERT INTO supabase_migrations_schema_migrations VALUES (?)', (v,))
     db.execute('INSERT INTO public_cloud_blob_erase_runs VALUES (?, 1)', ('live' if live else 'dry_run',))
@@ -306,6 +316,8 @@ def mutants():
                                                                  ['setup on an existing id', 'setup on an existing address', 'setup on a leftover profile', 'setup sent twice']),
         "setup without the check for another race's person": ('setup', without('setup', 'other'), ["setup while another race's person is there"]),
         'setup without the prefix in that check': ('setup', swap('setup', "'race-%@example.test'", "'%@example.test'"), ['setup with standing test accounts']),
+        **{f'setup that leaves {c} NULL': ('setup', swap('setup', "'', '', '', '')", ', '.join('NULL' if x == c else "''" for x in TOKENS) + ')'),
+                                           ['setup in minute 10', 'setup with standing test accounts', 'setup, nothing there']) for c in TOKENS},
         'setup without any check of accounts and rows': ('setup', [s for s in without('setup', 'exists') if s[1:2] not in (('made',), ('other',))],
                                                          ["setup while another race's person is there", 'setup on an existing id', 'setup on an existing address',
                                                           'setup on a leftover profile', 'setup sent twice']),

@@ -66,8 +66,10 @@ BEGIN
   IF EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) LIKE 'race-%@example.test') THEN   /*RACE:other*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: the account of a race sitting is there, wait until its teardown: %', (SELECT string_agg(u.email, ', ' ORDER BY u.email) FROM auth.users u WHERE lower(u.email) LIKE 'race-%@example.test');
   END IF;
-  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
-  VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+                          confirmation_token, recovery_token, email_change_token_new, email_change)
+  VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now(),
+          '', '', '', '');
   INSERT INTO public.cloud_autosave_settings (user_id, files_over_since, files_over_limit_mb, files_over_seen_at)
   VALUES (v_z, now() - interval '1 hour', 1, now());
   SET LOCAL session_replication_role = origin;

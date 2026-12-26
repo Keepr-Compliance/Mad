@@ -2161,7 +2161,7 @@ input 978bed5a9d4f26f4a6ebcfb1c3bddc39 supabase/tests/backlog-4275-trim/harness-
 input 998bc4fe17cf8e358e71089a31b6187d supabase/tests/backlog-4275-trim/harness-4275trim-controls-9.sql
 input f3d2d0f40b81c7f6014eed29401ba83a supabase/tests/backlog-4275-trim/harness-4275trim-s0-structure.sql
 input 6d4859ca67f7fa08aa88a50b04279285 supabase/tests/backlog-4275-trim/postcheck-20270103100000.sql
-input b935ece6606a9624e4451584c0342e09 supabase/tests/backlog-4275-trim/race-4275trim-0-setup-COMMITS.sql
+input 0f8d77ef60706782448c22b130a5423d supabase/tests/backlog-4275-trim/race-4275trim-0-setup-COMMITS.sql
 input 3e4369d936d270b231586e851e0fbf2f supabase/tests/backlog-4275-trim/race-4275trim-1a-upload-holds.sql
 input 6549f773a9437a7a655cdee07b60ea61 supabase/tests/backlog-4275-trim/race-4275trim-1b-trim-skips.sql
 input 7722a921695dc0b7d3bef4479fbf6599 supabase/tests/backlog-4275-trim/race-4275trim-2a-trim-holds.sql
