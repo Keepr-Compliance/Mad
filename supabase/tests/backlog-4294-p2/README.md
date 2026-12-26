@@ -248,8 +248,8 @@ Steps:
 
 ## Not in this kit
 
-The texts that describe a move (desktop confirm text, move e-mail, AI tool description), and the production stage in
-`../backlog-4263-prod/`. Until that stage knows this version, its `gen.py check`, the kit that loads it
-(`../backlog-4272-rehearsal/`) and `broker-portal/__tests__/migrations/mcp-prod-postchecks-4263.test.ts` are red. It needs at
-least: the DO tags `$pre4294p2$` and `$post4294p2$`; the version in `apply-order.txt`; a new per-version post-check; and a new named
-final with the new bodies of the three functions, the present last final frozen.
+The texts that describe a move (desktop confirm text, move e-mail, AI tool description).
+
+The cumulative stage is in `../backlog-4263-prod/`: after the apply and this folder's post-check, `postcheck-20270108100000.sql`, then
+`postcheck-final-4294p2.sql` (the state through this version). After a rollback of this version alone the matching final is
+`postcheck-final-4294p1.sql`.
