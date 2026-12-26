@@ -4,7 +4,7 @@
 For each of the six migrations: the file is read out of the commit it was sent from, its md5 is compared with the one the tracker row of
 that apply names, and the file in this tree must be that text plus ONLY the named lines, byte for byte. Needs the full git history.
 
-Usage: embed_check_4297s5.py [selftest]     exit 0: every file proven; 1: a difference; 3: proven except the ones that wait
+Usage: embed_check_4297s5.py [selftest]     exit 0: every file proven; 1: a difference
 """
 import hashlib
 import os
@@ -22,8 +22,7 @@ RAN = {
     '20270106100000': (f'{T}/backlog-4294/apply-20270106100000.sql', '34178cc41', 'b340115e', 'd0bc46cb', 'd0bc46cbe9c71100d7b8ac8eea93db02', ' marker: pre4294p1'),
     '20270108100000': (f'{T}/backlog-4294-p2/apply-20270108100000.sql', '4842b72f7', 'c2d8ba4c', '4ac0ce31', '4ac0ce3125c799ee4a4ce529e0a80a8c', ' marker: pre4294p2'),
     '20270109100000': (f'{T}/backlog-4297-notices/apply-20270109100000.sql', '51584c25f', '736e4c88', 'e9f79c88', 'e9f79c88214ac7eb96ec54c4776c7c32', ''),
-    # not run yet: no commit and no tracker row; the md5 is the kit's, commit dd0314b708
-    '20270110100000': (f'{T}/backlog-4305/apply-20270110100000.sql', None, None, None, '656c04662d69d8d310cdd69134f85708', ''),
+    '20270110100000': (f'{T}/backlog-4305/apply-20270110100000.sql', '6e9484cd8', 'c20e9d54', '656c0466', '656c04662d69d8d310cdd69134f85708', ''),
 }
 
 
@@ -53,17 +52,9 @@ def problems(ran, card, row_md5, full_md5, added):
 
 
 def main(read=tree_file, only=None, quiet=False):
-    red = waits = 0
+    red = 0
     for v, (path, commit, row, row_md5, full, added) in RAN.items():
         if only and v != only:
-            continue
-        if commit is None:
-            waits += 1
-            if not quiet:
-                there = os.path.exists(os.path.join(REPO, path))
-                print(f"{v}  PENDING  the hosted test database has not run this apply yet; the kit's file "
-                      + (f"has md5 {md5(read(path))}, {'the expected one, nothing added' if md5(read(path)) == full else 'NOT the expected ' + full}" if there else 'is not in this tree'))
-                red += there and md5(read(path)) != full
             continue
         ran, card = git_file(commit, path), read(path)
         bad = problems(ran, card, row_md5, full, added)
@@ -71,15 +62,13 @@ def main(read=tree_file, only=None, quiet=False):
         if not quiet:
             print(f"{v}  {'RED   ' + '; '.join(bad) if bad else 'equal'}\n   ran:  {md5(ran)}  {len(ran)} bytes  row {row}, commit {commit[:9]}\n   card: {md5(card)}  {len(card)} bytes  "
                   + (f'added at the end of line 1: {added.strip()!r}, {len(added)} bytes' if added else 'nothing added'))
-    return 1 if red else 3 if waits else 0
+    return 1 if red else 0
 
 
 def selftest():
     """one character added at the start, on line 1, in the middle, at the end; one removed; the marker twice; another marker"""
     wrong = 0
     for v, (path, commit, row, row_md5, full, added) in RAN.items():
-        if commit is None:
-            continue
         card = tree_file(path)
         nl, mid = card.index(b'\n'), len(card) // 2
         for what, x in (('a space before the first byte', b' ' + card), ('a character at the end of line 1', card[:nl] + b'.' + card[nl:]), ('a space in the middle', card[:mid] + b' ' + card[mid:]),

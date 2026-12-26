@@ -14,8 +14,7 @@ Writes and checks, in this folder:
   DRAFT-ROLLBACK-LIST-<version>.txt in each kit's folder: one per stop point (never armed).
   README.md, RELEASE-LIST.txt   the section and the entries, only by write-list.
 The applies, rollbacks and post-checks are other generators' files, pinned here by md5. As long as the files of 20270110100000 are not
-in the tree, nothing is written and check says that it waits. The apply of 20270110100000 is PENDING until the hosted test database has run
-the one with the statement limit: then CONFIRMED is set, and until then check refuses.
+in the tree, nothing is written and check says that it waits.
 
 Usage: gen_4297s5.py [write | write-list | check | section | table | selftest [--control-green-ok] |
        judge-survey <test-9|test-10|production> <read> <saved answer> | judge-lines <state>]
@@ -63,7 +62,6 @@ WAITS = not os.path.exists(os.path.join(REPO, KIT_APPLY[DISC]))
 # the bytes applied on the hosted test database: the applies are pinned without the marker at the end of line 1
 SENT = {TRIM: '439710066f5198f28eb0971cc530067b', SWITCH: '5818845d986597511868c16136e0cc77', HIST: 'd0bc46cbe9c71100d7b8ac8eea93db02',
         MOVE: '4ac0ce3125c799ee4a4ce529e0a80a8c', NOTE: 'e9f79c88214ac7eb96ec54c4776c7c32', DISC: '656c04662d69d8d310cdd69134f85708'}
-CONFIRMED = False                                  # True once the hosted test database ran that file and the coordinator confirmed its md5; until then check refuses
 SENT_WITH_MARKER = (SWITCH, NOTE, DISC)            # these three had the marker when they were sent there
 PIN = {g76.mig_path(v) if not (WAITS and v == DISC) else 'waits': m for v, m in zip(VERSIONS, (
     'afd84818ba93c9fec65aa8091e658f3f', '7b99b03b69e96571c0739455a01f51a4', '5e61c14004f18e3808b4b19a33ed813f',
@@ -519,7 +517,7 @@ A final describes the state through one version. It is read right after that ver
 - **P2.** Armed from a pushed commit; the before-note states its SHA and the list md5.
 - **P3.** Each apply is the file applied on the hosted test database, plus the marker at the end of line 1 for {TRIM}, {HIST} and
   {MOVE}. `embed_check_4297s5.py` proves it byte for byte against the commit each was sent from. {a[DISC]} holds the line
-  `{LIMIT_LINE}` in the kit's own file, so it runs on the hosted test database first.{' **Entries from ' + a[DISC] + ' on: PENDING the apply on the test database and the merge of PR 3893.**' if not CONFIRMED else ''}
+  `{LIMIT_LINE}` in the kit's own file, so it ran on the hosted test database first.
 - **P4.** {DISC} is applied on the hosted test database, and both forms of its two-session run are done there.
 - **P5.** The two sittings and the main merge are on the same day, the sittings first. If 5B cannot run that day, production stays at {HIST}, the main
   merge waits, and 5B needs a new slot. It then opens with {seq(B_FIRST)}, the last check of 5A again.
@@ -662,10 +660,10 @@ def pin_problems(fb=rd):
     return bad
 
 
-def pending_problems():
-    t = rt(KIT_APPLY[DISC])
-    return ([] if CONFIRMED else [f'entries from {at(APPLY[DISC])} on: PENDING the apply on the test database (md5 {SENT[DISC]}) and the merge of PR 3893']) + (
-        [] if LIMIT_LINE + '\n' in t.split(rt(g76.mig_path(DISC)))[0] else [f'PENDING: {KIT_APPLY[DISC]} has no line {LIMIT_LINE!r} before the migration text'])
+def limit_problems(fb=rt):
+    """the limit for each statement is in the kit's own apply, once and before the migration text; the card adds nothing to that file"""
+    t = fb(KIT_APPLY[DISC])
+    return [] if t.split(rt(g76.mig_path(DISC)))[0].count(LIMIT_LINE + '\n') == 1 == t.count(LIMIT_LINE) else [f'{KIT_APPLY[DISC]}: not one line {LIMIT_LINE!r}, before the migration text']
 
 
 def list_problems(list_text, fb=rd):
@@ -769,7 +767,7 @@ def check():
         print(f'WAITS: the files of {DISC} are not in this tree; nothing of this card is written or listed')
         return 1 if f'\n# Entries {FIRST}-' in rt(LIST_PATH) or os.path.exists(os.path.join(REPO, PREREAD)) else 0
     bad = pin_problems()
-    bad = bad or static_problems() + list_problems(rt(LIST_PATH)) + pending_problems()
+    bad = bad or static_problems() + list_problems(rt(LIST_PATH)) + limit_problems()
     print('\n'.join(bad) if bad else f'the seven reads, sittings 5A and 5B: entries {seq(0)} to {seq(len(ENTRIES) - 1)}, the reads, the surveys, the two guarded rollbacks and the six draft lists match')
     return 1 if bad else 0
 
@@ -915,7 +913,9 @@ def selftest(green_ok=False):
              ('list: an earlier entry changed', lambda: list_problems(base.replace('100|', '1OO|', 1) + blk), 'are not the pinned ones'),
              ('list: the block missing', lambda: list_problems(base), 'no block'),
              ('list: two entries swapped', lambda: list_problems(base + '\n'.join((lambda r: r[:3] + [r[4], r[3]] + r[5:])(blk.split('\n')))), 'differ from'),
-             ('pins: as written', pin_problems, '')]
+             ('pins: as written', pin_problems, ''), ('limit line: as written', limit_problems, ''),
+             ('limit line: gone', lambda: limit_problems(lambda p: rt(p).replace(LIMIT_LINE + '\n', '')), 'not one line'),
+             ('limit line: twice', lambda: limit_problems(lambda p: rt(p).replace(LIMIT_LINE, LIMIT_LINE + '\n' + LIMIT_LINE)), 'not one line')]
     cases += [(f'one byte changed: {p}', (lambda q: lambda: pin_problems(flip(q)))(p), 'is not the pinned') for p in PIN]
     cases += [(f'one byte changed: {KIT_APPLY[v]}', (lambda q: lambda: pin_problems(flip(q)))(KIT_APPLY[v]), 'is not the file applied') for v in VERSIONS]
     for p in [PREREAD, *CHECK.values(), POSTREAD, *RB_PREREAD.values()]:
