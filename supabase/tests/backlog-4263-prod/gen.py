@@ -52,8 +52,9 @@ C = lambda xs: sorted(xs, key=lambda x: x.encode('utf-8'))  # COLLATE "C" order
 # BACKLOG-4293: and every later migration that names a brokerage-group object or an object the groups migrations replaced
 # or altered (20261230110000 replaces five functions and alters three policies whose names say nothing about groups). The
 # jest tripwire holds the same pattern (it compares the two) and checks it against every object of those migrations.
+# BACKLOG-4297: and every later migration that names an object of the AI connections switch (20270109100000 names no other).
 LANE_OBJECT = re.compile(r'\b_?(mcp|cloud)_\w+|\bai_app_\w+'
-                         r'|organization_group|\b_org_group_\w+'
+                         r'|organization_group|\b_org_group_\w+|\w*ai_connection\w*'
                          r'|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b'
                          r'|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b'
                          r'|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b')
@@ -652,7 +653,10 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20270106100000': ('$pre4294$', '$cron4294$', '$post4294$'),
            # 20270108100000 (BACKLOG-4294 phase 2): pre-check (20270102100000 in the ledger, no version from this one on, the three
            # replaced bodies, no erase run that scrubbed rows), post-check
-           '20270108100000': ('$pre4294p2$', '$post4294p2$')}
+           '20270108100000': ('$pre4294p2$', '$post4294p2$'),
+           # 20270109100000 (BACKLOG-4297 switch notices, :27-50 and :294-332): pre-check (20270101100000 and 20270105100000 in the
+           # ledger, no version from this one on, the columns it reads, three pinned bodies, none of its objects), post-check
+           '20270109100000': ('$pre4297n$', '$post4297n$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -748,14 +752,16 @@ RELIED_BODIES = {'20261230100000': ('can_review_submission(uuid)', 'broker_repor
                  '20261230110000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
                  '20270102100000': ('can_review_submission(uuid)',),
                  '20270103100000': ('_cloud_autosave_license(uuid)', '_override_effective(jsonb)'),
-                 '20270105100000': ('_mcp_impersonating(uuid)', '_mcp_refuse(text)', '_org_feature_allowed(uuid,text)', 'member_status_is_deactivated(text)')}
+                 '20270105100000': ('_mcp_impersonating(uuid)', '_mcp_refuse(text)', '_org_feature_allowed(uuid,text)', 'member_status_is_deactivated(text)'),
+                 '20270109100000': ('member_status_grants_access(text)',)}
 KIT_POSTCHECKS = {'20261230100000': 'supabase/tests/backlog-4293/postcheck-20261230100000.sql',
                   '20261230110000': 'supabase/tests/backlog-4293/postcheck-20261230110000.sql',
                   '20270102100000': 'supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql',
                   '20270103100000': 'supabase/tests/backlog-4275-trim/postcheck-20270103100000.sql',
                   '20270105100000': 'supabase/tests/backlog-4297-p2/postcheck-20270105100000.sql',
                   '20270106100000': 'supabase/tests/backlog-4294/postcheck-20270106100000.sql',
-                  '20270108100000': 'supabase/tests/backlog-4294-p2/postcheck-20270108100000.sql'}
+                  '20270108100000': 'supabase/tests/backlog-4294-p2/postcheck-20270108100000.sql',
+                  '20270109100000': 'supabase/tests/backlog-4297-notices/postcheck-20270109100000.sql'}
 
 
 def last_body(name, upto):
@@ -1128,9 +1134,11 @@ for f in MIGS:
             attrs = mr.group(3).upper()
             vol = 'i' if 'IMMUTABLE' in attrs else 's' if 'STABLE' in attrs else 'v'
             secdef = 'SECURITY DEFINER' in attrs
-            assert re.fullmatch(r"(IMMUTABLE |STABLE |VOLATILE )?(SECURITY (DEFINER|INVOKER) )?SET SEARCH_PATH = ''", attrs), (sig, attrs)
+            # settings in the order written, as CREATE FUNCTION stores them; the lock wait limit is the only one but search_path so far
+            ma = re.fullmatch(r"(IMMUTABLE |STABLE |VOLATILE )?(SECURITY (DEFINER|INVOKER) )?SET SEARCH_PATH = ''(?: SET LOCK_TIMEOUT = '(\d+)(MS|S)')?", attrs)
+            assert ma, (sig, attrs)
             fact = {'md5': md5(body), 'security_definer': str(secdef).lower(), 'volatility': vol, 'language': mr.group(2).lower(),
-                    'config': 'search_path=""', 'returns': ret_model(mr.group(1), v)[0], 'strict': 'false', 'leakproof': 'false', 'parallel': 'u',
+                    'config': 'search_path=""' + (f',lock_timeout={ma.group(4)}{ma.group(5).lower()}' if ma.group(4) else ''), 'returns': ret_model(mr.group(1), v)[0], 'strict': 'false', 'leakproof': 'false', 'parallel': 'u',
                     'result': ret_model(mr.group(1), v)[1], 'last_def': v}
             old = state['fn'].get(sig)
             if old is None:
@@ -1584,7 +1592,11 @@ PREDICTED_CHECKDEF.update({
     'cloud_deal_history.cloud_deal_history_outcome_check':
         "CHECK ((outcome = ANY (ARRAY['changed'::text, 'removed'::text, 'restored'::text, 'lost'::text, 'held'::text, 'added'::text])))",
 })
+# 20270109100000 (BACKLOG-4297 switch notices): the same three column checks as ai_app_connect_notices, whose texts are measured
+PREDICTED_CHECKDEF.update({f'org_ai_connection_notices.org_ai_connection_notices_{c}_check': MEASURED_CHECKDEF[f'ai_app_connect_notices.ai_app_connect_notices_{c}_check']
+                           for c in ('status', 'attempts', 'last_error')})
 PREDICTED_PREDICATE = {
+    'org_ai_connection_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'organization_groups_live_name_key': '(archived_at IS NULL)', 'organization_groups_org_live_idx': '(archived_at IS NULL)',
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
@@ -1859,7 +1871,8 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4295w1', '20261231100000'),
                 ('final-4297p1', '20270101100000'), ('final-4293p2b', '20270102100000'),
                 ('final-4275trim', '20270103100000'), ('final-4297p2', '20270105100000'),
-                ('final-4294p1', '20270106100000'), ('final-4294p2', '20270108100000')]
+                ('final-4294p1', '20270106100000'), ('final-4294p2', '20270108100000'),
+                ('final-4297n', '20270109100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
@@ -1874,7 +1887,8 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4275f3': '6cd4a1863b1915a91ae19bcdbaa76a23', 'final-4276t6': 'a18cf43f75637f9196875ba089fa2339',
           'final-4295w1': 'b7bd455d295f977c04b737151ccf8ae1', 'final-4297p1': 'b65d9afe83ffc0d86ec7964acf72fefc',
           'final-4293p2b': 'c0f8be9fed74b8769393ab2b60e8065e', 'final-4275trim': 'c74a4a8def212ed493885ef489acabd8',
-          'final-4297p2': '2720f4b7547fcc6430562a3b34fa5c3f', 'final-4294p1': 'fe5f076ba57edcb955c6f5689d111fa0'}
+          'final-4297p2': '2720f4b7547fcc6430562a3b34fa5c3f', 'final-4294p1': 'fe5f076ba57edcb955c6f5689d111fa0',
+          'final-4294p2': '0f48335510d6f847b3398124ae184411'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -1890,7 +1904,8 @@ FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final
               'final-4295w1': 'the named final final-4295w1.',
               'final-4297p1': 'the named final final-4297p1.', 'final-4293p2b': 'the named final final-4293p2b.',
               'final-4275trim': 'the named final final-4275trim.', 'final-4297p2': 'the named final final-4297p2.',
-              'final-4294p1': 'the named final final-4294p1.', 'final-4294p2': 'the named final final-4294p2.'}
+              'final-4294p1': 'the named final final-4294p1.', 'final-4294p2': 'the named final final-4294p2.',
+              'final-4297n': 'the named final final-4297n.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1940,12 +1955,12 @@ for _v, _p in KIT_POSTCHECKS.items():
         _have = _st['fn'][_sig]['md5'] if _sig in _st['fn'] else _st['data'].get(f'body md5 of {_sig}')
         assert _have == m.group(2), ('a body the kit holds as unchanged is not in the finals: add it to RELIED_BODIES', _v, _sig, _have)
         _unchanged += 1
-assert _unchanged == 27, ('the unchanged terms of the kit post-checks no longer read as expected', _unchanged)
+assert _unchanged == 30, ('the unchanged terms of the kit post-checks no longer read as expected', _unchanged)
 # BACKLOG-4293: the EXECUTE and table grants of the model against what the groups kits' own post-checks require (their
 # answers on the test database were green): a wrong grant replay is red here, before any database sees the file
 # a signature as the model spells it (timestamptz -> timestamp with time zone)
 nsig = lambda s_: sig_of(s_.split('(', 1)[0], [ctype(a) for a in commas(s_.split('(', 1)[1][:-1])])
-_kit = {'exact': 0, 'table': 0, 'mode': 0, 'execute': 0, 'body': 0, 'no privilege': 0, 'other': 0, 'owner': 0}
+_kit = {'exact': 0, 'table': 0, 'mode': 0, 'execute': 0, 'body': 0, 'no privilege': 0, 'other': 0, 'owner': 0, 'settings': 0}
 for _v, _p in KIT_POSTCHECKS.items():
     for _l in rd(_p).split('\n'):
         m = re.match(r"\s*\('(\w+) exact grants', pg_catalog\.to_(regprocedure|regclass)\('public\.([^']+)'\) IS NOT NULL .* = ARRAY\[(.*?)\]::text\[\]\)", _l)
@@ -1983,6 +1998,24 @@ for _v, _p in KIT_POSTCHECKS.items():
         if m:
             assert _LAST_ST['fn'][nsig(m.group(2))]['owner'] == m.group(1), ("the owner of the model differs from the kit's post-check", _v, m.group(2))
             _kit['owner'] += 1
+        # the kit of 20270109100000: every setting of each function (as a set); the queue closed to every role but its owner, row
+        # security on, no policy; the one trigger of the history table (tgtype 5 = after insert, for each row)
+        m = re.match(r"\s*\('\w+ owner mode config', .* p\.proconfig <@ ARRAY\[(.*?)\] FROM .*to_regprocedure\('public\.([^']+)'\)\)", _l)
+        if m:
+            got, want_ = _LAST_ST['fn'][nsig(m.group(2))]['config'].split(','), re.findall(r"'([^']+)'", m.group(1))
+            assert C(got) == C(want_), ("the settings of the model differ from the kit's post-check", _v, m.group(2), got, want_)
+            _kit['settings'] += 1
+        if _l.startswith("    ('notice table: row security, no policy, no API role', "):
+            x = _LAST_ST['tables'][re.search(r"to_regclass\('public\.(\w+)'\)", _l).group(1)]
+            assert x['rls'] and not any(x['privs'].values()) and not [k for k in _LAST_ST['pol'] if k.startswith('org_ai_connection_notices.')], \
+                ("the queue of the model is not closed as the kit's post-check requires", _v, x)
+            _kit['other'] += 1
+        if _l.startswith("    ('the trigger: after insert, each row, enabled, the only one', "):
+            m = re.search(r"t\.tgname = '(\w+)' AND t\.tgtype = 5 .*to_regprocedure\('public\.(\w+)\(\)'\)\) FROM .*to_regclass\('public\.(\w+)'\)", _l)
+            got = {n: d for n, d in _LAST_ST['trg'].items() if d.split(' ')[0] == m.group(3)}
+            assert list(got) == [m.group(1)] and 'after insert' in got[m.group(1)] and m.group(2) in got[m.group(1)] and _LAST_ST['trg_when'][m.group(1)] == 'none', \
+                ("the trigger of the model differs from the kit's post-check", _v, got)
+            _kit['other'] += 1
         # the kit of 20270106100000: EXECUTE per function and role; no privilege on the table and its sequence; the job; the outcomes
         m = re.match(r"\s*\('\w+ execute (\w+)', has_function_privilege\('\w+', pg_catalog\.to_regprocedure\('public\.([^']+)'\)::oid, 'EXECUTE'\) = (true|false)\)", _l)
         if m:
@@ -2015,7 +2048,7 @@ for _v, _p in KIT_POSTCHECKS.items():
             if m:
                 assert _LAST_ST['fn'][nsig(m.group('sig'))]['md5'] == m.group('md5'), ("a body of the model differs from the kit's post-check", _v, m.group('sig'))
                 _kit['body'] += 1
-assert _kit == {'exact': 21, 'table': 2, 'mode': 5, 'execute': 52, 'body': 35, 'no privilege': 7, 'other': 2, 'owner': 24}, ('the kit post-checks no longer read as expected', _kit)
+assert _kit == {'exact': 27, 'table': 2, 'mode': 5, 'execute': 52, 'body': 41, 'no privilege': 7, 'other': 4, 'owner': 30, 'settings': 6}, ('the kit post-checks no longer read as expected', _kit)
 for k, x in MEASURED_POLICY_DRYRUN.items():
     # the transcription matches the migration: the USING text the parser read is the text the catalogue deparsed, and
     # that deparse is the measured text (whitespace collapsed; both PostgreSQL 17)
@@ -2529,7 +2562,7 @@ for _k in RUN_ORDER:
         assert _old[0] and not _old[2], ('a file before QUALIFIED_FROM lost the old returns reader', _k)
         _dotted = [i for i, (kind, w) in WANT[_k].items() if kind in ('function returns', 'function result') and '.' in w]
         assert not _dotted, ('a file before QUALIFIED_FROM pins a schema-qualified result; move the boundary', _k, _dotted)
-assert len(QUALIFIED_FILES) == 36, QUALIFIED_FILES
+assert len(QUALIFIED_FILES) == 38, QUALIFIED_FILES
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files
@@ -2816,6 +2849,12 @@ A move keeps messages (`20270108100000`): it replaces `_mcp_r_list_deal_messages
 its files pin the new bodies and the earlier finals stay as they are. They also pin that the readers' role `mcp_reader` is bound by row
 security and may not create in `public`, and that `cloud_deals` has row security on. The kit's own post-check is
 `../backlog-4294-p2/postcheck-20270108100000.sql`; its list of functions that name the active computer is only there.
+Switch-change notices (`20270109100000`): it creates `org_ai_connection_notices` (closed to every API role), six functions and the first
+trigger of `org_ai_connection_settings_audit`. The files that pin that table's trigger list as empty (`postcheck-20270101100000.sql` and
+the named finals from `final-4297p1` through `final-4294p2`) are right at their own place in the apply order and stay as they are; after
+this migration they are red on that line and are not run, unless it is rolled back (then `final-4294p2` is the matching one). `final-4297n` pins the trigger, and that it is the only one there. The
+lock wait limit of the trigger's function is in its settings pin. The body of `member_status_grants_access` is pinned too. The kit's own
+post-check is `../backlog-4297-notices/postcheck-20270109100000.sql`.
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 

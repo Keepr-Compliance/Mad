@@ -321,9 +321,12 @@ that is not a person of the call and wants the refusal.
 4. The portal may go live before or after. Before: the job sends nothing and raises one error signal a day (`claim_missing_function`).
    After: notices wait and are sent with the late sentence.
 
-From the apply on, three frozen checks that pin an empty trigger list for `org_ai_connection_settings_audit` are red:
-`../backlog-4263-prod/postcheck-20270101100000.sql`, `postcheck-final-4297p1.sql` and `postcheck-final-4293p2b.sql`. They stay as they are; the
-generator stage adds a new named final.
+5. The cumulative files, `../backlog-4263-prod/postcheck-20270109100000.sql`, then `postcheck-final-4297n.sql` (the state through this version).
+
+From the apply on, the frozen checks that pin an empty trigger list for `org_ai_connection_settings_audit` are red on that line:
+`../backlog-4263-prod/postcheck-20270101100000.sql` and the named finals `final-4297p1`, `-4293p2b`, `-4275trim`, `-4297p2`, `-4294p1` and
+`-4294p2`. They stay as they are: each is run at its own place in the apply order, before this migration. After a rollback of this version
+alone the matching final is `postcheck-final-4294p2.sql`.
 
 ### After an apply on a database that no sender visits
 

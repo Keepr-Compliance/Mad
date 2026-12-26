@@ -31,11 +31,11 @@ const md5 = (s: string): string => createHash('md5').update(s, 'utf8').digest('h
 /**
  * The lane's migrations: every file in the version range, and every later migration that names an mcp_, _mcp_,
  * cloud_, _cloud_ or ai_app_ object, a brokerage-group object, or an object the groups migrations replaced or altered
- * (BACKLOG-4293). It needs its own post-check, or an entry in NOT_LANE with the reason. gen.py holds the same pattern.
+ * (BACKLOG-4293), or an object of the AI connections switch (BACKLOG-4297). It needs its own post-check, or an entry in NOT_LANE with the reason. gen.py holds the same pattern.
  */
 const NOT_LANE: Record<string, string> = {};
 const LANE_OBJECT =
-  /\b_?(mcp|cloud)_\w+|\bai_app_\w+|organization_group|\b_org_group_\w+|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b/;
+  /\b_?(mcp|cloud)_\w+|\bai_app_\w+|organization_group|\b_org_group_\w+|\w*ai_connection\w*|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b/;
 const LANE = readdirSync(MIGRATIONS)
   .filter((f) => f.endsWith('.sql') && f.slice(0, 14) >= FIRST && !(f in NOT_LANE))
   .filter((f) => f.slice(0, 14) <= LAST || LANE_OBJECT.test(readFileSync(join(MIGRATIONS, f), 'utf8')))
@@ -295,7 +295,7 @@ describe('BACKLOG-4263 production post-checks', () => {
   // BACKLOG-4276: which plans include ai_team_tools is a setting. Written out here, independently of gen.py's boundary.
   it('every named final through 20261221100000 or later pins the default of ai_team_tools and reads no plan row', () => {
     const later = NAMED.filter((f) => f.last >= '20261221100000');
-    expect(later.map((f) => f.name)).toEqual(expect.arrayContaining(['final-4275f1', 'final-4275f2', 'final-4275f3', 'final-4276t6', 'final-4295w1', 'final-4297p1', 'final-4293p2b', 'final-4275trim', 'final-4297p2', 'final-4294p1', 'final-4294p2']));
+    expect(later.map((f) => f.name)).toEqual(expect.arrayContaining(['final-4275f1', 'final-4275f2', 'final-4275f3', 'final-4276t6', 'final-4295w1', 'final-4297p1', 'final-4293p2b', 'final-4275trim', 'final-4297p2', 'final-4294p1', 'final-4294p2', 'final-4297n']));
     for (const f of later) {
       const pc = read(FILE(f.name));
       expect(`${f.name} ${pc.includes('plan_features')}`).toBe(`${f.name} false`);
