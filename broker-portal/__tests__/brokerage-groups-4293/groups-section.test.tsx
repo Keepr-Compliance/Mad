@@ -642,6 +642,22 @@ describe('editing a group', () => {
 describe('the menu of a person', () => {
   beforeEach(() => withGroups());
 
+  it('"Add a person" offers nobody who is in the list; someone removed is offered again', async () => {
+    const offered = async () => {
+      await user.click(screen.getByLabelText('Add a person', { selector: 'button' }));
+      const names = screen.getAllByRole('option').map((o) => Object.values(PEOPLE).find((p) => o.textContent!.startsWith(p.name))?.name);
+      await user.keyboard('{Escape}');
+      return names;
+    };
+    await openGroups();
+    await openEdit('North office');
+    expect(await offered()).toEqual(['Drew Admin', 'Jordan Agent', 'Riley Broker']);
+    await addPerson('Jordan Agent');
+    expect(await offered()).toEqual(['Drew Admin', 'Riley Broker']);
+    await removePerson('Avery Agent');
+    expect(await offered()).toEqual(['Avery Agent', 'Drew Admin', 'Riley Broker']);
+  });
+
   it('nothing is sent before Save; then one save carries every change', async () => {
     await openGroups();
     await openEdit('North office');
