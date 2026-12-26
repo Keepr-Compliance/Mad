@@ -13,17 +13,19 @@
 import fs from "fs";
 import path from "path";
 import { DRIVER, type TestDb } from "./helpers/sqlite";
-import { freshDb, insertContact, insertDeal, insertEmail, insertParty, insertPhone, insertSourceLink } from "./helpers/fixtures";
+import { freshDb, insertContact, insertDeal, insertEmail, insertParty, insertPhone } from "./helpers/fixtures";
 import {
   buildDealDetails,
   buildDealDto,
   buildPartyDto,
   DEAL_HASHED_FIELDS,
   PARTY_HASHED_FIELDS,
+  projectChild,
   projectDeal,
   type DealRow,
 } from "../projection";
 import { projectChildren } from "../children";
+import type { JsonValue } from "../jcs";
 import { readDealChildren, readDealRow } from "../../db/cloudSyncDbService";
 
 const REPO = path.join(__dirname, "..", "..", "..", "..");
@@ -56,7 +58,16 @@ const dealFields = (): string[] => [
   ...Object.keys(buildDealDto(EMPTY_DEAL)).filter((k) => k !== "details"),
   ...Object.keys(buildDealDetails(EMPTY_DEAL)).map((k) => `details.${k}`),
 ];
-const partyFields = (): string[] => Object.keys(buildPartyDto({ row: {}, contact: null, emails: [], phones: [], sourceTypes: [] }));
+const partyFields = (): string[] => Object.keys(buildPartyDto({ row: {}, contact: null, emails: [], phones: [] }));
+
+/**
+ * A person as the app sent one from Google Contacts before decision 16 of BACKLOG-4294: the four values blank and the flag
+ * true, hashed as sent. Those versions stay in use, so the kit keeps replaying their rows.
+ */
+function asOlderAppsSend(payload: unknown): unknown {
+  const { local_id, content_hash: _hash, ...dto } = payload as Record<string, JsonValue>;
+  return projectChild("party", String(local_id), { ...dto, display_name: null, company: null, emails: [], phones: [], details_withheld: true }).payload;
+}
 
 const DEAL = "deal-4294";
 const DEAL_B = "deal-4294-b";
@@ -103,17 +114,17 @@ function buildPayloads(): Record<string, unknown> {
   run("UPDATE contacts SET company = 'OtherCo' WHERE id = 'ct-4294-1'");
   run("UPDATE contacts SET company = 'GinaCo' WHERE id = 'ct-4294-2'");
   out.people_identity = people();
-  // the same contact on a second deal, as sent before and after the link below
+  // the same contact on a second deal, as sent by this version and by an older one
   insertDeal(db, DEAL_B, undefined, { created_at: "2026-12-02 09:00:00", updated_at: "2027-01-05 10:00:00" });
   insertParty(db, "pt-4294-2b", DEAL_B, "ct-4294-2", { role: "seller_agent", role_category: "agent" });
   const dealB = projectDeal(readDealRow(db, DEAL_B) as unknown as DealRow, "00000000-0000-0000-0000-000000000000").payload;
   const peopleB = (): unknown[] => projectChildren(readDealChildren(db, DEAL_B)).party.map((p) => p.payload);
   const peopleBFirst = peopleB();
-  insertSourceLink(db, "sl-4294-2", "ct-4294-2", "google_contacts");
-  out.people_withheld = people();
+  const older = (rows: unknown[]): unknown[] => rows.map((r) => ((r as { local_contact_id: string }).local_contact_id === "ct-4294-2" ? asOlderAppsSend(r) : r));
+  out.people_withheld = older(people());
   run("UPDATE contact_phones SET phone_e164 = '+15555550102', phone_display = '+15555550102' WHERE id = 'ph-4294-1'");
-  out.people_phone = people();
-  Object.assign(out, { b_deal: dealB, b_people: peopleBFirst, b_people_withheld: peopleB() });
+  out.people_phone = older(people());
+  Object.assign(out, { b_deal: dealB, b_people: peopleBFirst, b_people_withheld: older(peopleB()) });
   db.close();
   return out;
 }
@@ -147,7 +158,7 @@ describe(`cloud deal parts and payloads [${DRIVER}]`, () => {
     expect(rows).toEqual(want);
   });
 
-  it("the kit's payloads are what the projection sends now", () => {
+  it("the kit's payloads are what the projection sends now, and for a withheld person what older apps send", () => {
     const built = `${JSON.stringify(buildPayloads(), null, 1)}\n`;
     if (process.env.UPDATE_4294_PAYLOADS === "1") {
       fs.mkdirSync(path.dirname(PAYLOADS), { recursive: true });

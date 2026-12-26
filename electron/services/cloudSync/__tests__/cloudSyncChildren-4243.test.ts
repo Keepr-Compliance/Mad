@@ -29,7 +29,7 @@ import {
 } from "./helpers/fixtures";
 import { makeEngine, pass, startAndPass, type Engine } from "./helpers/engine";
 import { buildPartyDto, PARTY_CONTACT_COLUMNS, PARTY_ROW_COLUMNS, projectChild, type PartySource } from "../projection";
-import { jcs } from "../jcs";
+import { jcs, type JsonValue } from "../jcs";
 import { prepareRestoredFile } from "../../db/cloudSyncTriggers";
 import type { RpcTransport } from "../cloudClient";
 
@@ -81,10 +81,9 @@ describe(`Keepr Cloud children [${DRIVER}]`, () => {
       contact: { id: "ct", display_name: "Pat", company: "Co", source: "manual", removed_at: null, removed_reason: null },
       emails: [{ id: "e2", contact_id: "ct", email: "B@example.test", is_primary: 0, label: null }, { id: "e1", contact_id: "ct", email: "a@example.test", is_primary: 1, label: "work" }],
       phones: [{ id: "p1", contact_id: "ct", phone_e164: "+15555550101", phone_display: "(555) 555-0101", is_primary: 0, label: null }],
-      sourceTypes: [],
     };
 
-    it("details_withheld is always present and hashed; false when not from Google", () => {
+    it("details_withheld is always present, hashed and false", () => {
       const dto = buildPartyDto(base);
       expect(dto.details_withheld).toBe(false);
       expect(dto.display_name).toBe("Pat");
@@ -95,22 +94,17 @@ describe(`Keepr Cloud children [${DRIVER}]`, () => {
       expect(dto.local_contact_id).toBe("ct");
     });
 
-    it("withheld (contact source google_contacts OR a google_contacts link): blanked BEFORE hashing, the flag alone changes the hash", () => {
-      const viaLink = buildPartyDto({ ...base, sourceTypes: ["google_contacts"] });
-      const viaSource = buildPartyDto({ ...base, contact: { ...base.contact!, source: "google_contacts" } });
-      for (const dto of [viaLink, viaSource]) {
-        expect(dto).toMatchObject({ details_withheld: true, display_name: null, company: null, emails: [], phones: [], notes: "n", role: "buyer", local_contact_id: "ct" });
-      }
-      expect(viaSource.contact_source).toBe("google_contacts");
-      expect(viaLink.contact_source).toBe("manual");
-      // Flipping only the flag (same blanked fields) changes the hash.
-      const blankedNotWithheld = { ...viaLink, details_withheld: false };
-      expect(jcs(viaLink)).not.toBe(jcs(blankedNotWithheld));
-      expect(projectChild("party", "pt", viaLink).hash).not.toBe(projectChild("party", "pt", blankedNotWithheld).hash);
-      // What is sent is exactly what is hashed.
-      const p = projectChild("party", "pt", viaLink);
+    it("a person from Google Contacts carries name, company, emails and phones like any other (BACKLOG-4294)", () => {
+      const dto = buildPartyDto({ ...base, contact: { ...base.contact!, source: "google_contacts" } });
+      expect(dto).toEqual({ ...buildPartyDto(base), contact_source: "google_contacts" });
+      expect(dto).toMatchObject({ details_withheld: false, display_name: "Pat", company: "Co", notes: "n" });
+      expect((dto.emails as Array<{ email: string }>).map((e) => e.email)).toEqual(["a@example.test", "B@example.test"]);
+      expect((dto.phones as Array<{ e164: string }>).map((e) => e.e164)).toEqual(["+15555550101"]);
+      // What is sent is exactly what is hashed, the flag included.
+      const p = projectChild("party", "pt", dto);
       const { local_id: _l, content_hash: _h, ...sent } = p.payload;
-      expect(jcs(sent)).toBe(jcs(viaLink));
+      expect(jcs(sent)).toBe(jcs(dto));
+      expect(projectChild("party", "pt", { ...dto, details_withheld: true }).hash).not.toBe(p.hash);
     });
 
     it("§3.2 order: emails by primary, then lower(email), then id; phones by primary, then e164, then id", () => {
@@ -215,8 +209,9 @@ describe(`Keepr Cloud children [${DRIVER}]`, () => {
       const parties = e.server.children.filter((c) => c.kind === "party");
       expect(parties).toHaveLength(2);
       const google = parties.find((p) => p.localId === "pt-2")!;
-      expect(google.withheld).toBe(true);
-      expect(google.row).toMatchObject({ display_name: null, company: null, emails: [], phones: [], notes: "Typed on the deal", details_withheld: true });
+      expect(google.withheld).toBe(false);
+      expect(google.row).toMatchObject({ display_name: "Gee Example", notes: "Typed on the deal", details_withheld: false });
+      expect((google.row.emails as Array<{ email: string }>).map((e) => e.email)).toEqual(["gee@example.test"]);
       expect(parties.find((p) => p.localId === "pt-1")!.row).toMatchObject({ display_name: "Pat Example", details_withheld: false });
       expect(states(db).map((s) => `${s.entity}:${s.local_id}:${s.last_status}`)).toEqual([
         `deal:${id}:synced`,
@@ -224,6 +219,53 @@ describe(`Keepr Cloud children [${DRIVER}]`, () => {
         "party:pt-2:saved",
       ]);
       expect(dirtyCount(db)).toBe(0);
+    });
+
+    it("one contact linked to an Outlook and a Google record: one row, with the emails and phones of both; a contact on no deal is never sent (BACKLOG-4294)", async () => {
+      const { db, e, id } = dealWithChildren();
+      // as the link writes it: the saved contact keeps its name and source, the linked record's values are added to it
+      insertContact(db, "ct-3", USER_A, { display_name: "Mo Both", company: "Outlook Co", source: "outlook" });
+      insertSourceLink(db, "sl-3a", "ct-3", "outlook");
+      insertSourceLink(db, "sl-3b", "ct-3", "google_contacts");
+      insertEmail(db, "em-3a", "ct-3", "mo@outlook.example.test", 1);
+      insertEmail(db, "em-3b", "ct-3", "mo@google.example.test");
+      insertPhone(db, "ph-3b", "ct-3", "+15555550103");
+      insertParty(db, "pt-3", id, "ct-3");
+      insertContact(db, "ct-off", USER_A, { display_name: "Avery Example", source: "google_contacts" });
+      insertSourceLink(db, "sl-off", "ct-off", "google_contacts");
+      insertEmail(db, "em-off", "ct-off", "offdeal@example.test", 1);
+      await startAndPass(e);
+      const rows = e.server.children.filter((c) => c.kind === "party");
+      expect(rows.map((c) => c.localId).sort()).toEqual(["pt-1", "pt-2", "pt-3"]);
+      const both = rows.find((c) => c.localId === "pt-3")!.row;
+      expect(both).toMatchObject({ display_name: "Mo Both", company: "Outlook Co", contact_source: "outlook", details_withheld: false });
+      expect((both.emails as Array<{ email: string }>).map((x) => x.email)).toEqual(["mo@outlook.example.test", "mo@google.example.test"]);
+      expect((both.phones as Array<{ e164: string }>).map((x) => x.e164)).toEqual(["+15555550103"]);
+      const everything = JSON.stringify(e.server.calls);
+      expect(everything).toContain("Mo Both");
+      for (const x of ["ct-off", "Avery Example", "offdeal@example.test"]) expect(everything).not.toContain(x);
+    });
+
+    it("a person an older version saved without details: a pass alone sends nothing, the next change to the person sends them (BACKLOG-4294)", async () => {
+      const { db, e } = dealWithChildren();
+      await startAndPass(e);
+      const online = e.server.children.find((c) => c.localId === "pt-2")!;
+      const { local_id: _l, content_hash: _h, ...dto } = online.row as Record<string, JsonValue>;
+      const older = projectChild("party", "pt-2", { ...dto, display_name: null, company: null, emails: [], phones: [], details_withheld: true });
+      Object.assign(online, { hash: older.hash, withheld: true, row: { ...older.payload } });
+      db.prepare("UPDATE cloud_sync_state SET content_hash = ? WHERE entity = 'party' AND local_id = 'pt-2'").run(older.hash);
+      // the daily comparison runs too: what is online is what this computer recorded, so it marks nothing
+      db.prepare("UPDATE cloud_sync_settings SET last_state_at = NULL").run();
+      const before = e.server.callsTo("cloud_upsert_parties").length;
+      await pass(e);
+      expect(db.prepare("SELECT last_state_at AS at FROM cloud_sync_settings").get()).not.toEqual({ at: null });
+      expect(e.server.callsTo("cloud_upsert_parties").length).toBe(before);
+      expect(online.withheld).toBe(true);
+      db.prepare("UPDATE contacts SET company = 'Gee Co' WHERE id = 'ct-2'").run();
+      await pass(e);
+      expect(e.server.callsTo("cloud_upsert_parties").length).toBe(before + 1);
+      expect(online.withheld).toBe(false);
+      expect(online.row).toMatchObject({ display_name: "Gee Example", company: "Gee Co", details_withheld: false });
     });
 
     it("a todo change after a full save sends only that change, as one todo op; the header and people are not resent", async () => {
@@ -721,7 +763,7 @@ describe(`Keepr Cloud PR-3 review fixes [${DRIVER}]`, () => {
 
   it("N3: DTO keys are the frozen field lists, and the party DTO carries every contract key", () => {
     const shape = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "supabase", "contracts", "cloud-deal-shape-v1.json"), "utf8"));
-    const party = buildPartyDto({ row: {}, contact: null, emails: [], phones: [], sourceTypes: [] });
+    const party = buildPartyDto({ row: {}, contact: null, emails: [], phones: [] });
     expect(Object.keys(party).sort()).toEqual([...PARTY_HASHED_FIELDS].sort());
     for (const k of [...shape.party.reader_keys, ...shape.party.stored_only_keys]) expect(Object.keys(party)).toContain(k);
     expect(typeof party.details_withheld).toBe("boolean");
