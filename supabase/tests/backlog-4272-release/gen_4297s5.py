@@ -515,7 +515,7 @@ A final describes the state through one version. It is read right after that ver
 - **P2.** Armed from a pushed commit; the before-note states its SHA and the list md5.
 - **P3.** Each apply is the file applied on the hosted test database, plus the marker at the end of line 1 for {TRIM}, {HIST} and
   {MOVE}. `embed_check_4297s5.py` proves it byte for byte against the commit each was sent from. {a[DISC]} holds the line
-  `{LIMIT_LINE}` in the kit's own file, so it ran on the hosted test database first.{' **PENDING: that run; entries from ' + a[DISC] + ' on are not final.**' if not CONFIRMED else ''}
+  `{LIMIT_LINE}` in the kit's own file, so it runs on the hosted test database first.{' **Entries from ' + a[DISC] + ' on: PENDING the apply on the test database and the merge of PR 3893.**' if not CONFIRMED else ''}
 - **P4.** {DISC} is applied on the hosted test database, and both forms of its two-session run are done there.
 - **P5.** The two sittings and the main merge are on the same day, the sittings first. If 5B cannot run that day, production stays at {HIST}, the main
   merge waits, and 5B needs a new slot. It then opens with {seq(B_FIRST)}, the last check of 5A again.
@@ -648,7 +648,7 @@ def pin_problems(fb=rd):
 
 def pending_problems():
     t = rt(KIT_APPLY[DISC])
-    return ([] if CONFIRMED else [f'PENDING: the hosted test database has not run the apply of {DISC} with md5 {SENT[DISC]}; entries from {at(APPLY[DISC])} on are not final']) + (
+    return ([] if CONFIRMED else [f'entries from {at(APPLY[DISC])} on: PENDING the apply on the test database (md5 {SENT[DISC]}) and the merge of PR 3893']) + (
         [] if LIMIT_LINE + '\n' in t.split(rt(g76.mig_path(DISC)))[0] else [f'PENDING: {KIT_APPLY[DISC]} has no line {LIMIT_LINE!r} before the migration text'])
 
 
