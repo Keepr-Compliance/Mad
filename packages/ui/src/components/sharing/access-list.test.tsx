@@ -111,6 +111,26 @@ describe('the menu', () => {
     expect(menu()).toBeInTheDocument();
   });
 
+  it('the arrow keys stop on a disabled choice, so its reason is reached; Enter there does nothing', async () => {
+    const { log } = setup();
+    fireEvent.click(roleOf('Alex Agent'));
+    await settle();
+    const [agent, reviewer, remove] = Array.from(menu()!.querySelectorAll('button'));
+    expect(agent).toHaveFocus();
+    const down = () => fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    down();
+    expect(reviewer).toHaveFocus();
+    expect(reviewer).toHaveAccessibleName(`Reviewer ${REASON}`);
+    fireEvent.click(reviewer);
+    expect(log).not.toHaveBeenCalled();
+    down();
+    expect(remove).toHaveFocus();
+    down();
+    expect(agent).toHaveFocus();
+    fireEvent.keyDown(agent, { key: 'ArrowUp' });
+    expect(remove).toHaveFocus();
+  });
+
   it("the caller's own items sit before the remove item and close the menu", () => {
     const { log } = setup({
       over: { extraItems: (row) => [{ kind: 'action', key: 'x', label: `Message ${row.name}`, onSelect: () => log(`message ${row.key}`) }] },

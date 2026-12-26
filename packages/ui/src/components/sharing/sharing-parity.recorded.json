@@ -326,7 +326,10 @@
   "menuitem | Make owner…Not available for Bo Larkspur | aria-disabled=true | tabindex=-1",
   "<span class=\"text-xs text-gray-500\">Not available for Bo Larkspur</span>",
   "<button type=\"button\" role=\"menuitem\" aria-disabled=\"true\" tabindex=\"-1\" data-menu-item=\"\" class=\"flex flex-col gap-0.5 rounded-md py-2 pl-8 pr-2.5 text-left text-sm focus:bg-gray-100 focus:outline-none text-gray-900 cursor-not-allowed opacity-50\">",
-  "dialog | Share “Q4 deals”People you add can open this report.Add people or rolesAccessCan viewShareThat change did not save.People with accessAQAvery Quinn (You)BrokerOwnerRole: All adminsCan viewBLBo LarkspurAgentCan viewGeneral accessWho can open itWho can open itOnly people addedWhat each person seesAll rows they can already seeOnly their ownDoneCan viewOpens the reportCan editNot available for Bo LarkspurMake owner…Not available for Bo LarkspurRemove access | tabindex=-1"
+  "dialog | Share “Q4 deals”People you add can open this report.Add people or rolesAccessCan viewShareThat change did not save.People with accessAQAvery Quinn (You)BrokerOwnerRole: All adminsCan viewBLBo LarkspurAgentCan viewGeneral accessWho can open itWho can open itOnly people addedWhat each person seesAll rows they can already seeOnly their ownDoneCan viewOpens the reportCan editNot available for Bo LarkspurMake owner…Not available for Bo LarkspurRemove access | tabindex=-1",
+  "now: menuitemradio | Can editNot available for Role: All admins | aria-disabled=true | aria-checked=false | tabindex=-1",
+  "now: menuitemradio | Can editNot available for Bo Larkspur | aria-disabled=true | aria-checked=false | tabindex=-1",
+  "now: menuitem | Make owner…Not available for Bo Larkspur | aria-disabled=true | tabindex=-1"
  ],
  "steps": {
   "broker: every row menu": {
@@ -2189,21 +2192,21 @@
     "html": "12 13 14 15 16 15 17 18 19 20 21 15 22 23 24 25 26 15 15 27 28 29 30 31 32 33 34 35 36 37 15 15 15 38 15 39 40 41 42 43 44 45 46 13 47 48 49 50 51 52 53 54 35 55 56 57 35 58 35 36 13 44 59 13 104 34 35 36 37 15 15 48 49 50 51 61 44 62 63 13 64 34 35 36 37 15 15 48 65 15 66 67 68 69 70 71 72 73 35 36 13 74 75 15 76 28 77 30 78 79 33 34 35 36 37 15 15 15 15 15 80 81 82 83 84 85 86 83 87 88 86 89 15 90 91 13 92 15 15 105 106 107 108 109 110 35 36 13 111 112 113 13 37 319 108 13 111 115 320 13 37 117 15 118 119 37 15 15 93 94 95 35 96 35 36 37 15 12 13"
    },
    "role All admins: down": {
-    "focus": "102 121",
+    "focus": "318 327",
     "calls": "",
     "tabStops": "2 317 0 4 5 100 7 8 9 9 10 97 318 102 11 2",
     "menu": "97 318 103 102",
     "html": "12 13 14 15 16 15 17 18 19 20 21 15 22 23 24 25 26 15 15 27 28 29 30 31 32 33 34 35 36 37 15 15 15 38 15 39 40 41 42 43 44 45 46 13 47 48 49 50 51 52 53 54 35 55 56 57 35 58 35 36 13 44 59 13 104 34 35 36 37 15 15 48 49 50 51 61 44 62 63 13 64 34 35 36 37 15 15 48 65 15 66 67 68 69 70 71 72 73 35 36 13 74 75 15 76 28 77 30 78 79 33 34 35 36 37 15 15 15 15 15 80 81 82 83 84 85 86 83 87 88 86 89 15 90 91 13 92 15 15 105 106 107 108 109 110 35 36 13 111 112 113 13 37 319 108 13 111 115 320 13 37 117 15 118 119 37 15 15 93 94 95 35 96 35 36 37 15 12 13"
    },
    "role All admins: down again": {
-    "focus": "97 98",
+    "focus": "102 121",
     "calls": "",
     "tabStops": "2 317 0 4 5 100 7 8 9 9 10 97 318 102 11 2",
     "menu": "97 318 103 102",
     "html": "12 13 14 15 16 15 17 18 19 20 21 15 22 23 24 25 26 15 15 27 28 29 30 31 32 33 34 35 36 37 15 15 15 38 15 39 40 41 42 43 44 45 46 13 47 48 49 50 51 52 53 54 35 55 56 57 35 58 35 36 13 44 59 13 104 34 35 36 37 15 15 48 49 50 51 61 44 62 63 13 64 34 35 36 37 15 15 48 65 15 66 67 68 69 70 71 72 73 35 36 13 74 75 15 76 28 77 30 78 79 33 34 35 36 37 15 15 15 15 15 80 81 82 83 84 85 86 83 87 88 86 89 15 90 91 13 92 15 15 105 106 107 108 109 110 35 36 13 111 112 113 13 37 319 108 13 111 115 320 13 37 117 15 118 119 37 15 15 93 94 95 35 96 35 36 37 15 12 13"
    },
    "role All admins: end": {
-    "focus": "102 121",
+    "focus": "121",
     "calls": "",
     "tabStops": "2 317 0 4 5 100 7 8 9 9 10 97 318 102 11 2",
     "menu": "97 318 103 102",
@@ -2266,14 +2269,14 @@
     "html": "12 13 14 15 16 15 17 18 19 20 21 15 22 23 24 25 26 15 15 27 28 29 30 31 32 33 34 35 36 37 15 15 15 38 15 39 40 41 42 43 44 45 46 13 47 48 49 50 51 52 53 54 35 55 56 57 35 58 35 36 13 44 59 13 60 34 35 36 37 15 15 48 49 50 51 61 44 62 63 13 127 34 35 36 37 15 15 48 65 15 66 67 68 69 70 71 72 73 35 36 13 74 75 15 76 28 77 30 78 79 33 34 35 36 37 15 15 15 15 15 80 81 82 83 84 85 86 83 87 88 86 89 15 90 91 13 92 15 15 128 129 107 108 109 110 35 36 13 111 112 113 13 37 319 108 13 111 115 324 13 37 117 15 325 131 324 37 118 119 37 15 15 93 94 95 35 96 35 36 37 15 12 13"
    },
    "Bo Larkspur: down": {
-    "focus": "102 121",
+    "focus": "322 328",
     "calls": "",
     "tabStops": "2 321 0 4 5 6 125 8 9 9 10 97 322 323 102 11 2",
     "menu": "97 322 103 323 102",
     "html": "12 13 14 15 16 15 17 18 19 20 21 15 22 23 24 25 26 15 15 27 28 29 30 31 32 33 34 35 36 37 15 15 15 38 15 39 40 41 42 43 44 45 46 13 47 48 49 50 51 52 53 54 35 55 56 57 35 58 35 36 13 44 59 13 60 34 35 36 37 15 15 48 49 50 51 61 44 62 63 13 127 34 35 36 37 15 15 48 65 15 66 67 68 69 70 71 72 73 35 36 13 74 75 15 76 28 77 30 78 79 33 34 35 36 37 15 15 15 15 15 80 81 82 83 84 85 86 83 87 88 86 89 15 90 91 13 92 15 15 128 129 107 108 109 110 35 36 13 111 112 113 13 37 319 108 13 111 115 324 13 37 117 15 325 131 324 37 118 119 37 15 15 93 94 95 35 96 35 36 37 15 12 13"
    },
    "Bo Larkspur: down again": {
-    "focus": "97 98",
+    "focus": "323 329",
     "calls": "",
     "tabStops": "2 321 0 4 5 6 125 8 9 9 10 97 322 323 102 11 2",
     "menu": "97 322 103 323 102",
