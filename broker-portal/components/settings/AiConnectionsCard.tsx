@@ -23,7 +23,7 @@ import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { SWITCH_TEXT } from '@/lib/aiApps/switchTexts';
 import { SAVED_UNCONFIRMED } from '@/lib/aiApps/teamToolsSwitch';
 import { formatAuditDate } from '@/lib/checklists/audit';
-import { PROVIDER_SHORT_NAMES } from '@/lib/email/templates/ai-app-connected';
+import { PROVIDER_SHORT_NAMES } from '@/lib/mcp/account/messages';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const TITLE = PENDING_WORDING.ai_conn_switch_title.text;
