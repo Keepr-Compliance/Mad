@@ -26,6 +26,7 @@ import { LICENCE_READ_FAILED, readOwnLicenceSuspended } from '@/lib/auth/suspens
 import { billingEnabled } from '@/lib/billing/flag';
 import { ORG_SUSPENSION_READ_FAILED, readOrgBillingSuspended } from '@/lib/auth/orgSuspension';
 import { readBillingContactLogin } from '@/lib/auth/billingContact';
+import { isFailedSignIn } from '@/lib/auth/failedSignIn';
 import { isSafeNextPath, safeNextPath, setNextPathCookie } from '@/lib/auth/safeNextPath';
 
 export async function middleware(request: NextRequest) {
@@ -34,6 +35,37 @@ export async function middleware(request: NextRequest) {
       headers: request.headers,
     },
   });
+
+  const pathname = request.nextUrl.pathname;
+  const isProtectedRoute = pathname.startsWith('/dashboard');
+  const isAuthRoute = pathname === '/login' || pathname === '/setup';
+  const isImpersonationRoute = pathname === '/auth/impersonate';
+
+  // BACKLOG-4303: every return without session work comes before the Supabase
+  // client below. Creating it already starts a refresh of a session that is
+  // about to expire, and a response already returned cannot carry the result.
+
+  // Allow impersonation entry route without any auth check
+  if (isImpersonationRoute) {
+    return response;
+  }
+
+  // TASK-2133: Lightweight cookie-exists check only.
+  // Middleware runs in Edge Runtime where DB access is limited.
+  // The page-level getImpersonationSession() is the authoritative check
+  // (validates signature via TASK-2131 and DB session via TASK-2133).
+  const impersonationCookie = request.cookies.get(IMPERSONATION_COOKIE_NAME);
+  if (isProtectedRoute && impersonationCookie?.value) {
+    // Cookie exists -- allow access through to the page, where full
+    // signature + DB validation will occur via getImpersonationSession().
+    return response;
+  }
+
+  // BACKLOG-4303: a sign-in callback writes the new session itself, and its
+  // cookies must be the only ones on the response.
+  if (['/auth/callback', '/auth/setup/callback'].includes(pathname)) {
+    return response;
+  }
 
   // The last cookies + headers Supabase asked for. Each write covers every
   // cookie of the session, because getAll sees the names of earlier writes.
@@ -84,27 +116,6 @@ export async function middleware(request: NextRequest) {
       },
     }
   );
-
-  const pathname = request.nextUrl.pathname;
-  const isProtectedRoute = pathname.startsWith('/dashboard');
-  const isAuthRoute = pathname === '/login' || pathname === '/setup';
-  const isImpersonationRoute = pathname === '/auth/impersonate';
-
-  // Allow impersonation entry route without any auth check
-  if (isImpersonationRoute) {
-    return response;
-  }
-
-  // TASK-2133: Lightweight cookie-exists check only.
-  // Middleware runs in Edge Runtime where DB access is limited.
-  // The page-level getImpersonationSession() is the authoritative check
-  // (validates signature via TASK-2131 and DB session via TASK-2133).
-  const impersonationCookie = request.cookies.get(IMPERSONATION_COOKIE_NAME);
-  if (isProtectedRoute && impersonationCookie?.value) {
-    // Cookie exists -- allow access through to the page, where full
-    // signature + DB validation will occur via getImpersonationSession().
-    return response;
-  }
 
   try {
     // Refresh session (important for token refresh)
@@ -194,8 +205,9 @@ export async function middleware(request: NextRequest) {
       }
     }
 
-    // Redirect authenticated users from login page
-    if (isAuthRoute && user) {
+    // Redirect authenticated users from login page, except after a failed
+    // sign-in: the page then shows the error (BACKLOG-4303).
+    if (isAuthRoute && user && !isFailedSignIn(request.nextUrl.searchParams.get('error'))) {
       // BACKLOG-3705 / 3863 R7: the shared validator, never a local pattern.
       const redirectTo = safeNextPath(request.nextUrl.searchParams.get('redirectTo'));
       return withSession(NextResponse.redirect(new URL(redirectTo, request.url)));

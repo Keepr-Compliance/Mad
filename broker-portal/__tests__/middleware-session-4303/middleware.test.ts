@@ -60,7 +60,7 @@ const PASSES: [string, Exit][] = [
   ['dashboard', { path: '/dashboard' }],
   ['open route', { path: '/dashboard/users' }],
   ['suspended person, open route', { path: '/dashboard/account', suspended: true }],
-  ['unprotected route', { path: '/auth/callback' }],
+  ['unprotected route', { path: '/' }],
   ['unprotected route, auth check throws', { path: '/login', user: USER_THROWS }],
 ];
 const CLEARING: [string, Exit][] = [['auth check throws -> /login', { path: '/dashboard', user: USER_THROWS }]];
@@ -154,6 +154,8 @@ describe('broker only', () => {
     ['/dashboard', { [IMPERSONATION_COOKIE_NAME]: 'fixture' }],
   ])('%s in a support session: no auth call, no cookie', async (path, extra) => {
     const { res, calls } = await run({ path }, { ...expired(3000), ...extra }, { pad: 3000 });
+    // The library can start a refresh in the background: give it time to show.
+    await new Promise((r) => setTimeout(r, 5));
     expect(calls).toEqual([]);
     expect(res.headers.get('location')).toBeNull();
     expect(res.headers.getSetCookie()).toEqual([]);
@@ -218,6 +220,50 @@ describe('the session has ended', () => {
   });
 });
 
+describe('a sign-in callback is left to its route', () => {
+  describe.each(['/auth/callback', '/auth/setup/callback'])('%s', (path) => {
+    it.each([
+      ['signed out', null, false],
+      ['valid', 3600, false],
+      ['under 90 s left', 60, false],
+      ['expired, refreshable', -60, false],
+      ['expired, refused', -60, true],
+    ] as const)('%s: no auth call, no cookie, the request passes unchanged', async (_state, left, refused) => {
+      for (const pad of [0, 3000, 5000]) {
+        const jar = {
+          ...(left === null ? {} : toCookies(session('old', USER, left, pad))),
+          ...toCookies('fixture-verifier', VERIFIER),
+        };
+        const token = refused ? { status: 400, code: 'refresh_token_not_found' } : { pad };
+        for (const query of ['?code=c', '?error=access_denied', '']) {
+          const { res, calls } = await run({ path: path + query }, jar, token);
+          // The library can start a refresh in the background: give it time to show.
+          await new Promise((r) => setTimeout(r, 2));
+          expect(calls).toEqual([]);
+          expect(res.status).toBe(200);
+          expect(res.headers.get('location')).toBeNull();
+          expect(res.headers.getSetCookie()).toEqual([]);
+          expect(renderSees(res)).toEqual(jar);
+        }
+      }
+    });
+  });
+});
+
+describe('a failed sign-in is shown, not forwarded', () => {
+  it.each(['/login?error=auth_failed', '/setup?error=auth_failed'])('%s, signed in: stays, session kept', async (path) => {
+    for (const pad of [0, 3000]) {
+      const valid = await run({ path }, toCookies(session('old', USER, 3600, pad)), { pad });
+      expect([valid.res.status, valid.res.headers.get('location')]).toEqual([200, null]);
+      expect(valid.res.headers.getSetCookie()).toEqual([]);
+      const old = expired(pad);
+      const refreshed = await run({ path }, old, { pad });
+      expect([refreshed.res.status, refreshed.res.headers.get('location')]).toEqual([200, null]);
+      expect(await refreshTokenIn(browserAfter(old, refreshed.res))).toBe('refresh-new');
+    }
+  });
+});
+
 describe('a sign-in callback keeps its code verifier', () => {
   const REFUSED = { status: 400, code: 'refresh_token_not_found' };
   const STATES: [string, number | null, AuthServer['token'] | null][] = [
@@ -227,7 +273,8 @@ describe('a sign-in callback keeps its code verifier', () => {
     ['expired, refreshable', -60, null],
     ['expired, refused', -60, REFUSED],
   ];
-  describe.each(['/auth/callback', '/auth/setup/callback'])('%s', (path) => {
+  // '/' stands for another tab: the middleware refreshes there, not on the callback.
+  describe.each(['/', '/auth/callback', '/auth/setup/callback'])('%s', (path) => {
     it.each(STATES)('%s', async (_state, left, refusal) => {
       for (const pad of [0, 3000]) {
         const jar = {
@@ -255,11 +302,21 @@ describe('the clearing exit', () => {
   });
 });
 
-/** The snapshot was written by the middleware as it was before BACKLOG-4303. */
+/** Error codes that do NOT keep a signed-in person on the page. */
+const FORWARDED_ERRORS: [string, Exit][] = [
+  ['/login, not_authorized', { path: '/login?error=not_authorized' }],
+  ['/login, unknown error', { path: '/login?error=x' }],
+  ['/login, near-miss error', { path: '/login?error=auth_failed_x' }],
+  ['/login, no_code', { path: '/login?error=no_code' }],
+  ['/setup, no_tenant', { path: '/setup?error=no_tenant' }],
+  ['/setup, not_authorized', { path: '/setup?error=not_authorized' }],
+];
+
+/** The snapshot was written by the middleware as it was before each change of BACKLOG-4303. */
 describe('who goes where', () => {
   it('status and Location of every exit, for every session state', async () => {
     const table: Record<string, string> = {};
-    for (const [name, exit] of [...PASSES, ...REDIRECTS, ...CLEARING]) {
+    for (const [name, exit] of [...PASSES, ...REDIRECTS, ...CLEARING, ...FORWARDED_ERRORS]) {
       for (const pad of [0, 3000]) {
         const states: [string, Jar, AuthServer['token']][] = [
           ['signed out', {}, { pad }],

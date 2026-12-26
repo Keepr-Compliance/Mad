@@ -104,7 +104,7 @@ export async function GET(request: Request) {
     return finish(`${origin}/setup?error=auth_failed`);
   }
 
-  const supabase = await createClient();
+  const supabase = await createClient({ signInCallback: true });
   const { error } = await supabase.auth.exchangeCodeForSession(code);
 
   if (error) {
