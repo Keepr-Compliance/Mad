@@ -3,9 +3,26 @@
 `gen.py` writes `supabase/migrations/20270109100000_backlog_4297_ai_connections_notices.sql` and every `.sql` file here, from
 `migration.py` (texts) and `harness.py` (calls, mutations). Do not hand-edit them. Phase 1 is `../backlog-4297/`.
 
-**No PostgreSQL has parsed any of these files.** Offline, `gen.py selftest` runs the recipients statement and the claim's choice of
-rows as they are written through SQLite (`model.py`), with 26 of the 49 mutations. The other 23, and everything about the trigger, the
-grants, the leases and the rollback, are decided only on the database.
+| Date (UTC) | What ran on the hosted test database, all rolled back | Result |
+|---|---|---|
+| 2026-12-26 03:02 to 03:11 | sitting 4: the pre-check and the 42 files as they are here (7c1f5a04b), migration 0f002e58; ledger ending 20270106100000 | every file OK, all calls together OK |
+
+Sitting 4: 101 units, 40 clean, 12 repeated runs, each of the 49 mutations once and red on the checks that catch it. The order of the claim's own answer was right
+in all 52 clean units and runs (12 of 12 repeated runs on every order check). Slowest unit `M_one_hour_window` 2811 ms; clean units at most 1467 ms; `M_to_any_brokerage`
+2430 ms; the other mutations with the 30 cases that had not been measured before 951 to 1165 ms, those without 251 to 303 ms. The ledger and the history table were the same
+after every call. The red check of sitting 1 was the kit's own reader, not the claim. The four sittings are on the tracker (BACKLOG-4297).
+
+**The calls are sent BEFORE the apply, never after, on any database.** Once 20270109100000 is in a ledger, the fixture and the pre-check refuse.
+
+**Not run:** the apply, the post-check and the rollback as files of their own, a real lock wait, a click on the switch during a call, a real e-mail.
+
+Offline, `gen.py selftest` runs the recipients statement and the claim's choice of rows as they are written through SQLite (`model.py`), with 26 of the 49
+mutations. The other 23, and everything about the trigger, the grants, the leases and the rollback, are decided only on the database.
+
+**A ledger that ends later than the one of sitting 4.** 20270108100000 replaces `_mcp_r_list_deal_messages`, `_mcp_r_get_message` and `cloud_blob_erase_scrub`, and
+makes no table, column, trigger or grant. Neither this migration nor a call of the kit names, calls or reads any of the three, directly or through
+`set_org_ai_connections`, and the kit asks the ledger only for 20270101100000, 20270105100000 and "nothing from 20270109100000 on". So nothing a unit answers can differ on
+a ledger ending 20270108100000; by reading, not run. (20270106100000 was in the ledger of sitting 4.) The pre-check reports the last version; that value differs.
 
 ## What it adds
 
@@ -299,12 +316,29 @@ that is not a person of the call and wants the refusal.
    e-mails to `first_claim_people` people, each with the late sentence when the change is over 30 minutes old. Not 0: the owner is told before the
    apply.
 3. `apply-20270109100000.sql` as one call, then `postcheck-20270109100000.sql`: one row, `ok`.
+   On the test database these e-mails are queued only when something calls the claim (next section).
 4. The portal may go live before or after. Before: the job sends nothing and raises one error signal a day (`claim_missing_function`).
    After: notices wait and are sent with the late sentence.
 
 From the apply on, three frozen checks that pin an empty trigger list for `org_ai_connection_settings_audit` are red:
 `../backlog-4263-prod/postcheck-20270101100000.sql`, `postcheck-final-4297p1.sql` and `postcheck-final-4293p2b.sql`. They stay as they are; the
 generator stage adds a new named final.
+
+### After an apply on a database that no sender visits
+
+The trigger queues a notice for every real change from the apply on. Everything else is done by the claim, and only the sender calls it: queuing the earlier
+changes of the last 7 days, retries, giving up, deleting old rows.
+
+- The sender is the cron route `/api/cron/ai-connection-notices`. A preview deployment has the route, but Vercel does not call it there: "Cron jobs run
+  only on production deployments" (vercel.com/docs/schedules/cron-jobs/manage-cron-jobs, Troubleshooting, read 2026-12-26). The production deployment uses the
+  production database. So nothing visits the test database by itself.
+- Somebody who calls the route of a preview by hand with its `CRON_SECRET` does start a run: it claims, and it sends real e-mails if that deployment can send
+  mail. Without `CRON_SECRET` the route refuses every call.
+- Notices then stay `due` for good, with 0 attempts. They are never given up and raise no alert: giving up needs a first claim 24 hours ago and 8 claims, and the
+  claim itself decides it; the alert goes out at the start of a later run. Nor are they deleted.
+- Changes made before the apply get no notice unless a claim comes within 7 days of them.
+- There is no age limit on a queued notice: the first run that ever comes sends all of them, 20 per run, with the late sentence.
+- The rollback counts them: it refuses until the exact number of unsent notices is acknowledged.
 
 ## Rollback
 
