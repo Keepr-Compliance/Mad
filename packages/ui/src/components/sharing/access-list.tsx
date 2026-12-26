@@ -244,7 +244,7 @@ export function AccessList<V extends string = string>({
     if (restoreFocus && key !== null) setRefocus(key);
   }
 
-  const open = menuFor === null || disabled ? undefined : rows.find((r) => r.key === menuFor && !r.pendingLabel && r.choices);
+  const open = menuFor === null ? undefined : rows.find((r) => r.key === menuFor && !r.pendingLabel && r.choices);
 
   // Whatever moves the rows closes the menu (safer than moving it in a permissions window). Focus
   // that was in the menu goes back to its button, or to the fallback when that row is gone.
