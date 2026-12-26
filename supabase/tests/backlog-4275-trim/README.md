@@ -1,8 +1,8 @@
-# BACKLOG-4275: migration 20270103100000, online file copies over a lowered attachment limit (WRITTEN, NOT SENT)
+# BACKLOG-4275: migration 20270103100000, online file copies over a lowered attachment limit (APPLIED ON THE TEST DATABASE)
 
 `gen_trim.py` (with `harness_trim.py`) writes every `.sql` here and the migration. The ten
 staged calls and the apply ran on the hosted test database on 2026-12-25. The migration is frozen: `gen_trim.py` must keep writing
-md5 `afd84818ba93c9fec65aa8091e658f3f`. The two-session files have not run.
+md5 `afd84818ba93c9fec65aa8091e658f3f`. The two-session files ran there on 2026-12-26, 06:01 UTC, green; the setup file was changed afterwards and that one (md5 `0f8d77ef…`) has not run: see *What ran*.
 
 | File | What |
 |---|---|
