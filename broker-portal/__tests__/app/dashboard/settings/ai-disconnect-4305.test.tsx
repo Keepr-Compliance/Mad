@@ -173,11 +173,20 @@ describe('the question', () => {
     expect(theButton()).toBeEnabled();
   });
 
-  it('Disconnect all is the red button, Cancel the white one', async () => {
+  it('Cancel is the filled button and Disconnect all the white one with a border; Cancel is first and has the focus, so Enter cancels', async () => {
     render(<AiConnectionsCard initial={ON} />);
     await userEvent.click(theButton());
-    expect(confirmNow()).toHaveClass('bg-destructive');
-    expect(within(question()!).getByRole('button', { name: 'Cancel' })).toHaveClass('bg-background', 'border');
+    const [cancel, all] = within(question()!).getAllByRole('button');
+    expect([cancel.textContent, all.textContent]).toEqual(['Cancel', 'Disconnect all']);
+    expect(cancel).toHaveClass('bg-primary', 'text-primary-foreground');
+    expect(cancel).not.toHaveClass('bg-background');
+    expect(all).toHaveClass('bg-background', 'text-foreground', 'border', 'border-input');
+    expect(all).not.toHaveClass('bg-destructive');
+    expect(cancel).toHaveFocus();
+    ahead += 10_000; // past the guard, so only the focus decides
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(question()).toBeNull());
+    expect(mockEnd).not.toHaveBeenCalled();
   });
 
   it('is no browser dialog', async () => {

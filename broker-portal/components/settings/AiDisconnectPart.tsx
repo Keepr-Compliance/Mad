@@ -125,6 +125,7 @@ export function AiDisconnectPart({
         description={switchOn ? ASK_ON : ASK_OFF}
         confirmLabel={ASK_CONFIRM}
         isDestructive
+        emphasizeCancel
         onConfirm={() => void confirm()}
         onCancel={() => setAsking(false)}
       />

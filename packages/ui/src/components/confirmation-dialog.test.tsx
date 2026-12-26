@@ -67,6 +67,13 @@ describe('ConfirmationDialog', () => {
     expect(screen.getByRole('button', { name: 'Confirm' })).toHaveClass('bg-background', 'border', 'border-input');
   });
 
+  it('emphasizeCancel with isDestructive: confirm is white, not red', () => {
+    setup({ emphasizeCancel: true, isDestructive: true });
+    expect(screen.getByRole('button', { name: 'Confirm' })).toHaveClass('bg-background', 'border', 'border-input');
+    expect(screen.getByRole('button', { name: 'Confirm' })).not.toHaveClass('bg-destructive');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('bg-primary');
+  });
+
   it('confirmDisabled disables confirm only; cancel still works', async () => {
     const { onConfirm, onCancel } = setup({ confirmDisabled: true });
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
