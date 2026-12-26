@@ -1,8 +1,8 @@
 /**
- * BACKLOG-4305: "Disconnect everyone's AI apps", the last part of the AI app connections card (organization settings).
+ * BACKLOG-4305: "Disconnect everyone's AI apps", a card of its own below the AI app connections switch (organization settings).
  *
- *   - shown whenever the card is: with the switch, outside the plan, and when the switch could not be read; never in a support
- *     session (who gets the card at all is in ai-disconnect-access-4305.test.tsx)
+ *   - shown below the switch card, and alone outside the plan and when the switch could not be read; never in a support session,
+ *     and then no empty frame either (who gets the card at all is in ai-disconnect-access-4305.test.tsx)
  *   - a question before it, in the page; one call per confirmed question; the second half of a double click confirms nothing
  *   - every answer has its sentence; an answer that is lost or unknown says "could not confirm", never a success
  *   - the texts for a switch that is off, or not known, do not promise connecting again now
@@ -54,7 +54,14 @@ const RATE_LIMITED = 'This was used too many times in the last hour. Try again l
 const UNAVAILABLE = 'Keepr could not confirm this. Reload the page and try again.';
 const UNCONFIRMED = 'Keepr could not confirm this. Admins get an e-mail when it worked. If none comes, try again.';
 
+const CARD_TITLE = "Disconnect everyone's AI apps";
+const TEAM = { enabled: true, planAllows: true, changedBy: null, changedAt: null };
+
 const part = () => screen.getByTestId('ai-disconnect-part');
+/** The cards under the page's header, each by its title; a frame without a title is ''. */
+const cardTitles = (page: HTMLElement) => Array.from(page.firstElementChild!.children).filter((c) => c.classList.contains('shadow-sm')).map((c) => c.querySelector('h2')?.textContent ?? '');
+/** The card an element is in. */
+const cardOf = (el: HTMLElement) => el.closest<HTMLElement>('.shadow-sm')!;
 // by text: while the question is open the page behind it is hidden from the accessibility tree
 const theButton = () => within(part()).getByText("Disconnect everyone's AI apps").closest('button')!;
 const question = () => screen.queryByRole('alertdialog');
@@ -91,34 +98,40 @@ beforeEach(() => {
 });
 
 describe('where it is shown', () => {
-  it.each<[string, AiConnectionsState | null, string, string, boolean]>([
-    ['the switch on', ON, 'Allow AI app connections', LINE_ON, true],
-    ['the switch off', OFF, 'Allow AI app connections', LINE_OFF, true],
-    ['the switch off, outside the plan', { ...OFF, planAllows: false }, 'Allow AI app connections', LINE_OFF, true],
-    ['outside the plan, on', NO_PLAN, 'AI app connections', LINE_ON, false],
-    ['the switch could not be read', null, 'AI app connections', LINE_OFF, false],
-  ])('%s', async (_w, state, title, line, hasSwitch) => {
-    render(<OrgSettingsClient features={FEATURES} aiConnections={state} />);
-    const card = (await screen.findByTestId('ai-disconnect-part')).parentElement!;
-    expect(within(card).getByRole('heading').textContent).toBe(title);
-    expect(within(card).queryAllByRole('switch')).toHaveLength(hasSwitch ? 1 : 0);
+  it.each<[string, AiConnectionsState | null, string, boolean]>([
+    ['the switch on', ON, LINE_ON, true],
+    ['the switch off', OFF, LINE_OFF, true],
+    ['the switch off, outside the plan', { ...OFF, planAllows: false }, LINE_OFF, true],
+    ['outside the plan, on', NO_PLAN, LINE_ON, false],
+    ['the switch could not be read', null, LINE_OFF, false],
+  ])('%s: its own card, below the switch card and above the next one', async (_w, state, line, hasSwitch) => {
+    const { container } = render(<OrgSettingsClient features={FEATURES} aiConnections={state} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    const card = cardOf(await screen.findByTestId('ai-disconnect-part'));
+    expect(within(card).getByRole('heading').textContent).toBe(CARD_TITLE);
+    expect(within(card).queryAllByRole('switch')).toHaveLength(0);
+    expect(cardTitles(container)).toEqual(['Desktop App Permissions', 'Domain Verification', ...(hasSwitch ? ['Allow AI app connections'] : []), CARD_TITLE, 'AI tools for brokers and admins']);
+    if (hasSwitch) {
+      const switchCard = cardOf(screen.getByTestId('ai-connections-switch'));
+      expect(switchCard).not.toContainElement(part());
+      expect(switchCard.nextElementSibling).toBe(card);
+    }
     expect(part().querySelector('p')!.textContent).toBe(line);
     expect(theButton()).toBeEnabled();
-    // the last thing on the card
-    expect(card.lastElementChild).toBe(part());
   });
 
-  it('no state from the page (a support session, or a role without the card): no card', async () => {
-    render(<OrgSettingsClient features={FEATURES} />);
+  it('no state from the page (a support session, or a role without the card): no card, and no empty frame', async () => {
+    const { container } = render(<OrgSettingsClient features={FEATURES} />);
     await screen.findByText('Manage your organization settings');
     expect(screen.queryByTestId('ai-disconnect-part')).toBeNull();
+    expect(cardTitles(container)).toEqual(['Desktop App Permissions', 'Domain Verification']);
   });
 
   it.each([['a state', ON], ['no switch', null]])('a support session, with %s: nothing, on the page and on its own', async (_w, state) => {
     mockImpersonating = true;
-    render(<OrgSettingsClient features={FEATURES} aiConnections={state} />);
+    const { container } = render(<OrgSettingsClient features={FEATURES} aiConnections={state} />);
     await screen.findByText('Read-only during support session');
     expect(screen.queryByTestId('ai-disconnect-part')).toBeNull();
+    expect(cardTitles(container)).toEqual(['Desktop App Permissions']);
     expect(render(<AiConnectionsCard initial={state} />).container).toBeEmptyDOMElement();
   });
 
@@ -158,6 +171,13 @@ describe('the question', () => {
     expect(done()).toBe('');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(theButton()).toBeEnabled();
+  });
+
+  it('Disconnect all is the red button, Cancel the white one', async () => {
+    render(<AiConnectionsCard initial={ON} />);
+    await userEvent.click(theButton());
+    expect(confirmNow()).toHaveClass('bg-destructive');
+    expect(within(question()!).getByRole('button', { name: 'Cancel' })).toHaveClass('bg-background', 'border');
   });
 
   it('is no browser dialog', async () => {

@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * The last part of the AI app connections card (BACKLOG-4305): one button that ends every AI app connection of the brokerage,
- * after a question in the page. For whoever sees the card (an admin or IT admin), in every plan.
+ * The card below the AI app connections switch (BACKLOG-4305): one button that ends every AI app connection of the brokerage,
+ * after a question in the page. Rendered by AiConnectionsCard.tsx, for whoever it is shown to (an admin or IT admin), in every plan.
  *
  * It has its own busy state and its own answer line, apart from the switch above it: ending connections does not change the
  * switch. While one of the two is at work the other waits. One call per confirmed question.
@@ -12,13 +12,14 @@
  */
 
 import { useRef, useState } from 'react';
-import { Button } from '@keepr/design-system';
+import { Button, Card, CardContent, CardHeader } from '@keepr/design-system';
 import { ConfirmationDialog } from '@keepr/ui';
 import { disconnectOrgAiApps } from '@/lib/actions/aiConnections';
 import type { DisconnectResult } from '@/lib/aiApps/disconnectEveryone';
 import { SWITCH_TEXT } from '@/lib/aiApps/switchTexts';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
+const TITLE = PENDING_WORDING.ai_disc_card_title.text;
 const TEXT_ON = PENDING_WORDING.ai_disc_line.text;
 const TEXT_OFF = PENDING_WORDING.ai_disc_line_off.text;
 const BUTTON = PENDING_WORDING.ai_disc_button.text;
@@ -92,25 +93,32 @@ export function AiDisconnectPart({
   }
 
   return (
-    <div className="border-t border-gray-200 px-6 py-4" data-testid="ai-disconnect-part">
-      <p className="text-sm text-gray-500">{switchOn ? TEXT_ON : TEXT_OFF}</p>
-      <div className="mt-3 sm:flex sm:items-center">
-        <Button variant="dangerOutline" className="w-full sm:w-auto" onClick={ask} disabled={busy || blocked} aria-busy={busy}>
-          {BUTTON}
-        </Button>
-        {/* Always mounted, so screen readers announce the text when it appears; takes no room while it is empty. */}
-        <span className={busy ? 'mt-2 block text-sm text-gray-500 sm:ml-3 sm:mt-0' : ''} aria-live="polite" data-testid="ai-disconnect-busy">
-          {busy ? SWITCH_TEXT.saving : ''}
-        </span>
-      </div>
-      <div role="status" data-testid="ai-disconnect-done">
-        {answer?.ok === true && <p className="mt-3 text-sm text-gray-700">{doneText(answer.disconnected, answer.people)}</p>}
-      </div>
-      {answer && answer.ok !== true && (
-        <p className="mt-3 text-sm text-red-600" role="alert" data-testid="ai-disconnect-failed">
-          {FAILED[answer.error] ?? FAILED.unconfirmed}
-        </p>
-      )}
+    <Card padding="none">
+      <CardHeader>
+        <h2 className="text-lg font-semibold text-gray-900">{TITLE}</h2>
+      </CardHeader>
+      <CardContent>
+        <div data-testid="ai-disconnect-part">
+          <p className="text-sm text-gray-500">{switchOn ? TEXT_ON : TEXT_OFF}</p>
+          <div className="mt-3 sm:flex sm:items-center">
+            <Button variant="dangerOutline" className="w-full sm:w-auto" onClick={ask} disabled={busy || blocked} aria-busy={busy}>
+              {BUTTON}
+            </Button>
+            {/* Always mounted, so screen readers announce the text when it appears; takes no room while it is empty. */}
+            <span className={busy ? 'mt-2 block text-sm text-gray-500 sm:ml-3 sm:mt-0' : ''} aria-live="polite" data-testid="ai-disconnect-busy">
+              {busy ? SWITCH_TEXT.saving : ''}
+            </span>
+          </div>
+          <div role="status" data-testid="ai-disconnect-done">
+            {answer?.ok === true && <p className="mt-3 text-sm text-gray-700">{doneText(answer.disconnected, answer.people)}</p>}
+          </div>
+          {answer && answer.ok !== true && (
+            <p className="mt-3 text-sm text-red-600" role="alert" data-testid="ai-disconnect-failed">
+              {FAILED[answer.error] ?? FAILED.unconfirmed}
+            </p>
+          )}
+        </div>
+      </CardContent>
       <ConfirmationDialog
         open={asking}
         title={ASK_TITLE}
@@ -120,6 +128,6 @@ export function AiDisconnectPart({
         onConfirm={() => void confirm()}
         onCancel={() => setAsking(false)}
       />
-    </div>
+    </Card>
   );
 }

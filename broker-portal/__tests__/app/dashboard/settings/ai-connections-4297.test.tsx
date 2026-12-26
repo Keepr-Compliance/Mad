@@ -1,12 +1,12 @@
 /**
  * BACKLOG-4297: the brokerage switch card for AI app connections (organization settings).
  *
- *   - the switch, the line, who/when; shown when the plan includes it OR the switch is off (the card itself is always there,
- *     with its disconnect part: ai-disconnect-4305.test.tsx); a question before
+ *   - the switch, the line, who/when; shown when the plan includes it OR the switch is off (the disconnect card below it is
+ *     always there: ai-disconnect-4305.test.tsx); a question before
  *     turning it off, none before turning it on; no optimistic flip (the card shows the action's answer, the database's
  *     read after the write); saving, refused, failed and unconfirmed changes say so; never in a support session
  *   - the parser: only the exact answer of the contract (lib/aiApps/connectionsSwitch.ts) is a state. A missing function,
- *     a refusal and the getter of migration 20270101100000 (no plan_allows) are "not read": the card has no switch
+ *     a refusal and the getter of migration 20270101100000 (no plan_allows) are "not read": there is no switch card
  *
  * The contract's getter does not exist yet; ANSWER below follows the contract, it was not captured from a database.
  */
@@ -189,12 +189,12 @@ describe('the note on the AI team tools card', () => {
 });
 
 describe('the plan', () => {
-  it('not included and on: a card without the switch, its line and its history', () => {
+  it('not included and on: no switch card, only the disconnect card', () => {
     render(<AiConnectionsCard initial={{ ...ON, planAllows: false }} />);
     expect(screen.queryByTestId('ai-connections-switch')).toBeNull();
     expect(screen.queryByText(LINE)).toBeNull();
     expect(screen.queryByTestId('ai-connections-last-change')).toBeNull();
-    expect(screen.getByRole('heading').textContent).toBe('AI app connections');
+    expect(screen.getByRole('heading').textContent).toBe("Disconnect everyone's AI apps");
   });
 
   it('not included and off: the card is there and turns it back on; it stays, on, and cannot be turned off again', async () => {
@@ -248,6 +248,21 @@ describe('the question before turning it off', () => {
     expect(theSwitch()).toHaveAttribute('aria-checked', 'true');
     expect(theSwitch()).toBeEnabled();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Cancel is the filled button and turning off the white one with a border; Cancel is first and has the focus, so Enter cancels', async () => {
+    render(<AiConnectionsCard initial={ON} />);
+    await userEvent.click(theSwitch());
+    const [cancel, turnOff] = within(question()!).getAllByRole('button');
+    expect([cancel.textContent, turnOff.textContent]).toEqual(['Cancel', 'Turn off AI connections']);
+    expect(cancel).toHaveClass('bg-primary', 'text-primary-foreground');
+    expect(cancel).not.toHaveClass('bg-background');
+    expect(turnOff).toHaveClass('bg-background', 'text-foreground', 'border', 'border-input');
+    expect(turnOff).not.toHaveClass('bg-primary');
+    expect(cancel).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(question()).toBeNull());
+    expect(mockSet).not.toHaveBeenCalled();
   });
 
   it('is no browser dialog', async () => {

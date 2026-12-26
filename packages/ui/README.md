@@ -113,7 +113,7 @@ e.g. `hover:bg-primary/90` → `hsl(var(--primary) / 0.9)`.
 | `EmptyState` | div | Same API as design-system (`title` / `description` / `icon` / `action` / `card`). |
 | `Skeleton` | div | `animate-pulse rounded-md bg-muted`. |
 | `AlertBanner` (+ `Title` / `Description`) | div | shadcn `Alert`, renamed to avoid clashing with `AlertDialog`. variants `info` / `success` / `warning` / `destructive` using token scales. |
-| `ConfirmationDialog` | Radix `AlertDialog` | Drop-in for design-system's `ConfirmationDialog` (same props: `open`, `title`, `description`, `confirm/cancelLabel`, `onConfirm`, `onCancel`, `isDestructive`, `loading`). Full ARIA (`role="alertdialog"`, focus trap, labelled title+description). |
+| `ConfirmationDialog` | Radix `AlertDialog` | Drop-in for design-system's `ConfirmationDialog` (same props: `open`, `title`, `description`, `confirm/cancelLabel`, `onConfirm`, `onCancel`, `isDestructive`, `loading`), plus `confirmDisabled` and `emphasizeCancel`. Full ARIA (`role="alertdialog"`, focus trap, labelled title+description). |
 | `Dialog` set | Radix `Dialog` | `Dialog` / `Trigger` / `Content` / `Header` / `Footer` / `Title` / `Description` / `Close` / `Overlay`. |
 | `AlertDialog` set | Radix `AlertDialog` | Low-level primitives behind `ConfirmationDialog`. |
 | `Label` | Radix `Label` | Clicking focuses the control. |
