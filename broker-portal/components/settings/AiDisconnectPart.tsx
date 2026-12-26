@@ -80,12 +80,12 @@ export function AiDisconnectPart({
   return (
     <div className="border-t border-gray-200 px-6 py-4" data-testid="ai-disconnect-part">
       <p className="text-sm text-gray-500">{switchOn ? TEXT_ON : TEXT_OFF}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-3">
+      <div className="mt-3 sm:flex sm:items-center">
         <Button variant="dangerOutline" className="w-full sm:w-auto" onClick={() => setAsking(true)} disabled={busy || blocked} aria-busy={busy}>
           {BUTTON}
         </Button>
-        {/* Always mounted, so screen readers announce the text when it appears. */}
-        <span className="text-sm text-gray-500" aria-live="polite" data-testid="ai-disconnect-busy">
+        {/* Always mounted, so screen readers announce the text when it appears; takes no room while it is empty. */}
+        <span className={busy ? 'mt-2 block text-sm text-gray-500 sm:ml-3 sm:mt-0' : ''} aria-live="polite" data-testid="ai-disconnect-busy">
           {busy ? SWITCH_TEXT.saving : ''}
         </span>
       </div>
