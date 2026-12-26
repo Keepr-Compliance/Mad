@@ -250,6 +250,16 @@ export const PENDING_WORDING: {
   readonly groups_sections: PendingText;
   readonly groups_remove: PendingText;
   readonly groups_reviewer_reason: PendingText;
+  // BACKLOG-4297: the e-mail about a change of the AI app connections switch, approved on 2026-12-25 (pm_comments b4b63fdd); CONN-E7 and CONN-E8 on 2026-12-26 (pm_comments 72f2f0ca)
+  readonly switch_email_subject_off: PendingText;
+  readonly switch_email_subject_on: PendingText;
+  readonly switch_email_off: PendingText;
+  readonly switch_email_on: PendingText;
+  readonly switch_email_off_no_name: PendingText;
+  readonly switch_email_on_no_name: PendingText;
+  readonly switch_email_off_means: PendingText;
+  readonly switch_email_on_means: PendingText;
+  readonly switch_email_unexpected: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -1493,6 +1503,62 @@ export const PENDING_WORDING: {
     id: 'G-42',
     servedAt: 'lib/groups/texts.ts; group windows: under the greyed-out Reviewer in the menu of someone who is no broker or admin',
     text: 'Only a broker or an admin can be a reviewer.',
+    approved: true,
+  },
+  // BACKLOG-4297: the e-mail to a brokerage's admins and IT admins when the AI app connections switch changes. Approved on 2026-12-25 by the lane under the owner's delegation (pm_comments b4b63fdd), except CONN-E7 and CONN-E8, see their line.
+  switch_email_subject_off: {
+    id: 'CONN-E1',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the subject, connections turned off',
+    text: 'AI app connections were turned off for your brokerage',
+    approved: true,
+  },
+  switch_email_subject_on: {
+    id: 'CONN-E2',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the subject, connections turned on',
+    text: 'AI app connections were turned on for your brokerage',
+    approved: true,
+  },
+  switch_email_off: {
+    id: 'CONN-E3',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned off',
+    text: 'On {when}, {name} turned off AI app connections for {brokerage}.',
+    approved: true,
+  },
+  switch_email_on: {
+    id: 'CONN-E4',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned on',
+    text: 'On {when}, {name} turned on AI app connections for {brokerage}.',
+    approved: true,
+  },
+  switch_email_off_no_name: {
+    id: 'CONN-E5',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned off by a person whose account no longer exists',
+    text: 'On {when}, AI app connections were turned off for {brokerage}.',
+    approved: true,
+  },
+  switch_email_on_no_name: {
+    id: 'CONN-E6',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned on by a person whose account no longer exists',
+    text: 'On {when}, AI app connections were turned on for {brokerage}.',
+    approved: true,
+  },
+  // CONN-E7 and CONN-E8 were reworded and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 72f2f0ca): the facts and the order of CONN-S2.
+  switch_email_off_means: {
+    id: 'CONN-E7',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned off',
+    text: 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.',
+    approved: true,
+  },
+  switch_email_on_means: {
+    id: 'CONN-E8',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned on',
+    text: 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again. An app that was not used for 30 days may have to be connected again.',
+    approved: true,
+  },
+  switch_email_unexpected: {
+    id: 'CONN-E9',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the last line, both ways',
+    text: 'If you did not expect this, ask your other admins, and contact support if none of them made this change.',
     approved: true,
   },
 };

@@ -234,6 +234,13 @@ const CASES: Array<{
     version: '20270108100000',
     name: 'backlog_4294_move_keeps_messages',
   },
+  {
+    // BACKLOG-4297 switch notices: version 20270109100000 (block 20270109 requested on the tracker)
+    migration: 'supabase/migrations/20270109100000_backlog_4297_ai_connections_notices.sql',
+    apply: 'supabase/tests/backlog-4297-notices/apply-20270109100000.sql',
+    version: '20270109100000',
+    name: 'backlog_4297_ai_connections_notices',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {
