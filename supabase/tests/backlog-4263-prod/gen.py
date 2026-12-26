@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,8 +54,9 @@ C = lambda xs: sorted(xs, key=lambda x: x.encode('utf-8'))  # COLLATE "C" order
 # or altered (20261230110000 replaces five functions and alters three policies whose names say nothing about groups). The
 # jest tripwire holds the same pattern (it compares the two) and checks it against every object of those migrations.
 # BACKLOG-4297: and every later migration that names an object of the AI connections switch (20270109100000 names no other).
+# And the objects of 20270110100000 (org_ai_disconnect_*, disconnect_org_ai_apps), whose names say nothing about the switch.
 LANE_OBJECT = re.compile(r'\b_?(mcp|cloud)_\w+|\bai_app_\w+'
-                         r'|organization_group|\b_org_group_\w+|\w*ai_connection\w*'
+                         r'|organization_group|\b_org_group_\w+|\w*ai_connection\w*|\b_?org_ai_disconnect_\w+|\bdisconnect_org_ai_apps\b'
                          r'|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b'
                          r'|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b'
                          r'|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b')
@@ -859,6 +861,12 @@ def trg_apply(trg, tr, whens=None):
 def reads_every_event(value):
     """A trigger value with several events or UPDATE OF columns: its post-check reads every event back (EVENTS_FULL)."""
     return ' or ' in value or ' of ' in value
+
+
+def single_reader_reads(value):
+    """EVENTS_SINGLE knows one event word, 'update'; any other event needs EVENTS_FULL (20270109100000's insert trigger was the
+    first pinned with one other event: its file's first run on a database was red for the reading, not for the trigger)."""
+    return re.match(r'\w+ (?:before|after) update (?:row|statement) ', value) is not None
 
 
 def full_trigger_facts(trg, whens, names):
@@ -2215,7 +2223,9 @@ def render(k):
         # a file that pins a trigger with several events or UPDATE OF columns reads every event back (EVENTS_FULL);
         # the others keep the single-event reading they were applied with (their bytes are on record)
         full = any(reads_every_event(want['trigger ' + n]) for n in keys.get('trg', []))
-        extra = EXTRA_CHECKS.replace(EVENTS_SINGLE, EVENTS_FULL) if full else EXTRA_CHECKS
+        # one other event than UPDATE needs the full reading too, without the list and WHEN rows
+        full_events = full or not all(single_reader_reads(want['trigger ' + n]) for n in keys.get('trg', []))
+        extra = EXTRA_CHECKS.replace(EVENTS_SINGLE, EVENTS_FULL) if full_events else EXTRA_CHECKS
         if full:
             lists = [(i[len('trigger list '):], w) for i, w in want.items() if i.startswith('trigger list ')]
             whens = [(i[len('trigger when '):], want['trigger ' + i[len('trigger when '):]].split(' ')[0], w)
@@ -2547,6 +2557,87 @@ for _n, _l in NAMED_FINALS:
         assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_NEW)} THEN {DATA_EXPR[FEATURE_TERM_NEW]}") == 1 and FEATURE_TERM_OLD not in FILES[_n], ('the feature term', _n)
     elif _l >= '20261220150000':
         assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_OLD)} THEN {DATA_EXPR[FEATURE_TERM_OLD]}") == 1 and f"({lit(FEATURE_TERM_NEW)}," not in FILES[_n], ('the first feature term', _n)
+# Every trigger text a file wants must be one that file's OWN reading can answer. The reading is taken out of the finished file and
+# run in SQLite over the catalogue row the trigger has: tgtype bits 1 row, 2 before, 4 insert, 8 delete, 16 update, 32 truncate
+# (pg_trigger.h). Two things are replaced, each exactly once or the generator stops: the column list of UPDATE OF (tgattr, given
+# as text) and the ordered string_agg (an aggregate here). A word the reading never answers, or a reading that cannot say the
+# event, is refused.
+TGBIT = {'insert': 4, 'delete': 8, 'update': 16, 'truncate': 32}
+TRG_READ = re.compile(r"coalesce\(\(SELECT string_agg\((g\.tbl .*?), ' & '\)\n\s+FROM pg_catalog\.pg_trigger t WHERE t\.tgname = g\.name", re.S)
+TRG_COLS = re.compile(r"\(\s*SELECT string_agg\(a\.attname::text, ', ' ORDER BY u\.n\)\s+FROM pg_catalog\.unnest\(t\.tgattr::int2\[\]\) WITH ORDINALITY u\(attnum, n\)\s+"
+                      r"JOIN pg_catalog\.pg_attribute a ON a\.attrelid = t\.tgrelid AND a\.attnum = u\.attnum\)")
+
+
+class _OrderedAgg:
+    def __init__(self):
+        self.rows, self.sep = [], ''
+
+    def step(self, w, sep, o):
+        self.rows.append((o, w))
+        self.sep = sep
+
+    def finalize(self):
+        return self.sep.join(w for _, w in sorted(self.rows)) if self.rows else None
+
+
+def trigger_reading(sql):
+    """the trigger reading of one post-check, as an SQLite expression"""
+    m = TRG_READ.findall(sql)
+    assert len(m) == 1, ('the trigger reading is not in the file exactly once', len(m))
+    e = m[0]
+    if 'string_agg' in e:
+        e, n = TRG_COLS.subn('t.cols', e)
+        assert n == 1, 'the column list of UPDATE OF'
+        for a, b in (("string_agg(x.w, ' or ' ORDER BY x.o)", "ordered_agg(x.column2, ' or ', x.column1)"), (') x(o, w)', ') x'), ('x.w IS NOT NULL', 'x.column2 IS NOT NULL')):
+            assert e.count(a) == 1, ('the trigger reading', a)
+            e = e.replace(a, b)
+    e = re.sub(r'::(?:int|text|regproc)\b', '', e)
+    assert '::' not in e and 'string_agg' not in e, ('a trigger reading SQLite cannot run', e)
+    return e
+
+
+_TRG_DB = sqlite3.connect(':memory:')
+_TRG_DB.create_aggregate('ordered_agg', 3, _OrderedAgg)
+
+
+def trigger_answer(reading, tbl, tgtype, cols, fn, enabled='O'):
+    return _TRG_DB.execute(f'SELECT {reading} FROM (SELECT ? AS tbl) g, (SELECT ? AS tgtype, ? AS cols, ? AS tgfoid, ? AS tgenabled) t',
+                           (tbl, tgtype, cols, fn, enabled)).fetchone()[0]
+
+
+def trigger_row(value):
+    """(table, tgtype, UPDATE OF columns or None, function) of a trigger text: what the catalogue holds for it"""
+    m = re.fullmatch(r'(\w+) (before|after) (.+) (row|statement) (\w+)\(\) enabled', value)
+    assert m, ('a trigger text no reading answers', value)
+    bits, cols = (2 if m.group(2) == 'before' else 0) + (1 if m.group(4) == 'row' else 0), None
+    for ev in m.group(3).split(' or '):
+        mu = re.fullmatch(r'(insert|delete|update|truncate)(?: of (.+))?', ev)
+        assert mu, ('a trigger text no reading answers', value)
+        bits, cols = bits + TGBIT[mu.group(1)], mu.group(2) or cols
+    return m.group(1), bits, cols, m.group(5)
+
+
+TRG_READ_TEXTS = 0
+for _k in RUN_ORDER:
+    _texts = [w for i, (kind, w) in WANT[_k].items() if kind == 'trigger' and w != '(absent)']
+    for _w in _texts:
+        _got = trigger_answer(trigger_reading(FILES[_k]), *trigger_row(_w))
+        assert _got == _w, ('a trigger text the reading of its own file does not answer', _k, _w, _got)
+        TRG_READ_TEXTS += 1
+assert TRG_READ_TEXTS > 0
+# the full reading over every kind of trigger: 2 timings x 2 levels x the 15 sets of events, with and without UPDATE OF columns
+_full = trigger_reading(EXTRA_CHECKS.replace(EVENTS_SINGLE, EVENTS_FULL))
+_n = 0
+for _t in range(64):
+    _evs = [e for e in TRG_EVENT_ORDER if _t & TGBIT[e]]
+    for _c in ((None, 'a, b') if _t & 16 else (None,)) if _evs else ():
+        _w = (f"t {'before' if _t & 2 else 'after'} " + ' or '.join(e + (f' of {_c}' if _c and e == 'update' else '') for e in _evs)
+              + f" {'row' if _t & 1 else 'statement'} f() enabled")
+        assert trigger_answer(_full, 't', _t, _c, 'f') == _w and trigger_row(_w) == ('t', _t, _c, 'f'), ('the full trigger reading', _t, _c, _w)
+        _n += 1
+assert _n == 92, _n
+# the row 20270109100000 left in the catalogue, read from the database on 2026-12-26: tgtype 5, enabled
+assert trigger_answer(_full, 'x', 5, None, 'f') == 'x after insert row f() enabled' and trigger_answer(_full, 'x', 5, None, 'f', 'D') == 'x after insert row f() not enabled'
 for _n, _m in FROZEN.items():  # a frozen final is never written differently
     assert md5(FILES[_n]) == _m, ('FROZEN FINAL WOULD MOVE', _n, md5(FILES[_n]), _m)
 # BACKLOG-4276: every file whose last version is QUALIFIED_FROM or later reads returns and result without the

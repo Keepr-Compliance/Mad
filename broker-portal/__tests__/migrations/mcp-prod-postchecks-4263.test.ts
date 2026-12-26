@@ -35,7 +35,7 @@ const md5 = (s: string): string => createHash('md5').update(s, 'utf8').digest('h
  */
 const NOT_LANE: Record<string, string> = {};
 const LANE_OBJECT =
-  /\b_?(mcp|cloud)_\w+|\bai_app_\w+|organization_group|\b_org_group_\w+|\w*ai_connection\w*|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b/;
+  /\b_?(mcp|cloud)_\w+|\bai_app_\w+|organization_group|\b_org_group_\w+|\w*ai_connection\w*|\b_?org_ai_disconnect_\w+|\bdisconnect_org_ai_apps\b|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b/;
 const LANE = readdirSync(MIGRATIONS)
   .filter((f) => f.endsWith('.sql') && f.slice(0, 14) >= FIRST && !(f in NOT_LANE))
   .filter((f) => f.slice(0, 14) <= LAST || LANE_OBJECT.test(readFileSync(join(MIGRATIONS, f), 'utf8')))

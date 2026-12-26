@@ -291,7 +291,14 @@ checks(id, kind, want, got) AS (
   SELECT 'trigger ' || g.name, 'trigger', g.want,
          coalesce((SELECT string_agg(g.tbl || ' '
                                      || CASE WHEN t.tgtype::int & 2 <> 0 THEN 'before' ELSE 'after' END || ' '
-                                     || CASE WHEN t.tgtype::int & 28 = 16 THEN 'update' ELSE 'other events' END || ' '
+                                     || (SELECT string_agg(x.w, ' or ' ORDER BY x.o) FROM (VALUES (1, CASE WHEN t.tgtype::int & 4 <> 0 THEN 'insert' END),
+                                       (2, CASE WHEN t.tgtype::int & 8 <> 0 THEN 'delete' END),
+                                       (3, CASE WHEN t.tgtype::int & 16 <> 0 THEN 'update' || coalesce(' of ' || (
+                                         SELECT string_agg(a.attname::text, ', ' ORDER BY u.n)
+                                           FROM pg_catalog.unnest(t.tgattr::int2[]) WITH ORDINALITY u(attnum, n)
+                                           JOIN pg_catalog.pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = u.attnum), '') END),
+                                       (4, CASE WHEN t.tgtype::int & 32 <> 0 THEN 'truncate' END)) x(o, w)
+                                 WHERE x.w IS NOT NULL) || ' '
                                      || CASE WHEN t.tgtype::int & 1 <> 0 THEN 'row' ELSE 'statement' END || ' '
                                      || t.tgfoid::regproc::text || '() ' || CASE WHEN t.tgenabled = 'O' THEN 'enabled' ELSE 'not enabled' END, ' & ')
                      FROM pg_catalog.pg_trigger t WHERE t.tgname = g.name AND NOT t.tgisinternal
