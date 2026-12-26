@@ -11,6 +11,9 @@ It did, until 2026-12-25: the model had no row security, so a reader stripped of
 messages here and not on the database; and it counted a GRANT by a role that may not grant. Both are modelled now
 (World.guard, harness.expected_state). A red here is a prediction. Only the saved answers of a sitting prove a control.
 """
+import copy
+import functools
+import json
 import os
 import re
 import sqlite3
@@ -213,6 +216,19 @@ def refuses(block, mode, counts):
 
 
 # ------------------------------------------------------------------------------------------------ the checks
+def texts(extra):
+    """the last text of each function the model runs, with the mutation's statements on top of the migration"""
+    mig = extra.get('mig', M.MIGRATION) if isinstance(extra, dict) else M.MIGRATION
+    more = M.statements(extra) if extra and not isinstance(extra, dict) else []
+    st = {fn: next(s for s in reversed(M.statements(mig)) if s.startswith(f'CREATE OR REPLACE FUNCTION public.{fn}(')) for fn in M.REPLACED}
+    st.update({fn: DEFS[fn] for fn in ('web_list_deal_messages', '_cloud_install_inactive', 'cloud_blob_erase_claim')})
+    for s in more:
+        m = re.match(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', s)
+        if m:
+            st[m.group(1)] = s
+    return st
+
+
 def run_model(extra=''):
     """check -> True (passes) or False (red), for every check the model decides"""
     mig, rb, whole = M.MIGRATION, M.ROLLBACK, extra
@@ -291,6 +307,28 @@ def run_model(extra=''):
     res['C_pre_refuses_scrubbed'] = refuses(pre, 'live', '{"rows_scrubbed": 3}') and not refuses(pre, 'live', '{}')
     res['C_rb_refuses_live'] = refuses(rbp, 'live', '{}') and not refuses(rbp, 'dry_run', '{}')
     return res
+
+
+@functools.lru_cache(maxsize=None)
+def _expected_cross(key):
+    extra = json.loads(key)
+    st, state = texts(extra), H.expected_state(extra)
+    skips = state['reader_skips_row_security']
+    w = World(st, bound=not skips and state['fns'][LIST]['owner'] == 'mcp_reader')
+    a, g = w.list('AG', 'DB'), World(st, bound=not skips and state['fns'][GET]['owner'] == 'mcp_reader').get('AG', 'MB1')
+    tables = {'deals': 'cloud_deals', 'messages': 'cloud_messages', 'links': 'cloud_message_links', 'files': 'cloud_message_files'}
+    rows = lambda u: {k: w.q(f'SELECT count(*) FROM {t} WHERE owner_user_id = ?', (u,)).fetchone()[0] for k, t in tables.items()}
+    return {'list_reader_messages_of_the_other_person': len(a['messages']) if 'messages' in a else a,
+            'get_reader_body_of_the_other_person': g['body'] if 'body' in g else g,
+            'other_persons_rows_that_exist': rows('BC'),
+            'other_persons_rows_the_reader_role_sees': rows('BC') if skips else dict.fromkeys(tables, 0),
+            'own_rows_the_reader_role_sees': rows('AG')}
+
+
+def expected_cross(extra=''):
+    """the _cross answer of a unit, computed from its own statements and the fixture (not copied from a saved answer): what each
+    reader gives AG for BC's deal and message, BC's rows that exist, and the rows the readers' role sees"""
+    return copy.deepcopy(_expected_cross(json.dumps(extra)))
 
 
 def single_owner_drops():

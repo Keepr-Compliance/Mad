@@ -126,6 +126,22 @@ def collision_problems(files):
             for line, body, name, what in COLLIDE.findings(t, {**COLUMNS, **COLLIDE.columns([t])})]
 
 
+def mutation_problems(muts):
+    """each mutation names checks of its call and a reason, and changes something its unit reports. The md5 of the statements a unit
+    ran does not count as a change (it differs for any text, also for one without effect), except for the two mutations whose
+    subject is the migration's or the rollback's own text"""
+    bad, effect = [], lambda s, *own: {k: v for k, v in s.items() if not k.endswith('_statements') or k in own}
+    for u, (call, extra, red, stay) in muts.items():
+        here = H.check_names(H.CALLS[call][0])
+        bad += [f'{u}: names a check its call does not make: {c}' for c in [*red, *stay] if c not in here]
+        own = [{'mig': 'migration_statements', 'rb': 'rollback_statements'}[k] for k in extra] if isinstance(extra, dict) else []
+        if effect(H.expected_state(extra), *own) == effect(H.expected_state(), *own):
+            bad.append(f'{u}: changes nothing that a unit reports, so its answer could not prove that it applied')
+        if not red and not stay or set(red) & set(stay) or not all(red.values()):
+            bad.append(f'{u}: proves nothing, contradicts itself, or gives no reason for a red')
+    return bad
+
+
 def static_problems(files, readme=None):
     bad = handler_problems() + collision_problems(files)
     mig, rb, pc = files[M.MIG], files[f'{REL}/rollback-{V}.sql'], files[f'{REL}/postcheck-{V}.sql']
@@ -189,14 +205,7 @@ def static_problems(files, readme=None):
     names = H.check_names()
     if any(len(set(x)) != len(x) for x in [re.findall(r"jsonb_build_object\('([A-Z]\w+)', pg_temp\.pass", b) for b in H.CHECK_BODY.values()]):
         bad.append('duplicate check names')
-    clean = H.expected_state()
-    for u, (call, extra, red, stay) in H.mutations().items():
-        here = H.check_names(H.CALLS[call][0])
-        bad += [f'{u}: names a check its call does not make: {c}' for c in [*red, *stay] if c not in here]
-        if H.expected_state(extra) == clean:
-            bad.append(f'{u}: changes nothing that a unit reports, so its answer could not prove that it applied')
-        if not red and not stay or set(red) & set(stay) or not all(red.values()):
-            bad.append(f'{u}: proves nothing, contradicts itself, or gives no reason for a red')
+    bad += mutation_problems(H.mutations())
     bad += [f'no mutation turns {c} red' for c in names if c not in UNMUTATED and not any(c in x[2] for x in H.mutations().values())]
     bad += [f'README: {c} is not listed under the checks without a mutation' for c in UNMUTATED if f'`{c}`' not in readme]
     sec = readme.split(SECTION, 1)[1].split('\n## ', 1)[0] if SECTION in readme else ''
@@ -259,6 +268,12 @@ def judge(text, only=None):
                 if have != want:
                     bad.append(f'{call} {u}: ' + ('says nothing about what was installed' if not isinstance(have, dict) else 'THE MUTATION DID NOT APPLY: the unit found what the clean unit finds' if have == H.expected_state()
                                                   else f'found something else installed than its texts say: {state_diff(have, want)}'))
+                if H.CALLS[call][0] == 'reads':
+                    want, have = MODEL.expected_cross('' if u == 'clean' else muts[u][1]), got.get('_cross')
+                    if not isinstance(have, dict):
+                        bad.append(f'{call} {u}: does not say what the readers gave for the other person (_cross)')
+                    else:
+                        bad += [f'{call} {u}: _cross.{k} is {json.dumps(have.get(k))[:120]}, expected {json.dumps(want.get(k))}' for k in sorted(set(want) | set(have)) if have.get(k) != want.get(k)]
     return bad
 
 
@@ -317,6 +332,10 @@ def selftest(green_ok=False):
         print(('ok  ' if ok else 'BAD ') + what)
     good = {c: {'clean': {**{n: 'PASS' for n in names[c]}, '_state': H.expected_state()},
                 **{u: {**{n: 'FAIL: x ' + muts[u][2][n] if n in muts[u][2] else 'PASS' for n in names[c]}, '_state': H.expected_state(muts[u][1])} for u in H.group(c)}} for c in H.CALLS}
+    for c, units in good.items():
+        if H.CALLS[c][0] == 'reads':
+            for u, r in units.items():
+                r['_cross'] = MODEL.expected_cross('' if u == 'clean' else muts[u][1])
     wrap = lambda calls, m=M.MIG_MD5: ''.join(json.dumps({'message': f'ERROR: P0001: {MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': m}, 'units': u})}) + '\nHTTP 400\n' for c, u in calls.items())
     c1, u1 = 'c1', H.group('c1')[0]
     but = lambda c, u, v: {**good, c: {**good[c], u: v}}
@@ -334,6 +353,23 @@ def selftest(green_ok=False):
             ('a check missing', wrap(but(c1, 'clean', {**{n: 'PASS' for n in names[c1][1:]}, '_state': H.expected_state()})), None, True), ('HTTP 200', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True),
             ('the same call twice', wrap(good) + wrap({'s0': good['s0']}), None, True)]:
         say(bool(judge(text, only)) == red, f'judge: {what}')
+    # what the readers gave for the other person: each plant is one changed field of a good answer, and _cross alone must catch it
+    leak = 'list_reader_messages_of_the_other_person'
+    for what, c, u, change in [
+            ('a clean unit in which the other person\'s 2 messages came back', 'c2', 'clean', {leak: 2}),
+            ('a clean unit in which the body came back', 's0', 'clean', {'get_reader_body_of_the_other_person': 'Body of MB1.'}),
+            ('the readers\' role sees the other person\'s rows in a clean unit', 'c1', 'clean', {'other_persons_rows_the_reader_role_sees': MODEL.expected_cross()['other_persons_rows_that_exist']}),
+            ('the other person has no rows, so nothing could have come back', 'c2', 'M_owner_list', {'other_persons_rows_that_exist': MODEL.expected_cross()['other_persons_rows_the_reader_role_sees']}),
+            ('both barriers off and still nothing came back', 'c2', 'M_owner_list_both', {leak: {'not_found': True}}),
+            ('no _cross at all', 'c4', 'clean', None)]:
+        before = good[c][u]['_cross']
+        r = {k: v for k, v in good[c][u].items() if k != '_cross'} | ({'_cross': {**before, **change}} if change else {})
+        got = judge(wrap(but(c, u, r)))
+        say(r.get('_cross') != before and len(got) == 1 and '_cross' in got[0], f'MUTATION APPLIED _cross: {what}: {json.dumps(change)[:90]} -> {got[:1]}'[:260])
+    # a mutation without effect: the GRANT of the first sitting, run as postgres
+    old = "GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;\n"
+    got = mutation_problems({**muts, 'M_reader_callable': ('c4', old, *muts['M_reader_callable'][2:])})
+    say(not mutation_problems(muts) and len(got) == 1 and 'M_reader_callable: changes nothing' in got[0], f'MUTATION APPLIED rule: {old.strip()[:80]} (as postgres) -> {got[:1]}')
     one = [(c, u, n) for c in H.CALLS for u in H.group(c) for n in muts[u][2]]
     say(all(judge(wrap(but(c, u, {**good[c][u], n: 'PASS'}))) for c, u, n in one), f'judge: each named check alone staying green is caught ({len(one)} plants)')
     # every mutation applied: the first line it puts there, or the first line it takes away

@@ -3,10 +3,10 @@
 `gen.py` writes the migration `supabase/migrations/20270108100000_backlog_4294_move_keeps_messages.sql` and every `.sql` file
 here, from `migration.py` (the texts) and `harness.py` (the calls and mutations). Do not hand-edit them.
 
-**State of the evidence.** An earlier version of the five calls (commit e9cd7b325) ran on the hosted test database on 2026-12-25:
-every clean unit passed every check, so the migration, its rollback and its refusals work there. Four control lines did not prove
-what they named (see "Two barriers"). The calls were changed for that and have not run since; the migration and the apply file have
-not changed.
+**State of the evidence.** The five calls ran on the hosted test database on 2026-12-26, 00:42 to 00:44 UTC, at commit a6cc169eb, each
+rolled back; the judge answered `BACKLOG-4294 phase 2 controls: OK` (tracker row 6e1a5d24 in pm_comments). The results are under "Two
+barriers". A first version (e9cd7b325, 2026-12-25) had four control lines that did not prove what they named. The migration is not
+applied anywhere yet.
 
 ## What the migration does
 
@@ -153,6 +153,27 @@ Barrier 2 is taken away with `ALTER ROLE mcp_reader BYPASSRLS` inside the unit, 
 session sees it. `../backlog-4244/harness.py` did the same on this database. `C_row_security` asks the tables directly as `mcp_reader`,
 without any function.
 
+**What the run of 2026-12-26 answered** (other person's rows that exist: 1 deal, 2 messages, 2 links, 1 file):
+
+| Unit | Reader's body md5 | Role skips row security | Other person's messages the role sees | What the readers gave |
+|---|---|---|---|---|
+| clean | list 2a9eb470, get 3546b576 | false | 0 | not_found, not_found |
+| `M_owner_list` | list 24140a1a | false | 0 | not_found |
+| `M_owner_get` | get 78d12709 | false | 0 | not_found |
+| `M_no_row_security` | as clean | true | 2 | not_found, not_found |
+| `M_owner_list_both` | list 24140a1a | true | 2 | the 2 messages |
+| `M_owner_list_deal_both` | list 4ab6f1f1 | true | 2 | a page of 0 messages instead of not_found |
+| `M_owner_get_both` | get 78d12709 | true | 2 | the body |
+
+So each barrier is enough alone, and the controls go red exactly when both are gone. The fourth line of the first sitting,
+`M_reader_callable`, had granted nothing (a GRANT by a role that may not grant is a warning); granted by the owner, EXECUTE on the get
+reader reads `["authenticated"]` (clean: `[]`) and `C_grants` is red. The role was read before, after and at the end: it does not skip
+row security.
+
+Later option: a mutated reader created by `postgres` already runs outside row security, because that role owns the tables
+(`M_reader_owned_by_postgres`). "Both barriers off" could be shown with such a reader and a direct call, without altering a role. Not
+done now: it would change call files that have a green run.
+
 One owner condition dropped alone, with barrier 2 off, still does not go red, except the deal lookup of the list: the keys of the
 tables make the owner of a message, its link and its deal the same person, so the conditions back each other up. A static rule
 compares every marked condition of both readers with the body they replace, so losing any single one fails `gen.py check`.
@@ -164,8 +185,11 @@ compares every marked condition of both readers with the body they replace, so l
   from the texts and requires equality. A unit that finds what the clean unit finds is `THE MUTATION DID NOT APPLY`.
 - A reason: each named check carries a piece of the FAIL text that shows it went red for the named reason. Any other text is a problem.
 - What must stay green, where the point is that something still holds.
-- `_cross` (calls with the readers): what the two readers gave for the other person's deal and message, how many rows that person has,
-  and how many the readers' role sees.
+- `_cross` (all calls but the job call): what the two readers gave for the other person's deal and message, how many rows that person
+  has, and how many the readers' role sees. The judge computes each field for each unit from the unit's own statements and the
+  fixture (`model.py`, `expected_cross`) and requires equality.
+
+A mutation that would change nothing but its own text is refused by `gen.py check` before it is ever sent.
 
 `C_freeze_file` shows less than its name: with the computer rule lifted, the next refusal answers (`feature_off`, uploads are closed).
 It proves that the computer rule is what answers, not that the file would have been taken.
