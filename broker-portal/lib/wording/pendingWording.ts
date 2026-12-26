@@ -230,6 +230,8 @@ export const PENDING_WORDING: {
   readonly groups_part_label: PendingText;
   readonly groups_err_changed: PendingText;
   readonly groups_sections: PendingText;
+  readonly groups_remove: PendingText;
+  readonly groups_reviewer_reason: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -1374,6 +1376,19 @@ export const PENDING_WORDING: {
     id: 'G-40',
     servedAt: 'lib/groups/texts.ts; Users: name of the Users / Groups switch (screen reader only)',
     text: 'Users and groups',
+    approved: true,
+  },
+  // G-41 and G-42: approved by the lane on 2026-12-26 (tracker row a3f00152).
+  groups_remove: {
+    id: 'G-41',
+    servedAt: 'lib/groups/texts.ts; group windows: last item of the menu on a row',
+    text: 'Remove from group',
+    approved: true,
+  },
+  groups_reviewer_reason: {
+    id: 'G-42',
+    servedAt: 'lib/groups/texts.ts; group windows: under the greyed-out Reviewer in the menu of someone who is no broker or admin',
+    text: 'Only a broker or an admin can be a reviewer.',
     approved: true,
   },
 };

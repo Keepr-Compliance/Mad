@@ -57,8 +57,31 @@ const user = userEvent.setup();
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const dialog = () => screen.getByRole('dialog');
 const rowOf = (name: string) => screen.getAllByTestId('group-row').find((r) => r.textContent!.includes(name))!;
-const personRow = (name: string) => screen.getAllByTestId('group-person').find((r) => r.textContent!.includes(name))!;
-const partOf = (name: string) => within(personRow(name)).queryByRole('combobox') as HTMLSelectElement | null;
+const personRows = () => Array.from(dialog().querySelectorAll<HTMLElement>('[data-slot=sharing-entry]'));
+const personRow = (name: string) => personRows().find((r) => r.textContent!.includes(name))!;
+/** The one button of a person's row: it reads their part and opens the menu. */
+const partButton = (name: string) => within(personRow(name)).getByRole('button', { name: new RegExp(`^Role for ${name} in `) });
+const partOf = (name: string) => partButton(name).textContent;
+const inMenu = (role: 'menuitem' | 'menuitemradio', name: RegExp | string) => within(screen.getByRole('menu')).getByRole(role, { name });
+const choosePart = async (name: string, part: 'Agent' | 'Reviewer') => {
+  await user.click(partButton(name));
+  await user.click(inMenu('menuitemradio', part));
+};
+const removePerson = async (name: string) => {
+  await user.click(partButton(name));
+  await user.click(inMenu('menuitem', 'Remove from group'));
+};
+/** They are an Agent; Reviewer is greyed out with the reason, and picking it does nothing. */
+async function expectAgentOnly(name: string) {
+  expect(partOf(name)).toBe('Agent');
+  await user.click(partButton(name));
+  const reviewer = inMenu('menuitemradio', /^Reviewer/);
+  expect(reviewer).toHaveAccessibleName('Reviewer Only a broker or an admin can be a reviewer.');
+  expect(reviewer).toHaveAttribute('aria-disabled', 'true');
+  await user.click(reviewer);
+  await user.keyboard('{Escape}');
+  expect(partOf(name)).toBe('Agent');
+}
 const save = () => user.click(button('Save'));
 
 const usersAt = (tab?: string | string[]) => UsersPage({ searchParams: Promise.resolve(tab === undefined ? {} : { tab }) });
@@ -274,16 +297,22 @@ describe('adding a group', () => {
     ]);
   });
 
-  it('the choice: a broker and an admin start as Reviewer and can be Agent; an agent has no choice', async () => {
+  it('the choice: a broker and an admin start as Reviewer and can be Agent; an agent can only be Agent', async () => {
     await openGroups();
     await user.click(button('Add group'));
     await addPerson('Blake Broker');
     await addPerson('Drew Admin');
     await addPerson('Alex Agent');
-    expect(partOf('Blake Broker')!.value).toBe('reviewer');
-    expect(Array.from(partOf('Drew Admin')!.options).map((o) => o.text)).toEqual(['Agent', 'Reviewer']);
-    expect(partOf('Alex Agent')).toBeNull();
-    await user.selectOptions(partOf('Blake Broker')!, 'agent');
+    expect(partOf('Blake Broker')).toBe('Reviewer');
+    await user.click(partButton('Drew Admin'));
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitemradio').map((i) => [i.textContent, i.getAttribute('aria-checked'), i.getAttribute('aria-disabled')])).toEqual([
+      ['Agent', 'false', null],
+      ['Reviewer', 'true', null],
+    ]);
+    await user.keyboard('{Escape}');
+    await expectAgentOnly('Alex Agent');
+    await choosePart('Blake Broker', 'Agent');
+    expect(world.calls).toEqual([]);
     await user.type(screen.getByLabelText('Group name'), 'North office');
     await save();
     await waitFor(() => expect(world.groups).toHaveLength(1));
@@ -479,7 +508,8 @@ describe("a create whose answer never came", () => {
       await click('Save');
       await act(async () => jest.advanceTimersByTimeAsync(0));
       expect(button('Save')).toBeDisabled();
-      await click('Remove Alex Agent');
+      await act(async () => partButton('Alex Agent').click());
+      await act(async () => inMenu('menuitem', 'Remove from group').click());
       world.beforeRpc = null;
       world.fail = {};
       await act(async () => jest.advanceTimersByTimeAsync(CHECK_AGAIN_MS));
@@ -513,43 +543,44 @@ describe('editing a group', () => {
     await openGroups();
     await openEdit('North office');
     expect(dialog()).toHaveTextContent('Edit group');
-    expect(screen.getAllByTestId('group-person').map((r) => r.querySelector('span')!.textContent)).toEqual([
+    expect(personRows().map((r) => r.querySelector('.font-medium')!.textContent)).toEqual([
       'Blake Broker', 'Alex Agent', 'Avery Agent', 'Casey Broker',
     ]);
-    expect(partOf('Casey Broker')!.value).toBe('agent');
-    expect(screen.getByRole('combobox', { name: 'Role for Blake Broker in North office' })).toBeInTheDocument();
+    expect(partOf('Casey Broker')).toBe('Agent');
+    expect(button('Role for Blake Broker in North office: Reviewer')).toBeInTheDocument();
     expect(button('Save')).toBeDisabled();
-    await user.click(button('Remove Avery Agent'));
+    await removePerson('Avery Agent');
     await save();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(rosterOf(GROUP.north)).toEqual({ blake: 'broker', casey: 'agent', alex: 'agent' });
   });
 
-  it('a reviewer who became an agent shows as Agent, with no choice, and the next save stores that', async () => {
+  it('a reviewer who became an agent shows as Agent, cannot be Reviewer, and the next save stores that', async () => {
     setRole('blake', 'agent');
     await openGroups();
     expect(rowOf('North office')).toHaveTextContent('4 agentsNo reviewer yet');
     await openEdit('North office');
-    expect(partOf('Blake Broker')).toBeNull();
-    await user.click(button('Remove Avery Agent'));
+    await expectAgentOnly('Blake Broker');
+    await removePerson('Avery Agent');
     await save();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(rosterOf(GROUP.north)).toEqual({ blake: 'agent', casey: 'agent', alex: 'agent' });
   });
 
-  it('an IT admin already in a group is listed, gets no Reviewer choice, and can be removed', async () => {
+  it('an IT admin already in a group is listed, cannot be Reviewer, and can be removed', async () => {
     world.groupMembers.push(inGroup(GROUP.north, 'ivy', 'agent'));
     await openGroups();
     await openEdit('North office');
-    expect(partOf('Ivy Itadmin')).toBeNull();
-    expect(button('Remove Ivy Itadmin')).toBeEnabled();
+    await expectAgentOnly('Ivy Itadmin');
+    await removePerson('Ivy Itadmin');
+    expect(personRow('Ivy Itadmin')).toBeUndefined();
   });
 
   it('another admin adds someone while the window is open: Save does not drop them', async () => {
     await openGroups();
     await openEdit('North office');
     world.groupMembers.push(inGroup(GROUP.north, 'jordan', 'agent'));
-    await user.click(button('Remove Avery Agent'));
+    await removePerson('Avery Agent');
     await save();
     expect(await screen.findByText('Someone changed this group while you were editing. Close this window and open it again.')).toBeInTheDocument();
     expect(rosterOf(GROUP.north)).toMatchObject({ jordan: 'agent', avery: 'agent' });
@@ -573,7 +604,7 @@ describe('editing a group', () => {
   ])('refused with %s: the window stays open and says so', async (_code, arrange, text) => {
     await openGroups();
     await openEdit('North office');
-    await user.click(button('Remove Avery Agent'));
+    await removePerson('Avery Agent');
     mockRefresh.mockImplementation(() => {});
     arrange();
     await save();
@@ -584,7 +615,7 @@ describe('editing a group', () => {
     await openGroups();
     await openEdit('North office');
     await user.type(screen.getByLabelText('Group name'), ' 2');
-    await user.click(button('Remove Avery Agent'));
+    await removePerson('Avery Agent');
     world.fail = { set_organization_group_members: { ok: false, error: 'member_not_in_org' } };
     await save();
     expect(await within(dialog()).findByRole('alert')).toHaveTextContent(
@@ -606,6 +637,46 @@ describe('editing a group', () => {
     expect(await screen.findByText('A group can have up to 500 people.')).toBeInTheDocument();
     expect(world.calls).toEqual([]);
   }, 60000);
+});
+
+describe('the menu of a person', () => {
+  beforeEach(() => withGroups());
+
+  it('nothing is sent before Save; then one save carries every change', async () => {
+    await openGroups();
+    await openEdit('North office');
+    await choosePart('Casey Broker', 'Reviewer');
+    await choosePart('Blake Broker', 'Agent');
+    await removePerson('Avery Agent');
+    expect(world.calls).toEqual([]);
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(world.calls.map((c) => c.name)).toEqual(['set_organization_group_members']);
+    expect(rosterOf(GROUP.north)).toEqual({ blake: 'agent', casey: 'broker', alex: 'agent' });
+  });
+
+  it('after Remove from group focus goes to the next person, after the last one to "Add a person"', async () => {
+    await openGroups();
+    await openEdit('North office');
+    await removePerson('Alex Agent');
+    await waitFor(() => expect(partButton('Avery Agent')).toHaveFocus());
+    await removePerson('Casey Broker');
+    await waitFor(() => expect(screen.getByLabelText('Add a person', { selector: 'button' })).toHaveFocus());
+  });
+
+  it('while saving, no person can be changed', async () => {
+    await openGroups();
+    await openEdit('North office');
+    await removePerson('Avery Agent');
+    const seen: unknown[] = [];
+    world.beforeRpc = () => {
+      partButton('Blake Broker').click();
+      seen.push(partButton('Blake Broker').getAttribute('aria-disabled'), screen.queryByRole('menu'));
+    };
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(seen).toEqual(['true', null]);
+  });
 });
 
 describe('archiving', () => {
@@ -665,14 +736,18 @@ describe('phone layout (classes only: jsdom has no widths)', () => {
     await openGroups();
     for (const name of ['Add group', 'Edit North office']) expect(button(name).className).toContain('max-md:h-11');
     await openEdit('North office');
-    for (const name of ['Archive group', 'Cancel', 'Save', 'Remove Alex Agent']) expect(button(name).className).toContain('max-md:h-11');
-    expect(button('Remove Alex Agent').className).toContain('max-md:w-11');
-    for (const field of [screen.getByLabelText('Group name'), partOf('Blake Broker')!]) {
-      expect(field.className).toContain('max-md:min-h-11');
-      expect(field.className).toContain('!text-base');
-    }
-    expect(personRow('Blake Broker').className).toContain('max-md:flex-wrap');
-    expect(dialog().className).toContain('max-md:overflow-y-auto');
+    for (const name of ['Archive group', 'Cancel', 'Save', /^Role for Alex Agent/]) expect(button(name).className).toContain('max-md:h-11');
+    const name = screen.getByLabelText('Group name');
+    expect(name.className).toContain('max-md:min-h-11');
+    expect(name.className).toContain('!text-base');
+    await user.click(partButton('Blake Broker'));
+    for (const item of Array.from(screen.getByRole('menu').querySelectorAll('button'))) expect(item.className).toContain('max-md:min-h-11');
+    // The box stays still, so the menu can open in it; the body inside it scrolls.
+    expect(dialog().className).not.toContain('overflow-y-auto');
+    const body = dialog().querySelector('[data-slot=group-window-body]')!;
+    expect(body.className).toContain('max-md:overflow-y-auto');
+    expect(body.contains(screen.getByRole('menu'))).toBe(false);
+    expect(dialog().contains(screen.getByRole('menu'))).toBe(true);
   });
 
   it('adding a person opens the kit bottom sheet', async () => {
