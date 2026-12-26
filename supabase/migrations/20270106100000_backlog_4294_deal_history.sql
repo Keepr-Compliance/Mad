@@ -30,9 +30,12 @@
 -- Replaced (same signature, owner, settings, grants):
 --   cloud_upsert_deal, cloud_upsert_parties: as above. cloud_upsert_parties also erases the stored identity values of a
 --     person who is withheld, on every deal of the owner that has or had the same contact, whatever the switch says.
+--   cloud_tombstone: kind 'party' copies the person to history before the row is cleared (one marked block).
 -- RESTORE: a removed person's name, company, emails and phones come back only from a save by the collecting computer that says
 --   the person is not withheld; never from the history alone.
---   cloud_tombstone: kind 'party' copies the person to history before the row is cleared (one marked block).
+-- RULE FOR LATER: "a later save" is read from cloud_deal_parties.updated_at, which today only the collecting computer's save and a
+--   removal write. An edit made anywhere else must not write that column (or this must read a column of its own first):
+--   otherwise the edit of a role or a note would end the hiding of a withheld contact.
 -- Lock order unchanged: the people functions still take the settings row, then the deal, then the person; none of them takes
 --   the todo feed head.
 -- Locks until commit: ACCESS EXCLUSIVE on cloud_release_switches, cloud_deals and cloud_deal_parties (ADD COLUMN with a

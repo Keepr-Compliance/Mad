@@ -10,9 +10,11 @@ jest suite below. The first send of s0 is the first time a database reads them.
 |---|---|
 | `payloads.json` | what the desktop's real projection sends; written with `UPDATE_4294_PAYLOADS=1` and checked by `electron/services/cloudSync/__tests__/cloudSyncDealParts-4294.test.ts` |
 | `../../contracts/cloud-deal-parts-v1.json` | which stored fields change together (a part) |
-| `harness-4294-*.sql` | the six rolled-back calls |
+| `harness-4294-*.sql` | the seven rolled-back calls |
 | `race-4294-*.sql` | the two-session files (not part of the sitting) |
 | `apply-`, `postcheck-`, `rollback-20270106100000.sql` | apply, read-only check after it, undo |
+| `scope.py` | the collision scan that `check` runs |
+| `variant.py` | makes the change for a "no" to question 3 |
 | `answers/` | the answers as the sender saves them |
 
 ## What the migration does
@@ -33,6 +35,9 @@ jest suite below. The first send of s0 is the first time a database reads them.
 - **Restore rule:** a removed person's name, company, emails and phones come back only from a save by the collecting computer that
   says the person is not withheld; never from the history alone. In this phase that save is the only way back. A later phase that
   lets someone restore a person elsewhere must bring the person back without those four until that save arrives.
+- **Rule for later, `updated_at`:** "a later save" is read from `cloud_deal_parties.updated_at`. Today only the collecting
+  computer's save and a removal write it. An edit made anywhere else must not write that column, or a column of its own must be
+  added and read here first; otherwise the edit of a role or a note would end the hiding of a withheld contact.
 - The history of a deal goes with the deal (ON DELETE CASCADE): turning Keepr Cloud off and "delete for good" erase it.
 - Daily at 04:13 UTC (`cloud-deal-history-purge`): copies of removed people after 30 days; every row of a person removed more
   than 30 days ago; other rows after 30 days, except the last 50 of a deal or person (the todo history's rule: migration
@@ -82,41 +87,43 @@ column can be added later without rewriting the table.
 The version comes from the block 20270106 reserved for this item. The pre-check refuses when 20270106100000 **or any later
 version** is in the ledger. If another block's migration reaches the test database first, renumber this one above every applied
 version before it is applied anywhere: change `V` and `RANGE_END` in `migration.py`, the path in the jest suite and in
-`broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send s0 to c5 again.
+`broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send s0 to c6 again.
 
 ## If the answer to question 3 is no
 
 Question 3: may a removed person's details stay online for 30 days, so that a removal can be undone? This is built as yes, in
-one piece marked `REMOVED-PERSON` in the migration. There are two different noes. Both are changes to make before the migration
-is applied anywhere; the steps are written from reading and have not been run as a whole.
+one piece marked `REMOVED-PERSON` in the migration. **What is kept as built, with the switch on:** the copy made at the removal,
+and the earlier values of that person (an old phone number, an old note); both go 30 days after the removal.
 
-**What is kept as built, with the switch on:** the copy made at the removal, and the earlier values of that person (an old phone
-number, an old note); both go 30 days after the removal.
+There are two different noes. `variant.py` makes either change to the kit's sources; it stops when a place does not match exactly
+once. Only before the migration is applied anywhere:
 
-### "No copy": the copy goes, earlier values stay up to 30 days
+1. `python3 -I variant.py copy` or `python3 -I variant.py trace`, then `gen.py`, `gen.py check`, `gen.py selftest`. To try it
+   first, give it a folder that holds a copy of the repository's `supabase` folder: `variant.py copy <folder>`.
+2. By hand: this README (this section, the bullets that speak of the copy, the call table), and the md5s in the tracker.
+3. The jest suites that read the kit, then send s0 to c6 again.
 
-1. `migration.py`: delete `REMOVED_BLOCK` and the lines that build `NEW_TOMB`, and take `cloud_tombstone` out of `REPLACED`,
-   `OLD_MD5` and `NEW`. The function then keeps the body it has today: the block is the only change to it.
-2. `migration.py`: delete `PURGE_COPY`, its use in `PURGE`, and `n_copies`.
-3. `harness.py`: delete the checks `C_removed_copy`, `C_removed_row_cleared`, `C_removed_repeat_none`, `C_purge_copy` and
-   `C_withheld_then_removed`, and the mutations `M_switch_ignored_removed`, `M_copy_after_clear`, `M_no_copy`,
-   `M_copy_on_repeat`, `M_removed_not_cleared`, `M_withheld_copy_kept`, `M_withheld_copy_this_deal`,
-   `M_withheld_elsewhere_ignored`, `M_restore_from_copy`, `M_purge_no_copy_rule`, `M_purge_no_age` and `M_removal_not_counted`.
-   `C_purge_keeps_fresh` then expects 0 copies and needs a mutation of its own (no age in `PURGE:gone`). `C_restored_one_row`
-   then expects revision 4: the removal is a save that was not counted, so the next one raises every revision of that person.
-   `C_gap_removed` stays.
-4. `migration.py`: `ADD_PLUS` (a removal counts one version more) has no use any more.
-5. `gen.py`: the static rules that count the marks and the purge's three deletes, and the model's `copy_*` fields.
+Both were run on a copy when this was written: files written, `check` and `selftest` green. Neither has run on PostgreSQL.
 
-### "No trace": neither the copy nor any earlier value of a removed person
+### "No copy" (`copy`): no values are kept at the removal; earlier values stay up to 30 days after it
 
-Steps 2 to 5 as above, but **`cloud_tombstone` stays in the migration**: today's body does not touch the history, so step 1 would
-leave the earlier values online for 30 days. Instead the content of `REMOVED_BLOCK` becomes, run whatever the switch says:
+- `cloud_tombstone` stays replaced. The history says that the person was removed, and when, with no value (`old_value` NULL). The
+  revisions go on being counted, so nothing else about them changes.
+- The mask for a withheld contact and the erase of copies go: they had only copies to act on. The erase of changed values stays.
+- Checks that go: `C_withheld_then_removed`, `C_withheld_gone`, `C_withheld_third_deal`, `C_withheld_lifted`, `C_null_contact`.
+  `C_removed_copy` then asks for a row without values. `C_removed_row_cleared` with `M_removed_not_cleared` stays.
+- Mutations that go, because nothing is left for them to turn red: `M_copy_after_clear`, `M_withheld_copy_kept`,
+  `M_withheld_copy_this_deal`, `M_withheld_elsewhere_ignored`, `M_withheld_live_only`, `M_withheld_never_lifts`,
+  `M_lifted_by_removal`, `M_null_contact_masked`, `M_null_contact_erased`, `M_restore_from_copy`. `C_restore_withheld` is then
+  turned red by `M_withheld_kept`.
 
-`DELETE FROM public.cloud_deal_history h WHERE h.owner_user_id = v_uid AND h.entity = 'party' AND h.entity_id = v_row_id;`
+### "No trace" (`trace`): neither the copy nor any earlier value of a removed person
 
-`PURGE:gone` can stay as a safety net. A new check is needed: a person with an earlier value is removed, and no row of that person
-is left; its mutation takes the DELETE out. The same contact's values on deals it is still on are not affected.
+- All of the above, and the marked block first deletes the history of that person on that deal, whatever the switch says. With the
+  switch on, what is left is one row that says a person was removed, and when; it names nobody, and goes after 30 days.
+- The same contact's values on deals it is still on are not affected.
+- New: `C_removed_no_trace` (it replaces `C_removed_copy`), turned red by `M_trace_kept` and `M_no_copy`. `C_restore_withheld` goes:
+  nothing is kept that a restore could read. `C_withheld_other_deal` then uses a second deal the contact is still on.
 
 ## Controls
 
@@ -126,17 +133,25 @@ is left; its mutation takes the DELETE out. The same contact's values on deals i
 | 2 | `harness-4294-controls-1.sql` | clean, 10 mutations (deals, answers) |
 | 3 | `harness-4294-controls-2.sql` | clean, 9 mutations (people, erasure) |
 | 4 | `harness-4294-controls-3.sql` | clean, 10 mutations (purge, access, rollback) |
-| 5 | `harness-4294-controls-4.sql` | clean, 12 mutations (parts of a person, revisions, outcomes, the id sequence) |
-| 6 | `harness-4294-controls-5.sql` | clean, 10 mutations (one contact on several deals, restore) |
+| 5 | `harness-4294-controls-4.sql` | clean, 6 mutations (parts of a person, revisions) |
+| 6 | `harness-4294-controls-5.sql` | clean, 6 mutations (removals counted, outcomes, the id sequence, first saves) |
+| 7 | `harness-4294-controls-6.sql` | clean, 10 mutations (one contact on several deals, restore) |
 
 For the hosted test database only: every file refuses elsewhere. Each is one call ending in `RAISE EXCEPTION 'CONTROLS-ANSWER
 <json>'`, so nothing persists. Limits: 25 s per statement (all units of a call are one statement), lock_timeout 3 s.
 
 1. `python3 -I supabase/tests/backlog-4294/gen.py check`, then `gen.py sends` for the md5 of every file.
 2. Send s0 and save the answer as received. `gen.py judge answers.txt s0` must print `s0: structure OK`. Otherwise stop.
-3. s0 prints `unit_ms`. If 13 times its slowest unit (c4 has 13 units, the others at most 11) is over 20 s, do not send c1 to c5 as they are.
-   s0 has only 2 units: read `unit_ms` of c1 as well, and send c4 only if 13 times the slowest unit seen so far is under 20 s.
-4. Send c1, c2, c3, c4, c5 one at a time, all answers in one file. `gen.py judge answers.txt` must exit 0.
+3. s0 prints `unit_ms`. If 11 times its slowest unit (no call has more than 11 units) is over 20 s, do not send c1 to c6 as they
+   are. s0 has only 2 units: read `unit_ms` of c1 as well, and go on only if 11 times the slowest unit seen so far is under 20 s.
+4. Send c1 to c6 one at a time, all answers in one file. `gen.py judge answers.txt` must exit 0.
+
+**Is each mutation in effect?** Every unit answers `units.<name>.live`, read from the database after its statements ran: the md5 of
+the five live function bodies, what the API roles may do with the table (`table`), its id sequence (`sequence`) and the internal
+functions (`execute`), the `delete_rule` of the link to the deal, the `outcomes` CHECK, and the md5 of the `rollback` the unit
+runs. The judge computes from the mutation's own text what each of these must be, and refuses any other value; when it is the
+committed one it says `THE MUTATION IS NOT IN EFFECT`. So a mutation that stays green is either not in effect (the judge says so)
+or not seen by its check.
 
 Every call is expected to answer with an error (HTTP 400). HTTP 200 means something was committed: stop and report.
 
@@ -163,7 +178,7 @@ Two things the runs showed:
 
 ### Checks without their own mutation
 
-`T_applied` and `T_script_ran` prove the unit ran at all. `C_rerun_refused` and `C_rb_runs` go through the pre-checks and
+`T_applied` and `T_script_ran` prove the unit ran at all; `live` proves what it ran on. `C_rerun_refused` and `C_rb_runs` go through the pre-checks and
 post-checks written into the migration and the rollback.
 
 ## Locks and tables written
@@ -172,7 +187,7 @@ Everything below is rolled back.
 
 - **Table locks, per unit:** the migration's ALTER TABLEs take ACCESS EXCLUSIVE on `cloud_release_switches`, `cloud_deals` and
   `cloud_deal_parties` until the unit is undone. During that time every Keepr Cloud save and every AI-app or web read of deals on
-  that database waits. Nothing is rewritten or scanned. Estimate, not measured: under 1 s per unit, so up to 13 s in one call with
+  that database waits. Nothing is rewritten or scanned. Estimate, not measured: under 1 s per unit, so up to 11 s in one call with
   short gaps between units. `unit_ms` in the answer is the upper bound.
 - `auth.users` gets only row writes (the fixture people). No table lock on it.
 - Row locks for the whole call: the row of `mcp_settings`, and the shared `mcp_rate_counters` row of app registrations.

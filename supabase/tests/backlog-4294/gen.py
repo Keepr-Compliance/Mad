@@ -533,7 +533,8 @@ def answers(text):
     return out, bad
 
 
-def judge(text, only=None):
+def judge(text, only=None, live=True):
+    """live=False: without the comparison of what was in effect (only for the selftest, which shows what that would accept)"""
     names, muts = H.check_names(), H.mutations()
     calls, bad = answers(text)
     if any(re.search(r'\bHTTP 200\b', l) and MARK not in l for l in text.split('\n')):
@@ -547,7 +548,15 @@ def judge(text, only=None):
             got = units.get(u)
             if not isinstance(got, dict):
                 bad.append(f'{call} {u}: {str(got)[:200]}')
-            elif u == 'clean':
+                continue
+            if live and got.get('T_applied') == 'PASS':
+                want = H.LIVE_CLEAN if u == 'clean' else H.expected_live(*muts[u][:2])
+                have = got.get('live') if isinstance(got.get('live'), dict) else {}
+                for k in sorted(set(want) | set(have)):
+                    if k not in have or have[k] != want.get(k):
+                        note = ' = the committed one: THE MUTATION IS NOT IN EFFECT' if u != 'clean' and k in have and have[k] == H.LIVE_CLEAN.get(k) else ''
+                        bad.append(f'{call} {u}: live {k} is {str(have.get(k, "missing"))[:120]}{note}, expected {str(want.get(k))[:120]}')
+            if u == 'clean':
                 bad += [f'{call} clean: {c} {str(got.get(c, "missing"))[:200]}' for c in names if got.get(c) != 'PASS']
             else:
                 if got.get('T_applied') != 'PASS':
@@ -594,20 +603,31 @@ def selftest(green_ok=False):
         nonlocal wrong
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what)
-    good = {c: {'clean': {n: 'PASS' for n in names}, **{u: {n: 'FAIL: x' if n in muts[u][2] else 'PASS' for n in names} for u in g}} for c, (g, _) in H.CALLS.items()}
+    lv = lambda u: H.LIVE_CLEAN if u == 'clean' else H.expected_live(*muts[u][:2])
+    good = {c: {'clean': {**{n: 'PASS' for n in names}, 'live': lv('clean')}, **{u: {**{n: 'FAIL: x' if n in muts[u][2] else 'PASS' for n in names}, 'live': lv(u)} for u in g}} for c, (g, _) in H.CALLS.items()}
     wrap = lambda calls, m=M.MIG_MD5: ''.join(json.dumps({'message': f'ERROR: P0001: {MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': m}, 'units': u})}) + '\nHTTP 400\n' for c, u in calls.items())
     c1, u1 = 'c1', H.CALLS['c1'][0][0]
     but = lambda c, u, v: {**good, c: {**good[c], u: v}}
     for what, text, only, red in [
             ('a good answer', wrap(good), None, False), ('s0 alone, as s0', wrap({'s0': good['s0']}), 's0', False), ('s0 alone, as every call', wrap({'s0': good['s0']}), None, True),
             ('another migration md5', wrap(good, '0' * 32), None, True), ('a clean check red', wrap(but('c2', 'clean', {**good['c2']['clean'], 'C_removed_copy': 'FAIL: x'})), None, True),
-            ('a mutation that stays green', wrap(but(c1, u1, {n: 'PASS' for n in names})), None, not green_ok),
+            ('a mutation that stays green', wrap(but(c1, u1, {**{n: 'PASS' for n in names}, 'live': lv(u1)})), None, not green_ok),
             ('a variant that did not apply', wrap(but(c1, u1, {**good[c1][u1], 'T_applied': 'FAIL: ERR'})), None, True), ('a unit errored', wrap(but(c1, u1, 'ERROR 42601 x')), None, True),
-            ('a check missing', wrap(but(c1, 'clean', {n: 'PASS' for n in names[1:]})), None, True), ('HTTP 200', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True),
+            ('a check missing', wrap(but(c1, 'clean', {**{n: 'PASS' for n in names[1:]}, 'live': lv('clean')})), None, True), ('HTTP 200', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True),
             ('the same call twice', wrap(good) + wrap({'s0': good['s0']}), None, True)]:
         say(bool(judge(text, only)) == red, f'judge: {what}')
     one = [(c, u, n) for c, (g, _) in H.CALLS.items() for u in g for n in muts[u][2]]
     say(all(judge(wrap(but(c, u, {**good[c][u], n: 'PASS'}))) for c, u, n in one), f'judge: each named check alone staying green is caught ({len(one)} plants)')
+    # a mutation that silently does not apply: the named checks are red for some other reason, what is live is the committed state
+    every = [(c, u) for c, (g, _) in H.CALLS.items() for u in g]
+    silent = {(c, u): wrap(but(c, u, {**good[c][u], 'live': lv('clean')})) for c, u in every}
+    say(all('THE MUTATION IS NOT IN EFFECT' in ' '.join(judge(t)) for t in silent.values()), f'MUTATION APPLIED J_not_in_effect: + units.<name>.live = the committed state, each of the {len(every)} units: the judge refuses all')
+    say(not any(judge(t, live=False) for t in silent.values()), 'judge: without that comparison every one of these answers would pass (what the kit could not see before)')
+    other = {k: '0' * 32 for k in M.NEW}
+    say(all(judge(wrap(but(c, u, {**good[c][u], 'live': {**lv(u), **{k: '0' * 32 for k in M.NEW if lv(u)[k] != H.LIVE_CLEAN[k]}}}))) for c, u in every if any(lv(u)[k] != H.LIVE_CLEAN[k] for k in M.NEW)),
+        'judge: a body that differs, but not into the expected one, is refused')
+    say(bool(judge(wrap(but('c2', 'clean', {**good['c2']['clean'], 'live': {**lv('clean'), **other}})))) and bool(judge(wrap(but(c1, u1, {k: v for k, v in good[c1][u1].items() if k != 'live'})))),
+        'judge: a clean unit with other bodies, and a unit without the live values, are refused')
     # every mutation applied: the line it puts there, or the line it takes away
     base = set((M.MIGRATION + M.ROLLBACK).replace('\nCREATE FUNCTION', '\nCREATE OR REPLACE FUNCTION').split('\n'))
     for u, (extra, rb, _) in muts.items():

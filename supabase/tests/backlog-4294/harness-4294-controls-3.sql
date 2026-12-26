@@ -3,8 +3,8 @@
 SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
--- BACKLOG-4294 phase 1 controls, call c3 (send order s0, c1, c2, c3, c4, c5; stop unless s0 is OK). Per unit: migration 20270106100000
--- (md5 1b5eec6e7d8acd57ad70ec25b8e0557f) as committed or with one named mutation on top, and its rollback.
+-- BACKLOG-4294 phase 1 controls, call c3 (send order s0, c1, c2, c3, c4, c5, c6; stop unless s0 is OK). Per unit: migration 20270106100000
+-- (md5 5e61c14004f18e3808b4b19a33ed813f) as committed or with one named mutation on top, and its rollback.
 -- Units: clean, M_purge_no_copy_rule, M_purge_no_gone_rule, M_purge_no_50, M_purge_no_age, M_table_readable, M_add_callable, M_no_cascade, M_no_link_to_deal, M_rb_on_ignored, M_rb_rows_ignored.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4294/gen.py judge <saved answers> [s0]
 DO $guard4294$
@@ -248,6 +248,25 @@ BEGIN
   ELSE SELECT p.part_meta, p.version INTO m, v FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid(u, who); END IF;
   RETURN (SELECT jsonb_object_agg(x, CASE WHEN (m #>> '{_row,version}')::bigint = v THEN greatest(coalesce((m -> x ->> 'rev')::bigint, 1), (m #>> '{_row,floor}')::bigint) END)
             FROM unnest(CASE WHEN who = 'deal' THEN ARRAY['address', 'transaction_type', 'status', 'started_at', 'closed_at', 'listing_price', 'sale_price', 'earnest_money_amount', 'commission_offered_rate', 'commission_actual_rate', 'commission_gross_amount', 'mutual_acceptance_date', 'inspection_deadline', 'financing_deadline', 'closing_deadline', 'representation_start_date', 'stage', 'detection', 'submission', 'export'] ELSE ARRAY['role', 'is_primary', 'notes', 'name', 'company', 'emails', 'phones', 'contact', 'removed'] END) x);
+END $h$;
+-- what is live after the unit's statements: the five bodies (md5 of prosrc), what the API roles may do with the table, its id sequence
+-- and the two internal functions, the delete rule of the link to the deal (c: cascade, a: none), the outcomes, and the rollback the
+-- unit will run (md5 of its statements)
+CREATE FUNCTION pg_temp.live(rb text[]) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE r jsonb; hist oid := pg_catalog.to_regclass('public.cloud_deal_history');
+BEGIN
+  SELECT jsonb_object_agg(f.name, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(f.sig))) INTO r
+    FROM (VALUES ('cloud_upsert_deal', 'public.cloud_upsert_deal(uuid,jsonb)'), ('cloud_upsert_parties', 'public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)'), ('cloud_tombstone', 'public.cloud_tombstone(uuid,uuid,text,uuid[])'), ('_cloud_deal_history_add', 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'), ('_cloud_deal_history_purge', 'public._cloud_deal_history_purge()')) f(name, sig);
+  RETURN r || jsonb_build_object(
+    'table', (SELECT coalesce(jsonb_agg(g.ro || ' ' || v.pr ORDER BY g.ro, v.pr), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) g(ro),
+                unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) v(pr) WHERE has_table_privilege(g.ro::name, hist, v.pr)),
+    'sequence', (SELECT coalesce(jsonb_agg(g.ro || ' ' || v.pr ORDER BY g.ro, v.pr), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) g(ro),
+                   unnest(ARRAY['USAGE', 'SELECT', 'UPDATE']) v(pr) WHERE has_sequence_privilege(g.ro::name, pg_catalog.to_regclass('public.cloud_deal_history_id_seq')::oid, v.pr)),
+    'execute', (SELECT coalesce(jsonb_agg(g.ro || ' ' || f.name ORDER BY g.ro, f.name), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) g(ro),
+                  (VALUES ('_cloud_deal_history_add', 'public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)'), ('_cloud_deal_history_purge', 'public._cloud_deal_history_purge()')) f(name, sig) WHERE has_function_privilege(g.ro::name, pg_catalog.to_regprocedure(f.sig)::oid, 'EXECUTE')),
+    'delete_rule', (SELECT k.confdeltype::text FROM pg_catalog.pg_constraint k WHERE k.conrelid = hist AND k.conname = 'cloud_deal_history_deal_fk'),
+    'outcomes', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conrelid = hist AND k.conname = 'cloud_deal_history_outcome_check'),
+    'rollback', md5(array_to_string(rb, chr(10))));
 END $h$;
 CREATE FUNCTION pg_temp.top(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT max(e.value::text::bigint) FROM jsonb_each(r) e WHERE jsonb_typeof(e.value) = 'number' $h$;
 CREATE FUNCTION pg_temp.low(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT min(CASE WHEN jsonb_typeof(e.value) = 'number' THEN e.value::text::bigint ELSE 0 END) FROM jsonb_each(r) e $h$;
@@ -2184,6 +2203,8 @@ BEGIN
   applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -2358,6 +2379,8 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -2534,6 +2557,8 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -2710,6 +2735,8 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -2886,6 +2913,8 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -3031,6 +3060,8 @@ BEGIN
   applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig') || ARRAY[$m$GRANT SELECT ON TABLE public.cloud_deal_history TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -3176,6 +3207,8 @@ BEGIN
   applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig') || ARRAY[$m$GRANT EXECUTE ON FUNCTION public._cloud_deal_history_add(uuid, uuid, text, uuid, jsonb, jsonb, text, text) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -3321,6 +3354,8 @@ BEGIN
   applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig') || ARRAY[$m$ALTER TABLE public.cloud_deal_history DROP CONSTRAINT cloud_deal_history_deal_fk;$m$, $m$ALTER TABLE public.cloud_deal_history ADD CONSTRAINT cloud_deal_history_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES public.cloud_deals(id, owner_user_id);$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -3466,6 +3501,8 @@ BEGIN
   applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig') || ARRAY[$m$ALTER TABLE public.cloud_deal_history DROP CONSTRAINT cloud_deal_history_deal_fk;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -3611,6 +3648,8 @@ BEGIN
   applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb:M_rb_on_ignored')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -3756,6 +3795,8 @@ BEGIN
   applied := pg_temp.run((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  -- what is in effect now (the judge compares it with what this unit must have)
+  res := res || jsonb_build_object('live', pg_temp.live((SELECT q.v FROM pg_temp.t_sql q WHERE q.k = 'rb:M_rb_rows_ignored')));
   res := res || jsonb_build_object('T_script_ran', pg_temp.pass(pg_temp.script_ran(s0), left((s0)::text, 900)));
   -- switch off (the default): the same answers, the same rows, no history
   s1 := pg_temp.script('AG', true);
@@ -3895,7 +3936,7 @@ END $h$;
 DO $unitsc3$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c3', 'migration_md5', '1b5eec6e7d8acd57ad70ec25b8e0557f', 'rollback_md5', '7e37ff7264162c8e10b93a67eb9f7239');
+  meta := jsonb_build_object('call', 'c3', 'migration_md5', '5e61c14004f18e3808b4b19a33ed813f', 'rollback_md5', '7e37ff7264162c8e10b93a67eb9f7239');
   r := NULL;
   t0 := clock_timestamp();
   BEGIN

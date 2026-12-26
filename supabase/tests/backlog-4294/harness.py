@@ -1,4 +1,4 @@
-"""BACKLOG-4294 phase 1: the rolled-back hosted-test calls (s0, c1, c2, c3, c4, c5) and the two-session files. Imported by gen.py.
+"""BACKLOG-4294 phase 1: the rolled-back hosted-test calls (s0, c1 to c6) and the two-session files. Imported by gen.py.
 
 Each call is one transaction that ends in RAISE EXCEPTION, so nothing it does persists. It makes BACKLOG-4276 T1's fixtures
 (invented '@example.test' people; AG and BC have Keepr Cloud), claims one computer for AG and for BC, and then, per unit, in a
@@ -112,6 +112,25 @@ BEGIN
   ELSE SELECT p.part_meta, p.version INTO m, v FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid(u, who); END IF;
   RETURN (SELECT jsonb_object_agg(x, CASE WHEN (m #>> '{_row,version}')::bigint = v THEN greatest(coalesce((m -> x ->> 'rev')::bigint, 1), (m #>> '{_row,floor}')::bigint) END)
             FROM unnest(CASE WHEN who = 'deal' THEN @DEALPARTS@ ELSE @PARTYPARTS@ END) x);
+END $h$;
+-- what is live after the unit's statements: the five bodies (md5 of prosrc), what the API roles may do with the table, its id sequence
+-- and the two internal functions, the delete rule of the link to the deal (c: cascade, a: none), the outcomes, and the rollback the
+-- unit will run (md5 of its statements)
+CREATE FUNCTION pg_temp.live(rb text[]) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE r jsonb; hist oid := pg_catalog.to_regclass('public.cloud_deal_history');
+BEGIN
+  SELECT jsonb_object_agg(f.name, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(f.sig))) INTO r
+    FROM (VALUES @LIVEFNS@) f(name, sig);
+  RETURN r || jsonb_build_object(
+    'table', (SELECT coalesce(jsonb_agg(g.ro || ' ' || v.pr ORDER BY g.ro, v.pr), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) g(ro),
+                unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) v(pr) WHERE has_table_privilege(g.ro::name, hist, v.pr)),
+    'sequence', (SELECT coalesce(jsonb_agg(g.ro || ' ' || v.pr ORDER BY g.ro, v.pr), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) g(ro),
+                   unnest(ARRAY['USAGE', 'SELECT', 'UPDATE']) v(pr) WHERE has_sequence_privilege(g.ro::name, pg_catalog.to_regclass('public.cloud_deal_history_id_seq')::oid, v.pr)),
+    'execute', (SELECT coalesce(jsonb_agg(g.ro || ' ' || f.name ORDER BY g.ro, f.name), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) g(ro),
+                  (VALUES @LIVEADDED@) f(name, sig) WHERE has_function_privilege(g.ro::name, pg_catalog.to_regprocedure(f.sig)::oid, 'EXECUTE')),
+    'delete_rule', (SELECT k.confdeltype::text FROM pg_catalog.pg_constraint k WHERE k.conrelid = hist AND k.conname = 'cloud_deal_history_deal_fk'),
+    'outcomes', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conrelid = hist AND k.conname = 'cloud_deal_history_outcome_check'),
+    'rollback', md5(array_to_string(rb, chr(10))));
 END $h$;
 CREATE FUNCTION pg_temp.top(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT max(e.value::text::bigint) FROM jsonb_each(r) e WHERE jsonb_typeof(e.value) = 'number' $h$;
 CREATE FUNCTION pg_temp.low(r jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$ SELECT min(CASE WHEN jsonb_typeof(e.value) = 'number' THEN e.value::text::bigint ELSE 0 END) FROM jsonb_each(r) e $h$;
@@ -312,7 +331,7 @@ BEGIN
   PERFORM set_config('@ACK@', '', true);
   RETURN t;
 END $h$;
-""".replace('@ACK@', M.ACK).replace('@DEALPARTS@', "ARRAY['" + "', '".join(M.PARTS['deal']) + "']").replace('@PARTYPARTS@', "ARRAY['" + "', '".join([*M.PARTS['party'], 'removed']) + "']")
+""".replace('@ACK@', M.ACK).replace('@LIVEFNS@', ', '.join(f"('{fn}', '{M.SIG[fn]}')" for fn in M.NEW)).replace('@LIVEADDED@', ', '.join(f"('{fn}', '{M.SIG[fn]}')" for fn in M.ADDED)).replace('@DEALPARTS@', "ARRAY['" + "', '".join(M.PARTS['deal']) + "']").replace('@PARTYPARTS@', "ARRAY['" + "', '".join([*M.PARTS['party'], 'removed']) + "']")
 
 _FX_LAST = "  PERFORM pg_temp.fx_check('20261220150000 not in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220150000'), NULL);\n"
 FIXTURES = (edit(H1.FIXTURES, _FX_LAST, f"  PERFORM pg_temp.fx_check('nothing from {V} on in the ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '{V}'), NULL);\n", 'T1 fixture last line')
@@ -368,6 +387,8 @@ CHECK_BODY = (
     "  applied := pg_temp.run(@MIG@);\n"
     + P('T_applied', "applied = 'ok'", 'applied')
     + "  IF applied <> 'ok' THEN RETURN res; END IF;\n"
+    + "  -- what is in effect now (the judge compares it with what this unit must have)\n"
+    + "  res := res || jsonb_build_object('live', pg_temp.live(@RB@));\n"
     + P('T_script_ran', "pg_temp.script_ran(s0)", "s0")
     + "  -- switch off (the default): the same answers, the same rows, no history\n"
     + "  s1 := pg_temp.script('AG', true);\n"
@@ -591,7 +612,37 @@ def mutations():
     return {u: ('', rb[u], red) if s == 'rollback' else (s, M.ROLLBACK, red) for u, (s, red) in out.items()}
 
 
-# send order: s0 (the clean unit and one mutation), then c1 (deals), c2 (people), c3 (erasure, purge, access, rollback), c4 (parts, revisions), c5 (one contact on two deals, restore)
+OUTCOMES = lambda names: "CHECK ((outcome = ANY (ARRAY[" + ', '.join(f"'{n}'::text" for n in names) + '])))'
+LIVE_CLEAN = {**M.NEW_MD5, 'table': [], 'sequence': [], 'execute': [], 'delete_rule': 'c', 'outcomes': M.OUTCOME_DEF, 'rollback': M.md5('\n'.join(M.statements(M.ROLLBACK)))}
+
+
+def expected_live(extra, rb):
+    """what pg_temp.live must answer after these statements on top of the migration, with this rollback; an unknown statement stops"""
+    out = {**LIVE_CLEAN, 'rollback': M.md5('\n'.join(M.statements(rb)))}
+    acl = {l for t in M.NEW.values() for l in t.split('\n') if re.match(r'(REVOKE|GRANT) ', l)}      # restated by a replaced function: as committed
+    for s in M.statements(extra) if extra else []:
+        if s in acl:
+            continue
+        fn = re.match(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', s)
+        grant = re.match(r'GRANT (\w+) ON (TABLE|SEQUENCE|FUNCTION) public\.(\w+).* TO (\w+);$', s)
+        fk = re.match(r'ALTER TABLE public\.cloud_deal_history (DROP|ADD) CONSTRAINT cloud_deal_history_deal_fk(.*);$', s)
+        chk = re.match(r'ALTER TABLE public\.cloud_deal_history (DROP|ADD) CONSTRAINT cloud_deal_history_outcome_check(.*);$', s)
+        if fn and fn.group(1) in M.NEW:
+            out[fn.group(1)] = M.md5(M.prosrc(s))
+        elif grant:
+            priv, kind, name, role = grant.groups()
+            key = {'TABLE': 'table', 'SEQUENCE': 'sequence', 'FUNCTION': 'execute'}[kind]
+            out[key] = sorted(out[key] + [f"{role} {name if key == 'execute' else priv}"])
+        elif fk:
+            out['delete_rule'] = None if fk.group(1) == 'DROP' else 'c' if 'ON DELETE CASCADE' in fk.group(2) else 'a'
+        elif chk:
+            out['outcomes'] = None if chk.group(1) == 'DROP' else OUTCOMES(re.findall(r"'(\w+)'", chk.group(2)))
+        else:
+            raise SystemExit(f'no expected value for: {s[:100]}')
+    return out
+
+
+# send order: s0 (the clean unit and one mutation), then c1 (deals), c2 (people), c3 (erasure, purge, access, rollback), c4 (parts, revisions), c5 (removal count, outcomes, first saves), c6 (one contact on several deals, restore)
 CALLS = {
     's0': (['M_switch_ignored_deal'], 'harness-4294-s0-structure.sql'),
     'c1': (['M_switch_ignored_people', 'M_switch_ignored_removed', 'M_answer_key', 'M_first_save_kept', 'M_first_person_kept', 'M_whole_details', 'M_address_split',
@@ -600,10 +651,11 @@ CALLS = {
             'M_withheld_old_stored', 'M_no_owner_guard'], 'harness-4294-controls-2.sql'),
     'c3': (['M_purge_no_copy_rule', 'M_purge_no_gone_rule', 'M_purge_no_50', 'M_purge_no_age', 'M_table_readable', 'M_add_callable', 'M_no_cascade', 'M_no_link_to_deal',
             'M_rb_on_ignored', 'M_rb_rows_ignored'], 'harness-4294-controls-3.sql'),
-    'c4': (['M_identity_one_part', 'M_meta_at', 'M_withheld_company_kept', 'M_gap_ignored', 'M_gap_hidden', 'M_row_version_stale', 'M_removal_not_counted',
-            'M_lost_refused', 'M_outcome_free', 'M_sequence_usable', 'M_first_deal_added', 'M_first_person_added'], 'harness-4294-controls-4.sql'),
-    'c5': (['M_withheld_rows_this_deal', 'M_withheld_copy_this_deal', 'M_withheld_any_owner', 'M_withheld_elsewhere_ignored', 'M_restore_from_copy', 'M_withheld_live_only', 'M_withheld_never_lifts',
-            'M_lifted_by_removal', 'M_null_contact_masked', 'M_null_contact_erased'], 'harness-4294-controls-5.sql'),
+    'c4': (['M_identity_one_part', 'M_meta_at', 'M_withheld_company_kept', 'M_gap_ignored', 'M_gap_hidden', 'M_row_version_stale'],
+             'harness-4294-controls-4.sql'),
+    'c5': (['M_removal_not_counted', 'M_lost_refused', 'M_outcome_free', 'M_sequence_usable', 'M_first_deal_added', 'M_first_person_added'], 'harness-4294-controls-5.sql'),
+    'c6': (['M_withheld_rows_this_deal', 'M_withheld_copy_this_deal', 'M_withheld_any_owner', 'M_withheld_elsewhere_ignored', 'M_restore_from_copy', 'M_withheld_live_only', 'M_withheld_never_lifts',
+            'M_lifted_by_removal', 'M_null_contact_masked', 'M_null_contact_erased'], 'harness-4294-controls-6.sql'),
 }
 TIMEOUT_S = 25
 
@@ -655,7 +707,7 @@ def harness_files():
             fns += unit_fn(u, key, extra)
         rows = [f"('mig', {arr(M.statements(M.MIGRATION), '$m$')})"] + [f"('{k}', {arr(M.statements(v), '$r$')})" for k, v in rbs.items()]
         out[f'{REL}/{fname}'] = (
-            HEAD + f"-- BACKLOG-4294 phase 1 controls, call {call} (send order s0, c1, c2, c3, c4, c5; stop unless s0 is OK). Per unit: migration {V}\n"
+            HEAD + f"-- BACKLOG-4294 phase 1 controls, call {call} (send order s0, c1, c2, c3, c4, c5, c6; stop unless s0 is OK). Per unit: migration {V}\n"
             f"-- (md5 {M.MIG_MD5}) as committed or with one named mutation on top, and its rollback.\n"
             f"-- Units: {', '.join(['clean'] + grp)}.\n"
             f"-- Answer: ERROR P0001 {MARK} <json>; read it with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n"
