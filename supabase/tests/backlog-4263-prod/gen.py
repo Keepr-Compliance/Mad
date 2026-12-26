@@ -787,6 +787,13 @@ for _t in ALTERED_POLICY_TABLES:
     DATA_EXPR[f'policies on {_t}'] = DATA_EXPR['policies on cloud_deals'].replace('public.cloud_deals', f'public.{_t}')
     DATA_SET['20261230110000'].append((f'row level security on {_t}', 'true'))
     DATA_EXPR[f'row level security on {_t}'] = f"(SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.{_t}'))"
+# the term of the readers' role is what the migrations and the kit say: the only statements on the role are its CREATE and the
+# ALTER that binds it to row security, and the kit's post-check holds that it may not create in public
+_role = [ws(x) for f in sorted(os.listdir(MIGDIR)) if f.endswith('.sql')
+         for x in re.findall(r'\b(?:CREATE|ALTER) ROLE mcp_reader\b[^;]*;', re.sub(r'--[^\n]*', '', open(os.path.join(MIGDIR, f), encoding='utf-8').read()))]
+assert _role == ['CREATE ROLE mcp_reader NOLOGIN;', 'ALTER ROLE mcp_reader NOLOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT;'] \
+    and "('mcp_reader cannot create in schema public', NOT has_schema_privilege('mcp_reader', 'public', 'CREATE'))" in rd(KIT_POSTCHECKS['20270108100000']) \
+    and dict(DATA_SET['20270108100000'])['role mcp_reader'] == 'skips row security false, superuser false, creates in public false', ('the role term', _role)
 # the term of the plan key is what the migration inserts (its row: key, name, description, category, type, default, tier, ...)
 _m = re.search(r"\nVALUES \('ai_connections_switch', '(?:[^']|'')*', '(?:[^']|'')*', '\w+', 'boolean', '(\w+)', '(\w+)', \d+, (?:true|false)\)\n",
                rd('supabase/migrations/20270105100000_backlog_4297_ai_connections_enforce.sql'))
