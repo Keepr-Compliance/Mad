@@ -13,7 +13,7 @@ ROLES = ['agent', 'broker', 'admin', 'it_admin']
 def lite(sql):
     sql = re.sub(r'/\*.*?\*/', ' ', sql)
     for a, b in (('public.member_status_grants_access(m.license_status)', "coalesce(m.license_status = 'active', 0)"), ('public.member_status_grants_access(y.license_status)', "coalesce(y.license_status = 'active', 0)"),
-                 ('NOT public.member_status_is_deactivated(m.license_status)', "NOT coalesce(m.license_status IN ('suspended', 'expired'), 0)"), ('public.', ''), ('v.done_by', ':presser')):
+                 ('NOT public.member_status_is_deactivated(m.license_status)', "NOT coalesce(m.license_status IN ('suspended', 'expired'), 0)"), ('public.', ''), ('v.done_by', ':presser'), ('v.kind', "'everyone'")):
         sql = sql.replace(a, b)
     return sql
 

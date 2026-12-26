@@ -24,13 +24,15 @@ DECLARE
   v_m uuid := '00000000-0000-4305-8101-000000000003';   -- pii-allow-uuid: invented fixture id
   v_p uuid := '00000000-0000-4305-8101-000000000004';   -- pii-allow-uuid: invented fixture id
   v_c uuid := '00000000-0000-4305-8101-000000000005';   -- pii-allow-uuid: invented fixture id
+  v_z2 uuid := '00000000-0000-4305-8101-000000000009';   -- pii-allow-uuid: invented fixture id
+  v_m2 uuid := '00000000-0000-4305-8101-000000000010';   -- pii-allow-uuid: invented fixture id
   v_have jsonb := '{}'; v_pick record; v_row jsonb; v_n bigint; v_k bigint; v_race text[]; v_t text; v_unread text[] := '{}'; v_t0 timestamptz := clock_timestamp();
   v_seen boolean := false; v_req_id text; v_req public.mcp_authorization_requests%ROWTYPE; v_conn uuid; v_code public.mcp_authorization_codes%ROWTYPE; v_user uuid; v_redir text; v_scope text; v_pepper smallint; v_uses text;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270110100000') THEN   /*RACE:form*/
     RAISE EXCEPTION 'race step 5A REFUSED, nothing kept: migration 20270110100000 is not applied: this is the full form';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.organizations g JOIN public.organization_members m ON m.organization_id = g.id JOIN auth.users acc ON acc.id = m.user_id WHERE g.id = v_o AND g.slug = 'fx4305race' AND m.user_id = v_z AND acc.email = 'race-4305@example.test') OR (SELECT count(*) FROM public.organization_members m WHERE m.organization_id = v_o) <> 1 THEN   /*RACE:fixture*/
+  IF NOT EXISTS (SELECT 1 FROM public.organizations g JOIN public.organization_members m ON m.organization_id = g.id JOIN auth.users acc ON acc.id = m.user_id WHERE g.id = v_o AND g.slug = 'fx4305race' AND m.user_id = v_z AND acc.email = 'race-4305@example.test') OR (SELECT count(*) FILTER (WHERE m.user_id IN (v_z, v_z2)) * 10 + count(*) FROM public.organization_members m WHERE m.organization_id = v_o) <> 22 THEN   /*RACE:fixture*/
     RAISE EXCEPTION 'race step 5A REFUSED, nothing kept: the brokerage of the fixed id is not the fixture''s';
   END IF;
   IF extract(minute FROM clock_timestamp()) > 16 THEN   /*RACE:late*/

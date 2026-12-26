@@ -24,13 +24,15 @@ DECLARE
   v_m uuid := '00000000-0000-4305-8101-000000000003';   -- pii-allow-uuid: invented fixture id
   v_p uuid := '00000000-0000-4305-8101-000000000004';   -- pii-allow-uuid: invented fixture id
   v_c uuid := '00000000-0000-4305-8101-000000000005';   -- pii-allow-uuid: invented fixture id
+  v_z2 uuid := '00000000-0000-4305-8101-000000000009';   -- pii-allow-uuid: invented fixture id
+  v_m2 uuid := '00000000-0000-4305-8101-000000000010';   -- pii-allow-uuid: invented fixture id
   v_have jsonb := '{}'; v_pick record; v_row jsonb; v_n bigint; v_k bigint; v_race text[]; v_t text; v_unread text[] := '{}'; v_t0 timestamptz := clock_timestamp();
   v_build text; v_s text;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270110100000') THEN   /*RACE:form*/
     RAISE EXCEPTION 'race step B REFUSED, nothing kept: migration 20270110100000 is not applied: this is the full form';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.organizations g JOIN public.organization_members m ON m.organization_id = g.id JOIN auth.users acc ON acc.id = m.user_id WHERE g.id = v_o AND g.slug = 'fx4305race' AND m.user_id = v_z AND acc.email = 'race-4305@example.test') OR (SELECT count(*) FROM public.organization_members m WHERE m.organization_id = v_o) <> 1 THEN   /*RACE:fixture*/
+  IF NOT EXISTS (SELECT 1 FROM public.organizations g JOIN public.organization_members m ON m.organization_id = g.id JOIN auth.users acc ON acc.id = m.user_id WHERE g.id = v_o AND g.slug = 'fx4305race' AND m.user_id = v_z AND acc.email = 'race-4305@example.test') OR (SELECT count(*) FILTER (WHERE m.user_id IN (v_z, v_z2)) * 10 + count(*) FROM public.organization_members m WHERE m.organization_id = v_o) <> 22 THEN   /*RACE:fixture*/
     RAISE EXCEPTION 'race step B REFUSED, nothing kept: the brokerage of the fixed id is not the fixture''s';
   END IF;
   IF extract(minute FROM clock_timestamp()) > 16 THEN   /*RACE:late*/
@@ -45,7 +47,7 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_t := SQLSTATE;
   END;
   RAISE EXCEPTION 'RACE-B-ANSWER %', jsonb_build_object('build', v_build, 't', v_t, 'answer', v_row, 'press_s', round(extract(epoch FROM clock_timestamp() - v_t0)::numeric, 2),
-    'left', (SELECT count(*) FROM public.mcp_connections c WHERE c.user_id = v_z), 'outside', (SELECT count(*) FROM public.mcp_connections c LEFT JOIN auth.users acc ON acc.id = c.user_id WHERE lower(coalesce(acc.email, '')) <> 'race-4305@example.test'),
+    'left', (SELECT count(*) FROM public.mcp_connections c WHERE c.user_id IN (v_z, v_z2)), 'outside', (SELECT count(*) FROM public.mcp_connections c LEFT JOIN auth.users acc ON acc.id = c.user_id WHERE lower(coalesce(acc.email, '')) NOT IN ('race-4305@example.test', 'race-4305b@example.test')),
     'body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)')));
 END
 $race$;

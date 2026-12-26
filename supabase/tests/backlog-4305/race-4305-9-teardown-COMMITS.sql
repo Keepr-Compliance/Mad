@@ -25,11 +25,13 @@ DECLARE
   v_m uuid := '00000000-0000-4305-8101-000000000003';   -- pii-allow-uuid: invented fixture id
   v_p uuid := '00000000-0000-4305-8101-000000000004';   -- pii-allow-uuid: invented fixture id
   v_c uuid := '00000000-0000-4305-8101-000000000005';   -- pii-allow-uuid: invented fixture id
+  v_z2 uuid := '00000000-0000-4305-8101-000000000009';   -- pii-allow-uuid: invented fixture id
+  v_m2 uuid := '00000000-0000-4305-8101-000000000010';   -- pii-allow-uuid: invented fixture id
   v_have jsonb := '{}'; v_pick record; v_row jsonb; v_n bigint; v_k bigint; v_race text[]; v_t text; v_unread text[] := '{}'; v_t0 timestamptz := clock_timestamp();
-  v_ids uuid[] := ARRAY['00000000-0000-4305-8101-000000000001'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000002'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000003'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000004'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000005'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000006'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000007'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000008'::uuid /* pii-allow-uuid: invented fixture id */];
+  v_ids uuid[] := ARRAY['00000000-0000-4305-8101-000000000001'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000002'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000003'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000004'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000005'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000006'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000007'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000008'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000009'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000010'::uuid /* pii-allow-uuid: invented fixture id */, '00000000-0000-4305-8101-000000000011'::uuid /* pii-allow-uuid: invented fixture id */];
 BEGIN
   v_k := (SELECT count(*) FROM public.mcp_authorization_requests q WHERE q.claimed_by = v_z AND q.status = 'approved');
-  v_row := '{"auth.users.id":1,"public.mcp_authorization_codes.connection_id":3,"public.mcp_authorization_requests.claimed_by":3,"public.mcp_connections.id":4,"public.mcp_connections.user_id":4,"public.mcp_tokens.connection_id":5,"public.organization_members.id":1,"public.organization_members.organization_id":1,"public.organization_members.user_id":1,"public.organization_plans.id":1,"public.organization_plans.organization_id":1,"public.organizations.id":1}'::jsonb || jsonb_build_object('public.mcp_connections.id', 4 - least(v_k, 1), 'public.mcp_connections.user_id', 4 + v_k - least(v_k, 1), 'public.mcp_authorization_codes.connection_id', 3 - least(v_k, 1));
+  v_row := '{"auth.users.id":2,"public.mcp_authorization_codes.connection_id":3,"public.mcp_authorization_requests.claimed_by":3,"public.mcp_connections.id":5,"public.mcp_connections.user_id":5,"public.mcp_tokens.connection_id":7,"public.organization_members.id":2,"public.organization_members.organization_id":2,"public.organization_members.user_id":2,"public.organization_plans.id":1,"public.organization_plans.organization_id":1,"public.organizations.id":1}'::jsonb || jsonb_build_object('public.mcp_connections.id', 5 - least(v_k, 1), 'public.mcp_connections.user_id', 5 + v_k - least(v_k, 1), 'public.mcp_authorization_codes.connection_id', 3 - least(v_k, 1));
   v_t := v_row::text;
   v_have := '{}';
   FOR v_pick IN
@@ -49,20 +51,20 @@ BEGIN
     RAISE EXCEPTION 'race teardown REFUSED, nothing kept: the rows of the fixed ids are not exactly the fixture''s: %, expected %', v_have, v_t;
   END IF;
   SET LOCAL session_replication_role = replica;
-  DELETE FROM public.mcp_tokens x WHERE x.connection_id IN (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = v_z);
+  DELETE FROM public.mcp_tokens x WHERE x.connection_id IN (SELECT c.id FROM public.mcp_connections c WHERE c.user_id IN (v_z, v_z2));
   GET DIAGNOSTICS v_n = ROW_COUNT;
-  IF v_n <> 5 THEN   /*RACE:exact*/
-    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.mcp_tokens, expected %', v_n, 5;
+  IF v_n <> 7 THEN   /*RACE:exact*/
+    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.mcp_tokens, expected %', v_n, 7;
   END IF;
   DELETE FROM public.mcp_authorization_codes x WHERE x.connection_id IN (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = v_z);
   GET DIAGNOSTICS v_n = ROW_COUNT;
   IF v_n <> 3 + v_k - least(v_k, 1) THEN   /*RACE:exact*/
     RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.mcp_authorization_codes, expected %', v_n, 3 + v_k - least(v_k, 1);
   END IF;
-  DELETE FROM public.mcp_connections x WHERE x.user_id = v_z;
+  DELETE FROM public.mcp_connections x WHERE x.user_id IN (v_z, v_z2);
   GET DIAGNOSTICS v_n = ROW_COUNT;
-  IF v_n <> 4 + v_k - least(v_k, 1) THEN   /*RACE:exact*/
-    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.mcp_connections, expected %', v_n, 4 + v_k - least(v_k, 1);
+  IF v_n <> 5 + v_k - least(v_k, 1) THEN   /*RACE:exact*/
+    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.mcp_connections, expected %', v_n, 5 + v_k - least(v_k, 1);
   END IF;
   DELETE FROM public.mcp_authorization_requests x WHERE x.claimed_by = v_z AND x.client_id = 'kpr_c_race4305aaaaaaaaaaaaaa';
   GET DIAGNOSTICS v_n = ROW_COUNT;
@@ -74,10 +76,10 @@ BEGIN
   IF v_n <> 1 THEN   /*RACE:exact*/
     RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.mcp_oauth_clients, expected %', v_n, 1;
   END IF;
-  DELETE FROM public.organization_members x WHERE x.id = v_m AND x.user_id = v_z AND x.organization_id = v_o;
+  DELETE FROM public.organization_members x WHERE (x.id, x.user_id) IN ((v_m, v_z), (v_m2, v_z2)) AND x.organization_id = v_o;
   GET DIAGNOSTICS v_n = ROW_COUNT;
-  IF v_n <> 1 THEN   /*RACE:exact*/
-    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.organization_members, expected %', v_n, 1;
+  IF v_n <> 2 THEN   /*RACE:exact*/
+    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.organization_members, expected %', v_n, 2;
   END IF;
   DELETE FROM public.organization_plans x WHERE x.id = v_p AND x.organization_id = v_o;
   GET DIAGNOSTICS v_n = ROW_COUNT;
@@ -89,10 +91,10 @@ BEGIN
   IF v_n <> 1 THEN   /*RACE:exact*/
     RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of public.organizations, expected %', v_n, 1;
   END IF;
-  DELETE FROM auth.users x WHERE x.id = v_z AND x.email = 'race-4305@example.test';
+  DELETE FROM auth.users x WHERE (x.id, x.email::text) IN ((v_z, 'race-4305@example.test'), (v_z2, 'race-4305b@example.test'));
   GET DIAGNOSTICS v_n = ROW_COUNT;
-  IF v_n <> 1 THEN   /*RACE:exact*/
-    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of auth.users, expected %', v_n, 1;
+  IF v_n <> 2 THEN   /*RACE:exact*/
+    RAISE EXCEPTION 'race teardown REFUSED, nothing kept: % rows of auth.users, expected %', v_n, 2;
   END IF;
   SET LOCAL session_replication_role = origin;
   v_have := '{}';
@@ -114,4 +116,4 @@ BEGIN
   END IF;
 END
 $race$;
-SELECT jsonb_build_object('race', 'teardown done', 'counts', jsonb_build_object('auth.users', (SELECT count(*) FROM auth.users), 'public.users', (SELECT count(*) FROM public.users), 'public.organizations', (SELECT count(*) FROM public.organizations), 'public.organization_plans', (SELECT count(*) FROM public.organization_plans), 'public.organization_members', (SELECT count(*) FROM public.organization_members), 'public.mcp_oauth_clients', (SELECT count(*) FROM public.mcp_oauth_clients), 'public.mcp_authorization_requests', (SELECT count(*) FROM public.mcp_authorization_requests), 'public.mcp_connections', (SELECT count(*) FROM public.mcp_connections), 'public.mcp_authorization_codes', (SELECT count(*) FROM public.mcp_authorization_codes), 'public.mcp_tokens', (SELECT count(*) FROM public.mcp_tokens), 'public.mcp_call_log', (SELECT count(*) FROM public.mcp_call_log), 'public.mcp_rate_counters', (SELECT count(*) FROM public.mcp_rate_counters), 'public.ai_app_connect_notices', (SELECT count(*) FROM public.ai_app_connect_notices)), 'outside_connections', (SELECT count(*) FROM public.mcp_connections c LEFT JOIN auth.users acc ON acc.id = c.user_id WHERE lower(coalesce(acc.email, '')) <> 'race-4305@example.test')) AS answer;
+SELECT jsonb_build_object('race', 'teardown done', 'counts', jsonb_build_object('auth.users', (SELECT count(*) FROM auth.users), 'public.users', (SELECT count(*) FROM public.users), 'public.organizations', (SELECT count(*) FROM public.organizations), 'public.organization_plans', (SELECT count(*) FROM public.organization_plans), 'public.organization_members', (SELECT count(*) FROM public.organization_members), 'public.mcp_oauth_clients', (SELECT count(*) FROM public.mcp_oauth_clients), 'public.mcp_authorization_requests', (SELECT count(*) FROM public.mcp_authorization_requests), 'public.mcp_connections', (SELECT count(*) FROM public.mcp_connections), 'public.mcp_authorization_codes', (SELECT count(*) FROM public.mcp_authorization_codes), 'public.mcp_tokens', (SELECT count(*) FROM public.mcp_tokens), 'public.mcp_call_log', (SELECT count(*) FROM public.mcp_call_log), 'public.mcp_rate_counters', (SELECT count(*) FROM public.mcp_rate_counters), 'public.ai_app_connect_notices', (SELECT count(*) FROM public.ai_app_connect_notices)), 'outside_connections', (SELECT count(*) FROM public.mcp_connections c LEFT JOIN auth.users acc ON acc.id = c.user_id WHERE lower(coalesce(acc.email, '')) NOT IN ('race-4305@example.test', 'race-4305b@example.test'))) AS answer;

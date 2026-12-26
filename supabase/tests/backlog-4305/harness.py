@@ -109,9 +109,16 @@ END $h$;
 CREATE FUNCTION pg_temp.event_row(e uuid) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE r text;
 BEGIN
-  SELECT coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.organization_id), '?') || ' by ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.done_by), '?') || ' ' || v.connections_ended || '/' || v.people_affected || ' of '
+  SELECT CASE v.kind WHEN 'everyone' THEN '' ELSE v.kind || ' ' END || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.organization_id), '?') || ' by ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.done_by), '?') || ' ' || v.connections_ended || '/' || v.people_affected || ' of '
          || coalesce((SELECT string_agg(t.k, ',' ORDER BY t.k COLLATE "C") FROM unnest(v.affected) x JOIN pg_temp.t_fx t ON t.v = x), '-') INTO r FROM public.org_ai_disconnect_events v WHERE v.id = e;
   RETURN r;
+END $h$;
+-- what a statement answers: 'ok' or its error state; undone either way
+CREATE FUNCTION pg_temp.state_of(q text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  EXECUTE q;
+  RAISE EXCEPTION 'undo-state';
+EXCEPTION WHEN OTHERS THEN RETURN CASE WHEN SQLERRM = 'undo-state' THEN 'ok' ELSE SQLSTATE END;
 END $h$;
 -- the log rows of this call's people that are no tool call and no exchange: 'person event n'
 CREATE FUNCTION pg_temp.logged() RETURNS text LANGUAGE sql VOLATILE AS $h$
@@ -234,6 +241,7 @@ BEGIN
   END LOOP;
   RETURN res || jsonb_build_object(
 """ + ''.join(f"    'grants of {t[7:]}', (SELECT " + M.GRANTS("coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))", 'c.relowner') + f" FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('{t}')),\n" for t in (EV, T)) + r"""
+    'event rules', (SELECT md5(z) FROM (SELECT """ + M.CHECKS_NOW + r""") y(z)),
     'event check', (SELECT md5(pg_catalog.pg_get_constraintdef(k.oid)) FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.mcp_call_log'::regclass AND k.conname = '""" + M.CK + r"""'),
     'migration text', md5(array_to_string(mig, E'\n')), 'rollback text', md5(array_to_string(rb, E'\n')));
 END $h$;
@@ -371,6 +379,7 @@ def part(body):
     return "  BEGIN\n" + body + f"  RAISE EXCEPTION 'undo-part';\n  EXCEPTION WHEN OTHERS THEN\n    IF SQLERRM <> 'undo-part' THEN res := jsonb_build_object({fails}) || res; END IF;\n  END;\n"
 
 
+LOG_ROW = "INSERT INTO public.mcp_call_log (user_id, event, outcome, ended_at) VALUES (%L, %L, ''ok'', now())"
 ans = lambda n, m: f"'{{\"ok\": true, \"disconnected\": {n}, \"people\": {m}}}'::jsonb"
 none_of = lambda ks: f"NOT EXISTS (SELECT 1 FROM unnest(string_to_array(t, ',')) x WHERE split_part(x, ':', 1) = ANY ({arr(ks)}))"
 ROLES = ('anon', 'authenticated', 'service_role')
@@ -437,6 +446,26 @@ BODY = (
            # a notice that is still due when the list is emptied says the right number
            + f"  PERFORM public.{Q}((SELECT v.id FROM {EV} v WHERE v.organization_id = pg_temp.f('OX') AND v.done_at < now() - interval '90 days 12 hours'));\n  c := pg_temp.claim(20);\n"
            + ck('C_number_outlives_list', "(SELECT count(*) = 1 AND bool_and(x.v ->> 'people_affected' = '2' AND x.v ->> 'connections_ended' = '3') FROM pg_temp.rows(c) x)", 'c::text'))
+    # what BACKLOG-4306 will write, by hand, as nothing here writes these kinds: nobody is told, by the queue or by the backstop, the claim hands out
+    # nothing for them and does not report them as events without notices
+    + part(f"  INSERT INTO {EV} (organization_id, kind, done_by, connections_ended, people_affected, affected) VALUES (pg_temp.f('OX'), 'member_removed', pg_temp.f('XA'), 1, 1, ARRAY[pg_temp.f('XG')]) RETURNING id INTO e1;\n"
+           f"  INSERT INTO {EV} (organization_id, kind, done_by, connections_ended, people_affected, affected) VALUES (pg_temp.f('OT'), 'member_deactivated', NULL, 2, 1, ARRAY[pg_temp.f('AG')]) RETURNING id INTO e2;\n"
+           f"  t := public.{Q}(e1) || ' ' || public.{Q}(e2);\n"
+           + ck('C_member_kinds_not_queued', "t = '0 0' AND pg_temp.told(e1) = '' AND pg_temp.told(e2) = ''", "t || pg_temp.told(e1) || ' / ' || pg_temp.told(e2)")
+           + "  c := pg_temp.claim(20);\n"
+           + ck('C_member_kinds_not_claimed', "c ->> 'backstop_queued' = '0' AND c -> 'notices' = '[]'::jsonb", 'c::text')
+           + ck('C_member_kinds_no_alarm', "c ->> 'events_without_notices' = '0'", 'c::text')
+           # 120 of them, older, and one real event whose notices are missing: it is queued by the first claim, not crowded out
+           + f"  INSERT INTO {EV} (organization_id, kind, done_at, connections_ended, people_affected, affected) SELECT pg_temp.f('OX'), 'member_removed', now() - interval '2 days' + g * interval '1 second', 1, 1, ARRAY[pg_temp.f('XG')] FROM generate_series(1, 120) g;\n"
+           f"  INSERT INTO {EV} (organization_id, done_by, done_at, connections_ended, people_affected, affected) VALUES (pg_temp.f('OX'), pg_temp.f('XA'), now() - interval '1 day', 1, 1, ARRAY[pg_temp.f('XG')]) RETURNING id INTO e1;\n  c := pg_temp.claim(0);\n"
+           + ck('C_member_kinds_crowd_nobody_out', "c ->> 'backstop_queued' = '2' AND c ->> 'events_without_notices' = '0' AND pg_temp.told(e1) = 'XA:admin,XG:member+lost'", 'c::text'))
+    + "  t := (SELECT string_agg(z.n || ' ' || pg_temp.state_of(format('INSERT INTO public.org_ai_disconnect_events (organization_id, kind, done_by, connections_ended, people_affected, affected) VALUES (%L, %L, %L, 0, 0, %L)', pg_temp.f('OX'), z.k, CASE WHEN z.who THEN pg_temp.f('XA') END, '{}')), ', ' ORDER BY z.n)\n"
+    "         FROM (VALUES (1, 'everyone', true), (2, 'everyone', false), (3, 'member_removed', true), (4, 'member_removed', false), (5, 'member_deactivated', true), (6, 'member_deactivated', false), (7, 'something_else', true), (8, '', true), (9, NULL, true)) z(n, k, who));\n"
+    + ck('C_kinds_exact', "t = '1 ok, 2 23514, 3 ok, 4 ok, 5 ok, 6 ok, 7 23514, 8 23514, 9 23502'", 't')
+    + "  t := (SELECT string_agg(z.e || ' ' || pg_temp.state_of(format('" + LOG_ROW + "', pg_temp.f('XG'), z.e)), ', ' ORDER BY z.n) FROM unnest(" + arr(M.ALL_EVENTS + ['something_else']) + ") WITH ORDINALITY z(e, n));\n"
+    + ck('C_log_values', "t = '" + ', '.join(f'{x} ok' for x in M.ALL_EVENTS) + ", something_else 23514'", 't')
+    # a log row of a kind this migration only allows: the record of a later version, so the rollback refuses as well
+    + part("  EXECUTE format('" + LOG_ROW + "', pg_temp.f('XG'), 'removed_from_org');\n  t := pg_temp.run_undo(rb);\n" + ck('C_rb_refuses_later_rows', "t LIKE 'ERR P0001 ROLLBACK%the action was used: 0 event(s), 1 log row(s)%'", 't'))
     # the press that stays: AD for OT
     + "  a := pg_temp.press('AD', 'OT');\n  t := pg_temp.conns();\n  e1 := (pg_temp.events('OT'))[1];\n"
     + ck('C_answer_exact', f'a = {ans(ENDED, len(LOST))}', 'a::text')
@@ -524,7 +553,9 @@ _noauth = lambda fn, k: e(fn, f"IF auth.role() IS DISTINCT FROM 'service_role' T
 _m = lambda extra: e(F, 'AND m.user_id IS NOT NULL ORDER BY', f'AND m.user_id IS NOT NULL AND {extra} ORDER BY')
 _ends = ['C_every_status_ended', 'C_answer_exact']
 _gate = lambda cond, err: e(F, '  -- everyone with an account', f"  IF {cond} THEN\n    RETURN jsonb_build_object('ok', false, 'error', '{err}');\n  END IF;\n  -- everyone with an account")
-_noswap = edit(edit(M.MIGRATION, M.swap(M.EVENTS + [M.NEW_EVENT]), ''), f"    ('the log accepts the ten events', {M.event_check(M.EVENTS + [M.NEW_EVENT])}),\n", '')
+_noswap = edit(edit(M.MIGRATION, M.swap(M.ALL_EVENTS), ''), f"    ('the log accepts the twelve events', {M.event_check(M.ALL_EVENTS)}),\n", '')
+KIND_4 = "(kind IN ('everyone', 'member_removed', 'member_deactivated', 'something_else'))"
+_rule = lambda k, c: f'ALTER TABLE {EV} DROP CONSTRAINT org_ai_disconnect_events_{k};\nALTER TABLE {EV} ADD CONSTRAINT org_ai_disconnect_events_{k} CHECK {c};\n'
 _sent = lambda k: M.DUE(k).replace("= 'due'", "IN ('due', 'sent')")
 MUT = {
     # who loses the connections
@@ -575,6 +606,16 @@ MUT = {
     'M_suspended_admin_told': (e(Q, f'AND {ADMIN}   /*TO:admins*/', "AND m.role IN ('admin', 'it_admin')"), ['C_notices_exact']),
     'M_members_told_who': (edit(e(Q, 'CASE WHEN w.is_admin THEN acc.email END,', 'acc.email,'), 'CASE WHEN w.is_admin THEN left(', 'CASE WHEN true THEN left('), ['C_notices_exact', 'C_only_admins_told_who']),
     'M_notice_error_undoes': (e(F, M.NOTE_X, ''), ['C_disconnect_survives_notice_error']),
+    # the kinds
+    'M_member_kind_tells_people': (edit(e(Q, "     AND v.kind = 'everyone'   /*TO:kind*/\n", ''), f'AND {ADMIN}   /*TO:admins*/', f"AND v.kind = 'everyone' AND {ADMIN}"), ['C_member_kinds_not_queued']),
+    'M_member_kind_tells_admins': (edit(e(Q, "     AND v.kind = 'everyone'   /*TO:kind*/\n", ''), 'FROM unnest(v.affected) x(user_id)', "FROM unnest(v.affected) x(user_id) WHERE v.kind = 'everyone'"), ['C_member_kinds_not_queued']),
+    'M_alarm_counts_member_kinds': (e(C, "     AND v.kind = 'everyone'   /*GAP:kind*/\n", ''), ['C_member_kinds_no_alarm']),
+    'M_alarm_forgets_everyone': (e(C, "v.kind = 'everyone'   /*GAP:kind*/", "v.kind <> 'everyone'"), ['C_gap_reported']),
+    'M_backstop_tries_member_kinds': (e(C, "                            AND v.kind = 'everyone'   /*BACKSTOP:kind*/\n", ''), ['C_member_kinds_crowd_nobody_out']),
+    'M_a_fourth_kind': (_rule('kind', KIND_4), ['C_kinds_exact']),
+    'M_everyone_by_nobody': (f'ALTER TABLE {EV} DROP CONSTRAINT org_ai_disconnect_events_by;\n', ['C_kinds_exact']),
+    'M_removal_needs_somebody': (_rule('by', '(done_by IS NOT NULL)'), ['C_kinds_exact']),
+    'M_log_takes_one_new_value': (M.swap(M.EVENTS + [M.NEW_EVENT]), ['C_log_values', 'C_rb_refuses_later_rows']),
     # locks, tries, bound
     'M_no_lock_limit': (e(F, f"      PERFORM set_config('lock_timeout', '{M.LOCK_MS}ms', true);   /*LOCK:limit*/\n", ''), ['C_lock_limits']),
     'M_no_notice_lock_limit': (e(F, f"    PERFORM set_config('lock_timeout', '{M.NOTE_MS}ms', true);   /*NOTE:limit*/\n", ''), ['C_lock_limits']),
@@ -619,6 +660,7 @@ MUT = {
     'M_notices_truncate': (f'GRANT TRUNCATE ON TABLE {T} TO anon;\n', ['C_tables_closed']),
     # the pre-check and the rollback
     'M_notices_not_required': ({'mig': edit(M.MIGRATION, f"    ('ledger {M.NTV} present', EXISTS (SELECT 1 FROM {M.LEDGER} m WHERE m.version = '{M.NTV}')),\n", '')}, ['C_needs_the_notices_applied']),
+    'M_rb_sees_one_value': ({'rb': edit(M.ROLLBACK, "WHERE l.event IN (" + ', '.join(lit(x) for x in M.NEW_EVENTS) + ')', f"WHERE l.event = '{M.NEW_EVENT}'")}, ['C_rb_refuses_later_rows']),
     'M_rb_after_use': ({'rb': edit(M.ROLLBACK, M.RB_USED, '  IF false THEN\n')}, ['C_rb_refuses_used']),
     # the order
     'M_members_first': (e(C, 'x.is_admin DESC, x.done_at, x.id', 'x.is_admin, x.done_at, x.id'), ['C_admins_first', 'C_order_sweep']),
@@ -646,10 +688,13 @@ def changes(u):
 _text = lambda t: md5('\n'.join(H1.statements(t)))
 CLEAN_LIVE = {**{f'body {f}': M.FN_MD5[f] for f in FN}, **{f'mode {f}': 'postgres ' + ('definer' if M.MODES[f][0] else 'invoker') + ' search_path=""' for f in FN},
               **{f'grants {f}': ','.join(sorted(r + ':EXECUTE' for r in M.MODES[f][1])) for f in FN}, **{f'grants of {t[7:]}': '' for t in (EV, T)},
-              'event check': md5(M.ck_def(M.EVENTS + [M.NEW_EVENT])), 'migration text': _text(M.MIGRATION), 'rollback text': _text(M.ROLLBACK)}
+              'event rules': md5(M.checks_text(M.EV_CHECKS)), 'event check': md5(M.ck_def(M.ALL_EVENTS)), 'migration text': _text(M.MIGRATION), 'rollback text': _text(M.ROLLBACK)}
 RAN_AS = {'press': 'authenticated/authenticated', 'job': 'service_role/service_role', 'anon': 'anon/anon', 'caller check': 'postgres/authenticated'}
+_rules = lambda **k: md5(M.checks_text({n: v for n, v in {**M.EV_CHECKS, **{f'org_ai_disconnect_events_{a}': b for a, b in k.items()}}.items() if v}))
 _other = {'M_anon_may': {f'grants {F}': 'anon:EXECUTE,authenticated:EXECUTE'}, 'M_public_may': {f'grants {F}': 'PUBLIC:EXECUTE,authenticated:EXECUTE'}, 'M_queue_granted': {f'grants {Q}': 'service_role:EXECUTE'},
           'M_claim_granted': {f'grants {C}': 'authenticated:EXECUTE,service_role:EXECUTE'}, 'M_events_readable': {f'grants of {EV[7:]}': 'authenticated:SELECT'},
+          'M_a_fourth_kind': {'event rules': _rules(kind=M.EV_CHECKS['org_ai_disconnect_events_kind'].replace("]))", ", 'something_else'::text]))"))}, 'M_everyone_by_nobody': {'event rules': _rules(by=None)},
+          'M_removal_needs_somebody': {'event rules': _rules(by='CHECK ((done_by IS NOT NULL))')}, 'M_log_takes_one_new_value': {'event check': md5(M.ck_def(M.EVENTS + [M.NEW_EVENT]))},
           'M_events_writable': {f'grants of {EV[7:]}': 'service_role:DELETE'}, 'M_notices_truncate': {f'grants of {T[7:]}': 'anon:TRUNCATE'}}
 
 
@@ -732,7 +777,7 @@ def reach(t):
         bad.append('a fixed id that is not of this call')
     # each allowed text once, or as often as the unit has it; then the name may not be left in any spelling
     body = '-large' not in t.split('\n', 1)[0] and 'CREATE FUNCTION pg_temp.unit(' in own
-    for allowed, n in ((_PRESS, BODY.count(_PRESS) if body else 0), (OFF_FOR_ALL, int(body)), (NINE, int(body))):
+    for allowed, n in ((_PRESS, BODY.count(_PRESS) if body else 0), (OFF_FOR_ALL, int(body)), (NINE, int(body)), (LOG_ROW, 2 * int(body))):
         if own.count(allowed) != n:
             bad.append(f'{allowed[:60]!r} is there {own.count(allowed)} times, not {n}')
         own = own.replace(allowed, '')

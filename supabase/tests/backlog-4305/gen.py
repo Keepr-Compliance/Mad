@@ -6,7 +6,7 @@
   python3 -I gen.py sends           md5 of every file, in sending order, by sitting
   python3 -I gen.py tables          the README's tables: the calls, the other reds and why
   python3 -I gen.py judge <answers> [call]    with a call: also says whether the NEXT file may be sent: "send" or "STOP"
-  python3 -I gen.py race <answers> [limited|full]
+  python3 -I gen.py race <answers> [limited-1|limited-2|full]
   python3 -I gen.py selftest [--control-green-ok]   the offline model, every mutation applied, text rules on plants, the judges on planted answers
                                     (negative control: with the flag a mutation that stays green is accepted, and the run exits 1)
 Texts: migration.py. Calls and mutations: harness.py. Two sessions: race.py."""
@@ -83,7 +83,7 @@ def static_problems(files):
     act = M.stmt_of(mig, M.F)
     if M.CALLER not in act or M.MEMBER not in act:
         bad.append("the action: the caller check is not the switch's")
-    marks = ['MEMBERS:all', 'LOCK:limit', 'BOUND:hour', 'END:requests', 'LOCK:codes', 'LOCK:tokens', 'LOCK:connections', 'END:connections', 'END:event', 'RETRY:codes', 'NOTE:limit', 'NOTE:queue', 'NOTE:keep']
+    marks = ['MEMBERS:all', 'LOCK:limit', 'BOUND:hour', 'LOCK:brokerage', 'END:requests', 'LOCK:codes', 'LOCK:tokens', 'LOCK:connections', 'END:connections', 'END:event', 'RETRY:codes', 'NOTE:limit', 'NOTE:queue', 'NOTE:keep']
     at = [act.find(f'/*{k}*/') for k in marks]
     if -1 in at or at != sorted(at):
         bad.append(f'the action: the steps are not in the order {marks}')
@@ -248,6 +248,8 @@ def plants():
     return [('the action granted to anon', sub(MIG, f'GRANT EXECUTE ON FUNCTION {M.SIGS[M.F]} TO authenticated;', f'GRANT EXECUTE ON FUNCTION {M.SIGS[M.F]} TO anon;'), 'grants are'),
             ('done without its caller check', sub(MIG, done, done.replace("auth.role() IS DISTINCT FROM 'service_role'", 'false')), 'does not check its caller'),
             ('another caller check', sub(MIG, "AND m.license_status = 'active'  ", "AND m.license_status <> 'x'  "), "not the switch's"),
+            ('no lock on the brokerage first', {**f, MIG: f[MIG].replace(M.S_ORG, '')}, 'steps are not in the order'),
+            ('the lock on the brokerage last', {**f, MIG: f[MIG].replace(M.S_ORG, '').replace(M.S_EVT, M.S_ORG + M.S_EVT)}, 'steps are not in the order'),
             ('connections before tokens', {**f, MIG: f[MIG].replace(M.S_CON, '').replace(M.S_TOK, M.S_CON + M.S_TOK)}, 'steps are not in the order'),
             ('connections before requests', {**f, MIG: f[MIG].replace(M.S_REQ, '').replace(M.S_EVT, M.S_REQ + M.S_EVT)}, 'steps are not in the order'),
             ('codes locked in plain key order', sub(MIG, 'ORDER BY k.used_at IS NOT NULL, k.code_sha256', 'ORDER BY k.code_sha256'), 'not locked first'),
@@ -255,7 +257,7 @@ def plants():
             ('the setter replaced', {**f, MIG: f[MIG] + 'CREATE OR REPLACE FUNCTION public.set_org_ai_connections(p_org uuid)\n$fn$;\n'}, 'does not write exactly'),
             ('another table altered', sub(MIG, f'ALTER TABLE {M.LOG} DROP', f'ALTER TABLE {M.CONN} ADD COLUMN x int;\nALTER TABLE {M.LOG} DROP'), 'changes something else'),
             ('no TRUNCATE revoke', sub(MIG, f'REVOKE TRUNCATE ON TABLE {M.EV} FROM anon, authenticated;\n', ''), 'not closed'),
-            ('a foreign key to auth.users', sub(MIG, '  done_by           uuid NOT NULL,', '  done_by           uuid NOT NULL REFERENCES auth.users (id),'), 'locks or writes auth.users'),
+            ('a foreign key to auth.users', sub(MIG, '  done_by           uuid NULL,', '  done_by           uuid NULL REFERENCES auth.users (id),'), 'locks or writes auth.users'),
             ('a function left by the rollback', sub(RB_P, f'DROP FUNCTION {M.SIGS[M.C]};\n', ''), 'does not drop'),
             ('a write in the pre-check file', {**f, PRE_P: f[PRE_P] + 'DELETE FROM public.x;\n'}, 'not one read-only statement'),
             ('a pre-check without the rows of the log', sub(PRE_P, "'mcp_call_log_rows', ", "'x', "), 'does not report'),
@@ -376,7 +378,7 @@ def main(argv):
         print('\n'.join(lines + (bad or ['OK'])))
         return 1 if bad else 0
     if cmd == 'race' and len(argv) in (3, 4):
-        bad, lines = R.judge(open(argv[2], encoding='utf-8').read(), argv[3] if len(argv) == 4 else 'limited')
+        bad, lines = R.judge(open(argv[2], encoding='utf-8').read(), argv[3] if len(argv) == 4 else 'limited-1')
         print('\n'.join(lines + (bad or ['OK'])))
         return 1 if bad else 0
     if cmd == 'selftest':

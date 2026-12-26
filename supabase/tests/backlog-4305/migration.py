@@ -68,6 +68,9 @@ DEPS = {'public._mcp_bump(text,interval,integer)': '9a8047a8d2fdf6b0599afd58fdb2
         'public._security_notice_giveup()': 'a3e4486e55c4dadf3fba2ef37c41a259'}
 EVENTS = ['call', 'refresh_reuse', 'code_replay', 'code_replay_refused', 'code_rejected', 'disconnect', 'disconnect_all', 'cloud_off', 'reconnect_replaced']
 NEW_EVENT = 'org_disconnect'
+NEW_EVENTS = [NEW_EVENT, 'removed_from_org', 'deactivated_in_org']      # the last two: allowed, written by nothing here
+ALL_EVENTS = EVENTS + NEW_EVENTS
+KINDS = ['everyone', 'member_removed', 'member_deactivated']
 CK = 'mcp_call_log_event_check'
 ck_def = lambda ev: 'CHECK ((event = ANY (ARRAY[' + ', '.join(f"'{e}'::text" for e in ev) + '])))'
 swap = lambda ev: (f'ALTER TABLE {LOG} DROP CONSTRAINT {CK};\nALTER TABLE {LOG} ADD CONSTRAINT {CK}\n  CHECK (event IN (' + ', '.join(lit(e) for e in ev) + '));\n')
@@ -76,13 +79,16 @@ swap = lambda ev: (f'ALTER TABLE {LOG} DROP CONSTRAINT {CK};\nALTER TABLE {LOG} 
 TABLES = f"""CREATE TABLE {EV} (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id   uuid NOT NULL REFERENCES public.organizations (id) ON DELETE CASCADE,
-  done_by           uuid NOT NULL,
+  kind              text NOT NULL DEFAULT 'everyone',
+  done_by           uuid NULL,
   done_at           timestamptz NOT NULL DEFAULT now(),
   connections_ended integer NOT NULL CHECK (connections_ended >= 0),
   people_affected   integer NOT NULL CHECK (people_affected >= 0),
   affected          uuid[] NOT NULL,
+  CONSTRAINT org_ai_disconnect_events_kind CHECK (kind IN ('everyone', 'member_removed', 'member_deactivated')),
+  CONSTRAINT org_ai_disconnect_events_by CHECK (done_by IS NOT NULL OR kind <> 'everyone'),
   CONSTRAINT org_ai_disconnect_events_counts CHECK (people_affected <= connections_ended AND (people_affected = 0) = (connections_ended = 0)),
-  CONSTRAINT org_ai_disconnect_events_list CHECK (cardinality(affected) IN (people_affected, 0))
+  CONSTRAINT org_ai_disconnect_events_list CHECK (cardinality(affected) = people_affected OR cardinality(affected) = 0)
 );
 CREATE INDEX org_ai_disconnect_events_org_idx ON {EV} (organization_id, done_at);
 ALTER TABLE {EV} ENABLE ROW LEVEL SECURITY;
@@ -155,6 +161,7 @@ BEGIN
     LEFT JOIN auth.users acc ON acc.id = v.done_by
     LEFT JOIN public.users p ON p.id = v.done_by
    WHERE v.id = p_event
+     AND v.kind = 'everyone'   /*TO:kind*/
   ON CONFLICT (event_id, user_id) DO NOTHING;   /*TO:once*/
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
@@ -162,6 +169,7 @@ END
 $fn$;
 """ + grants(SIGS[Q])
 
+S_ORG = "      PERFORM 1 FROM public.organizations o WHERE o.id = p_org FOR KEY SHARE;   /*LOCK:brokerage*/\n"
 MEMBERS_Q = """  v_members := ARRAY(SELECT DISTINCT m.user_id FROM public.organization_members m
                       WHERE m.organization_id = p_org AND m.user_id IS NOT NULL ORDER BY m.user_id);   /*MEMBERS:all*/
 """
@@ -234,7 +242,8 @@ BEGIN
     v_try := v_try + 1;
     BEGIN
       PERFORM set_config('lock_timeout', '{LOCK_MS}ms', true);   /*LOCK:limit*/
-{S_BUMP}      -- the order of approve (request, connection), exchange (code, connection, tokens) and refresh (token, connection). The rows those
+{S_BUMP}      -- the brokerage's row before anybody's connections: removing an active admin holds it first too (_guard_last_admin)
+{S_ORG}      -- then the order of approve (request, connection), exchange (code, connection, tokens) and refresh (token, connection). The rows those
       -- calls hold first come first here too: the unused code, the live refresh token
 {S_REQ}{S_COD}{S_TOK}{S_CON}{S_END}{S_EVT}      EXIT;
 {RETRY}    END;
@@ -288,12 +297,13 @@ DECLARE
   v_late integer := 0;
   v_missing integer;
 BEGIN
-{_refuse('claim')}  -- an event whose notices could not be written with it: queue them now, from the people stored on it. One event per block, so one
+{_refuse('claim')}  -- an event of 'everyone' whose notices could not be written with it: queue them now, from the people stored on it. One event per block, so one
   -- failure never stops the rest (each brokerage's oldest first, then each one's second)
   FOR v_event IN SELECT q.id
                    FROM (SELECT v.id, v.done_at, row_number() OVER (PARTITION BY v.organization_id ORDER BY v.done_at, v.id) AS turn
                            FROM {EV} v
                           WHERE {WINDOW}   /*BACKSTOP:window*/
+                            AND v.kind = 'everyone'   /*BACKSTOP:kind*/
                             AND {NONE_YET}) q
                   ORDER BY q.turn, q.done_at, q.id LIMIT 100 LOOP
     BEGIN
@@ -301,11 +311,12 @@ BEGIN
       RAISE WARNING 'org_ai_disconnect_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
     END;
   END LOOP;
-  -- events that still have no notice although there is somebody to tell: the sender reports a number above 0
+  -- events of 'everyone' that still have no notice although there is somebody to tell: the sender reports a number above 0
   SELECT count(*) INTO v_missing
     FROM {EV} v
    WHERE {WINDOW}
      AND {NONE_YET}
+     AND v.kind = 'everyone'   /*GAP:kind*/
      AND (cardinality(v.affected) > 0
           OR EXISTS (SELECT 1 FROM public.organization_members m
                       WHERE m.organization_id = v.organization_id AND m.user_id IS NOT NULL AND {ADMIN}));   /*GAP:missing*/
@@ -478,13 +489,24 @@ def fn_terms(fn):
              f" WHERE o.oid = {oid} AND a.grantee <> o.proowner) g) = ARRAY[{want}]::text[]")]
 
 
+# the CHECKs of the event table as PostgreSQL gives them back
+EV_CHECKS = {'org_ai_disconnect_events_by': "CHECK (((done_by IS NOT NULL) OR (kind <> 'everyone'::text)))",
+             'org_ai_disconnect_events_connections_ended_check': 'CHECK ((connections_ended >= 0))',
+             'org_ai_disconnect_events_counts': 'CHECK (((people_affected <= connections_ended) AND ((people_affected = 0) = (connections_ended = 0))))',
+             'org_ai_disconnect_events_kind': 'CHECK ((kind = ANY (ARRAY[' + ', '.join(f"'{k}'::text" for k in KINDS) + '])))',
+             'org_ai_disconnect_events_list': 'CHECK (((cardinality(affected) = people_affected) OR (cardinality(affected) = 0)))',
+             'org_ai_disconnect_events_people_affected_check': 'CHECK ((people_affected >= 0))'}
+checks_text = lambda c: '; '.join(f'{k} {v}' for k, v in sorted(c.items()))
+CHECKS_NOW = (f"(SELECT coalesce(string_agg(k.conname::text || ' ' || pg_catalog.pg_get_constraintdef(k.oid), '; ' ORDER BY k.conname::text COLLATE \"C\"), '') FROM pg_catalog.pg_constraint k"
+              f" WHERE k.conrelid = pg_catalog.to_regclass('{EV}') AND k.contype = 'c')")
 closed = lambda t: ("(SELECT c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid)"
                     " AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE a.grantee <> c.relowner)"
                     f" FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('{t}')) IS TRUE")
 POST_TERMS = ([t for fn in FN for t in fn_terms(fn)]
               + [(f'{t[7:]}: row security, no policy, no API role', closed(t)) for t in (EV, T)]
               + [('one notice per event and person', f"EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid = pg_catalog.to_regclass('{T}') AND c.conname = 'org_ai_disconnect_notices_once' AND c.contype = 'u')"),
-                 ('the log accepts the ten events', event_check(EVENTS + [NEW_EVENT]))]
+                 ('the rules of an event row', f'{CHECKS_NOW} = {lit(checks_text(EV_CHECKS))}'),
+                 ('the log accepts the twelve events', event_check(ALL_EVENTS))]
               + READS + [(f'{s} unchanged', body_ok(s, w)) for s, w in DEPS.items()])
 values = lambda terms: ',\n'.join(f'    ({lit(k)}, {c})' for k, c in terms)
 
@@ -504,18 +526,23 @@ MIGRATION = f"""-- =============================================================
 --   none of them. Answers exactly {{ok, disconnected, people}} or {{ok, error}}: not_signed_in, impersonating, invalid_input, not_allowed, rate_limited, busy.
 -- Ends, for everyone in the brokerage who has an account, whatever the role or licence status: claimed authorization requests, codes, tokens and
 --   connections (pending ones too). People connect and approve again. Connections are per account, so a person's use for their own deals ends as well.
+-- Order of the locks: the counter, the brokerage's row (FOR KEY SHARE: only a delete of the brokerage or a FOR UPDATE on it waits), requests, codes,
+--   tokens, connections.
 -- All or nothing: the four deletes, one mcp_call_log row per person (new event '{NEW_EVENT}') and the event row. A row another call holds for longer
 --   than {LOCK_MS // 1000} seconds, or a deadlock, undoes the try; at most {TRIES} tries, none started after {STOP_S} seconds; then 'busy' and nothing changed. At most {PER_HOUR} uses an hour per brokerage.
 -- New table org_ai_disconnect_events. Kept: who, when, how many active connections ended and of how many people. For 90 days also whose (ids only); then
---   the claim empties that list.
--- New table org_ai_disconnect_notices: one row per event and person, with its sending state: every active admin and IT admin, and everybody who
---   lost an active connection. Queued last; an error there is a WARNING and the disconnect stays. The next claim queues what is missing from the event
---   row (events of the last 7 days). Who did it (account e-mail and name) is copied into the admins' rows only, and cleared when the notice is finished.
+--   the claim empties that list. kind says what happened: 'everyone' (this action, the default; done_by is never empty). 'member_removed' and
+--   'member_deactivated' are written by a later migration (BACKLOG-4306), by nothing here; done_by may be empty for them, and nobody is told of them.
+-- New table org_ai_disconnect_notices: one row per event of 'everyone' and person, with its sending state: every active admin and IT admin, and
+--   everybody who lost an active connection. The other two kinds have no notices, and are never counted as events without them.
+--   Queued last; an error there is a WARNING and the disconnect stays. The next claim queues what is missing from the event row (events of the
+--   last 7 days). Who did it (account e-mail and name) is copied into the admins' rows only, and cleared when the notice is finished.
 --   Both tables: row security on, no policy, no privilege for PUBLIC or any API role, TRUNCATE included.
 -- New, service_role only, each refusing any other caller inside: {C}, _done, _gave_up_list, _gave_up_ack. Lease, retry
 --   times and give-up are those of the other security notices. Brokerages take turns; within one its admins come first.
 -- New, no API role: {Q}.
--- Changed: the event CHECK of mcp_call_log accepts one more value. No existing function or column is changed.
+-- Changed: the event CHECK of mcp_call_log accepts three more values: '{NEW_EVENT}', and 'removed_from_org' and 'deactivated_in_org', which the
+--   same later migration writes. No existing function or column is changed.
 -- Applied after {NTV}; nothing of that migration is used.
 -- Locks: lock_timeout 3s; SHARE ROW EXCLUSIVE on organizations (a foreign key), then ACCESS EXCLUSIVE on mcp_call_log for a scan of its rows, both until
 --   commit: tool calls wait. auth.users: no foreign key and no lock.
@@ -527,7 +554,7 @@ SET LOCAL lock_timeout = '3s';
 """ + (check_block('pre4305', PRE_TERMS, f'MIGRATION {V} REFUSED, nothing changed') + '\n' + _s('tables') + TABLES + '\n'
        + _s('who gets a notice (no API role)') + FN[Q] + '\n' + _s('the action') + '-- Intended caller: an active admin or IT admin of the brokerage (broker portal). Every check is inside.\n' + FN[F] + '\n'
        + _s('email job (service_role; every check is inside)') + '\n'.join(FN[f] for f in (C, D, L, A)) + '\n'
-       + _s('the log accepts the new event (last: its lock is the one tool calls wait for)') + swap(EVENTS + [NEW_EVENT]) + '\n'
+       + _s('the log accepts the new event (last: its lock is the one tool calls wait for)') + swap(ALL_EVENTS) + '\n'
        + _s('post-check') + check_block('post4305', POST_TERMS, f'POST-CHECK {V} FAILED'))
 MIG_MD5 = md5(MIGRATION)
 APPLY = (f"-- apply-{V}.sql (generated by {REL}/gen.py; do not hand-edit) marker: pre4305\n-- Migration: {MIG}  file md5 {MIG_MD5}\n"
@@ -542,7 +569,7 @@ RB_PRE = ("DO $pre4305rb$\nDECLARE bad text[] := '{}'; v text; r record; v_event
           "    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));\n"
           "    IF v IS DISTINCT FROM r.want THEN\n      bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);\n    END IF;\n  END LOOP;\n"
           f"  IF EXISTS (SELECT 1 FROM {LEDGER} m WHERE m.version > '{V}') THEN\n    bad := bad || 'a later version is in the ledger: roll it back first'::text;\n  END IF;\n"
-          f"  v_events := (SELECT count(*) FROM {EV});\n  v_logged := (SELECT count(*) FROM {LOG} l WHERE l.event = '{NEW_EVENT}');\n"
+          f"  v_events := (SELECT count(*) FROM {EV});\n  v_logged := (SELECT count(*) FROM {LOG} l WHERE l.event IN ({', '.join(lit(e) for e in NEW_EVENTS)}));\n"
           + RB_USED + "    bad := bad || format('the action was used: %s event(s), %s log row(s); they are the record of it. To stop it, revoke EXECUTE', v_events, v_logged);\n  END IF;\n"
           f"  IF cardinality(bad) > 0 THEN\n    RAISE EXCEPTION 'ROLLBACK {V} REFUSED, nothing changed: %', bad;\n  END IF;\nEND\n$pre4305rb$;\n")
 RB_TERMS = [('the tables and the functions are gone', f"pg_catalog.to_regclass('{T}') IS NULL AND pg_catalog.to_regclass('{EV}') IS NULL"

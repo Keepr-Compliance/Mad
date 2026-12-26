@@ -10,9 +10,9 @@ DO $pre4305rb$
 DECLARE bad text[] := '{}'; v text; r record; v_events bigint; v_logged bigint;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-      ('public._org_ai_disconnect_notice_queue(uuid)', 'ca11d4a872a45f34a953275b888a31b8'),
-      ('public.disconnect_org_ai_apps(uuid)', 'a04d688692f4916fba6565b3cbed21e4'),
-      ('public.org_ai_disconnect_notice_claim(integer)', '586becb51910e7113c07da6ffa80b4a1'),
+      ('public._org_ai_disconnect_notice_queue(uuid)', '3d091c203519b460adf6fd3d65a9e37d'),
+      ('public.disconnect_org_ai_apps(uuid)', 'cef306becf35a0a62154bc794cbd633f'),
+      ('public.org_ai_disconnect_notice_claim(integer)', '153ef875aa092b06217e23948a97e5d4'),
       ('public.org_ai_disconnect_notice_done(uuid,integer,text,text)', 'd2243e201280111d0cd63940235637f8'),
       ('public.org_ai_disconnect_notice_gave_up_list()', '439674cb269535912fe2e52f750bc570'),
       ('public.org_ai_disconnect_notice_gave_up_ack(uuid[])', '40cea20eb1275e628b95632f484ec4c4')) x(fn, want) LOOP
@@ -25,7 +25,7 @@ BEGIN
     bad := bad || 'a later version is in the ledger: roll it back first'::text;
   END IF;
   v_events := (SELECT count(*) FROM public.org_ai_disconnect_events);
-  v_logged := (SELECT count(*) FROM public.mcp_call_log l WHERE l.event = 'org_disconnect');
+  v_logged := (SELECT count(*) FROM public.mcp_call_log l WHERE l.event IN ('org_disconnect', 'removed_from_org', 'deactivated_in_org'));
   IF v_events > 0 OR v_logged > 0 THEN   /*RB:used*/
     bad := bad || format('the action was used: %s event(s), %s log row(s); they are the record of it. To stop it, revoke EXECUTE', v_events, v_logged);
   END IF;

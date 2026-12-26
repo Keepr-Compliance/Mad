@@ -3,7 +3,7 @@
 LIMITED form, a gate BEFORE the committed apply: the new function exists only inside session B's own rolled-back transaction. Session A runs the locking
 statements of approve, exchange, refresh, a tool call and the personal disconnect, cut out of the migrations as they stand, stops after the first lock
 until B waits for it, and goes on. FULL form, AFTER the committed apply: the real functions on both sides.
-The fixture is one invented admin in one invented brokerage. Every file that ends connections names that brokerage by its fixed id and refuses any other."""
+The fixture is two invented admins in one invented brokerage. Every file that ends connections names that brokerage by its fixed id and refuses any other."""
 import base64
 import hashlib
 import json
@@ -14,7 +14,8 @@ import migration as M
 from migration import REL, V, edit, lit, rd
 
 OUT = 'pii-allow-uuid: invented fixture id'
-ID = {k: f'00000000-0000-4305-8101-{n:012d}' for n, k in enumerate(('person', 'org', 'member', 'plan', 'c_live', 'c_other', 'c_pending', 'c_old'), 1)}   # pii-allow-uuid: invented fixture ids, zeros
+ID = {k: f'00000000-0000-4305-8101-{n:012d}' for n, k in enumerate(('person', 'org', 'member', 'plan', 'c_live', 'c_other', 'c_pending', 'c_old', 'person2', 'member2', 'c_second'), 1)}   # pii-allow-uuid: invented fixture ids, zeros
+MAIL2 = 'race-4305b@example.test'      # a second active admin of the brokerage: the one who is removed
 MAIL, SLUG, LIKE = 'race-4305@example.test', 'fx4305race', 'race-%@example.test'
 CLIENT = 'kpr_c_race4305aaaaaaaaaaaaaa'
 RES, REDIR = 'https://race-4305.example.test/api/mcp', 'https://claude.ai/api/mcp/auth_callback'
@@ -31,15 +32,16 @@ CODE_USED, CODE_NEW = _pick('code-used-', 'code-new-')
 TOK_OLD, TOK_LIVE = _pick('rt-expired-', 'rt-live-')
 GUARD = H.HEAD[H.HEAD.index('DO $guard4305$'):]
 NAMES = {'state': 'state-read', 'setup': '0-setup-COMMITS', 'down': '9-teardown-COMMITS',
-         'a-approve': '1a-approve-COMMITS', 'a-exchange': '2a-exchange', 'a-refresh': '3a-refresh', 'a-tool': '4a-tool-call', 'a-personal': '5a-personal-disconnect', 'a-second': '6a-second-press',
-         'b-order': 'b-press-no-second-try', 'b-press': 'b-press', 'b-wrong-tokens': 'b-WRONG-connections-before-tokens', 'b-wrong-requests': 'b-WRONG-connections-before-requests',
-         'f-approve': 'full-1a-approve', 'f-exchange': 'full-2a-exchange', 'f-refresh': 'full-3a-refresh', 'f-tool': 'full-4a-tool-call', 'f-personal': 'full-5a-personal-disconnect', 'f-second': 'full-6a-second-press',
+         'a-approve': '1a-approve-COMMITS', 'a-exchange': '2a-exchange', 'a-refresh': '3a-refresh', 'a-tool': '4a-tool-call', 'a-personal': '5a-personal-disconnect', 'a-second': '6a-second-press', 'a-removal': '7a-admin-removed',
+         'b-order': 'b-press-no-second-try', 'b-press': 'b-press', 'b-wrong-tokens': 'b-WRONG-connections-before-tokens', 'b-wrong-requests': 'b-WRONG-connections-before-requests', 'b-wrong-brokerage': 'b-WRONG-no-brokerage-lock',
+         'f-approve': 'full-1a-approve', 'f-exchange': 'full-2a-exchange', 'f-refresh': 'full-3a-refresh', 'f-tool': 'full-4a-tool-call', 'f-personal': 'full-5a-personal-disconnect', 'f-second': 'full-6a-second-press', 'f-removal': 'full-7a-admin-removed',
          'f-press': 'full-b-press'}
 path = lambda k: f'{REL}/race-4305-{NAMES[k]}.sql'
-PAIRS = [('a-approve', 'b-order'), ('a-exchange', 'b-order'), ('a-refresh', 'b-order'), ('a-tool', 'b-order'), ('a-personal', 'b-press'), ('a-second', 'b-press'),
-         ('a-refresh', 'b-wrong-tokens'), ('a-approve', 'b-wrong-requests')]
-FULL = [(f'f-{x}', 'f-press') for x in ('approve', 'exchange', 'refresh', 'tool', 'personal', 'second')]
-SEND = {'limited': ['state', 'setup', *(k for p in PAIRS for k in p), 'down', 'state'], 'full': ['state', 'setup', *(k for p in FULL for k in p), 'down', 'state']}
+PAIRS_1 = [('a-approve', 'b-order'), ('a-exchange', 'b-order'), ('a-refresh', 'b-order'), ('a-tool', 'b-order'), ('a-personal', 'b-press'), ('a-second', 'b-press')]
+PAIRS_2 = [('a-removal', 'b-order'), ('a-approve', 'b-order'), ('a-refresh', 'b-wrong-tokens'), ('a-approve', 'b-wrong-requests'), ('a-removal', 'b-wrong-brokerage')]
+FULL = [(f'f-{x}', 'f-press') for x in ('approve', 'exchange', 'refresh', 'tool', 'personal', 'second', 'removal')]
+SITTINGS = {'limited-1': PAIRS_1, 'limited-2': PAIRS_2, 'full': FULL}
+SEND = {form: ['state', 'setup', *(k for p in pairs for k in p), 'down', 'state'] for form, pairs in SITTINGS.items()}
 
 # ------------------------------------------------------------------------------------------------ the texts of the other functions, cut out as they stand
 _fn = lambda f, name: M.prosrc(M.stmt_of(rd('supabase/migrations/' + f), name))
@@ -47,6 +49,7 @@ APPROVE = _fn('20270105100000_backlog_4297_ai_connections_enforce.sql', 'mcp_aut
 ENTER = _fn('20270105100000_backlog_4297_ai_connections_enforce.sql', '_mcp_enter')
 EXCHANGE = _fn('20261220200000_backlog_4276_team_connect.sql', 'mcp_exchange_code')
 REFRESH = _fn('20261118190000_backlog_4263_mcp_register_refresh_bounds.sql', 'mcp_refresh')
+GUARD_LAST = rd('supabase/migrations/20261021040000_backlog_4027_idp_roles.sql')
 PERSONAL = _fn('20261112170000_backlog_4238_mcp_oauth_server.sql', '_mcp_disconnect_all_for')
 
 
@@ -81,6 +84,15 @@ STEPS = {   # first lock, then what the function does after it
     'a-personal': (put(cut(PERSONAL, 'DELETE FROM public.mcp_connections c'), p_user_id='v_z'), put(cut(PERSONAL, 'DELETE FROM public.mcp_authorization_requests r'), p_user_id='v_z')),
     'a-second': (f"    v_t := public._mcp_bump('org_disconnect:' || v_o::text, interval '1 hour', {M.PER_HOUR});\n", ''),
 }
+# An active admin is removed: the membership DELETE (its last-admin guard takes the brokerage's row FOR UPDATE), then what BACKLOG-4306's trigger will take:
+# the brokerage's row FOR KEY SHARE, and that person's rows in the action's own order, cut out of the action
+assert 'PERFORM 1 FROM public.organizations o WHERE o.id = OLD.organization_id FOR UPDATE;' in GUARD_LAST and 'BEFORE DELETE' in GUARD_LAST
+_of2 = lambda part: re.sub(r'\s*/\*.*?\*/', '', part).replace('v_members', 'ARRAY[v_z2]')
+# sent as the portal sends it: the other admin's own DELETE under row security. As the owner of the database the guard would take no lock
+_claims = "PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_z, 'role', 'authenticated')::text, true), set_config('request.jwt.claim.sub', v_z::text, true), set_config('request.jwt.claim.role', 'authenticated', true);\n"
+STEPS['a-removal'] = ('    ' + _claims + "    EXECUTE 'SET LOCAL ROLE authenticated';\n    DELETE FROM public.organization_members m WHERE m.id = v_m2 AND m.user_id = v_z2 AND m.organization_id = v_o;\n"
+                      "    GET DIAGNOSTICS v_n = ROW_COUNT;\n    EXECUTE 'RESET ROLE';\n    IF v_n <> 1 THEN RAISE EXCEPTION 'the admin removed % members', v_n; END IF;\n",
+                      _of2(M.S_ORG).replace('p_org', 'v_o') + ''.join(_of2(p) for p in (M.S_REQ, M.S_COD, M.S_TOK, M.S_CON)) + '    DELETE FROM public.mcp_connections c WHERE c.user_id = ANY (ARRAY[v_z2]);\n')
 assert "'org_disconnect:' || p_org::text, interval '1 hour', " in M.FN[M.F]
 _c = lambda: f"  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_z, 'role', 'authenticated')::text, true), set_config('request.jwt.claim.sub', v_z::text, true), set_config('request.jwt.claim.role', 'authenticated', true);\n"
 _conn = {'secret': lit(SECRET), 'client': lit(CLIENT), 'res': lit(RES)}
@@ -91,6 +103,7 @@ REAL = {   # the real call of the full form, and what it must answer
     'f-tool': f"public.mcp_get_status({_conn['secret']}, {hx('at-live')}, {_conn['res']})",
     'f-personal': 'public.mcp_disconnect_all_mine()',
     'f-second': 'public.disconnect_org_ai_apps(v_o)',
+    'f-removal': None,      # no function removes a member: the statements of the limited form, on the committed database
 }
 
 # ------------------------------------------------------------------------------------------------ session B
@@ -98,16 +111,17 @@ _raw = lambda s: edit(s, 'lock_not_available OR deadlock_detected', 'division_by
 B_TEXT = {'b-press': M.FN[M.F], 'b-order': _raw(M.FN[M.F]),
           # the likely wrong builds: the connections first (their tokens go with them); the connections, then the requests, as the personal disconnect
           'b-wrong-tokens': _raw(edit(edit(edit(M.FN[M.F], M.S_COD, ''), M.S_TOK, ''), M.S_CON, M.S_CON)),
+          'b-wrong-brokerage': _raw(edit(M.FN[M.F], M.S_ORG, '')),
           'b-wrong-requests': _raw(edit(edit(M.FN[M.F], M.S_REQ, ''), M.S_EVT, M.S_REQ + M.S_EVT))}
 
 # ------------------------------------------------------------------------------------------------ the fixture
 TOUCHED = ['auth.users', 'public.users', 'public.organizations', 'public.organization_plans', 'public.organization_members', 'public.mcp_oauth_clients', M.REQ, M.CONN, M.COD, M.TOK, M.LOG, 'public.mcp_rate_counters', 'public.ai_app_connect_notices']
-MADE = {'auth.users.id': 1, 'public.organizations.id': 1, 'public.organization_plans.id': 1, 'public.organization_plans.organization_id': 1, 'public.organization_members.id': 1,
-        'public.organization_members.organization_id': 1, 'public.organization_members.user_id': 1, 'public.mcp_authorization_requests.claimed_by': 3, 'public.mcp_connections.id': 4, 'public.mcp_connections.user_id': 4,
-        'public.mcp_authorization_codes.connection_id': 3, 'public.mcp_tokens.connection_id': 5}
-ADDS = {'auth.users': 1, 'public.organizations': 1, 'public.organization_plans': 1, 'public.organization_members': 1, 'public.mcp_oauth_clients': 1, M.REQ: 3, M.CONN: 4, M.COD: 3, M.TOK: 5}
+MADE = {'auth.users.id': 2, 'public.organizations.id': 1, 'public.organization_plans.id': 1, 'public.organization_plans.organization_id': 1, 'public.organization_members.id': 2,
+        'public.organization_members.organization_id': 2, 'public.organization_members.user_id': 2, 'public.mcp_authorization_requests.claimed_by': 3, 'public.mcp_connections.id': 5, 'public.mcp_connections.user_id': 5,
+        'public.mcp_authorization_codes.connection_id': 3, 'public.mcp_tokens.connection_id': 7}
+ADDS = {'auth.users': 2, 'public.organizations': 1, 'public.organization_plans': 1, 'public.organization_members': 2, 'public.mcp_oauth_clients': 1, M.REQ: 3, M.CONN: 5, M.COD: 3, M.TOK: 7}
 js = lambda x: lit(json.dumps(x, separators=(',', ':'), sort_keys=True)) + '::jsonb'
-DECL = ("DECLARE\n" + ''.join(f"  {v} uuid := '{ID[k]}';   -- {OUT}\n" for v, k in (('v_z', 'person'), ('v_o', 'org'), ('v_m', 'member'), ('v_p', 'plan'), ('v_c', 'c_live')))
+DECL = ("DECLARE\n" + ''.join(f"  {v} uuid := '{ID[k]}';   -- {OUT}\n" for v, k in (('v_z', 'person'), ('v_o', 'org'), ('v_m', 'member'), ('v_p', 'plan'), ('v_c', 'c_live'), ('v_z2', 'person2'), ('v_m2', 'member2')))
         + "  v_have jsonb := '{}'; v_pick record; v_row jsonb; v_n bigint; v_k bigint; v_race text[]; v_t text; v_unread text[] := '{}'; v_t0 timestamptz := clock_timestamp();\n")
 IDS = 'ARRAY[' + ', '.join(f"'{i}'::uuid /* {OUT} */" for i in ID.values()) + ']'
 # one scan per table: every uuid column of public, auth.users.id, and in any other schema every column with a foreign key to a table of the fixture
@@ -125,7 +139,7 @@ CENSUS = ("  v_have := '{}';\n  FOR v_pick IN\n"
           "  END LOOP;\n")
 DECLC = DECL + f"  v_ids uuid[] := {IDS};\n"
 COUNTS = 'jsonb_build_object(' + ', '.join(f"'{t}', (SELECT count(*) FROM {t})" for t in TOUCHED) + ')'
-OUTSIDE = f"(SELECT count(*) FROM {M.CONN} c LEFT JOIN auth.users acc ON acc.id = c.user_id WHERE lower(coalesce(acc.email, '')) <> '{MAIL}')"
+OUTSIDE = f"(SELECT count(*) FROM {M.CONN} c LEFT JOIN auth.users acc ON acc.id = c.user_id WHERE lower(coalesce(acc.email, '')) NOT IN ('{MAIL}', '{MAIL2}'))"
 OTHERS = f"ARRAY(SELECT lower(acc.email) FROM auth.users acc WHERE lower(acc.email) LIKE '{LIKE}' ORDER BY 1)"
 
 
@@ -154,7 +168,7 @@ def state():
 
 
 def setup():
-    conn = lambda cid, st, redir, prov, at, act: (f"({lit(ID[cid])}::uuid /* {OUT} */, v_z, '{CLIENT}', '{prov}', 'Race fixture', {redir}, '{RES}', 'mcp:read', v_n, '{st}', {at}, {act})")
+    conn = lambda cid, st, redir, prov, at, act, who='v_z': (f"({lit(ID[cid])}::uuid /* {OUT} */, {who}, '{CLIENT}', '{prov}', 'Race fixture', {redir}, '{RES}', 'mcp:read', v_n, '{st}', {at}, {act})")
     body = (refuse('setup', f'{MINUTE} > 10', 'minute', 'minute % is not in 0 to 10: wait for the next hour', f', {MINUTE}')
             + refuse('setup', f'{HOUR} = 4', 'hour', 'not in the hour of 04 UTC')
             + f"  v_race := {OTHERS};\n" + refuse('setup', 'cardinality(v_race) > 0', 'other', 'the account of a two-session fixture is there, one sitting at a time: %', ', v_race')
@@ -164,16 +178,17 @@ def setup():
             + refuse('setup', f"v_have <> '{{}}'::jsonb OR EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = '{SLUG}') OR EXISTS (SELECT 1 FROM public.mcp_oauth_clients w WHERE w.client_id = '{CLIENT}')", 'exists', 'a fixed id, the slug or the client is already there: %', ', v_have')
             + "  -- triggers off, so nothing else is written. The four token columns are empty text, as the sign-in service writes them\n  SET LOCAL session_replication_role = replica;\n"
               "  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change)\n"
-              f"  VALUES (v_z, '{MAIL}', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{{\"provider\":\"email\"}}', '{{}}', now(), now(), '', '', '', '');\n"
+              f"  VALUES (v_z, '{MAIL}', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{{\"provider\":\"email\"}}', '{{}}', now(), now(), '', '', '', ''),\n"
+              f"         (v_z2, '{MAIL2}', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{{\"provider\":\"email\"}}', '{{}}', now(), now(), '', '', '', '');\n"
               f"  INSERT INTO public.organizations (id, name, slug) VALUES (v_o, 'Fixture 4305 race', '{SLUG}');\n"
               "  INSERT INTO public.organization_plans (id, organization_id, plan_id, feature_overrides) VALUES (v_p, v_o, (SELECT l.id FROM public.plans l WHERE l.tier = 'team' ORDER BY l.sort_order, l.name LIMIT 1), '{}');\n"
-              "  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status) VALUES (v_m, v_o, v_z, 'admin', 'active');\n"
+              "  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status) VALUES (v_m, v_o, v_z, 'admin', 'active'), (v_m2, v_o, v_z2, 'admin', 'active');\n"
               f"  INSERT INTO public.mcp_oauth_clients (client_id, client_name, redirect_uris, ip_sha256) VALUES ('{CLIENT}', 'Race fixture', ARRAY['{REDIR}'], {dig('ip')});\n"
               "  SELECT s.notice_version INTO v_n FROM public.mcp_settings s WHERE s.id;\n"
               "  -- a connection in use; one of another app; one approved and not exchanged, to the same address as the first (dated\n  -- 15 minutes ahead: an approval ends pending ones older than 15 minutes, and the sitting may last that long); one approved an hour ago\n"
               f"  INSERT INTO {M.CONN} (id, user_id, client_id, provider, client_name, redirect_uri, resource, scope, notice_version, status, consented_at, activated_at) VALUES\n    "
               + ',\n    '.join([conn('c_live', 'active', lit(REDIR), 'anthropic', "now() - interval '2 days'", "now() - interval '2 days'"), conn('c_other', 'active', "(SELECT min(w.redirect_uri) FROM public.mcp_redirect_allowlist w WHERE w.provider = 'openai')", 'openai', "now() - interval '1 day'", "now() - interval '1 day'"),
-                                conn('c_pending', 'pending', lit(REDIR), 'anthropic', "now() + interval '15 minutes'", 'NULL'), conn('c_old', 'pending', lit(REDIR), 'anthropic', "now() - interval '1 hour'", 'NULL')]) + ";\n"
+                                conn('c_pending', 'pending', lit(REDIR), 'anthropic', "now() + interval '15 minutes'", 'NULL'), conn('c_old', 'pending', lit(REDIR), 'anthropic', "now() - interval '1 hour'", 'NULL'), conn('c_second', 'active', lit(REDIR), 'anthropic', "now() - interval '3 days'", "now() - interval '3 days'", 'v_z2')]) + ";\n"
               f"  INSERT INTO {M.COD} (code_sha256, connection_id, client_id, redirect_uri, code_challenge, resource, created_at, expires_at, used_at) VALUES\n"
               + ',\n'.join(f"    (sha256({dig(n)}), '{ID[c]}' /* {OUT} */, '{CLIENT}', '{REDIR}', '{CHALLENGE}', '{RES}', {made}, {end}, {used})" for n, c, made, end, used in
                            ((CODE_USED, 'c_live', "now() - interval '2 days'", "now() - interval '2 days' + interval '60 seconds'", "now() - interval '2 days'"), (CODE_NEW, 'c_pending', 'now()', "now() + interval '1 hour'", 'NULL'), ('code-old', 'c_old', "now() - interval '1 hour'", "now() - interval '59 minutes'", 'NULL'))) + ";\n"
@@ -181,7 +196,8 @@ def setup():
               "  SELECT sha256(x.d), x.c, x.kind, s.pepper_version, x.made, x.ends, x.used FROM public.mcp_settings s, (VALUES\n"
               + ',\n'.join(f"    ({dig(n)}, '{ID[c]}'::uuid /* {OUT} */, '{kind}', {made}, {end}, {used})" for n, c, kind, made, end, used in
                            (('at-live', 'c_live', 'access', 'now()', "now() + interval '1 hour'", 'NULL::timestamptz'), (TOK_LIVE, 'c_live', 'refresh', 'now()', "now() + interval '30 days'", 'NULL'),
-                            (TOK_OLD, 'c_live', 'refresh', "now() - interval '32 days'", "now() - interval '2 days'", "now() - interval '2 days'"), ('at-other', 'c_other', 'access', 'now()', "now() + interval '1 hour'", 'NULL'), ('rt-other', 'c_other', 'refresh', 'now()', "now() + interval '30 days'", 'NULL')))
+                            (TOK_OLD, 'c_live', 'refresh', "now() - interval '32 days'", "now() - interval '2 days'", "now() - interval '2 days'"), ('at-other', 'c_other', 'access', 'now()', "now() + interval '1 hour'", 'NULL'), ('rt-other', 'c_other', 'refresh', 'now()', "now() + interval '30 days'", 'NULL'),
+                            ('at-second', 'c_second', 'access', 'now()', "now() + interval '1 hour'", 'NULL'), ('rt-second', 'c_second', 'refresh', 'now()', "now() + interval '30 days'", 'NULL')))
               + ") x(d, c, kind, made, ends, used) WHERE s.id;\n"
               "  -- three requests the person looks at\n"
               f"  INSERT INTO {M.REQ} (id, client_id, redirect_uri, code_challenge, resource, scope, browser_binding_sha256, status, claimed_by, consent_nonce_sha256, expires_at, message_scope_shown, message_scope_generation_shown, access_shown)\n"
@@ -193,7 +209,7 @@ def setup():
 
 
 CHECK_FIX = lambda step: (refuse(f'step {step}', f"NOT EXISTS (SELECT 1 FROM public.organizations g JOIN public.organization_members m ON m.organization_id = g.id JOIN auth.users acc ON acc.id = m.user_id WHERE g.id = v_o AND g.slug = '{SLUG}' AND m.user_id = v_z AND acc.email = '{MAIL}')"
-                                 " OR (SELECT count(*) FROM public.organization_members m WHERE m.organization_id = v_o) <> 1", 'fixture', "the brokerage of the fixed id is not the fixture's")
+                                 " OR (SELECT count(*) FILTER (WHERE m.user_id IN (v_z, v_z2)) * 10 + count(*) FROM public.organization_members m WHERE m.organization_id = v_o) <> 22", 'fixture', "the brokerage of the fixed id is not the fixture's")
                           + refuse(f'step {step}', f'{MINUTE} > 16', 'late', 'minute % is past 16: send the teardown', f', {MINUTE}'))
 LEDGER = lambda step, there: refuse(f'step {step}', f"{'NOT ' if there else ''}EXISTS (SELECT 1 FROM {M.LEDGER} m WHERE m.version = '{V}')", 'form', f"migration {V} is {'not applied: this is the full form' if there else 'applied: send the full form'}")
 SECRET_ON = f"  UPDATE public.mcp_settings SET portal_secret_prev_sha256 = sha256(convert_to('{SECRET}', 'UTF8')), enabled = true, connect_requires_cloud = false WHERE id;\n"
@@ -210,6 +226,8 @@ def side_a(k):
     pre = {'a-approve': f"  v_req_id := {_req};\n" + refuse(f'step {step}', 'v_req_id IS NULL', 'request', 'no request is left')}.get(k, "  SELECT s.pepper_version INTO v_pepper FROM public.mcp_settings s WHERE s.id;\n" if k in ('a-refresh', 'a-exchange') else '')
     pre += f"  v_conn := v_c;\n  v_user := v_z;\n" if k == 'a-refresh' else ''
     body = (LEDGER(step, False) + CHECK_FIX(step) + pre + "  BEGIN\n" + first + WAIT + rest + "    v_t := coalesce(v_t, 'ok');\n  EXCEPTION WHEN OTHERS THEN v_t := SQLSTATE || ' ' || left(SQLERRM, 80);\n  END;\n")
+    if k == 'a-removal':
+        body = body.replace(LEDGER(step, False), '')
     says = [f"Session A; its session B file 1 s later. Runs the locking statements of the {NAMES[k][3:].replace('-COMMITS', '').replace('-', ' ')}, stops after the first lock until B waits, then goes on."]
     if commits:
         return (head(k, says + ['COMMITS one approved request and its connection. Answer (HTTP 200): {"race": "A", "step", "t": "ok", "someone_waited": true}.'], '12s') + "DO $race$\n" + DECL + A_DECL + "BEGIN\n" + body
@@ -218,6 +236,8 @@ def side_a(k):
 
 
 def full_a(k):
+    if REAL[k] is None:
+        return side_a('a-removal').replace(NAMES['a-removal'], NAMES[k]).replace(f"'step', '{NAMES['a-removal'].split('-')[0].upper()}'", f"'step', '{NAMES[k].split('-')[1].upper()}'")
     step = NAMES[k].split('-')[1].upper()
     body = (LEDGER(step, True) + CHECK_FIX(step) + (SECRET_ON if k not in ('f-personal', 'f-second') else '') + _c()
             + f"  BEGIN\n    v_row := to_jsonb({REAL[k]});\n    v_t := CASE WHEN v_row ->> 'ok' = 'true' THEN 'ok' ELSE left(v_row::text, 200) END;\n" + WAIT + "  EXCEPTION WHEN OTHERS THEN v_t := SQLSTATE || ' ' || left(SQLERRM, 80);\n  END;\n")
@@ -227,7 +247,7 @@ def full_a(k):
 
 B_END = (f"  v_t0 := clock_timestamp();\n  BEGIN\n    v_row := public.disconnect_org_ai_apps(v_o);\n    v_t := 'ok';\n  EXCEPTION WHEN OTHERS THEN v_t := SQLSTATE;\n  END;\n"
          "  RAISE EXCEPTION 'RACE-B-ANSWER %', jsonb_build_object('build', v_build, 't', v_t, 'answer', v_row, 'press_s', round(extract(epoch FROM clock_timestamp() - v_t0)::numeric, 2),\n"
-         f"    'left', (SELECT count(*) FROM {M.CONN} c WHERE c.user_id = v_z), 'outside', {OUTSIDE},\n"
+         f"    'left', (SELECT count(*) FROM {M.CONN} c WHERE c.user_id IN (v_z, v_z2)), 'outside', {OUTSIDE},\n"
          f"    'body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{M.SIGS[M.F]}')));\n")
 
 
@@ -235,6 +255,7 @@ def side_b(k):
     full = k == 'f-press'
     said = {'b-press': 'the function as committed in the migration', 'b-order': 'the same steps without the second try, so that a wrong order cannot hide behind it', 'f-press': 'the committed function',
             'b-wrong-tokens': 'WRONG ON PURPOSE: connections before codes and tokens, no second try. Exactly one of the two sessions must answer 40P01',
+            'b-wrong-brokerage': 'WRONG ON PURPOSE: without the lock on the brokerage, no second try. Exactly one of the two sessions must answer 40P01',
             'b-wrong-requests': 'WRONG ON PURPOSE: connections before requests, no second try. It must leave the connection that A approved ("left": 1)'}[k]
     body = LEDGER('B', full) + CHECK_FIX('B') + f"  v_build := '{k}';\n"
     if not full:
@@ -248,11 +269,11 @@ def side_b(k):
 
 # after k approvals (0 to 2) the hour-old pending connection is gone and k new ones are there, each with its code
 AFTER = (f"  v_k := (SELECT count(*) FROM {M.REQ} q WHERE q.claimed_by = v_z AND q.status = 'approved');\n"
-         f"  v_row := {js(MADE)} || jsonb_build_object('public.mcp_connections.id', 4 - least(v_k, 1), 'public.mcp_connections.user_id', 4 + v_k - least(v_k, 1), 'public.mcp_authorization_codes.connection_id', 3 - least(v_k, 1));\n")
-DELETES = [(M.TOK, f'x.connection_id IN (SELECT c.id FROM {M.CONN} c WHERE c.user_id = v_z)', '5'), (M.COD, f'x.connection_id IN (SELECT c.id FROM {M.CONN} c WHERE c.user_id = v_z)', '3 + v_k - least(v_k, 1)'),
-           (M.CONN, 'x.user_id = v_z', '4 + v_k - least(v_k, 1)'), (M.REQ, f"x.claimed_by = v_z AND x.client_id = '{CLIENT}'", '3'), ('public.mcp_oauth_clients', f"x.client_id = '{CLIENT}'", '1'),
-           ('public.organization_members', 'x.id = v_m AND x.user_id = v_z AND x.organization_id = v_o', '1'), ('public.organization_plans', 'x.id = v_p AND x.organization_id = v_o', '1'),
-           ('public.organizations', f"x.id = v_o AND x.slug = '{SLUG}'", '1'), ('auth.users', f"x.id = v_z AND x.email = '{MAIL}'", '1')]
+         f"  v_row := {js(MADE)} || jsonb_build_object('public.mcp_connections.id', 5 - least(v_k, 1), 'public.mcp_connections.user_id', 5 + v_k - least(v_k, 1), 'public.mcp_authorization_codes.connection_id', 3 - least(v_k, 1));\n")
+DELETES = [(M.TOK, f'x.connection_id IN (SELECT c.id FROM {M.CONN} c WHERE c.user_id IN (v_z, v_z2))', '7'), (M.COD, f'x.connection_id IN (SELECT c.id FROM {M.CONN} c WHERE c.user_id = v_z)', '3 + v_k - least(v_k, 1)'),
+           (M.CONN, 'x.user_id IN (v_z, v_z2)', '5 + v_k - least(v_k, 1)'), (M.REQ, f"x.claimed_by = v_z AND x.client_id = '{CLIENT}'", '3'), ('public.mcp_oauth_clients', f"x.client_id = '{CLIENT}'", '1'),
+           ('public.organization_members', '(x.id, x.user_id) IN ((v_m, v_z), (v_m2, v_z2)) AND x.organization_id = v_o', '2'), ('public.organization_plans', 'x.id = v_p AND x.organization_id = v_o', '1'),
+           ('public.organizations', f"x.id = v_o AND x.slug = '{SLUG}'", '1'), ('auth.users', f"(x.id, x.email::text) IN ((v_z, '{MAIL}'), (v_z2, '{MAIL2}'))", '2')]
 
 
 def down():
@@ -270,14 +291,14 @@ def down():
 def files():
     out = {path('state'): state(), path('setup'): setup(), path('down'): down()}
     out.update({path(k): side_a(k) for k in STEPS})
-    out.update({path(k): side_b(k) for k in ('b-order', 'b-press', 'b-wrong-tokens', 'b-wrong-requests', 'f-press')})
+    out.update({path(k): side_b(k) for k in ('b-order', 'b-press', 'b-wrong-tokens', 'b-wrong-requests', 'b-wrong-brokerage', 'f-press')})
     out.update({path(k): full_a(k) for k in REAL})
     return out
 
 
 def sends(show):
-    for form, when in (('limited', 'BEFORE the apply'), ('full', 'AFTER the apply, before any production card')):
-        print(f'-- two sessions, {form} form, {when}: {len(SEND[form])} sends')
+    for form, when in (('limited-1', 'BEFORE the apply'), ('limited-2', 'BEFORE the apply, another hour than the first'), ('full', 'AFTER the apply, before any production card')):
+        print(f'-- two sessions, {form}, {when}: {len(SEND[form])} sends')
         for k in SEND[form]:
             show(path(k))
 
@@ -294,7 +315,7 @@ def problems(files):
         own = re.sub(r'(?m)--.*$|/\*(?!RACE).*?\*/', '', re.sub(r'(?s)\$(m|f)\$.*?\$\1\$', "''", t))
         if 'public.disconnect_org_ai_apps(v_o)' in own and (f"v_o uuid := '{ID['org']}'" not in own or '/*RACE:fixture*/' not in own):
             bad.append(f"{path(k)}: calls the action for something other than the fixture's brokerage")
-        if re.search(r'(?i)disconnect_org_|org_ai_apps', own.replace('public.disconnect_org_ai_apps(v_o)', '').replace(M.SIGS[M.F], '')) or len(re.findall(r'\bv_o\s*:=|\bv_z\s*:=|INTO\s+v_[oz]\b', own)):
+        if re.search(r'(?i)disconnect_org_|org_ai_apps', own.replace('public.disconnect_org_ai_apps(v_o)', '').replace(M.SIGS[M.F], '')) or len(re.findall(r'\bv_o\s*:=|\bv_z2?\s*:=|INTO\s+v_(?:o|z2?)\b', own)):
             bad.append(f"{path(k)}: calls the action for something other than the fixture's brokerage")
         if set(re.findall(r'(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', own)) - set(ID.values()) - {'00000000-0000-0000-0000-000000000000'}:
             bad.append(f'{path(k)}: names a fixed id that is not of the fixture')
@@ -313,7 +334,7 @@ def problems(files):
             bad.append(f'{path(k)}: has no time check')
     if any(f'/*RACE:{m}*/' not in files[path('setup')] for m in ('minute', 'hour', 'other', 'exists', 'made')) or any(f"{c}" not in files[path('setup')] for c in ('confirmation_token', 'recovery_token', 'email_change_token_new')):
         bad.append(f"{path('setup')}: a check or a token column is missing")
-    if len(SEND['limited']) > 20 or len(SEND['full']) > 20:
+    if any(len(x) > 20 for x in SEND.values()):
         bad.append('race: more than 20 sends in a sitting')
     return bad
 
@@ -366,7 +387,7 @@ def answers(text):
     return out
 
 
-def judge(text, form='limited'):
+def judge(text, form='limited-1'):
     """every answer of a sitting, in send order"""
     if form not in SEND:
         return [f'no such form: {form}'], []
@@ -374,7 +395,7 @@ def judge(text, form='limited'):
         got, bad, lines = answers(text), [], []
     except ValueError as x:
         return [f'unreadable answer: {x}'], []
-    pairs = PAIRS if form == 'limited' else FULL
+    pairs = SITTINGS[form]
     want = ['state', 'setup done'] + ['A', 'B'] * len(pairs) + ['teardown done', 'state']
     if [n for n, _ in got] != want:
         return [f'answers {[n for n, _ in got]}, expected {want} (send order)'], []
@@ -398,8 +419,8 @@ def judge(text, form='limited'):
         need(y.get('body') == body, f'{say}: the build under test was not in place')
         need(x.get('someone_waited') is True, f'{say}: B did not wait for A: the pair shows nothing; send both again')
         done += ka == 'a-approve'
-        ok = {'ok': True, 'disconnected': 2, 'people': 1}
-        if kb == 'b-wrong-tokens':
+        ok = {'ok': True, 'disconnected': 3, 'people': 2}
+        if kb in ('b-wrong-tokens', 'b-wrong-brokerage'):
             need([str(x.get('t'))[:5], y.get('t')].count('40P01') == 1, f'{say}: not exactly one 40P01: the pair cannot see a wrong order')
         elif kb == 'b-wrong-requests':
             need(x.get('t') == 'ok' and y.get('t') == 'ok' and y.get('left') == 1, f'{say}: the wrong order did not leave the approved connection: the pair is blind')
@@ -412,15 +433,15 @@ def judge(text, form='limited'):
 def selftest():
     """the judge on planted answers"""
     def sitting(form):
-        pairs = PAIRS if form == 'limited' else FULL
+        pairs = SITTINGS[form]
         c0 = {t: 7 for t in TOUCHED}
         st = {'race': 'state', 'clean': True, 'race_accounts': [], 'outside_connections': 5, 'action_there': form == 'full', 'counts': c0}
         out = [('', st), ('', {'race': 'setup done', 'counts': {t: 7 + ADDS.get(t, 0) for t in TOUCHED}, 'outside_connections': 5})]
         for ka, kb in pairs:
-            wt, wr = kb == 'b-wrong-tokens', kb == 'b-wrong-requests'
+            wt, wr = kb in ('b-wrong-tokens', 'b-wrong-brokerage'), kb == 'b-wrong-requests'
             x = {'step': NAMES[ka].split('-')[1 if ka[0] == 'f' else 0].upper(), 't': 'ok', 'someone_waited': True}
             out.append(('', {'race': 'A', **x}) if ka == 'a-approve' else ('A', x))
-            out.append(('B', {'build': kb, 't': '40P01' if wt else 'ok', 'answer': None if wt else {'ok': True, 'disconnected': 2, 'people': 1}, 'press_s': 1.1, 'left': 5 if wt else 1 if wr else 0, 'outside': 5,
+            out.append(('B', {'build': kb, 't': '40P01' if wt else 'ok', 'answer': None if wt else {'ok': True, 'disconnected': 3, 'people': 2}, 'press_s': 1.1, 'left': 5 if wt else 1 if wr else 0, 'outside': 5,
                               'body': M.FN_MD5[M.F] if kb in ('b-press', 'f-press') else M.md5(M.prosrc(B_TEXT[kb]))}))
         return out + [('', {'race': 'teardown done', 'counts': c0, 'outside_connections': 5}), ('', st)]
     text = lambda s: ''.join(json.dumps({'message': f'ERROR: P0001: RACE-{n}-ANSWER {json.dumps(a)}\nCONTEXT: x'}) + '\n' if n else json.dumps([{'answer': a}]) + '\n' for n, a in s)
@@ -432,6 +453,8 @@ def selftest():
                         ('another build in place', alter(7, body='0')), ('connections of others changed', alter(5, outside=4)), ('a row left behind', alter(len(s) - 1, counts={**s[0][1]['counts'], M.CONN: 8})),
                         ('an answer missing', text(s[:-1])), ('the account still there', alter(len(s) - 1, clean=False, race_accounts=[MAIL])), ('the other form', alter(0, action_there=form != 'full'))):
             yield bool(judge(t, form)[0]), f'race judge, {form}: refuses: {what}'
-        if form == 'limited':
-            yield bool(judge(alter(15, t='ok', answer={'ok': True, 'disconnected': 2, 'people': 1}), form)[0]), 'race judge: refuses: no deadlock in the wrong order'
-            yield bool(judge(alter(17, left=0), form)[0]), 'race judge: refuses: nothing left in the other wrong order'
+        if form == 'limited-2':
+            pos = {kb: 3 + 2 * n for n, (_, kb) in enumerate(SITTINGS[form])}
+            for i, what in ((pos['b-wrong-tokens'], 'tokens'), (pos['b-wrong-brokerage'], 'the brokerage')):
+                yield bool(judge(alter(i, t='ok', answer={'ok': True, 'disconnected': 3, 'people': 2}), form)[0]), f'race judge: refuses: no deadlock in the wrong order ({what})'
+            yield bool(judge(alter(pos['b-wrong-requests'], left=0), form)[0]), 'race judge: refuses: nothing left in the other wrong order'

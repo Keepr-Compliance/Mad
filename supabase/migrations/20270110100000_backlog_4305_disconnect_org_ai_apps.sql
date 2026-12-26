@@ -7,18 +7,23 @@
 --   none of them. Answers exactly {ok, disconnected, people} or {ok, error}: not_signed_in, impersonating, invalid_input, not_allowed, rate_limited, busy.
 -- Ends, for everyone in the brokerage who has an account, whatever the role or licence status: claimed authorization requests, codes, tokens and
 --   connections (pending ones too). People connect and approve again. Connections are per account, so a person's use for their own deals ends as well.
+-- Order of the locks: the counter, the brokerage's row (FOR KEY SHARE: only a delete of the brokerage or a FOR UPDATE on it waits), requests, codes,
+--   tokens, connections.
 -- All or nothing: the four deletes, one mcp_call_log row per person (new event 'org_disconnect') and the event row. A row another call holds for longer
 --   than 2 seconds, or a deadlock, undoes the try; at most 3 tries, none started after 5 seconds; then 'busy' and nothing changed. At most 10 uses an hour per brokerage.
 -- New table org_ai_disconnect_events. Kept: who, when, how many active connections ended and of how many people. For 90 days also whose (ids only); then
---   the claim empties that list.
--- New table org_ai_disconnect_notices: one row per event and person, with its sending state: every active admin and IT admin, and everybody who
---   lost an active connection. Queued last; an error there is a WARNING and the disconnect stays. The next claim queues what is missing from the event
---   row (events of the last 7 days). Who did it (account e-mail and name) is copied into the admins' rows only, and cleared when the notice is finished.
+--   the claim empties that list. kind says what happened: 'everyone' (this action, the default; done_by is never empty). 'member_removed' and
+--   'member_deactivated' are written by a later migration (BACKLOG-4306), by nothing here; done_by may be empty for them, and nobody is told of them.
+-- New table org_ai_disconnect_notices: one row per event of 'everyone' and person, with its sending state: every active admin and IT admin, and
+--   everybody who lost an active connection. The other two kinds have no notices, and are never counted as events without them.
+--   Queued last; an error there is a WARNING and the disconnect stays. The next claim queues what is missing from the event row (events of the
+--   last 7 days). Who did it (account e-mail and name) is copied into the admins' rows only, and cleared when the notice is finished.
 --   Both tables: row security on, no policy, no privilege for PUBLIC or any API role, TRUNCATE included.
 -- New, service_role only, each refusing any other caller inside: org_ai_disconnect_notice_claim, _done, _gave_up_list, _gave_up_ack. Lease, retry
 --   times and give-up are those of the other security notices. Brokerages take turns; within one its admins come first.
 -- New, no API role: _org_ai_disconnect_notice_queue.
--- Changed: the event CHECK of mcp_call_log accepts one more value. No existing function or column is changed.
+-- Changed: the event CHECK of mcp_call_log accepts three more values: 'org_disconnect', and 'removed_from_org' and 'deactivated_in_org', which the
+--   same later migration writes. No existing function or column is changed.
 -- Applied after 20270109100000; nothing of that migration is used.
 -- Locks: lock_timeout 3s; SHARE ROW EXCLUSIVE on organizations (a foreign key), then ACCESS EXCLUSIVE on mcp_call_log for a scan of its rows, both until
 --   commit: tool calls wait. auth.users: no foreign key and no lock.
@@ -64,13 +69,16 @@ $pre4305$;
 CREATE TABLE public.org_ai_disconnect_events (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id   uuid NOT NULL REFERENCES public.organizations (id) ON DELETE CASCADE,
-  done_by           uuid NOT NULL,
+  kind              text NOT NULL DEFAULT 'everyone',
+  done_by           uuid NULL,
   done_at           timestamptz NOT NULL DEFAULT now(),
   connections_ended integer NOT NULL CHECK (connections_ended >= 0),
   people_affected   integer NOT NULL CHECK (people_affected >= 0),
   affected          uuid[] NOT NULL,
+  CONSTRAINT org_ai_disconnect_events_kind CHECK (kind IN ('everyone', 'member_removed', 'member_deactivated')),
+  CONSTRAINT org_ai_disconnect_events_by CHECK (done_by IS NOT NULL OR kind <> 'everyone'),
   CONSTRAINT org_ai_disconnect_events_counts CHECK (people_affected <= connections_ended AND (people_affected = 0) = (connections_ended = 0)),
-  CONSTRAINT org_ai_disconnect_events_list CHECK (cardinality(affected) IN (people_affected, 0))
+  CONSTRAINT org_ai_disconnect_events_list CHECK (cardinality(affected) = people_affected OR cardinality(affected) = 0)
 );
 CREATE INDEX org_ai_disconnect_events_org_idx ON public.org_ai_disconnect_events (organization_id, done_at);
 ALTER TABLE public.org_ai_disconnect_events ENABLE ROW LEVEL SECURITY;
@@ -129,6 +137,7 @@ BEGIN
     LEFT JOIN auth.users acc ON acc.id = v.done_by
     LEFT JOIN public.users p ON p.id = v.done_by
    WHERE v.id = p_event
+     AND v.kind = 'everyone'   /*TO:kind*/
   ON CONFLICT (event_id, user_id) DO NOTHING;   /*TO:once*/
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
@@ -186,7 +195,9 @@ BEGIN
       ELSIF v_bump IS DISTINCT FROM 'ok' THEN
         RAISE EXCEPTION USING ERRCODE = 'lock_not_available', MESSAGE = 'another call holds the counter';
       END IF;
-      -- the order of approve (request, connection), exchange (code, connection, tokens) and refresh (token, connection). The rows those
+      -- the brokerage's row before anybody's connections: removing an active admin holds it first too (_guard_last_admin)
+      PERFORM 1 FROM public.organizations o WHERE o.id = p_org FOR KEY SHARE;   /*LOCK:brokerage*/
+      -- then the order of approve (request, connection), exchange (code, connection, tokens) and refresh (token, connection). The rows those
       -- calls hold first come first here too: the unused code, the live refresh token
       DELETE FROM public.mcp_authorization_requests r WHERE r.claimed_by = ANY (v_members);   /*END:requests*/
       PERFORM 1 FROM public.mcp_authorization_codes k
@@ -244,12 +255,13 @@ BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
     RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
-  -- an event whose notices could not be written with it: queue them now, from the people stored on it. One event per block, so one
+  -- an event of 'everyone' whose notices could not be written with it: queue them now, from the people stored on it. One event per block, so one
   -- failure never stops the rest (each brokerage's oldest first, then each one's second)
   FOR v_event IN SELECT q.id
                    FROM (SELECT v.id, v.done_at, row_number() OVER (PARTITION BY v.organization_id ORDER BY v.done_at, v.id) AS turn
                            FROM public.org_ai_disconnect_events v
                           WHERE v.done_at > now() - interval '7 days'   /*BACKSTOP:window*/
+                            AND v.kind = 'everyone'   /*BACKSTOP:kind*/
                             AND NOT EXISTS (SELECT 1 FROM public.org_ai_disconnect_notices n WHERE n.event_id = v.id)) q
                   ORDER BY q.turn, q.done_at, q.id LIMIT 100 LOOP
     BEGIN
@@ -258,11 +270,12 @@ BEGIN
       RAISE WARNING 'org_ai_disconnect_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
     END;
   END LOOP;
-  -- events that still have no notice although there is somebody to tell: the sender reports a number above 0
+  -- events of 'everyone' that still have no notice although there is somebody to tell: the sender reports a number above 0
   SELECT count(*) INTO v_missing
     FROM public.org_ai_disconnect_events v
    WHERE v.done_at > now() - interval '7 days'
      AND NOT EXISTS (SELECT 1 FROM public.org_ai_disconnect_notices n WHERE n.event_id = v.id)
+     AND v.kind = 'everyone'   /*GAP:kind*/
      AND (cardinality(v.affected) > 0
           OR EXISTS (SELECT 1 FROM public.organization_members m
                       WHERE m.organization_id = v.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin') AND public.member_status_grants_access(m.license_status)));   /*GAP:missing*/
@@ -421,20 +434,20 @@ GRANT EXECUTE ON FUNCTION public.org_ai_disconnect_notice_gave_up_ack(uuid[]) TO
 -- ============================================================================ the log accepts the new event (last: its lock is the one tool calls wait for)
 ALTER TABLE public.mcp_call_log DROP CONSTRAINT mcp_call_log_event_check;
 ALTER TABLE public.mcp_call_log ADD CONSTRAINT mcp_call_log_event_check
-  CHECK (event IN ('call', 'refresh_reuse', 'code_replay', 'code_replay_refused', 'code_rejected', 'disconnect', 'disconnect_all', 'cloud_off', 'reconnect_replaced', 'org_disconnect'));
+  CHECK (event IN ('call', 'refresh_reuse', 'code_replay', 'code_replay_refused', 'code_rejected', 'disconnect', 'disconnect_all', 'cloud_off', 'reconnect_replaced', 'org_disconnect', 'removed_from_org', 'deactivated_in_org'));
 
 -- ============================================================================ post-check
 DO $post4305$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('_org_ai_disconnect_notice_queue body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)')) IS NOT DISTINCT FROM 'ca11d4a872a45f34a953275b888a31b8'),
+    ('_org_ai_disconnect_notice_queue body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)')) IS NOT DISTINCT FROM '3d091c203519b460adf6fd3d65a9e37d'),
     ('_org_ai_disconnect_notice_queue owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)')) IS TRUE),
     ('_org_ai_disconnect_notice_queue exact grants', pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)') AND a.grantee <> o.proowner) g) = ARRAY[]::text[]),
-    ('disconnect_org_ai_apps body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)')) IS NOT DISTINCT FROM 'a04d688692f4916fba6565b3cbed21e4'),
+    ('disconnect_org_ai_apps body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)')) IS NOT DISTINCT FROM 'cef306becf35a0a62154bc794cbd633f'),
     ('disconnect_org_ai_apps owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)')) IS TRUE),
     ('disconnect_org_ai_apps exact grants', pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)') AND a.grantee <> o.proowner) g) = ARRAY['authenticated:EXECUTE']::text[]),
-    ('org_ai_disconnect_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)')) IS NOT DISTINCT FROM '586becb51910e7113c07da6ffa80b4a1'),
+    ('org_ai_disconnect_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)')) IS NOT DISTINCT FROM '153ef875aa092b06217e23948a97e5d4'),
     ('org_ai_disconnect_notice_claim owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)')) IS TRUE),
     ('org_ai_disconnect_notice_claim exact grants', pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
     ('org_ai_disconnect_notice_done body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM 'd2243e201280111d0cd63940235637f8'),
@@ -449,7 +462,8 @@ BEGIN
     ('org_ai_disconnect_events: row security, no policy, no API role', (SELECT c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE a.grantee <> c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.org_ai_disconnect_events')) IS TRUE),
     ('org_ai_disconnect_notices: row security, no policy, no API role', (SELECT c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE a.grantee <> c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.org_ai_disconnect_notices')) IS TRUE),
     ('one notice per event and person', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid = pg_catalog.to_regclass('public.org_ai_disconnect_notices') AND c.conname = 'org_ai_disconnect_notices_once' AND c.contype = 'u')),
-    ('the log accepts the ten events', (SELECT count(*) = 1 AND bool_and(k.convalidated AND pg_catalog.pg_get_constraintdef(k.oid) = 'CHECK ((event = ANY (ARRAY[''call''::text, ''refresh_reuse''::text, ''code_replay''::text, ''code_replay_refused''::text, ''code_rejected''::text, ''disconnect''::text, ''disconnect_all''::text, ''cloud_off''::text, ''reconnect_replaced''::text, ''org_disconnect''::text])))') FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.mcp_call_log') AND k.conname = 'mcp_call_log_event_check' AND k.contype = 'c')),
+    ('the rules of an event row', (SELECT coalesce(string_agg(k.conname::text || ' ' || pg_catalog.pg_get_constraintdef(k.oid), '; ' ORDER BY k.conname::text COLLATE "C"), '') FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.org_ai_disconnect_events') AND k.contype = 'c') = 'org_ai_disconnect_events_by CHECK (((done_by IS NOT NULL) OR (kind <> ''everyone''::text))); org_ai_disconnect_events_connections_ended_check CHECK ((connections_ended >= 0)); org_ai_disconnect_events_counts CHECK (((people_affected <= connections_ended) AND ((people_affected = 0) = (connections_ended = 0)))); org_ai_disconnect_events_kind CHECK ((kind = ANY (ARRAY[''everyone''::text, ''member_removed''::text, ''member_deactivated''::text]))); org_ai_disconnect_events_list CHECK (((cardinality(affected) = people_affected) OR (cardinality(affected) = 0))); org_ai_disconnect_events_people_affected_check CHECK ((people_affected >= 0))'),
+    ('the log accepts the twelve events', (SELECT count(*) = 1 AND bool_and(k.convalidated AND pg_catalog.pg_get_constraintdef(k.oid) = 'CHECK ((event = ANY (ARRAY[''call''::text, ''refresh_reuse''::text, ''code_replay''::text, ''code_replay_refused''::text, ''code_rejected''::text, ''disconnect''::text, ''disconnect_all''::text, ''cloud_off''::text, ''reconnect_replaced''::text, ''org_disconnect''::text, ''removed_from_org''::text, ''deactivated_in_org''::text])))') FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.mcp_call_log') AND k.conname = 'mcp_call_log_event_check' AND k.contype = 'c')),
     ('the request columns', NOT EXISTS (SELECT 1 FROM (VALUES ('claimed_by', 'uuid')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.mcp_authorization_requests') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
     ('the code columns', NOT EXISTS (SELECT 1 FROM (VALUES ('code_sha256', 'bytea'), ('connection_id', 'uuid'), ('used_at', 'timestamp with time zone')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.mcp_authorization_codes') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
     ('the token columns', NOT EXISTS (SELECT 1 FROM (VALUES ('token_sha256', 'bytea'), ('connection_id', 'uuid'), ('kind', 'text'), ('used_at', 'timestamp with time zone'), ('expires_at', 'timestamp with time zone')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.mcp_tokens') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
