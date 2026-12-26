@@ -83,3 +83,16 @@ for (const [path, Page, saysStill] of PAGES) {
     expect(document.body.innerHTML.toLowerCase()).not.toContain('crafted');
   });
 }
+
+const BUILT_IN = ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf'];
+for (const [path, Page] of PAGES.filter(([p]) => p !== '/auth/desktop/callback')) {
+  // An unknown code shows no error box. The built-in names are unknown codes.
+  it.each(['not_a_code', ...BUILT_IN])(`${path}?error=%s: the page, without an error box`, async (code) => {
+    for (const user of [null, { id: 'user-a' }]) {
+      await open(Page, `error=${code}`, '', user);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: /with Microsoft/ })).toBeTruthy();
+      cleanup();
+    }
+  });
+}
