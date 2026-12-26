@@ -14,6 +14,7 @@ import { createServerClient, type SetAllCookies } from '@supabase/ssr';
 import { isBareAuthTokenCookie, safeAuthErrorInfo } from '@/lib/supabase/cookie-guard';
 import { requiredPermissionsFor } from '@/lib/route-permissions';
 import { safeNextPath } from '@/lib/auth/safeNextPath';
+import { isFailedSignIn } from '@/lib/auth/failedSignIn';
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({
@@ -21,6 +22,13 @@ export async function middleware(request: NextRequest) {
       headers: request.headers,
     },
   });
+
+  // BACKLOG-4303: the sign-in callback writes the new session itself, and its
+  // cookies must be the only ones on the response. Before the client below:
+  // creating it already starts a refresh of a session that is about to expire.
+  if (request.nextUrl.pathname === '/auth/callback') {
+    return response;
+  }
 
   // The last cookies + headers Supabase asked for. Each write covers every
   // cookie of the session, because getAll sees the names of earlier writes.
@@ -116,8 +124,9 @@ export async function middleware(request: NextRequest) {
       }
     }
 
-    // Redirect authenticated internal users from login page to dashboard
-    if (isAuthRoute && user) {
+    // Redirect authenticated internal users from login page to dashboard,
+    // except after a failed sign-in: the page then shows the error (BACKLOG-4303).
+    if (isAuthRoute && user && !isFailedSignIn(request.nextUrl.searchParams.get('error'))) {
       const { data: internalRole } = await supabase
         .from('internal_roles')
         .select('role_id')
