@@ -323,6 +323,45 @@ BEGIN
   END;
   RETURN t;
 END $h$;
+-- what is installed while a unit runs, so that its mutation is proven to have taken effect: the replaced and mutated functions
+-- (body, owner, which API roles may execute them), the one-computer switch, whether the readers' role skips row security, and
+-- the md5 of the migration and rollback statements this unit ran
+CREATE FUNCTION pg_temp.state(mig text[], rb text[]) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT jsonb_build_object(
+    'fns', (SELECT jsonb_object_agg(p.proname::text, jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'execute',
+              (SELECT coalesce(jsonb_agg(x ORDER BY x), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'public', 'service_role']) x WHERE has_function_privilege(x::name, p.oid, 'EXECUTE'))))
+              FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text = ANY (ARRAY['_mcp_r_list_deal_messages', '_mcp_r_get_message', 'cloud_blob_erase_scrub', 'web_list_deal_messages', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_upsert_messages'])),
+    'one_computer', (SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id),
+    'reader_skips_row_security', (SELECT r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader'),
+    'migration_statements', md5(array_to_string(mig, chr(10))), 'rollback_statements', md5(array_to_string(rb, chr(10))))
+$h$;
+-- how many rows of person o exist (u NULL), or are visible to the readers' role with the claims of person u; no function of the
+-- product is called: this is row security alone
+CREATE FUNCTION pg_temp.rows_of(o text, u text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE q text; r jsonb;
+BEGIN
+  q := (SELECT 'SELECT jsonb_build_object(' || string_agg(format('%L, (SELECT count(*) FROM public.%I z WHERE z.owner_user_id = %L::uuid)', y.k, y.tb, pg_temp.s(o)), ', ') || ')'
+          FROM (VALUES ('deals', 'cloud_deals'), ('messages', 'cloud_messages'), ('links', 'cloud_message_links'), ('files', 'cloud_message_files')) y(k, tb));
+  IF u IS NULL THEN
+    EXECUTE q INTO r;
+  ELSE
+    r := pg_temp.j(pg_temp.call_as(pg_temp.f(u), q, 'mcp_reader'));
+  END IF;
+  RETURN r;
+END $h$;
+-- what the two readers give AG for BC's deal and message, and what stands between them
+CREATE FUNCTION pg_temp.cross_read() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE a jsonb; g jsonb;
+BEGIN
+  a := pg_temp.list_m('AG', 'DB');
+  g := pg_temp.get_m('AG', 'MB1');
+  RETURN jsonb_build_object(
+    'list_reader_messages_of_the_other_person', CASE WHEN a ? 'messages' THEN to_jsonb(jsonb_array_length(a -> 'messages')) ELSE a END,
+    'get_reader_body_of_the_other_person', CASE WHEN g ? 'message' THEN g #> '{message,body_text}' ELSE g END,
+    'other_persons_rows_that_exist', pg_temp.rows_of('BC', NULL),
+    'other_persons_rows_the_reader_role_sees', pg_temp.rows_of('BC', 'AG'),
+    'own_rows_the_reader_role_sees', pg_temp.rows_of('AG', 'AG'));
+END $h$;
 CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;
 INSERT INTO pg_temp.t_sql (k, v) VALUES
 ('mig', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$DO $pre4294p2$
@@ -2151,9 +2190,10 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'), (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -2164,7 +2204,7 @@ BEGIN
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -2175,6 +2215,10 @@ BEGIN
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -2456,9 +2500,123 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -2469,7 +2627,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -2480,6 +2638,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -2763,9 +2925,124 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -2776,7 +3053,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -2787,6 +3064,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -3068,9 +3349,123 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF false THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -3081,7 +3476,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -3092,6 +3487,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -3373,9 +3772,123 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF v_on THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -3386,7 +3899,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -3397,6 +3910,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -3678,9 +4195,123 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -3691,7 +4322,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -3702,6 +4333,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -3777,9 +4412,20 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4294-p2*/
+BEGIN
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+  -- which computer saved a row is no reason to remove it: no table is read or written here, whatever the switches say
+  RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO authenticated;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -3790,7 +4436,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -3801,6 +4447,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -3851,14 +4501,15 @@ CREATE FUNCTION pg_temp.u_m_reader_callable() RETURNS jsonb LANGUAGE plpgsql AS 
 DECLARE res jsonb := '{}'; s0 text; s1 text; a jsonb; b jsonb; applied text; t text; n bigint;
 BEGIN
   -- the migration refuses when an erase run has already scrubbed rows; then it runs (as committed, or with this unit's change)
-  t := pg_temp.with_run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;$m$]::text[], 'live', '{"rows_scrubbed": 3}'::jsonb, true);
+  t := pg_temp.with_run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT CREATE ON SCHEMA public TO mcp_reader;$m$, $m$SET ROLE mcp_reader;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[], 'live', '{"rows_scrubbed": 3}'::jsonb, true);
   res := res || jsonb_build_object('C_pre_refuses_scrubbed', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20270108100000 REFUSED%already scrubbed%', left((t)::text, 900)));
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;$m$]::text[]);
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT CREATE ON SCHEMA public TO mcp_reader;$m$, $m$SET ROLE mcp_reader;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT CREATE ON SCHEMA public TO mcp_reader;$m$, $m$SET ROLE mcp_reader;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -3869,7 +4520,7 @@ BEGIN
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -3880,6 +4531,10 @@ BEGIN
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -3947,9 +4602,16 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_install_inactive(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._cloud_install_inactive(p_owner uuid, p_install uuid) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path = '' AS $f$
+BEGIN
+  RETURN false AND coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)          /*INACTIVE:switch*/
+         AND (SELECT s.active_install_id FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner)
+             IS DISTINCT FROM p_install;                                                                  /*INACTIVE:distinct*/
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_install_inactive(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -3960,7 +4622,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_install_inactive(uuid, uuid
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -3971,6 +4633,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_install_inactive(uuid, uuid
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -4026,9 +4692,10 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$UPDATE public.cloud_release_switches SET one_computer = false WHERE id;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$UPDATE public.cloud_release_switches SET one_computer = false WHERE id;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -4039,7 +4706,7 @@ BEGIN
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -4050,6 +4717,10 @@ BEGIN
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -4441,9 +5112,178 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4271-sw*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+        v_msg uuid; v_mtrunc boolean; v_rej text[] := '{}'; v_field text[] := '{}'; v_created timestamptz;
+        v_key timestamptz; v_new boolean;                                                         /*SW:vars*/
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- per row, before any write: a refusal reason, or '' (accepted). Same reasons and order as before: an invalid value,
+  -- then a review-queue row, then a text without a thread key. A refused row writes nothing.
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    v_rej := v_rej || CASE WHEN v_bad IS NOT NULL THEN 'invalid_value'                                  /*MSG:values*/
+                           WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'review_queue_not_accepted'   /*MSG:noqueue*/
+                           WHEN v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN 'thread_key_required'
+                           ELSE '' END;
+    v_field := v_field || coalesce(v_bad, '');
+  END LOOP;
+  -- the accepted messages in key order (owner, install, kind, local_message_id): the missing ones are inserted in that
+  -- order with their full content at version 1, from the first accepted row of each key in the call; then every
+  -- accepted message of the call is locked in that order. The deal is locked first, above.
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
+                                     body_text, body_truncated, participants, thread_key, sent_at, received_at, scope_reason, version)
+  SELECT v_uid, p_source_install_id, k.kind, k.local_id, k.channel, k.direction, k.subject,
+         left(k.body, 1000000), coalesce(char_length(k.body) > 1000000, false), k.participants, k.thread_key,
+         k.sent_at, k.received_at, 'none', 1                                                     /*SCOPE:none*/
+    FROM (SELECT DISTINCT ON (e.value ->> 'channel_kind', e.value ->> 'local_id')
+                 e.value ->> 'channel_kind' AS kind, e.value ->> 'local_id' AS local_id, e.value ->> 'channel' AS channel,
+                 e.value ->> 'direction' AS direction, e.value ->> 'subject' AS subject, e.value ->> 'body_text' AS body,
+                 CASE WHEN jsonb_typeof(e.value -> 'participants') = 'null' THEN NULL ELSE e.value -> 'participants' END AS participants,
+                 e.value ->> 'thread_key' AS thread_key,
+                 (e.value ->> 'sent_at')::timestamptz AS sent_at, (e.value ->> 'received_at')::timestamptz AS received_at
+            FROM jsonb_array_elements(p_rows) WITH ORDINALITY e(value, n)
+           WHERE v_rej[e.n] = ''                                                                  /*MSG:accepted_only*/
+           ORDER BY e.value ->> 'channel_kind', e.value ->> 'local_id', e.n) k
+   ORDER BY k.kind, k.local_id
+  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/
+  PERFORM 1 FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e.value ->> 'channel_kind', e.value ->> 'local_id'
+                                                    FROM jsonb_array_elements(p_rows) WITH ORDINALITY e(value, n) WHERE v_rej[e.n] = '')
+   ORDER BY m.channel_kind, m.local_message_id
+   FOR UPDATE;                                                                                    /*MSG:keyorder_lock*/
+  i := 0;
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    i := i + 1;
+    v_kind := r ->> 'channel_kind';
+    IF v_rej[i] = 'invalid_value' THEN                                                       /*MSG:values_answer*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_field[i]);
+      CONTINUE;
+    END IF;
+    IF v_rej[i] <> '' THEN                                                                   /*MSG:refused_answer*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', v_rej[i]);
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    -- a message deleted and committed by another transaction after the key-order insert found it is inserted again here,
+    -- with its full content (so the content update below does not write it a second time)
+    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
+                                       body_text, body_truncated, participants, thread_key, sent_at, received_at, scope_reason, version)
+    VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'channel', r ->> 'direction', r ->> 'subject', v_body, v_trunc,
+            CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END, r ->> 'thread_key',
+            (r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz, 'none', 1)       /*MSG:vanished*/
+    ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT m.id, m.created_at INTO v_msg, v_created FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+       AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id' FOR UPDATE;      /*MSG:message*/
+    -- the link's sort key: the message's time as it stands after this row (the row's times on every applied path; an
+    -- unchanged or conflicting row writes no link)
+    v_key := coalesce((r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz, v_created);   /*SORT:key*/
+    v_new := false;
+    SELECT * INTO cur FROM public.cloud_message_links
+     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/
+    IF cur.id IS NULL THEN                                                                     /*MSG:newlink*/
+      -- a new link: one INSERT with every field at version 1. The message lock above serialises the link inserts of a
+      -- message, so the conflict arm is a guard only: it falls back to the existing link and the decision below.
+      INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source,
+             link_confidence, match_reason, linked_at, link_origin, link_state, hidden_from_export, source_updated_at,
+             content_hash, version, sort_at)
+      VALUES (v_uid, v_msg, v_deal, r ->> 'local_link_id', r ->> 'link_source', (r ->> 'link_confidence')::double precision,
+              r ->> 'match_reason', (r ->> 'linked_at')::timestamptz, coalesce(r ->> 'link_origin', 'link'), v_state,
+              (r ->> 'hidden_from_export')::boolean, (r ->> 'source_updated_at')::timestamptz, r ->> 'content_hash', 1, v_key)
+      ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING
+      RETURNING * INTO cur;                                                                    /*MSG:newlink_insert*/
+      v_new := cur.id IS NOT NULL;
+      IF NOT v_new THEN
+        SELECT * INTO cur FROM public.cloud_message_links
+         WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                  /*MSG:link_again*/
+      END IF;
+    END IF;
+    v_status := CASE WHEN v_new THEN 'applied'
+                     ELSE public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint) END;
+    IF v_status = 'applied' AND NOT v_new THEN
+      UPDATE public.cloud_message_links SET
+        local_link_id = r ->> 'local_link_id',
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL,
+        sort_at = v_key                                                                          /*SORT:link_update*/
+       WHERE id = cur.id RETURNING * INTO cur;
+    END IF;
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_messages m SET
+        channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        version = m.version + 1, updated_at = now(), removed_at = NULL
+       WHERE m.id = v_msg
+         AND (m.removed_at IS NOT NULL
+              OR (m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at)
+                 IS DISTINCT FROM (r ->> 'channel', r ->> 'direction', r ->> 'subject', v_body, v_trunc,
+                                   CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+                                   r ->> 'thread_key', (r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz));   /*MSG:content*/
+    END IF;
+    SELECT m.body_truncated INTO v_mtrunc FROM public.cloud_messages m WHERE m.id = v_msg;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', v_mtrunc);
+  END LOOP;
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -4454,7 +5294,7 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, 
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -4465,6 +5305,10 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, 
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -4520,9 +5364,10 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig:M_pre_scrubbed_ignored'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig:M_pre_scrubbed_ignored'), (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -4533,7 +5378,7 @@ BEGIN
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -4544,6 +5389,10 @@ BEGIN
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));
@@ -4599,9 +5448,10 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'), (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_live_ignored')));
   -- C5: which functions still name the active computer; who may execute the three
   res := res || jsonb_build_object('C_names_active', pg_temp.pass((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id') = ARRAY['_cloud_files_upload_open', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_claim_install', 'get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_files', 'set_my_cloud_message_scope']::text[], left(((SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text COLLATE "C"), ARRAY[]::text[]) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'active_install_id'))::text, 900)));
-  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(('privileges')::text, 900)));
+  res := res || jsonb_build_object('C_grants', pg_temp.pass(has_function_privilege('public', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamptz,uuid,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public._mcp_r_get_message(uuid,integer,boolean)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('public', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('anon', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('authenticated', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = false AND has_function_privilege('service_role', 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure, 'EXECUTE') = true, left(((SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y))::text, 900)));
   -- C1 to C3: the old computer's deal and messages, read directly; the key stays in the answer
   a := pg_temp.list_m('AG', 'DA');
   res := res || jsonb_build_object('C_list_flag', pg_temp.pass(a -> 'messages_hidden' = 'false'::jsonb, left((a -> 'messages_hidden')::text, 900)));
@@ -4612,7 +5462,7 @@ BEGIN
   res := res || jsonb_build_object('C_get_body', pg_temp.pass(a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf', left((left(a::text, 300))::text, 900)));
   -- C4: the same through the web pages' functions and through the AI connection
   a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));
-  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((coalesce(pg_temp.lbl(a -> 'result'), a))::text, 900)));
+  res := res || jsonb_build_object('C_web_list', pg_temp.pass(a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error'))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));
   res := res || jsonb_build_object('C_web_get', pg_temp.pass(a #>> '{result,message,body_text}' = 'Body of TA2.', left((left(a::text, 300))::text, 900)));
   a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));
@@ -4623,6 +5473,10 @@ BEGIN
   res := res || jsonb_build_object('C_owner_list', pg_temp.pass(pg_temp.list_m('AG', 'DB') = '{"not_found": true}'::jsonb AND pg_temp.list_m('BC', 'DA') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA')))::text, 900)));
   res := res || jsonb_build_object('C_owner_get', pg_temp.pass(pg_temp.get_m('AG', 'MB1') = '{"not_found": true}'::jsonb AND pg_temp.get_m('BC', 'MA1') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1')))::text, 900)));
   res := res || jsonb_build_object('C_owner_own', pg_temp.pass(pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '["MB1", "TB2"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.', left((pg_temp.list_m('BC', 'DB'))::text, 900)));
+  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person
+  res := res || jsonb_build_object('C_row_security', pg_temp.pass(pg_temp.rows_of('BC', NULL) = '{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb AND pg_temp.rows_of('BC', 'AG') = '{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL), left((jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG')))::text, 900)));
+  res := res || jsonb_build_object('C_reader_bound', pg_temp.pass((SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')) AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass)) AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_deals_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{authenticated}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_deals') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_messages_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_messages') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_links_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_links') AND (SELECT count(*) = 1 AND bool_and(y.policyname = 'cloud_message_files_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{mcp_reader}' AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = 'cloud_message_files'), left(((SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('_mcp_r_list_deal_messages', '_mcp_r_get_message')))::text, 900)));
+  res := res || jsonb_build_object('_cross', pg_temp.cross_read());
   -- C11: what stays unread
   res := res || jsonb_build_object('C_removed_deal', pg_temp.pass(pg_temp.list_m('AG', 'DR') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MR') = '{"not_found": true}'::jsonb, left((jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR')))::text, 900)));
   res := res || jsonb_build_object('C_removed_link', pg_temp.pass(NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = '{"not_found": true}'::jsonb AND pg_temp.get_m('AG', 'MX') #> '{message,deals}' = jsonb_build_array(jsonb_build_object('deal_id', pg_temp.s('DA2'), 'review_state', 'linked', 'hidden_from_export', false)), left((jsonb_build_array(pg_temp.lbl(pg_temp.list_m('AG', 'DA')), pg_temp.get_m('AG', 'MT'), pg_temp.get_m('AG', 'MX') #> '{message,deals}'))::text, 900)));

@@ -189,10 +189,15 @@ def static_problems(files, readme=None):
     names = H.check_names()
     if any(len(set(x)) != len(x) for x in [re.findall(r"jsonb_build_object\('([A-Z]\w+)', pg_temp\.pass", b) for b in H.CHECK_BODY.values()]):
         bad.append('duplicate check names')
-    for u, (call, _, red) in H.mutations().items():
+    clean = H.expected_state()
+    for u, (call, extra, red, stay) in H.mutations().items():
         here = H.check_names(H.CALLS[call][0])
-        bad += [f'{u}: names a check its call does not make: {c}' for c in red if c not in here]
-    bad += [f'no mutation turns {c} red' for c in names if c not in UNMUTATED and not any(c in r for _, _, r in H.mutations().values())]
+        bad += [f'{u}: names a check its call does not make: {c}' for c in [*red, *stay] if c not in here]
+        if H.expected_state(extra) == clean:
+            bad.append(f'{u}: changes nothing that a unit reports, so its answer could not prove that it applied')
+        if not red and not stay or set(red) & set(stay) or not all(red.values()):
+            bad.append(f'{u}: proves nothing, contradicts itself, or gives no reason for a red')
+    bad += [f'no mutation turns {c} red' for c in names if c not in UNMUTATED and not any(c in x[2] for x in H.mutations().values())]
     bad += [f'README: {c} is not listed under the checks without a mutation' for c in UNMUTATED if f'`{c}`' not in readme]
     sec = readme.split(SECTION, 1)[1].split('\n## ', 1)[0] if SECTION in readme else ''
     bad += [f'README: the section "{SECTION}" does not name {t}' for t in sorted(written_tables(files)) if t.replace('public.', '') not in sec]
@@ -217,6 +222,12 @@ def answers(text):
     return out, bad
 
 
+def state_diff(have, want):
+    flat = lambda s: {**{k: v for k, v in s.items() if k != 'fns'}, **{f'{f}.{k}': v for f, x in (s.get('fns') or {}).items() for k, v in x.items()}}
+    a, b = flat(have), flat(want)
+    return ', '.join(f'{k} is {a.get(k)}, expected {b.get(k)}' for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k))[:400]
+
+
 def judge(text, only=None):
     muts = H.mutations()
     calls, bad = answers(text)
@@ -236,7 +247,18 @@ def judge(text, only=None):
             else:
                 if got.get('T_applied') != 'PASS':
                     bad.append(f'{call} {u}: the variant did not apply ({str(got.get("T_applied"))[:120]})')
-                bad += [f'{call} {u}: {c} ' + ('stayed green (not a control)' if got.get(c) == 'PASS' else 'missing') for c in muts[u][2] if got.get(c) in ('PASS', None)]
+                for c, why in muts[u][2].items():
+                    if got.get(c) in ('PASS', None):
+                        bad.append(f'{call} {u}: {c} ' + ('stayed green (not a control)' if got.get(c) == 'PASS' else 'missing'))
+                    elif why not in str(got[c]):
+                        bad.append(f'{call} {u}: {c} went red for another reason than {why!r}: {str(got[c])[:200]}')
+                bad += [f'{call} {u}: {c} must stay green: {str(got.get(c, "missing"))[:200]}' for c in muts[u][3] if got.get(c) != 'PASS']
+            if isinstance(got, dict):
+                want = H.expected_state('' if u == 'clean' else muts[u][1])
+                have = got.get('_state')
+                if have != want:
+                    bad.append(f'{call} {u}: ' + ('says nothing about what was installed' if not isinstance(have, dict) else 'THE MUTATION DID NOT APPLY: the unit found what the clean unit finds' if have == H.expected_state()
+                                                  else f'found something else installed than its texts say: {state_diff(have, want)}'))
     return bad
 
 
@@ -293,23 +315,29 @@ def selftest(green_ok=False):
         nonlocal wrong
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what)
-    good = {c: {'clean': {n: 'PASS' for n in names[c]}, **{u: {n: 'FAIL: x' if n in muts[u][2] else 'PASS' for n in names[c]} for u in H.group(c)}} for c in H.CALLS}
+    good = {c: {'clean': {**{n: 'PASS' for n in names[c]}, '_state': H.expected_state()},
+                **{u: {**{n: 'FAIL: x ' + muts[u][2][n] if n in muts[u][2] else 'PASS' for n in names[c]}, '_state': H.expected_state(muts[u][1])} for u in H.group(c)}} for c in H.CALLS}
     wrap = lambda calls, m=M.MIG_MD5: ''.join(json.dumps({'message': f'ERROR: P0001: {MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': m}, 'units': u})}) + '\nHTTP 400\n' for c, u in calls.items())
     c1, u1 = 'c1', H.group('c1')[0]
     but = lambda c, u, v: {**good, c: {**good[c], u: v}}
     for what, text, only, red in [
             ('a good answer', wrap(good), None, False), ('s0 alone, as s0', wrap({'s0': good['s0']}), 's0', False), ('s0 alone, as every call', wrap({'s0': good['s0']}), None, True),
             ('another migration md5', wrap(good, '0' * 32), None, True), ('a clean check red', wrap(but('c2', 'clean', {**good['c2']['clean'], 'C_owner_list': 'FAIL: x'})), None, True),
-            ('a mutation that stays green', wrap(but(c1, u1, {n: 'PASS' for n in names[c1]})), None, not green_ok),
+            ('a mutation that stays green', wrap(but(c1, u1, {**good[c1][u1], **{n: 'PASS' for n in names[c1]}})), None, not green_ok),
             ('a variant that did not apply', wrap(but(c1, u1, {**good[c1][u1], 'T_applied': 'FAIL: ERR'})), None, True), ('a unit errored', wrap(but(c1, u1, 'ERROR 42601 x')), None, True),
+            ('a mutation that did not apply', wrap(but(c1, u1, {**good[c1][u1], '_state': H.expected_state()})), None, True),
+            ('a unit that does not say what was installed', wrap(but(c1, u1, {k: v for k, v in good[c1][u1].items() if k != '_state'})), None, True),
+            ('a clean unit that found another body', wrap(but(c1, 'clean', {**good[c1]['clean'], '_state': H.expected_state(muts[u1][1])})), None, True),
+            ('a red for another reason', wrap(but(c1, u1, {**good[c1][u1], 'C_list_rows': 'FAIL: ERR 42501'})), None, True),
+            ('a check that must stay green went red', wrap(but('c2', 'M_owner_list', {**good['c2']['M_owner_list'], 'C_owner_list': 'FAIL: x'})), None, True),
             ('a unit skipped', wrap(but(c1, u1, 'SKIPPED: the call had run 20 s')), None, True),
-            ('a check missing', wrap(but(c1, 'clean', {n: 'PASS' for n in names[c1][1:]})), None, True), ('HTTP 200', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True),
+            ('a check missing', wrap(but(c1, 'clean', {**{n: 'PASS' for n in names[c1][1:]}, '_state': H.expected_state()})), None, True), ('HTTP 200', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True),
             ('the same call twice', wrap(good) + wrap({'s0': good['s0']}), None, True)]:
         say(bool(judge(text, only)) == red, f'judge: {what}')
     one = [(c, u, n) for c in H.CALLS for u in H.group(c) for n in muts[u][2]]
     say(all(judge(wrap(but(c, u, {**good[c][u], n: 'PASS'}))) for c, u, n in one), f'judge: each named check alone staying green is caught ({len(one)} plants)')
     # every mutation applied: the first line it puts there, or the first line it takes away
-    for u, (_, extra, _) in muts.items():
+    for u, (_, extra, _, _) in muts.items():
         if isinstance(extra, dict):
             (key, text), = extra.items()
             ref = M.MIGRATION if key == 'mig' else M.ROLLBACK

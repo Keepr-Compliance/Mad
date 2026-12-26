@@ -323,6 +323,45 @@ BEGIN
   END;
   RETURN t;
 END $h$;
+-- what is installed while a unit runs, so that its mutation is proven to have taken effect: the replaced and mutated functions
+-- (body, owner, which API roles may execute them), the one-computer switch, whether the readers' role skips row security, and
+-- the md5 of the migration and rollback statements this unit ran
+CREATE FUNCTION pg_temp.state(mig text[], rb text[]) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT jsonb_build_object(
+    'fns', (SELECT jsonb_object_agg(p.proname::text, jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'execute',
+              (SELECT coalesce(jsonb_agg(x ORDER BY x), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'public', 'service_role']) x WHERE has_function_privilege(x::name, p.oid, 'EXECUTE'))))
+              FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text = ANY (ARRAY['_mcp_r_list_deal_messages', '_mcp_r_get_message', 'cloud_blob_erase_scrub', 'web_list_deal_messages', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_upsert_messages'])),
+    'one_computer', (SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id),
+    'reader_skips_row_security', (SELECT r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader'),
+    'migration_statements', md5(array_to_string(mig, chr(10))), 'rollback_statements', md5(array_to_string(rb, chr(10))))
+$h$;
+-- how many rows of person o exist (u NULL), or are visible to the readers' role with the claims of person u; no function of the
+-- product is called: this is row security alone
+CREATE FUNCTION pg_temp.rows_of(o text, u text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE q text; r jsonb;
+BEGIN
+  q := (SELECT 'SELECT jsonb_build_object(' || string_agg(format('%L, (SELECT count(*) FROM public.%I z WHERE z.owner_user_id = %L::uuid)', y.k, y.tb, pg_temp.s(o)), ', ') || ')'
+          FROM (VALUES ('deals', 'cloud_deals'), ('messages', 'cloud_messages'), ('links', 'cloud_message_links'), ('files', 'cloud_message_files')) y(k, tb));
+  IF u IS NULL THEN
+    EXECUTE q INTO r;
+  ELSE
+    r := pg_temp.j(pg_temp.call_as(pg_temp.f(u), q, 'mcp_reader'));
+  END IF;
+  RETURN r;
+END $h$;
+-- what the two readers give AG for BC's deal and message, and what stands between them
+CREATE FUNCTION pg_temp.cross_read() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE a jsonb; g jsonb;
+BEGIN
+  a := pg_temp.list_m('AG', 'DB');
+  g := pg_temp.get_m('AG', 'MB1');
+  RETURN jsonb_build_object(
+    'list_reader_messages_of_the_other_person', CASE WHEN a ? 'messages' THEN to_jsonb(jsonb_array_length(a -> 'messages')) ELSE a END,
+    'get_reader_body_of_the_other_person', CASE WHEN g ? 'message' THEN g #> '{message,body_text}' ELSE g END,
+    'other_persons_rows_that_exist', pg_temp.rows_of('BC', NULL),
+    'other_persons_rows_the_reader_role_sees', pg_temp.rows_of('BC', 'AG'),
+    'own_rows_the_reader_role_sees', pg_temp.rows_of('AG', 'AG'));
+END $h$;
 CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;
 INSERT INTO pg_temp.t_sql (k, v) VALUES
 ('mig', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$DO $pre4294p2$
@@ -1427,6 +1466,7 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'), (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C8: a whole live run, then another one a day later: the old computer's rows stay; what was removed goes (C9)
   s0 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
   a := pg_temp.job();
@@ -1435,13 +1475,13 @@ BEGIN
   PERFORM pg_temp.day_passes();
   a := pg_temp.job();
   s1 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
-  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_array(s0, s1, a))::text, 900)));
-  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((n)::text, 900)));
+  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('before', s0, 'after', s1, 'rows', pg_temp.lbl(pg_temp.list_m('AG', 'DA')), 'job', a))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((jsonb_build_object('removed_before', n, 'still_there', EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT'))))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.set_my_cloud_files(%L::uuid, %L::uuid, false)', pg_temp.s('AG'), pg_temp.s('IB')));
   n := (SELECT count(*) FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1') AND y.removed_at IS NOT NULL);
   PERFORM pg_temp.day_passes();
   b := pg_temp.job();
-  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_array(a, n, b))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_object('still_there', EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')), 'off', a, 'removed_before', n))::text, 900)));
   -- "Delete them" (the old computer's copy), then its deals deleted for good: every message of that computer goes, MN stays
   a := pg_temp.as_user('AG', format('SELECT public.cloud_delete_install(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s('IA')));
   b := (SELECT jsonb_agg(pg_temp.as_user('AG', format('SELECT public.cloud_purge_deal_now(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s(x))) ->> 'status') FROM unnest(ARRAY['DA', 'DA2', 'DR']) x);
@@ -1683,6 +1723,120 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C8: a whole live run, then another one a day later: the old computer's rows stay; what was removed goes (C9)
   s0 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
   a := pg_temp.job();
@@ -1691,13 +1845,13 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid,
   PERFORM pg_temp.day_passes();
   a := pg_temp.job();
   s1 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
-  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_array(s0, s1, a))::text, 900)));
-  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((n)::text, 900)));
+  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('before', s0, 'after', s1, 'rows', pg_temp.lbl(pg_temp.list_m('AG', 'DA')), 'job', a))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((jsonb_build_object('removed_before', n, 'still_there', EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT'))))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.set_my_cloud_files(%L::uuid, %L::uuid, false)', pg_temp.s('AG'), pg_temp.s('IB')));
   n := (SELECT count(*) FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1') AND y.removed_at IS NOT NULL);
   PERFORM pg_temp.day_passes();
   b := pg_temp.job();
-  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_array(a, n, b))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_object('still_there', EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')), 'off', a, 'removed_before', n))::text, 900)));
   -- "Delete them" (the old computer's copy), then its deals deleted for good: every message of that computer goes, MN stays
   a := pg_temp.as_user('AG', format('SELECT public.cloud_delete_install(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s('IA')));
   b := (SELECT jsonb_agg(pg_temp.as_user('AG', format('SELECT public.cloud_purge_deal_now(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s(x))) ->> 'status') FROM unnest(ARRAY['DA', 'DA2', 'DR']) x);
@@ -2073,6 +2227,187 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  v_link uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_link integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+  v_trim jsonb := '{}'::jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_link FROM (
+      SELECT 1 FROM public.cloud_message_links l WHERE l.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_message_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_message_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- first: people over a lowered attachment limit lose their oldest online copies (the blobs fenced here are listed
+    -- below, in this run). An error undoes the trim only and is counted, and the erase goes on; a statement timeout is
+    -- not caught here, so the trim keeps a time budget of its own.
+    BEGIN
+      v_trim := public._cloud_files_trim(p_limit);                                           /*TRIM:call*/
+    EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/
+      v_trim := jsonb_build_object('trim_errors', 1);
+    END;
+
+    -- a. messages removed more than 24 h ago (rows another call holds are skipped)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first, their blobs fenced
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    -- re-checked inside the DELETE: a message written again since it was selected is kept (its links and files go
+    -- with it by their keys)
+    PERFORM 1;
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- b. links removed more than 24 h ago (whatever their message's state; they hold no content)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_link FROM (
+      SELECT l.id FROM public.cloud_message_links l
+       WHERE l.removed_at < v_cut                                                            /*HARD:links_age*/
+       ORDER BY l.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    DELETE FROM public.cloud_message_links l WHERE l.id = ANY (v_link) AND l.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_link = ROW_COUNT;
+
+    -- c. file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_message_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- d. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- e. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)  /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- f. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- g. owners whose live messages (or their live files) belong to a computer that is not the active one, by the
+  -- message's own computer; oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m
+                    WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                      AND m.source_install_id IS DISTINCT FROM s.active_install_id)                 /*OWNERS:message_install*/
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := v_trim || jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
+    'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C8: a whole live run, then another one a day later: the old computer's rows stay; what was removed goes (C9)
   s0 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
   a := pg_temp.job();
@@ -2081,13 +2416,13 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, in
   PERFORM pg_temp.day_passes();
   a := pg_temp.job();
   s1 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
-  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_array(s0, s1, a))::text, 900)));
-  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((n)::text, 900)));
+  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('before', s0, 'after', s1, 'rows', pg_temp.lbl(pg_temp.list_m('AG', 'DA')), 'job', a))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((jsonb_build_object('removed_before', n, 'still_there', EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT'))))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.set_my_cloud_files(%L::uuid, %L::uuid, false)', pg_temp.s('AG'), pg_temp.s('IB')));
   n := (SELECT count(*) FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1') AND y.removed_at IS NOT NULL);
   PERFORM pg_temp.day_passes();
   b := pg_temp.job();
-  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_array(a, n, b))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_object('still_there', EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')), 'off', a, 'removed_before', n))::text, 900)));
   -- "Delete them" (the old computer's copy), then its deals deleted for good: every message of that computer goes, MN stays
   a := pg_temp.as_user('AG', format('SELECT public.cloud_delete_install(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s('IA')));
   b := (SELECT jsonb_agg(pg_temp.as_user('AG', format('SELECT public.cloud_purge_deal_now(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s(x))) ->> 'status') FROM unnest(ARRAY['DA', 'DA2', 'DR']) x);
@@ -2463,6 +2798,187 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('_state', pg_temp.state((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  v_link uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_link integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+  v_trim jsonb := '{}'::jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_link FROM (
+      SELECT 1 FROM public.cloud_message_links l WHERE l.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_message_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_message_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- first: people over a lowered attachment limit lose their oldest online copies (the blobs fenced here are listed
+    -- below, in this run). An error undoes the trim only and is counted, and the erase goes on; a statement timeout is
+    -- not caught here, so the trim keeps a time budget of its own.
+    BEGIN
+      v_trim := public._cloud_files_trim(p_limit);                                           /*TRIM:call*/
+    EXCEPTION WHEN OTHERS THEN                                                                /*TRIM:unit*/
+      v_trim := jsonb_build_object('trim_errors', 1);
+    END;
+
+    -- a. messages removed more than 24 h ago (rows another call holds are skipped)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first, their blobs fenced
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    -- re-checked inside the DELETE: a message written again since it was selected is kept (its links and files go
+    -- with it by their keys)
+    DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- b. links removed more than 24 h ago (whatever their message's state; they hold no content)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_link FROM (
+      SELECT l.id FROM public.cloud_message_links l
+       WHERE l.removed_at < v_cut                                                            /*HARD:links_age*/
+       ORDER BY l.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    DELETE FROM public.cloud_message_links l WHERE l.id = ANY (v_link) AND l.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_link = ROW_COUNT;
+
+    -- c. file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      PERFORM 1;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- d. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- e. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)  /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- f. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- g. owners whose live messages (or their live files) belong to a computer that is not the active one, by the
+  -- message's own computer; oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m
+                    WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                      AND m.source_install_id IS DISTINCT FROM s.active_install_id)                 /*OWNERS:message_install*/
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := v_trim || jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
+    'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;$m$]::text[], (SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
   -- C8: a whole live run, then another one a day later: the old computer's rows stay; what was removed goes (C9)
   s0 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
   a := pg_temp.job();
@@ -2471,13 +2987,13 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, in
   PERFORM pg_temp.day_passes();
   a := pg_temp.job();
   s1 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);
-  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_array(s0, s1, a))::text, 900)));
-  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((n)::text, 900)));
+  res := res || jsonb_build_object('C_job_keeps', pg_temp.pass(a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '["MA1", "MA3R", "TA2"]'::jsonb, left((jsonb_build_object('before', s0, 'after', s1, 'rows', pg_temp.lbl(pg_temp.list_m('AG', 'DA')), 'job', a))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_message', pg_temp.pass(n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')), left((jsonb_build_object('removed_before', n, 'still_there', EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT'))))::text, 900)));
   a := pg_temp.as_user('AG', format('SELECT public.set_my_cloud_files(%L::uuid, %L::uuid, false)', pg_temp.s('AG'), pg_temp.s('IB')));
   n := (SELECT count(*) FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1') AND y.removed_at IS NOT NULL);
   PERFORM pg_temp.day_passes();
   b := pg_temp.job();
-  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_array(a, n, b))::text, 900)));
+  res := res || jsonb_build_object('C_job_erases_file', pg_temp.pass(a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL), left((jsonb_build_object('still_there', EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')), 'off', a, 'removed_before', n))::text, 900)));
   -- "Delete them" (the old computer's copy), then its deals deleted for good: every message of that computer goes, MN stays
   a := pg_temp.as_user('AG', format('SELECT public.cloud_delete_install(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s('IA')));
   b := (SELECT jsonb_agg(pg_temp.as_user('AG', format('SELECT public.cloud_purge_deal_now(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s(x))) ->> 'status') FROM unnest(ARRAY['DA', 'DA2', 'DR']) x);

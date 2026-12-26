@@ -4,7 +4,12 @@ What is run is the SQL text of the functions, not a re-telling of it: the deal l
 query, the row picks of the earlier erase step and the two refusal conditions are cut out of the statements (committed or
 mutated) and executed by SQLite on a small copy of the harness's fixture. Around them, a few lines of Python follow the
 functions' control flow: the entitlement test, the order of the steps, the web wrapper, the erase job's claim, the
-computer rule, and the GRANT lines. Those lines are a port written by the author of the SQL and can share a misunderstanding.
+computer rule, row security on the readers' role, and which GRANT takes effect. Those lines are a port written by the author of
+the SQL and can share a misunderstanding.
+
+It did, until 2026-12-25: the model had no row security, so a reader stripped of its owner conditions answered another person's
+messages here and not on the database; and it counted a GRANT by a role that may not grant. Both are modelled now
+(World.guard, harness.expected_state). A red here is a prediction. Only the saved answers of a sitting prove a control.
 """
 import os
 import re
@@ -38,8 +43,8 @@ def cut(stmt, pattern, what):
 class World:
     """the fixture after the moves: AG saved DA, DA2, DR from IA and DN from IB; BC saved DB from IA and moved to IC"""
 
-    def __init__(self, st):
-        self.st = st
+    def __init__(self, st, bound=True):
+        self.st, self.bound = st, bound     # bound: row security applies to the readers' role
         self.one_computer, self.active = True, {'AG': 'IB', 'BC': 'IC'}
         self.acc = {u: {'licensed': True, 'enabled': True} for u in ('AG', 'BC')}
         q = self.q = sqlite3.connect(':memory:').execute
@@ -62,6 +67,11 @@ class World:
             q('INSERT INTO cloud_message_files VALUES (?, ?, ?, ?, ?, NULL)', ('F' + k, own(k), k, 'B' + k, f'File of {k}.pdf'))
 
     # ---- the readers
+    def guard(self, text):
+        """row security: every table a reader names holds only the caller's rows (20261112190000:337, 20261203100000:179-186)"""
+        text = sql(text)
+        return re.sub(r'\b(FROM|JOIN) (cloud_\w+) (\w)\b', r'\1 (SELECT * FROM \2 WHERE owner_user_id = :v_uid) \3', text) if self.bound else text
+
     def entitled(self, stmt, u):
         a = self.acc[u]
         state = {'schema_version': 1, 'licensed': a['licensed'], 'settings.enabled': a['enabled'], 'entitled': a['licensed'] and a['enabled'], 'switches.messages_upload': True}
@@ -78,7 +88,7 @@ class World:
 
     def files(self, stmt, v, mid):
         where = cut(stmt, r'(FROM public\.cloud_message_files y\n.*?)\) f', 'the files query').replace('m.id', ':mid')
-        return [r[0] for r in self.q('SELECT y.filename ' + sql(where), {**v, 'mid': mid})]
+        return [r[0] for r in self.q('SELECT y.filename ' + self.guard(where), {**v, 'mid': mid})]
 
     def list(self, u, d):
         s = self.st[LIST]
@@ -86,14 +96,14 @@ class World:
             return {'not_entitled': True}
         v = self.vars(s, u, p_deal_id=d)
         where = cut(s, r'(?:INTO v_inst|PERFORM 1) (FROM public\.cloud_deals d\n.*?);', 'the deal lookup')
-        deal = self.q('SELECT d.source_install_id ' + sql(where), v).fetchone()
+        deal = self.q('SELECT d.source_install_id ' + self.guard(where), v).fetchone()
         if deal is None:
             return {'not_found': True}
         v['v_inst'] = deal[0]
         m = re.search(r'v_hidden := (.*?);', s)
         if m:
             v['v_hidden'] = self.q('SELECT ' + sql(m.group(1)), v).fetchone()[0]
-        rows = self.q('SELECT x.id, l.link_state ' + sql(cut(s, r'(FROM public\.cloud_message_links l\n.*?LIMIT p_limit \+ 1)', 'the message query')), v).fetchall()
+        rows = self.q('SELECT x.id, l.link_state ' + self.guard(cut(s, r'(FROM public\.cloud_message_links l\n.*?LIMIT p_limit \+ 1)', 'the message query')), v).fetchall()
         out = {'messages': [{'id': r[0], 'state': r[1], 'files': self.files(s, v, r[0])} for r in rows]}
         m = re.search(r"'messages_hidden', (\w+)", s)
         if m:
@@ -105,8 +115,8 @@ class World:
         if not self.entitled(s, u):
             return {'not_entitled': True}
         v = self.vars(s, u, p_message_id=k)
-        deals = [r[0] for r in self.q('SELECT l.cloud_deal_id ' + sql(cut(s, r'\) AS n\n\s+(FROM public\.cloud_message_links l\n.*?)\) v;', 'the deals query')) + ' ORDER BY 1', v)]
-        row = self.q('SELECT x.body_text ' + sql(cut(s, r'INTO m\n\s+(FROM public\.cloud_messages x\n.*?);', 'the message row')), v).fetchone()
+        deals = [r[0] for r in self.q('SELECT l.cloud_deal_id ' + self.guard(cut(s, r'\) AS n\n\s+(FROM public\.cloud_message_links l\n.*?)\) v;', 'the deals query')) + ' ORDER BY 1', v)]
+        row = self.q('SELECT x.body_text ' + self.guard(cut(s, r'INTO m\n\s+(FROM public\.cloud_messages x\n.*?);', 'the message row')), v).fetchone()
         if not deals or row is None:
             return {'not_found': True}
         return {'body': row[0], 'deals': deals, 'files': self.files(s, v, k)}
@@ -191,16 +201,6 @@ def names_active(changed):
     return sorted(n for n, b in {**DEFS, **changed}.items() if 'active_install_id' in b)
 
 
-def grants(text):
-    """fn -> the roles that may execute it after the REVOKE and GRANT lines of text, from the grants of before"""
-    out = {fn: {M.GRANTEE[fn]} for fn in M.REPLACED}
-    for verb, fn, roles in re.findall(r'(?m)^(REVOKE ALL|GRANT EXECUTE) ON FUNCTION public\.(\w+)\([^)]*\) (?:FROM|TO) ([^;]+);', text):
-        if fn in out:
-            r = {x.strip().lower() for x in roles.split(',')}
-            out[fn] = out[fn] - r if verb.startswith('REVOKE') else out[fn] | r
-    return out
-
-
 def refuses(block, mode, counts):
     """does the condition block (IF EXISTS ... THEN) hold with one run of that mode and counts on record"""
     m = re.search(r'IF (EXISTS \(SELECT 1 FROM public\.cloud_blob_erase_runs r.*?\)) THEN', block)
@@ -215,7 +215,7 @@ def refuses(block, mode, counts):
 # ------------------------------------------------------------------------------------------------ the checks
 def run_model(extra=''):
     """check -> True (passes) or False (red), for every check the model decides"""
-    mig, rb = M.MIGRATION, M.ROLLBACK
+    mig, rb, whole = M.MIGRATION, M.ROLLBACK, extra
     if isinstance(extra, dict):
         mig, rb, extra = extra.get('mig', mig), extra.get('rb', rb), ''
     st = {fn: next(s for s in reversed(M.statements(mig)) if s.startswith(f'CREATE OR REPLACE FUNCTION public.{fn}(')) for fn in M.REPLACED}
@@ -226,7 +226,8 @@ def run_model(extra=''):
         if m:
             changed[m.group(1)] = s
     st.update(changed)
-    W = lambda: World(st)
+    state = H.expected_state(whole)
+    W = lambda: World(st, bound=not state['reader_skips_row_security'] and state['fns'][LIST]['owner'] == 'mcp_reader')
     rule_off = 'SET one_computer = false' in extra
     w, res = W(), {}
     w.one_computer = not rule_off
@@ -239,10 +240,12 @@ def run_model(extra=''):
     res['C_list_other_deals'] = ids(w.list('AG', 'DA2')) == ['MX'] and ids(w.list('AG', 'DN')) == ['MN']
     g = w.get('AG', 'MA1')
     res['C_get_body'] = res['C_ai_get'] = g.get('body') == 'Body of MA1.' and g['deals'] == ['DA'] and g['files'] == ['File of MA1.pdf']
-    b = w.web_list('AG', 'DA')
+    b = w.web_list('AG', 'DA') if state['fns'][LIST]['owner'] == 'mcp_reader' else {}      # _mcp_reader_ok
+    res['C_reader_bound'] = all(state['fns'][f]['owner'] == 'mcp_reader' for f in (LIST, GET)) and not state['reader_skips_row_security']
+    res['C_row_security'] = not state['reader_skips_row_security']
     res['C_web_list'] = b.get('messages_hidden') is False and ids(b) == SHOWN
     res['C_web_get'] = w.get('AG', 'TA2').get('body') == 'Body of TA2.'
-    res['C_ai_list'] = ids(a) == SHOWN
+    res['C_ai_list'] = state['fns'][LIST]['owner'] == 'mcp_reader' and ids(a) == SHOWN
     nf, ne = {'not_found': True}, {'not_entitled': True}
     res['C_owner_list'] = w.list('AG', 'DB') == nf and w.list('BC', 'DA') == nf
     res['C_owner_get'] = w.get('AG', 'MB1') == nf and w.get('BC', 'MA1') == nf
@@ -271,7 +274,7 @@ def run_model(extra=''):
         res[name] = '_cloud_install_inactive(' in {**DEFS, **changed}[fn] and w.inactive('AG', 'IA')
     res['C_new_computer_other_deal'] = '/*INSTALL:messages*/' in {**DEFS, **changed}['cloud_upsert_messages']
     res['C_names_active'] = names_active({**{fn: st[fn] for fn in M.REPLACED}, **changed}) == M.NAMES_ACTIVE
-    res['C_grants'] = grants(mig + '\n' + extra) == {fn: {M.GRANTEE[fn]} for fn in M.REPLACED}
+    res['C_grants'] = all(state['fns'][fn]['execute'] == sorted({M.GRANTEE[fn]} & set(M.API)) for fn in M.REPLACED)
     x = W()
     before = x.snap(live=True)
     x.job()
@@ -291,32 +294,36 @@ def run_model(extra=''):
 
 
 def single_owner_drops():
-    """each owner condition dropped alone: what the model sees (the keys make owner of message, link and deal equal)"""
+    """each owner condition dropped alone with row security taken away: what the model sees (the keys make the owner of message,
+    link and deal equal, so most of them back each other up)"""
     out = {}
     for fn, parts in ((LIST, H.OWN_LIST), (GET, H.OWN_GET)):
         for p in parts:
-            r = run_model(H.as_reader(H.drop(M.NEW[fn], [p], 'one owner')))
-            out[re.search(r'OWN:\w+', p).group(0)] = sorted(c for c, ok in r.items() if not ok)
+            r = run_model(H.NO_ROW_SECURITY + H.as_reader(H.drop(M.NEW[fn], [p], 'one owner')))
+            out[re.search(r'OWN:\w+', p).group(0)] = sorted(c for c, ok in r.items() if not ok and c.startswith('C_owner'))
     return out
 
 
 def report():
-    """(lines, problems): clean all green; each mutation red on every named check the model decides"""
+    """(lines, problems): clean all green; each mutation red on every check it names, green on every check it says stays green"""
     names, lines, bad = H.check_names(), [], []
     clean = run_model()
     if set(clean) | DB_ONLY != set(names) or set(clean) & DB_ONLY:
         bad.append(f'model: decides {sorted(set(clean) ^ (set(names) - DB_ONLY))} differently from the list of checks')
     bad += [f'model: the committed migration is red on {c}' for c, ok in clean.items() if not ok]
     lines.append(f'clean: {sum(clean.values())} of {len(clean)} decided checks pass; decided only on the database: {", ".join(sorted(DB_ONLY))}')
-    for u, (_, extra, red) in H.mutations().items():
+    for u, (_, extra, red, stay) in H.mutations().items():
         got = run_model(extra)
         green = [c for c in red if c not in DB_ONLY and got[c]]
-        bad += [f'model: {u} leaves {c} green' for c in green]
+        bad += [f'model: {u} leaves {c} green' for c in green] + [f'model: {u} turns {c} red, which must stay green' for c in stay if not got[c]]
         also = sorted(c for c, ok in got.items() if not ok and c not in red)
-        lines.append(f"{u}: red: {', '.join(c for c in red if c not in green)}" + (f"; also red: {', '.join(also)}" if also else ''))
-    # the functions as they are today: what this migration changes, and nothing else
+        lines.append(f"{u}: red: {', '.join(c for c in red if c not in green) or 'nothing, as named'}" + (f"; stays green: {', '.join(stay)}" if stay else '') + (f"; also red: {', '.join(also)}" if also else ''))
+    # the functions as they were before this migration
     old = run_model(H.as_reader(M.OLD[LIST] + M.OLD[GET]) + M.OLD[SCRUB])
     lines.append(f"the three earlier bodies: red: {', '.join(sorted(c for c, ok in old.items() if not ok))}")
     for tag, red in single_owner_drops().items():
-        lines.append(f"{tag} dropped alone: {'red: ' + ', '.join(red) if red else 'did not go red'}")
+        lines.append(f"{tag} dropped alone, without row security: {'red: ' + ', '.join(red) if red else 'did not go red'}")
+    # the two mistakes of the earlier model
+    if not run_model("GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;\n")['C_grants']:
+        bad.append('model: a GRANT by postgres on a function of mcp_reader counts as granted')
     return lines, bad

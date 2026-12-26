@@ -3,8 +3,10 @@
 `gen.py` writes the migration `supabase/migrations/20270108100000_backlog_4294_move_keeps_messages.sql` and every `.sql` file
 here, from `migration.py` (the texts) and `harness.py` (the calls and mutations). Do not hand-edit them.
 
-**No PostgreSQL has parsed any of these files yet.** What has run is offline (see "What was run offline"). The first send of s0
-is the first time a database reads them.
+**State of the evidence.** An earlier version of the five calls (commit e9cd7b325) ran on the hosted test database on 2026-12-25:
+every clean unit passed every check, so the migration, its rollback and its refusals work there. Four control lines did not prove
+what they named (see "Two barriers"). The calls were changed for that and have not run since; the migration and the apply file have
+not changed.
 
 ## What the migration does
 
@@ -49,7 +51,7 @@ md5. The migration itself does not depend on the claim.
 |---|---|---|
 | 1 | `harness-4294p2-s0-structure.sql` | clean, 1 mutation |
 | 2 | `harness-4294p2-controls-1.sql` | clean, 9 mutations (the filters, the flag, the web pages) |
-| 3 | `harness-4294p2-controls-2.sql` | clean, 9 mutations (the other person, removed rows, no licence) |
+| 3 | `harness-4294p2-controls-2.sql` | clean, 13 mutations (the two barriers between people, removed rows, no licence) |
 | 4 | `harness-4294p2-controls-4.sql` | clean, 12 mutations (the erase step, grants, who may save, refusals) |
 | 5 | `harness-4294p2-controls-3-job.sql` | clean, 3 mutations (whole live runs of the erase job, rolled back) |
 
@@ -59,7 +61,7 @@ after 20 s (it is recorded as skipped, and the judge fails it).
 
 1. `python3 -I supabase/tests/backlog-4294-p2/gen.py check`, then `gen.py sends` for md5, size and lock class of every file.
 2. Send s0 and save the answer as received. `gen.py judge answers.txt s0` must print `s0: structure OK`. Otherwise stop.
-3. s0 prints `unit_ms`. If 13 times its slowest unit is over 18 s, do not send the others as they are: split the calls.
+3. s0 prints `unit_ms`. If 14 times its slowest unit is over 18 s, do not send the others as they are: split the calls.
 4. s0 also prints how many live erase runs are on record there. If any has scrubbed rows, the apply will refuse; if there is any
    at all, the rollback will refuse. The calls themselves set those rows aside (rolled back).
 5. Send the other four, one at a time, outside minutes 20 to 26 of the hour (the erase job starts at minute 23), all answers in
@@ -116,18 +118,57 @@ and no computer chosen.
 copy of the fixture. The steps around them are a port in Python by the author of the SQL, and can share a misunderstanding.
 `selftest` fails unless the committed text is green and each mutation turns every check it names red.
 
+**It predicts, it does not prove.** Until 2026-12-25 it had no row security and counted a GRANT by a role that may not grant, and so
+showed four reds that the database did not. Both are modelled now; against the saved answers of that day it predicts the exact set of
+red checks of all 32 units that kept their mutation.
+
 | Checks | Mutation run offline |
 |---|---|
-| all `C_list_*`, `C_get_*`, `C_web_*`, `C_ai_*`, `C_owner_*`, `C_removed_*`, `C_off`, `C_no_licence`, `C_no_computer`, `C_rule_off`, `C_scrub_*`, `C_freeze_*`, `C_new_computer_other_deal`, `C_names_active`, `C_grants`, `C_job_keeps`, `C_job_erases_*`, `C_pre_refuses_scrubbed`, `C_rb_refuses_live` | yes, red |
+| all `C_list_*`, `C_get_*`, `C_web_*`, `C_ai_*`, `C_owner_*`, `C_row_security`, `C_reader_bound`, `C_removed_*`, `C_off`, `C_no_licence`, `C_no_computer`, `C_rule_off`, `C_scrub_*`, `C_freeze_*`, `C_new_computer_other_deal`, `C_names_active`, `C_grants`, `C_job_keeps`, `C_job_erases_*`, `C_pre_refuses_scrubbed`, `C_rb_refuses_live` | yes, red |
 | `T_applied`, `C_rerun_refused`, `C_rb_runs`, `C_job_ran`, `C_delete_copy` | no: decided only on the database |
 
 `C_ai_*` and `C_web_get` offline are the reader's result only; the tool and page functions around it run only on the database.
 
-**One owner condition dropped alone does not go red, except the deal lookup of the list.** The keys of the tables make the owner
-of a message, its link and its deal the same person, so the conditions back each other up. None of the real writers can make a row
-that breaks that. (A row planted with keys switched off could; no control does it, because the code cannot produce that state.) Two
-things cover it: the mutations drop all owner conditions of a reader together (red), and a static rule compares every
-marked condition of both readers with the body they replace, so losing any single one fails `gen.py check` (planted for each).
+### Two barriers keep one person's messages from another
+
+1. **The readers' own conditions**: `owner_user_id = v_uid` on the deal, link, message and file.
+2. **Row security on the role the readers run as.** Both readers are SECURITY DEFINER and owned by `mcp_reader`, which may not skip row
+   security (`20261112170000:32`) and is not the owner of the tables. Each table has one policy that shows this role only the rows of
+   `auth.uid()`: `cloud_deals` (`20261112190000:302`, `:337`, TO authenticated, which `mcp_reader` is a member of,
+   `20261112170000:33`), `cloud_messages`, `cloud_message_links`, `cloud_message_files` (`20261203100000:167-169`, `:179-186`).
+   `20261203110000:986-994` checked exactly these policies when it was applied.
+
+Both take the person from `auth.uid()`: they are two checks of the same identity, not two identities. This migration changes neither
+the policies, the role nor the readers' owner.
+
+| Unit | Barrier 1 | Barrier 2 | Must happen |
+|---|---|---|---|
+| clean | on | on | nothing of the other person is read |
+| `M_owner_list`, `M_owner_get` | off | on | still nothing: barrier 2 alone holds |
+| `M_no_row_security` | on | off | still nothing: barrier 1 alone holds; `C_row_security` and `C_reader_bound` red |
+| `M_owner_list_both`, `M_owner_list_deal_both`, `M_owner_get_both` | off | off | `C_owner_list` / `C_owner_get` red: the other person's deal or message is answered |
+| `M_reader_owned_by_postgres` | on | not applied to the reader | `C_reader_bound` red, and the page function refuses to use the reader |
+
+Barrier 2 is taken away with `ALTER ROLE mcp_reader BYPASSRLS` inside the unit, which is undone; it takes no table lock and no other
+session sees it. `../backlog-4244/harness.py` did the same on this database. `C_row_security` asks the tables directly as `mcp_reader`,
+without any function.
+
+One owner condition dropped alone, with barrier 2 off, still does not go red, except the deal lookup of the list: the keys of the
+tables make the owner of a message, its link and its deal the same person, so the conditions back each other up. A static rule
+compares every marked condition of both readers with the body they replace, so losing any single one fails `gen.py check`.
+
+### What a unit must show
+
+- `_state`: the body md5, owner and API grants of the seven functions a mutation can touch, the one-computer switch, whether the
+  readers' role skips row security, and the md5 of the migration and rollback statements the unit ran. The judge computes the same
+  from the texts and requires equality. A unit that finds what the clean unit finds is `THE MUTATION DID NOT APPLY`.
+- A reason: each named check carries a piece of the FAIL text that shows it went red for the named reason. Any other text is a problem.
+- What must stay green, where the point is that something still holds.
+- `_cross` (calls with the readers): what the two readers gave for the other person's deal and message, how many rows that person has,
+  and how many the readers' role sees.
+
+`C_freeze_file` shows less than its name: with the computer rule lifted, the next refusal answers (`feature_off`, uploads are closed).
+It proves that the computer rule is what answers, not that the file would have been taken.
 
 ### Names that only a database resolves
 
@@ -151,6 +192,7 @@ post-checks written into the migration and the rollback. `C_delete_copy` states 
 - **The call c3** (rolled back): no table-level lock, but it runs the erase job's live claim, which is not limited to the fixture:
   it locks and deletes up to 20,000 removed message, link and file rows of every person, and leases up to 500 stored files, until
   the call ends. Rows somebody else holds are skipped. Its trim step can lock the settings row of a person over a lowered limit. No stored object is touched: the job's file step is not part of the call.
+- c2 also changes the role `mcp_reader` in four units (undone): the `pg_authid` row, so another ALTER ROLE of it waits; nothing else does.
 - Row locks for the whole call: the one row each of `cloud_release_switches`, `mcp_settings` and `mcp_write_settings`; live rows of
   `cloud_blob_erase_runs`; the shared `mcp_rate_counters` row of app registrations.
 - Written by the calls themselves: `auth.users`, `users`, `organizations`, `organization_plans`, `organization_members`,

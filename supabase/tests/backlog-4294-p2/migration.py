@@ -4,6 +4,7 @@ post-check. Imported by gen.py, which writes and checks the files.
 The three replaced functions are built from the bodies their last migrations wrote (md5-asserted here) by named edits that
 must match exactly once; a mutation of a reader is the same list of edits with one or more left out.
 """
+import functools
 import hashlib
 import os
 import re
@@ -54,6 +55,7 @@ OLD_FILE = {LIST: '20261221100000_backlog_4275_files_gate.sql', GET: '2026122110
 OLD_MD5 = {LIST: '36065e57b3f93b6ec34372cc09ebf766', GET: '1e8c464d936c49fd88cdeba720f87aa2', SCRUB: 'dac1af69659425e8412967b82c59e423'}
 
 
+@functools.lru_cache(maxsize=None)
 def last_statement(fn, before=V):
     """the last CREATE of public.<fn> in any migration before `before`, with the REVOKE and GRANT lines after it"""
     head = f'CREATE OR REPLACE FUNCTION public.{fn}('

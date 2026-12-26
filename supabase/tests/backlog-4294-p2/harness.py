@@ -9,7 +9,10 @@ the migration (as committed, or with one named mutation on top), and every check
 Two things no API writer can make today are written directly, and say so: the file rows and their stored-file rows (uploads
 are closed until the erase job is live), and the ageing of removed rows by a day.
 """
+import copy
+import functools
 import importlib.util
+import json
 import os
 import re
 
@@ -199,6 +202,48 @@ BEGIN
 END $h$;
 """
 
+STATE_FNS = [LIST, GET, SCRUB, 'web_list_deal_messages', '_cloud_install_inactive', 'cloud_blob_erase_claim', 'cloud_upsert_messages']
+HELPERS += """-- what is installed while a unit runs, so that its mutation is proven to have taken effect: the replaced and mutated functions
+-- (body, owner, which API roles may execute them), the one-computer switch, whether the readers' role skips row security, and
+-- the md5 of the migration and rollback statements this unit ran
+CREATE FUNCTION pg_temp.state(mig text[], rb text[]) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT jsonb_build_object(
+    'fns', (SELECT jsonb_object_agg(p.proname::text, jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner)::text, 'execute',
+              (SELECT coalesce(jsonb_agg(x ORDER BY x), '[]') FROM unnest(ARRAY['anon', 'authenticated', 'public', 'service_role']) x WHERE has_function_privilege(x::name, p.oid, 'EXECUTE'))))
+              FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text = ANY (ARRAY[@FNS@])),
+    'one_computer', (SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id),
+    'reader_skips_row_security', (SELECT r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader'),
+    'migration_statements', md5(array_to_string(mig, chr(10))), 'rollback_statements', md5(array_to_string(rb, chr(10))))
+$h$;
+-- how many rows of person o exist (u NULL), or are visible to the readers' role with the claims of person u; no function of the
+-- product is called: this is row security alone
+CREATE FUNCTION pg_temp.rows_of(o text, u text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE q text; r jsonb;
+BEGIN
+  q := (SELECT 'SELECT jsonb_build_object(' || string_agg(format('%L, (SELECT count(*) FROM public.%I z WHERE z.owner_user_id = %L::uuid)', y.k, y.tb, pg_temp.s(o)), ', ') || ')'
+          FROM (VALUES ('deals', 'cloud_deals'), ('messages', 'cloud_messages'), ('links', 'cloud_message_links'), ('files', 'cloud_message_files')) y(k, tb));
+  IF u IS NULL THEN
+    EXECUTE q INTO r;
+  ELSE
+    r := pg_temp.j(pg_temp.call_as(pg_temp.f(u), q, 'mcp_reader'));
+  END IF;
+  RETURN r;
+END $h$;
+-- what the two readers give AG for BC's deal and message, and what stands between them
+CREATE FUNCTION pg_temp.cross_read() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE a jsonb; g jsonb;
+BEGIN
+  a := pg_temp.list_m('AG', 'DB');
+  g := pg_temp.get_m('AG', 'MB1');
+  RETURN jsonb_build_object(
+    'list_reader_messages_of_the_other_person', CASE WHEN a ? 'messages' THEN to_jsonb(jsonb_array_length(a -> 'messages')) ELSE a END,
+    'get_reader_body_of_the_other_person', CASE WHEN g ? 'message' THEN g #> '{message,body_text}' ELSE g END,
+    'other_persons_rows_that_exist', pg_temp.rows_of('BC', NULL),
+    'other_persons_rows_the_reader_role_sees', pg_temp.rows_of('BC', 'AG'),
+    'own_rows_the_reader_role_sees', pg_temp.rows_of('AG', 'AG'));
+END $h$;
+""".replace('@FNS@', ', '.join(f"'{x}'" for x in STATE_FNS))
+
 KEYS = ['AG', 'BC', 'OT', 'IA', 'IB', 'IC']
 FIXTURE = r"""CREATE TEMP TABLE t_meta (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
 DO $fx4294p2$
@@ -299,6 +344,18 @@ def P(name, cond, detail):
     return f"  res := res || jsonb_build_object('{name}', pg_temp.pass({cond}, left(({detail})::text, 900)));\n"
 
 
+POLICY = lambda t, role: (f"(SELECT count(*) = 1 AND bool_and(y.policyname = '{t}_select_own' AND y.permissive = 'PERMISSIVE' AND y.cmd = 'SELECT' AND y.roles::text = '{{{role}}}'"
+                          f" AND y.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))') FROM pg_catalog.pg_policies y WHERE y.schemaname = 'public' AND y.tablename = '{t}')")
+# the second barrier as the catalogue states it: who the readers run as, that this role is bound, and the one policy of each table
+# (20261112170000:32-34; 20261112190000:302, :337; 20261203100000:167-169, :179-186; the same policy texts as 20261203110000:986-994)
+READER_BOUND = (f"(SELECT count(*) = 2 AND bool_and(p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner)::text = 'mcp_reader') FROM pg_catalog.pg_proc p"
+                f" WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('{LIST}', '{GET}'))"
+                " AND (SELECT NOT r.rolbypassrls AND NOT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader')"
+                " AND (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND pg_catalog.pg_get_userbyid(c.relowner)::text <> 'mcp_reader') FROM pg_catalog.pg_class c"
+                " WHERE c.oid IN ('public.cloud_deals'::regclass, 'public.cloud_messages'::regclass, 'public.cloud_message_links'::regclass, 'public.cloud_message_files'::regclass))"
+                " AND " + POLICY('cloud_deals', 'authenticated') + ' AND ' + ' AND '.join(POLICY(x, 'mcp_reader') for x in ('cloud_messages', 'cloud_message_links', 'cloud_message_files')))
+BC_ROWS = """'{"deals": 1, "messages": 2, "links": 2, "files": 1}'::jsonb"""
+NO_ROWS = """'{"deals": 0, "messages": 0, "links": 0, "files": 0}'::jsonb"""
 NF = "'{\"not_found\": true}'::jsonb"
 NE = "'{\"not_entitled\": true}'::jsonb"
 NOT_ACTIVE = "a ->> 'error' = 'computer_not_active'"
@@ -315,7 +372,8 @@ READS = (
     + P('C_get_body', "a #>> '{message,body_text}' = 'Body of MA1.' AND a #>> '{message,deals,0,deal_id}' = pg_temp.s('DA') AND a #>> '{files,0,filename}' = 'File of MA1.pdf'", "left(a::text, 300)")
     + "  -- C4: the same through the web pages' functions and through the AI connection\n"
     + "  a := pg_temp.as_user('AG', format('SELECT public.web_list_deal_messages(%L, NULL, NULL, 50, NULL)', pg_temp.s('DA')));\n"
-    + P('C_web_list', "a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '[\"MA1\", \"MA3R\", \"TA2\"]'::jsonb", "coalesce(pg_temp.lbl(a -> 'result'), a)")
+    + P('C_web_list', "a -> 'ok' = 'true'::jsonb AND a #> '{result,messages_hidden}' = 'false'::jsonb AND pg_temp.lbl(a -> 'result') = '[\"MA1\", \"MA3R\", \"TA2\"]'::jsonb",
+        "jsonb_build_object('flag', a #> '{result,messages_hidden}', 'rows', pg_temp.lbl(a -> 'result'), 'error', a -> 'error')")
     + "  a := pg_temp.as_user('AG', format('SELECT public.web_get_message(%L, NULL)', pg_temp.s('TA2')));\n"
     + P('C_web_get', "a #>> '{result,message,body_text}' = 'Body of TA2.'", "left(a::text, 300)")
     + "  a := pg_temp.tool('mcp_list_deal_messages', 'K', format('%L, NULL, NULL, 50, NULL', pg_temp.s('DA')));\n"
@@ -326,6 +384,12 @@ READS = (
     + P('C_owner_list', f"pg_temp.list_m('AG', 'DB') = {NF} AND pg_temp.list_m('BC', 'DA') = {NF}", "jsonb_build_array(pg_temp.list_m('AG', 'DB'), pg_temp.list_m('BC', 'DA'))")
     + P('C_owner_get', f"pg_temp.get_m('AG', 'MB1') = {NF} AND pg_temp.get_m('BC', 'MA1') = {NF}", "jsonb_build_array(pg_temp.get_m('AG', 'MB1'), pg_temp.get_m('BC', 'MA1'))")
     + P('C_owner_own', "pg_temp.lbl(pg_temp.list_m('BC', 'DB')) = '[\"MB1\", \"TB2\"]'::jsonb AND pg_temp.get_m('BC', 'MB1') #>> '{message,body_text}' = 'Body of MB1.'", "pg_temp.list_m('BC', 'DB')")
+    + "  -- C6b: the second barrier alone, without any function: the readers' role sees no row of the other person\n"
+    + P('C_row_security', f"pg_temp.rows_of('BC', NULL) = {BC_ROWS} AND pg_temp.rows_of('BC', 'AG') = {NO_ROWS} AND pg_temp.rows_of('AG', 'AG') = pg_temp.rows_of('AG', NULL)",
+        "jsonb_build_object('exist', pg_temp.rows_of('BC', NULL), 'seen', pg_temp.rows_of('BC', 'AG'), 'own_seen', pg_temp.rows_of('AG', 'AG'))")
+    + P('C_reader_bound', READER_BOUND, "(SELECT string_agg(p.proname::text || ' runs as ' || pg_catalog.pg_get_userbyid(p.proowner)::text, ', ') || '; skips row security: ' || (SELECT r.rolbypassrls::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader')"
+        f" FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text IN ('{LIST}', '{GET}'))")
+    + "  res := res || jsonb_build_object('_cross', pg_temp.cross_read());\n"
     + "  -- C11: what stays unread\n"
     + P('C_removed_deal', f"pg_temp.list_m('AG', 'DR') = {NF} AND pg_temp.get_m('AG', 'MR') = {NF}", "jsonb_build_array(pg_temp.list_m('AG', 'DR'), pg_temp.get_m('AG', 'MR'))")
     + P('C_removed_link', f"NOT coalesce(pg_temp.lbl(pg_temp.list_m('AG', 'DA')) ?| ARRAY['MX', 'MT'], true) AND pg_temp.get_m('AG', 'MT') = {NF}"
@@ -364,7 +428,8 @@ GRANTS = (
     "  -- C5: which functions still name the active computer; who may execute the three\n"
     + P('C_names_active', M.NAMES_ROW[1], M.NAMES_SQL)
     + P('C_grants', ' AND '.join(f"has_function_privilege('{role}', '{M.SIG[fn]}'::regprocedure, 'EXECUTE') = {'true' if M.GRANTEE[fn] == role else 'false'}"
-                                 for fn in M.REPLACED for role in M.API), "'privileges'")
+                                 for fn in M.REPLACED for role in M.API),
+        "(SELECT jsonb_object_agg(y.key, y.value -> 'execute') FROM jsonb_each(pg_temp.state(NULL, NULL) -> 'fns') y)")
 )
 JOB = (
     "  -- C8: a whole live run, then another one a day later: the old computer's rows stay; what was removed goes (C9)\n"
@@ -375,14 +440,16 @@ JOB = (
     "  PERFORM pg_temp.day_passes();\n"
     "  a := pg_temp.job();\n"
     "  s1 := pg_temp.snap('AG', true) || pg_temp.snap('BC', true);\n"
-    + P('C_job_keeps', "a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '[\"MA1\", \"MA3R\", \"TA2\"]'::jsonb", "jsonb_build_array(s0, s1, a)")
-    + P('C_job_erases_message', "n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT'))", "n")
+    + P('C_job_keeps', "a -> 'run' = 'true'::jsonb AND s0 = s1 AND pg_temp.lbl(pg_temp.list_m('AG', 'DA')) = '[\"MA1\", \"MA3R\", \"TA2\"]'::jsonb", "jsonb_build_object('before', s0, 'after', s1, 'rows', pg_temp.lbl(pg_temp.list_m('AG', 'DA')), 'job', a)")
+    + P('C_job_erases_message', "n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT'))",
+        "jsonb_build_object('removed_before', n, 'still_there', EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MT')))")
     + "  a := pg_temp.as_user('AG', format('SELECT public.set_my_cloud_files(%L::uuid, %L::uuid, false)', pg_temp.s('AG'), pg_temp.s('IB')));\n"
     "  n := (SELECT count(*) FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1') AND y.removed_at IS NOT NULL);\n"
     "  PERFORM pg_temp.day_passes();\n"
     "  b := pg_temp.job();\n"
     + P('C_job_erases_file', "a ->> 'removed' = '1' AND n = 1 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1'))"
-        " AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL)", "jsonb_build_array(a, n, b)")
+        " AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MA1') AND m.removed_at IS NULL)",
+        "jsonb_build_object('still_there', EXISTS (SELECT 1 FROM public.cloud_message_files y WHERE y.id = pg_temp.f('FMA1')), 'off', a, 'removed_before', n)")
     + "  -- \"Delete them\" (the old computer's copy), then its deals deleted for good: every message of that computer goes, MN stays\n"
     "  a := pg_temp.as_user('AG', format('SELECT public.cloud_delete_install(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s('IA')));\n"
     "  b := (SELECT jsonb_agg(pg_temp.as_user('AG', format('SELECT public.cloud_purge_deal_now(%L::uuid, %L::uuid)', pg_temp.s('AG'), pg_temp.s(x))) ->> 'status') FROM unnest(ARRAY['DA', 'DA2', 'DR']) x);\n"
@@ -407,6 +474,7 @@ START = (
     + "  applied := pg_temp.run(@MIG@);\n"
     + P('T_applied', "applied = 'ok'", 'applied')
     + "  IF applied <> 'ok' THEN RETURN res; END IF;\n"
+    + "  res := res || jsonb_build_object('_state', pg_temp.state(@MIG@, @RB@));\n"
 )
 CHECK_BODY = {'reads': START + GRANTS + READS + SCRUBS + FREEZE + UNDO + "  RETURN res;\n", 'job': START + JOB + "  RETURN res;\n"}
 
@@ -463,8 +531,16 @@ _NO = "    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, '
 OLD_SCRUB = M.OLD[SCRUB]
 
 
+# the two barriers of owner isolation, taken away one at a time and together. ALTER ROLE is undone with the unit; it takes no table
+# lock, and other sessions never see it (backlog-4244's harness did the same on this database). The readers are created again after
+# it, so that their statements are planned under it.
+NO_ROW_SECURITY = "ALTER ROLE mcp_reader BYPASSRLS;\n"
+
+
+@functools.lru_cache(maxsize=None)
 def mutations():
-    """name -> (call, statements on top of the committed migration, checks that must go red); every edit matches once.
+    """name -> (call, statements on top of the committed migration, {check that must go red: a piece of the FAIL text that shows it
+    went red for the named reason}, [checks that must stay green]). Every edit matches once.
     A mutation of the migration's or the rollback's own text is given as {'mig': ...} or {'rb': ...}."""
     L = lambda *skip: as_reader(M.reader(LIST, ('declare', 'vars') + skip))
     G = lambda *skip: as_reader(M.reader(GET, ('declare', 'vars') + skip))
@@ -474,51 +550,120 @@ def mutations():
     no_computer = edit(OLD_SCRUB, "  IF NOT v_on OR v_active IS NULL THEN", "  IF NOT v_on THEN", 'no computer arm')
     switch_arm = edit(OLD_SCRUB, "  IF NOT v_on OR v_active IS NULL THEN", "  IF v_on THEN", 'switch arm')
     old_list = lambda *keep: as_reader(M.reader(LIST, [x for x, _, _ in M.EDITS[LIST] if x not in keep]))
+    EMPTY, ROWS, GONE = '"rows": []', '"rows": ["MA1", "MA3R", "TA2"]', 'not_found'
+    hidden = {'C_list_rows': 'FAIL: []', 'C_web_list': EMPTY, 'C_ai_list': 'FAIL: []', 'C_names_active': LIST}
+    unread = {'C_get_body': GONE, 'C_web_get': GONE, 'C_ai_get': GONE}
+    lifted = {'C_freeze_deal': '"status": "unchanged"', 'C_freeze_messages': '"status": "unchanged"', 'C_freeze_remove': '"status": "removed"', 'C_freeze_ai_todo': '"ok": true',
+              # the next refusal answers instead: uploads are closed. The computer rule is what answered before; the file is refused either way
+              'C_freeze_file': '"feature_off"'}
+    held = ['C_owner_list', 'C_owner_get', 'C_owner_own']
     return {
         # un-hidden in one place and not in another; only the flag changed; the key gone
-        'M_flag_only': ('s0', old_list('flag'), ['C_list_rows', 'C_web_list', 'C_ai_list', 'C_names_active', 'C_no_computer']),
-        'M_list_deal_filter': ('c1', L('deal', 'hidden', 'row_deal'), ['C_list_rows', 'C_web_list', 'C_ai_list', 'C_names_active', 'C_list_labels_files', 'C_list_other_deals', 'C_owner_own']),
-        'M_list_message_filter': ('c1', L('row_message'), ['C_list_rows', 'C_web_list', 'C_ai_list', 'C_names_active']),
-        'M_flag_still_true': ('c1', L('deal', 'hidden', 'flag'), ['C_list_flag', 'C_web_list']),
-        'M_flag_key_dropped': ('c1', as_reader(edit(M.NEW[LIST], M.EDITS[LIST][-1][2], '', 'key')), ['C_list_flag', 'C_web_list', 'C_rule_off', 'C_no_computer']),
-        'M_get_not_fixed': ('c1', as_reader(M.OLD[GET]), ['C_get_body', 'C_web_get', 'C_ai_get', 'C_names_active']),
-        'M_get_deal_filter': ('c1', G('row_deal'), ['C_get_body', 'C_web_get', 'C_ai_get']),
-        'M_get_message_filter': ('c1', G('row_message'), ['C_get_body', 'C_web_get', 'C_ai_get']),
+        'M_flag_only': ('s0', old_list('flag'), {**hidden, 'C_no_computer': EMPTY}, []),
+        'M_list_deal_filter': ('c1', L('deal', 'hidden', 'row_deal'), {**hidden, 'C_list_labels_files': 'FAIL: []', 'C_list_other_deals': '[[], ["MN"]]', 'C_owner_own': '"returned": 0'}, []),
+        'M_list_message_filter': ('c1', L('row_message'), hidden, []),
+        'M_flag_still_true': ('c1', L('deal', 'hidden', 'flag'), {'C_list_flag': 'FAIL: true', 'C_web_list': '"flag": true'}, ['C_list_rows']),
+        'M_flag_key_dropped': ('c1', as_reader(edit(M.NEW[LIST], M.EDITS[LIST][-1][2], '', 'key')),
+                               {'C_list_flag': 'FAIL: -', 'C_web_list': '"flag": null', 'C_rule_off': '"flag": null', 'C_no_computer': '"flag": null'}, ['C_list_rows']),
+        'M_get_not_fixed': ('c1', as_reader(M.OLD[GET]), {**unread, 'C_names_active': GET}, ['C_list_rows']),
+        'M_get_deal_filter': ('c1', G('row_deal'), unread, ['C_list_rows']),
+        'M_get_message_filter': ('c1', G('row_message'), unread, ['C_list_rows']),
         # hidden while no computer is chosen
         'M_hide_no_computer': ('c1', as_reader(edit(M.NEW[LIST], "         AND l.link_state IN ('linked', 'needs_review') /*STATE:lm*/\n",
-                               "         AND l.link_state IN ('linked', 'needs_review') /*STATE:lm*/\n         AND jsonb_typeof(v_st -> 'active_install_id') = 'string'\n", 'null hide')), ['C_no_computer', 'C_names_active']),
+                               "         AND l.link_state IN ('linked', 'needs_review') /*STATE:lm*/\n         AND jsonb_typeof(v_st -> 'active_install_id') = 'string'\n", 'null hide')),
+                               {'C_no_computer': EMPTY, 'C_names_active': LIST}, ['C_list_rows']),
         'M_web_filter': ('c1', edit(WEB_LIST, _WEB_READ, _WEB_READ + "      IF public._cloud_install_inactive(v_uid, (SELECT d.source_install_id FROM public.cloud_deals d WHERE d.id = lower(p_deal_id)::uuid)) THEN\n"
-                         "        v_res := jsonb_set(v_res, '{messages}', '[]'::jsonb);\n      END IF;\n", 'web'), ['C_web_list']),
-        # THE DANGEROUS ONE: an owner condition lost together with the computer conditions
-        'M_owner_list': ('c2', n(LIST, OWN_LIST, 'owner list'), ['C_owner_list']),
-        'M_owner_list_deal': ('c2', n(LIST, OWN_LIST[:1], 'owner list deal'), ['C_owner_list']),
-        'M_owner_get': ('c2', n(GET, OWN_GET, 'owner get'), ['C_owner_get']),
-        'M_removed_deal_list': ('c2', n(LIST, [" AND d.removed_at IS NULL /*LIVE:lm_deal*/"], 'removed deal'), ['C_removed_deal']),
-        'M_removed_deal_get': ('c2', n(GET, ["             AND d.removed_at IS NULL /*LIVE:gm_deal*/\n"], 'removed deal get'), ['C_removed_deal']),
-        'M_removed_link_list': ('c2', n(LIST, ["         AND l.removed_at IS NULL /*LIVE:lm_link*/\n"], 'removed link'), ['C_removed_link', 'C_list_rows']),
-        'M_removed_link_get': ('c2', n(GET, ["             AND l.removed_at IS NULL /*LIVE:gm_link*/\n"], 'removed link get'), ['C_removed_link']),
-        'M_not_entitled_list': ('c2', n(LIST, ENT_LINES('list'), 'entitled list'), ['C_off', 'C_no_licence']),
-        'M_not_entitled_get': ('c2', n(GET, ENT_LINES('get'), 'entitled get'), ['C_off', 'C_no_licence']),
+                         "        v_res := jsonb_set(v_res, '{messages}', '[]'::jsonb);\n      END IF;\n", 'web'), {'C_web_list': EMPTY}, ['C_list_rows', 'C_ai_list']),
+        # THE DANGEROUS ONE: an owner condition lost together with the computer conditions. Two barriers keep people apart: the
+        # reader's own conditions, and row security on the role it runs as. Each is taken away alone (the other must hold), then both.
+        'M_owner_list': ('c2', n(LIST, OWN_LIST, 'owner list'), {}, held + ['C_row_security', 'C_reader_bound']),
+        'M_owner_get': ('c2', n(GET, OWN_GET, 'owner get'), {}, held + ['C_row_security', 'C_reader_bound']),
+        'M_no_row_security': ('c2', NO_ROW_SECURITY + as_reader(M.NEW[LIST] + M.NEW[GET]),
+                              {'C_row_security': '"seen": {"deals": 1, "files": 1, "links": 2, "messages": 2}', 'C_reader_bound': 'skips row security: true'}, held),
+        'M_owner_list_both': ('c2', NO_ROW_SECURITY + n(LIST, OWN_LIST, 'owner list'), {'C_owner_list': '"returned": 2', 'C_row_security': '"seen": {"deals": 1'}, ['C_owner_get']),
+        'M_owner_list_deal_both': ('c2', NO_ROW_SECURITY + n(LIST, OWN_LIST[:1], 'owner list deal'), {'C_owner_list': '"returned": 0', 'C_row_security': '"seen": {"deals": 1'}, ['C_owner_get']),
+        'M_owner_get_both': ('c2', NO_ROW_SECURITY + n(GET, OWN_GET, 'owner get'), {'C_owner_get': '"keepr.get_message"', 'C_row_security': '"seen": {"deals": 1'}, ['C_owner_list']),
+        # the reader created by the database owner instead of its own role: row security would not bind it
+        'M_reader_owned_by_postgres': ('c2', as_reader("DROP FUNCTION public._mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamptz, uuid, boolean);\n") + M.NEW[LIST],
+                                       {'C_reader_bound': LIST + ' runs as postgres', 'C_web_list': '"error": "error"'}, ['C_owner_list', 'C_row_security']),
+        'M_removed_deal_list': ('c2', n(LIST, [" AND d.removed_at IS NULL /*LIVE:lm_deal*/"], 'removed deal'), {'C_removed_deal': '"keepr.list_deal_messages"'}, []),
+        'M_removed_deal_get': ('c2', n(GET, ["             AND d.removed_at IS NULL /*LIVE:gm_deal*/\n"], 'removed deal get'), {'C_removed_deal': '"keepr.get_message"'}, []),
+        'M_removed_link_list': ('c2', n(LIST, ["         AND l.removed_at IS NULL /*LIVE:lm_link*/\n"], 'removed link'),
+                                {'C_removed_link': '["MA1", "MA3R", "MX", "TA2"]', 'C_list_rows': '["MA1", "MA3R", "MX", "TA2"]'}, []),
+        'M_removed_link_get': ('c2', n(GET, ["             AND l.removed_at IS NULL /*LIVE:gm_link*/\n"], 'removed link get'), {'C_removed_link': '"hidden_from_export": false}, {"deal_id"'}, []),
+        'M_not_entitled_list': ('c2', n(LIST, ENT_LINES('list'), 'entitled list'), {'C_off': ROWS, 'C_no_licence': ROWS}, []),
+        'M_not_entitled_get': ('c2', n(GET, ENT_LINES('get'), 'entitled get'), {'C_off': '"body": "Body of MA1."', 'C_no_licence': '"body": "Body of MA1."'}, []),
         # the erase step: the old body, and bodies that still erase on one branch
-        'M_scrub_old': ('c3', OLD_SCRUB, ['C_job_keeps']),
-        'M_scrub_old_direct': ('c4', OLD_SCRUB, ['C_scrub_rule_on', 'C_names_active']),
-        'M_scrub_live_only': ('c4', live_only, ['C_scrub_rule_on']),
-        'M_scrub_files_only': ('c4', files_only, ['C_scrub_rule_on']),
-        'M_scrub_when_rule_off': ('c4', switch_arm, ['C_scrub_rule_off']),
-        'M_scrub_when_no_computer': ('c4', no_computer, ['C_scrub_no_computer']),
+        'M_scrub_old': ('c3', OLD_SCRUB, {'C_job_keeps': EMPTY}, []),
+        'M_scrub_old_direct': ('c4', OLD_SCRUB, {'C_scrub_rule_on': '"same": false', 'C_names_active': SCRUB}, []),
+        'M_scrub_live_only': ('c4', live_only, {'C_scrub_rule_on': '"same": false, "answers": [{"more": false, "state": "not_applicable"'}, []),
+        'M_scrub_files_only': ('c4', files_only, {'C_scrub_rule_on': '"files": 1, "state": "scrubbed", "fenced": 1, "messages": 0'}, []),
+        'M_scrub_when_rule_off': ('c4', switch_arm, {'C_scrub_rule_off': '"same": false'}, ['C_scrub_rule_on']),
+        'M_scrub_when_no_computer': ('c4', no_computer, {'C_scrub_no_computer': '"same": false'}, []),
         'M_scrub_no_caller_check': ('c4', edit(M.NEW[SCRUB], M.SCRUB_CALLER, '', 'caller') + "GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO authenticated;\n",
-                                    ['C_scrub_refuses', 'C_grants']),
-        'M_reader_callable': ('c4', "GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;\n", ['C_grants']),
+                                    {'C_scrub_refuses': '[{"more": false, "state": "not_applicable"', 'C_grants': '"cloud_blob_erase_scrub": ["authenticated", "service_role"]'}, []),
+        # granted by the owner: a GRANT by postgres, who holds no grant option and does not inherit mcp_reader, is a warning and grants nothing
+        'M_reader_callable': ('c4', as_reader("GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO authenticated;\n"), {'C_grants': '"_mcp_r_get_message": ["authenticated"]'}, []),
         # the freeze lifted: by the rule's function, by the switch
-        'M_freeze_lifted': ('c4', edit(INACTIVE, "  RETURN coalesce(", "  RETURN false AND coalesce(", 'freeze'), ['C_freeze_deal', 'C_freeze_messages', 'C_freeze_remove', 'C_freeze_file', 'C_freeze_ai_todo']),
-        'M_rule_turned_off': ('c4', "UPDATE public.cloud_release_switches SET one_computer = false WHERE id;\n", ['C_freeze_deal', 'C_freeze_messages', 'C_freeze_remove', 'C_freeze_file', 'C_freeze_ai_todo']),
-        'M_new_computer_writes': ('c4', edit(UPLOAD, "     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/\n", '', 'install'), ['C_new_computer_other_deal']),
+        'M_freeze_lifted': ('c4', edit(INACTIVE, "  RETURN coalesce(", "  RETURN false AND coalesce(", 'freeze'), lifted, []),
+        'M_rule_turned_off': ('c4', "UPDATE public.cloud_release_switches SET one_computer = false WHERE id;\n", lifted, []),
+        'M_new_computer_writes': ('c4', edit(UPLOAD, "     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/\n", '', 'install'),
+                                  {'C_new_computer_other_deal': '"status": "applied"'}, []),
         # the job no longer erases what was removed for another reason
-        'M_job_keeps_messages': ('c3', edit(CLAIM, "    DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/\n", "    PERFORM 1;\n", 'claim messages'), ['C_job_erases_message']),
-        'M_job_keeps_files': ('c3', edit(CLAIM, "      DELETE FROM public.cloud_message_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;\n", "      PERFORM 1;\n", 'claim files'), ['C_job_erases_file']),
-        'M_pre_scrubbed_ignored': ('c4', {'mig': M.migration(edit(M.PRE, M.PRE_SCRUBBED, '', 'pre scrubbed'))}, ['C_pre_refuses_scrubbed']),
-        'M_rb_live_ignored': ('c4', {'rb': M.rollback(edit(M.RB_PRE, M.RB_LIVE, '', 'rb live'))}, ['C_rb_refuses_live']),
+        'M_job_keeps_messages': ('c3', edit(CLAIM, "    DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/\n", "    PERFORM 1;\n", 'claim messages'),
+                                 {'C_job_erases_message': '"still_there": true'}, ['C_job_keeps']),
+        'M_job_keeps_files': ('c3', edit(CLAIM, "      DELETE FROM public.cloud_message_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;\n", "      PERFORM 1;\n", 'claim files'),
+                              {'C_job_erases_file': '"still_there": true'}, ['C_job_keeps']),
+        'M_pre_scrubbed_ignored': ('c4', {'mig': M.migration(edit(M.PRE, M.PRE_SCRUBBED, '', 'pre scrubbed'))}, {'C_pre_refuses_scrubbed': 'FAIL: ok'}, []),
+        'M_rb_live_ignored': ('c4', {'rb': M.rollback(edit(M.RB_PRE, M.RB_LIVE, '', 'rb live'))}, {'C_rb_refuses_live': 'FAIL: ok'}, []),
     }
+
+
+# ------------------------------------------------------------------------------------------------ what a unit must find installed
+def expected_state(extra=''):
+    return copy.deepcopy(_expected_state(json.dumps(extra)))
+
+
+@functools.lru_cache(maxsize=None)
+def _expected_state(key):
+    """the _state answer of a unit, from the texts: statement by statement, as the role that runs it. A GRANT or REVOKE by a role that
+    does not own the function changes nothing (postgres has mcp_reader WITH INHERIT FALSE, 20261112170000:34)"""
+    mig, rb, extra = M.MIGRATION, M.ROLLBACK, json.loads(key)
+    if isinstance(extra, dict):
+        mig, rb, extra = extra.get('mig', mig), extra.get('rb', rb), ''
+    fns = {}
+    for fn in STATE_FNS:
+        text = M.NEW[fn] if fn in M.NEW else M.last_statement(fn)[1]
+        roles = [r.strip() for g in re.findall(r'(?m)^GRANT EXECUTE ON FUNCTION [^;]* TO ([\w, ]+);$', text) for r in g.split(',')]
+        fns[fn] = {'md5': M.md5(M.prosrc(text)), 'owner': M.OWNER.get(fn, 'postgres'), 'execute': sorted(set(roles) & set(M.API))}
+    out = {'one_computer': True, 'reader_skips_row_security': False}
+    role = 'postgres'
+    more = M.statements(extra) if extra else []
+    for s in more:
+        m = re.match(r'(CREATE OR REPLACE|DROP) FUNCTION public\.(\w+)\(', s)
+        g = re.match(r'(GRANT EXECUTE|REVOKE ALL) ON FUNCTION public\.(\w+)\(.*\) (?:TO|FROM) ([\w, ]+);$', s)
+        if s.startswith('SET ROLE '):
+            role = s[9:-1]
+        elif s == 'RESET ROLE;':
+            role = 'postgres'
+        elif m and m.group(1) == 'DROP':
+            assert fns.pop(m.group(2))['owner'] == role
+        elif m:
+            f = fns.setdefault(m.group(2), {'owner': role, 'execute': ['anon', 'authenticated', 'public', 'service_role']})
+            assert f['owner'] == role, (m.group(2), 'replaced by', role)
+            f['md5'] = M.md5(M.prosrc(s))
+        elif g and fns[g.group(2)]['owner'] == role:
+            named = {x.strip().lower() for x in g.group(3).split(',')} & set(M.API)
+            f = fns[g.group(2)]
+            f['execute'] = sorted(set(f['execute']) | named if g.group(1).startswith('GRANT') else set(f['execute']) - named)
+        elif s == NO_ROW_SECURITY.strip():
+            out['reader_skips_row_security'] = True
+        elif s.startswith('UPDATE public.cloud_release_switches SET one_computer = false'):
+            out['one_computer'] = False
+        elif not re.match(r'(GRANT|REVOKE) ', s):
+            raise SystemExit(f'expected_state: does not know {s[:80]!r}: STOP')
+    line = lambda ss: M.md5('\n'.join(ss))
+    return {'fns': fns, **out, 'migration_statements': line(M.statements(mig) + more), 'rollback_statements': line(M.statements(rb))}
 
 
 # send order: s0 (the clean unit and one mutation), c1 and c2 (the readers), c4 (scrub, freeze, grants, rollback), c3 (the job)
@@ -528,7 +673,7 @@ TIMEOUT_S, TX_TIMEOUT_S, SKIP_AFTER_S = 25, 30, 20
 
 
 def group(call):
-    return [u for u, (c, _, _) in mutations().items() if c == call]
+    return [u for u, x in mutations().items() if x[0] == call]
 
 
 def arr(stmts, tag):
@@ -570,7 +715,7 @@ HEAD = edit(H1.HEAD.replace('supabase/tests/backlog-4276/gen_t1.py', f'{REL}/gen
 
 def harness_files():
     muts, out = mutations(), {}
-    assert {c for c, _, _ in muts.values()} == set(CALLS), 'a mutation is in no call'
+    assert {x[0] for x in muts.values()} == set(CALLS), 'a mutation is in no call'
     for call, (kind, fname) in CALLS.items():
         rows = {'mig': M.MIGRATION, 'fns': M.replace_all(M.NEW), 'rb': M.ROLLBACK}
         fns = unit_fn('clean', kind)
