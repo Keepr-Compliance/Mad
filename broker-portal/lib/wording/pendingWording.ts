@@ -45,6 +45,7 @@ export const PENDING_WORDING: {
   readonly move_email_subject: PendingText;
   readonly move_email_moved: PendingText;
   readonly move_email_if_you: PendingText;
+  readonly move_email_nothing_deleted: PendingText;
   readonly move_email_if_not_you: PendingText;
   readonly notice_late: PendingText;
   // BACKLOG-4284: the error texts of the checklist template tools, NOT approved yet
@@ -293,9 +294,16 @@ export const PENDING_WORDING: {
     text: 'If you chose this, you do not need to do anything.',
     approved: true,
   },
+  // BACKLOG-4294: approved by the lane under the owner's delegation of wording, 2026-12-26 (pm_comments 098b5947)
+  move_email_nothing_deleted: {
+    id: 'K9-5',
+    servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (third line)',
+    text: 'Nothing was deleted. To remove what your other computer saved online, open Settings, Keepr Cloud on the computer you use now.',
+    approved: true,
+  },
   move_email_if_not_you: {
     id: 'K9-4',
-    servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (third line)',
+    servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (fourth line)',
     text: 'If you did not, contact Keepr support now.',
     approved: true,
   },

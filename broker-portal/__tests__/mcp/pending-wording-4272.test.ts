@@ -67,13 +67,14 @@ describe('the pending-wording registry', () => {
     expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
   });
 
-  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284), CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5) and the BACKLOG-4276 PR-3 drafts (TEAM-*, CONSENT-4*) and the BACKLOG-4293 groups screens (G-*)', () => {
+  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..5 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284), CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5) and the BACKLOG-4276 PR-3 drafts (TEAM-*, CONSENT-4*) and the BACKLOG-4293 groups screens (G-*)', () => {
     expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
       ['computer_not_active', 'P1'],
       ['connect_email_can_change_todos', 'P4'],
       ['move_email_subject', 'K9-1'],
       ['move_email_moved', 'K9-2'],
       ['move_email_if_you', 'K9-3'],
+      ['move_email_nothing_deleted', 'K9-5'], // BACKLOG-4294
       ['move_email_if_not_you', 'K9-4'],
       ['notice_late', 'N-LATE'], // BACKLOG-4268
       ['reconnect_needed', 'T-1'], // BACKLOG-4284
@@ -291,6 +292,8 @@ describe('the pending-wording registry', () => {
     ['move_email_subject', 'Keepr Cloud moved to another computer'],
     ['move_email_moved', 'On {when}, Keepr Cloud on your account started saving from a different computer.'],
     ['move_email_if_you', 'If you chose this, you do not need to do anything.'],
+    // BACKLOG-4294 K9-5: approved by the lane on 2026-12-26 (pm_comments 098b5947)
+    ['move_email_nothing_deleted', 'Nothing was deleted. To remove what your other computer saved online, open Settings, Keepr Cloud on the computer you use now.'],
     ['move_email_if_not_you', 'If you did not, contact Keepr support now.'],
     ['notice_late', 'This notice is late: it could not be sent when it happened.'],
     // BACKLOG-4284 T-1..T-8: approved by the owner on 2026-12-23 (q21)
@@ -564,6 +567,7 @@ describe('the pending-wording registry', () => {
     ['move_email_subject', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_moved', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_if_you', 'lib/email/templates/cloud-computer-moved.ts'],
+    ['move_email_nothing_deleted', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_if_not_you', 'lib/email/templates/cloud-computer-moved.ts'],
     ['notice_late', 'lib/email/templates/notice-late.ts'],
     ['reconnect_needed', 'lib/mcp/tools/text.ts'],
@@ -752,6 +756,7 @@ describe('the pending-wording registry', () => {
       `\n${PENDING_WORDING.move_email_moved.text.replace('{when}', '23 November 2026 at 09:41 UTC')}\n`
     );
     expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_you.text}\n`);
+    expect(move.text).toContain(`\n${PENDING_WORDING.move_email_nothing_deleted.text}\n`);
     expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_not_you.text}\n`);
     // BACKLOG-4268: the late sentence is the first line of a late e-mail (right after the heading), never on time
     const lateLine = PENDING_WORDING.notice_late.text;

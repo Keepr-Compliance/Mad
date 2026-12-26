@@ -313,7 +313,7 @@ describe('property 2: the email carries nothing beyond the move time', () => {
     expect(s.text).toContain('23 November 2026 at 09:41 UTC');
   });
 
-  it('the text part is exactly the subject, the three pending lines and the support link', async () => {
+  it('the text part is exactly the subject, the four lines and the support link', async () => {
     addNotice(MOVE_A, USER_A);
     await run();
     expect(sends()[0].text).toBe(
@@ -323,6 +323,8 @@ describe('property 2: the email carries nothing beyond the move time', () => {
         PENDING_WORDING.move_email_moved.text.replace('{when}', '23 November 2026 at 09:41 UTC'),
         '',
         PENDING_WORDING.move_email_if_you.text,
+        '',
+        PENDING_WORDING.move_email_nothing_deleted.text,
         '',
         PENDING_WORDING.move_email_if_not_you.text,
         '',
