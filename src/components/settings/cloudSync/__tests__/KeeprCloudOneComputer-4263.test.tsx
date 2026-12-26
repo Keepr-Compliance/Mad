@@ -57,7 +57,10 @@ describe("Settings › Keepr Cloud — a computer that is not the account's acti
   it("shows the refusal line, the lost-computer line and a solid Use this computer instead button; no turn off, no Removed list", async () => {
     svc.getView.mockResolvedValue(REFUSED);
     render(<RealSection />);
-    expect(await screen.findByTestId("cloud-status")).toHaveTextContent(C.otherComputer);
+    // BACKLOG-4294: typed here, character for character (pm_comments 098b5947).
+    expect((await screen.findByTestId("cloud-status")).textContent).toBe(
+      "Keepr Cloud is saving from another computer. Changes on this computer are not saved online.",
+    );
     const row = screen.getByTestId("cloud-other-computer");
     expect(row).toHaveTextContent(C.otherComputerHelp);
     const button = within(row).getByRole("button", { name: C.useThisComputer });
@@ -69,17 +72,20 @@ describe("Settings › Keepr Cloud — a computer that is not the account's acti
     expect(svc.listRemovedDeals).not.toHaveBeenCalled();
   });
 
-  it("the confirm says the other computer's emails, texts and files are removed online and its deals stay and stop updating; confirming moves Keepr Cloud here", async () => {
+  it("the confirm says nothing is deleted and the other computer's deals stay online and stop updating; confirming moves Keepr Cloud here", async () => {
     svc.getView.mockResolvedValueOnce(REFUSED).mockResolvedValue({ ...REFUSED, status: "on" });
     svc.useThisComputer.mockResolvedValue({ success: true });
     render(<RealSection />);
     fireEvent.click(await screen.findByRole("button", { name: C.useThisComputer }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(C.moveConfirmTitle);
-    expect(dialog).toHaveTextContent(/emails, texts and files saved from your other computer are removed from Keepr Cloud/);
-    expect(dialog).toHaveTextContent(/AI apps stop reading them at once/);
-    expect(dialog).toHaveTextContent(/hourly cleanup erases them/);
-    expect(dialog).toHaveTextContent(/Deals saved from your other computer stay online and stop updating/);
+    // BACKLOG-4294: typed here, character for character (pm_comments 098b5947).
+    expect(
+      within(dialog).getByText(
+        "Keepr Cloud will save this computer's deals instead, and your other computer stops saving. Nothing is deleted: deals saved from your other computer stay online and stop updating.",
+      ),
+    ).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(/removed|erase|stop reading/i);
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: C.moveConfirmButton }));
     });
