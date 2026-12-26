@@ -1,7 +1,7 @@
 /**
  * The computer-move email (BACKLOG-4263 K9): sent a few minutes after Keepr Cloud on the person's
  * account starts saving from a different computer (one cloud_computer_move_notices row per move, migration
- * 20261123100000). Every sentence is PENDING wording, read from lib/wording/pendingWording.ts (K9-1 to K9-4); the
+ * 20261123100000). Every sentence is read from lib/wording/pendingWording.ts (K9-1 to K9-5); the
  * button label is the approved "Contact support" label of agent-plan-ended.ts.
  *
  * The only inputs are the two fields below. The notice carries no computer name, no deal and no message, and
@@ -37,6 +37,7 @@ export function cloudComputerMovedLines(params: CloudComputerMovedParams): strin
     PENDING_WORDING.move_email_moved.text.replace('{when}', formatConnectedAt(params.movedAt)),
     PENDING_WORDING.move_email_if_you.text,
     PENDING_WORDING.move_email_if_not_you.text,
+    PENDING_WORDING.move_email_nothing_deleted.text,
   ];
 }
 
