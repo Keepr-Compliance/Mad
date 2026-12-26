@@ -15,15 +15,15 @@ export function isFailedSignIn(code: string | null): boolean {
 export const STILL_SIGNED_IN_TEXT = 'Sign-in did not finish. You are still signed in.';
 export const CONTINUE_TEXT = 'Continue to dashboard';
 
+const CANCELLED_TEXT = 'Sign-in was cancelled.';
+
 /**
- * For a callback whose code exchange failed. The client may be refreshing the
- * session that was already there, which uses up its old token: this waits, so
- * the new cookies are on the callback's response. Never throws.
+ * The sign-in server reports an error after the `#` of the address. Its text is
+ * not shown: the error CODE picks one of our own sentences, by exact match. Null
+ * when the address reports no error.
  */
-export async function keepExistingSession(supabase: { auth: { getSession(): Promise<unknown> } }): Promise<void> {
-  try {
-    await supabase.auth.getSession();
-  } catch {
-    // The page the callback redirects to reads the session again.
-  }
+export function signInErrorFromHash(hash: string, failedText: string): string | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  if (!['error', 'error_code', 'error_description'].some((key) => params.has(key))) return null;
+  return params.get('error') === 'access_denied' ? CANCELLED_TEXT : failedText;
 }

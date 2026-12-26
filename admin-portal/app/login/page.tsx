@@ -11,7 +11,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Alert } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
-import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn } from '@/lib/auth/failedSignIn';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { useStillSignedIn } from '@/lib/auth/useStillSignedIn';
 
 // Error messages for auth failure states
@@ -28,16 +28,9 @@ function LoginForm() {
   const [hashError, setHashError] = useState<string | null>(null);
   const searchParams = useSearchParams();
 
-  // Parse error details from URL hash (Supabase puts detailed errors there)
+  // An error reported in the URL hash picks one of our own sentences
   useEffect(() => {
-    const hash = window.location.hash;
-    if (hash) {
-      const params = new URLSearchParams(hash.substring(1));
-      const errorDesc = params.get('error_description');
-      if (errorDesc) {
-        setHashError(decodeURIComponent(errorDesc.replace(/\+/g, ' ')));
-      }
-    }
+    setHashError(signInErrorFromHash(window.location.hash, ERROR_MESSAGES.auth_failed));
   }, []);
 
   // Get error from URL params (set by auth callback)
@@ -135,7 +128,7 @@ function LoginForm() {
             >
               {signedIn ? (
                 <>
-                  {(error || hashError) && <p>{error || hashError}</p>}
+                  {error && <p>{error}</p>}
                   <p>{STILL_SIGNED_IN_TEXT}</p>
                 </>
               ) : (

@@ -13,7 +13,7 @@ import { Alert, Spinner } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
 import { Loader2, XCircle } from 'lucide-react';
 import { BROKERAGE_SUSPENDED_ERROR } from '@/lib/auth/orgSuspension';
-import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn } from '@/lib/auth/failedSignIn';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { useStillSignedIn } from '@/lib/auth/useStillSignedIn';
 import { TOUCH_LINK } from '@/components/billing/touch';
 
@@ -145,16 +145,9 @@ function LoginForm() {
   const [hashError, setHashError] = useState<string | null>(null);
   const searchParams = useSearchParams();
 
-  // Parse error details from URL hash (Supabase puts detailed errors there)
+  // An error reported in the URL hash picks one of our own sentences
   useEffect(() => {
-    const hash = window.location.hash;
-    if (hash) {
-      const params = new URLSearchParams(hash.substring(1));
-      const errorDesc = params.get('error_description');
-      if (errorDesc) {
-        setHashError(decodeURIComponent(errorDesc.replace(/\+/g, ' ')));
-      }
-    }
+    setHashError(signInErrorFromHash(window.location.hash, ERROR_MESSAGES.auth_failed));
   }, []);
 
   // Get error from URL params (set by auth callback)
@@ -202,7 +195,7 @@ function LoginForm() {
           >
             {signedIn ? (
               <>
-                {(error || hashError) && <p>{error || hashError}</p>}
+                {error && <p>{error}</p>}
                 <p>{STILL_SIGNED_IN_TEXT}</p>
               </>
             ) : displayError === 'org_not_setup' ? (

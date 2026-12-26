@@ -154,6 +154,8 @@ describe('broker only', () => {
     ['/dashboard', { [IMPERSONATION_COOKIE_NAME]: 'fixture' }],
   ])('%s in a support session: no auth call, no cookie', async (path, extra) => {
     const { res, calls } = await run({ path }, { ...expired(3000), ...extra }, { pad: 3000 });
+    // The library can start a refresh in the background: give it time to show.
+    await new Promise((r) => setTimeout(r, 5));
     expect(calls).toEqual([]);
     expect(res.headers.get('location')).toBeNull();
     expect(res.headers.getSetCookie()).toEqual([]);

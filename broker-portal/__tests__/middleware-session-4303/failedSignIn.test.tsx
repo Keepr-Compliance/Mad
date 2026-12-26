@@ -36,10 +36,7 @@ async function open(Page: () => ReactElement, query: string, user: object | null
 }
 
 beforeEach(() => mockReplace.mockClear());
-afterEach(() => {
-  cleanup();
-  window.location.hash = '';
-});
+afterEach(cleanup);
 
 const PAGES = [['login', LoginPage, 'error=auth_failed'], ['setup', SetupPage, 'error=auth_failed']] as const;
 
@@ -55,12 +52,6 @@ it.each(PAGES)('%s, signed out: the error, no button', async (_n, Page, query) =
   await open(Page, query, null);
   expect(screen.getByRole('alert').textContent).toBe(FAILED);
   expect(button()).toBeNull();
-});
-
-it.each(PAGES)('%s, signed in, with a reason in the address: both are shown', async (_n, Page, query) => {
-  window.location.hash = '#error=access_denied&error_description=The+request+was+cancelled';
-  await open(Page, query, { id: 'user-a' });
-  expect(screen.getByRole('alert').textContent).toBe(`The request was cancelled${STILL}`);
 });
 
 it.each(['', 'error=not_authorized', 'error=org_not_setup', 'error=no_code'])('login ?%s: never asks, no button', async (query) => {

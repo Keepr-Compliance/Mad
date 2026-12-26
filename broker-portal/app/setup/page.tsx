@@ -19,7 +19,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { Alert, Spinner } from '@keepr/design-system';
 import { Wordmark } from '@keepr/ui';
 import { Loader2, XCircle } from 'lucide-react';
-import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn } from '@/lib/auth/failedSignIn';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 
 const ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Authentication failed. Please try again.',
@@ -68,16 +68,9 @@ function SetupForm() {
     checkAuth();
   }, [router, failed]);
 
-  // Parse error details from URL hash
+  // An error reported in the URL hash picks one of our own sentences
   useEffect(() => {
-    const hash = window.location.hash;
-    if (hash) {
-      const params = new URLSearchParams(hash.substring(1));
-      const errorDesc = params.get('error_description');
-      if (errorDesc) {
-        setHashError(decodeURIComponent(errorDesc.replace(/\+/g, ' ')));
-      }
-    }
+    setHashError(signInErrorFromHash(window.location.hash, ERROR_MESSAGES.auth_failed));
   }, []);
 
   const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
@@ -145,7 +138,7 @@ function SetupForm() {
           >
             {signedIn && failed ? (
               <>
-                {(error || hashError) && <p>{error || hashError}</p>}
+                {error && <p>{error}</p>}
                 <p>{STILL_SIGNED_IN_TEXT}</p>
               </>
             ) : (

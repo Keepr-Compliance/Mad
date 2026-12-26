@@ -22,7 +22,6 @@
 import { createClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 import { extractEmail } from '@/lib/auth/helpers';
-import { keepExistingSession } from '@/lib/auth/failedSignIn';
 import { clearAuthCookies, signOutLocal } from '@/lib/auth/signOutLocal';
 import { clearInviteCookie, readInviteToken } from '@/lib/auth/inviteCookie';
 import { DEFAULT_NEXT_PATH, clearNextPathCookie, readNextPathCookie } from '@/lib/auth/safeNextPath';
@@ -87,12 +86,11 @@ export async function GET(request: Request) {
   const next = readNextPathCookie(request) ?? DEFAULT_NEXT_PATH;
 
   if (code) {
-    const supabase = await createClient();
+    const supabase = await createClient({ signInCallback: true });
     const { data: exchanged, error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (error) {
       console.error('Auth exchange error:', error);
-      await keepExistingSession(supabase);
       return finish(`${origin}/login?error=auth_failed`);
     }
 

@@ -36,10 +36,34 @@ export async function middleware(request: NextRequest) {
     },
   });
 
+  const pathname = request.nextUrl.pathname;
+  const isProtectedRoute = pathname.startsWith('/dashboard');
+  const isAuthRoute = pathname === '/login' || pathname === '/setup';
+  const isImpersonationRoute = pathname === '/auth/impersonate';
+
+  // BACKLOG-4303: every return without session work comes before the Supabase
+  // client below. Creating it already starts a refresh of a session that is
+  // about to expire, and a response already returned cannot carry the result.
+
+  // Allow impersonation entry route without any auth check
+  if (isImpersonationRoute) {
+    return response;
+  }
+
+  // TASK-2133: Lightweight cookie-exists check only.
+  // Middleware runs in Edge Runtime where DB access is limited.
+  // The page-level getImpersonationSession() is the authoritative check
+  // (validates signature via TASK-2131 and DB session via TASK-2133).
+  const impersonationCookie = request.cookies.get(IMPERSONATION_COOKIE_NAME);
+  if (isProtectedRoute && impersonationCookie?.value) {
+    // Cookie exists -- allow access through to the page, where full
+    // signature + DB validation will occur via getImpersonationSession().
+    return response;
+  }
+
   // BACKLOG-4303: a sign-in callback writes the new session itself, and its
-  // cookies must be the only ones on the response. Before the client below:
-  // creating it already starts a refresh of a session that is about to expire.
-  if (['/auth/callback', '/auth/setup/callback'].includes(request.nextUrl.pathname)) {
+  // cookies must be the only ones on the response.
+  if (['/auth/callback', '/auth/setup/callback'].includes(pathname)) {
     return response;
   }
 
@@ -92,27 +116,6 @@ export async function middleware(request: NextRequest) {
       },
     }
   );
-
-  const pathname = request.nextUrl.pathname;
-  const isProtectedRoute = pathname.startsWith('/dashboard');
-  const isAuthRoute = pathname === '/login' || pathname === '/setup';
-  const isImpersonationRoute = pathname === '/auth/impersonate';
-
-  // Allow impersonation entry route without any auth check
-  if (isImpersonationRoute) {
-    return response;
-  }
-
-  // TASK-2133: Lightweight cookie-exists check only.
-  // Middleware runs in Edge Runtime where DB access is limited.
-  // The page-level getImpersonationSession() is the authoritative check
-  // (validates signature via TASK-2131 and DB session via TASK-2133).
-  const impersonationCookie = request.cookies.get(IMPERSONATION_COOKIE_NAME);
-  if (isProtectedRoute && impersonationCookie?.value) {
-    // Cookie exists -- allow access through to the page, where full
-    // signature + DB validation will occur via getImpersonationSession().
-    return response;
-  }
 
   try {
     // Refresh session (important for token refresh)
