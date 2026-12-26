@@ -241,7 +241,7 @@ Session A and session B are two connections. One call per file. A waits for its 
 
 | Step | Session | File | Must answer |
 |---|---|---|---|
-| 1 | A | `race-4294-state-read.sql` | HTTP 400 `RACE-STATE-ANSWER`: `clean` true, `rows` {}, `deal_history` false, `other_kit` false. Keep `counts` |
+| 1 | A | `race-4294-state-read.sql` | HTTP 400 `RACE-STATE-ANSWER`: `clean` true, `rows` {}, `deal_history` false, `other_kit` false, `unread` [], `census_s` 3 or less. Keep `counts`. Anything else: stop here |
 | 2 | A, minute 0 to 10 | `race-4294-0-setup-COMMITS.sql` | HTTP 200, `race: setup done`: nine tables one row more than in step 1 |
 | 3 | A | `race-4294-a-people.sql` | HTTP 400 `RACE-A-ANSWER`: `t` ok, `first` and `second` applied, `history_rows` 2 |
 | 4 | B, 2 s after 3 was sent | `race-4294-b-todo.sql` | HTTP 400 `RACE-B-ANSWER`: `t` ok, `status` not_found, `waited_s` about 4 |
@@ -250,23 +250,26 @@ Session A and session B are two connections. One call per file. A waits for its 
 | 7 | A, after 5 and 6 answered | `race-4294-3a-wrong-order.sql` | HTTP 400 `RACE-3A-ANSWER`: `t` **40P01**, `someone_waited` true |
 | 8 | B, 2 s after 7 was sent | `race-4294-b-todo.sql` | `t` ok, not_found, `waited_s` about 5. Or `t` 40P01 here and ok in 7: which side is stopped is PostgreSQL's choice |
 | 9 | A, always, before minute 18 | `race-4294-9-teardown-COMMITS.sql` | HTTP 200, `race: teardown done`: the `counts` of step 1 |
-| 10 | A | `race-4294-state-read.sql` | as step 1, with the same `counts` |
+| 10 | A | `race-4294-state-read.sql` | as step 1, with the same `counts` (`census_s` may differ) |
 
-Then `gen.py race <answers>` with the ten answers in one file, in this order. `race-answers-sample.txt` is what a local PostgreSQL 18
+Then `gen.py race <answers>` with the ten answers in one file, in this order, as the sender or the SQL tool wrote them. `race-answers-sample.txt` is what a local PostgreSQL 18
 answered; the selftest plants every fault in it.
 
 **What a deadlock looks like:** SQLSTATE `40P01` as the value of `t` in one of the two answers, about 1 s after `2a` or `3a` starts its
 save. In steps 3 to 6 it means the real lock order is wrong: teardown, state read, report; the switch stays off. In steps 7 and 8 exactly
 one is required: none means the pair is blind. `someone_waited` false: `b` came too late; send both files of that pair again.
 
-**Stop rules.** The setup refuses after minute 10 and in the hour of 04:13 UTC; `2a` and `3a` refuse after minute 16; the teardown never
+**Stop rules.** The setup counts the fixed ids twice and the teardown three times, each file within 25 s; the setup therefore refuses when one
+count takes more than 3 s. How long a count takes on the hosted database is not measured yet: step 1 says it (`census_s`). The setup also refuses after minute 10 and in the hour of 04:13 UTC; `2a` and `3a` refuse after minute 16; the teardown never
 refuses for the time. After any stop once step 2 was sent: the teardown, the state read, nothing else. Lost answer of 2 or 9: the state
 read, never the same file again. A teardown that refuses changes nothing: report what it names, delete nothing by hand. One sitting at a
 time: the setup refuses while the person of the trim kit's two-session files (`../backlog-4275-trim/`) is there.
 
 ### What the setup writes
 
-Counted before and after in a full copy of the schema: these nine tables, one row each, and no other.
+Counted before and after, every table of `public` and `auth`, on a local PostgreSQL 18 replayed from the migrations with stubs for the
+tables and helpers no migration creates: these nine tables, one row each, and no other. Not verified: what exists only on the hosted
+database. Its own triggers on these tables would show as a refusal of the setup when they write one of the fixed ids, not otherwise.
 
 | Table | Written by | Removed by |
 |---|---|---|
@@ -278,7 +281,8 @@ Counted before and after in a full copy of the schema: these nine tables, one ro
 
 The teardown writes one row in `cloud_deal_history`, so that the turn-off has a history to erase, and checks that it is gone. The turn-off
 itself writes one row in `mcp_call_log` (`cloud_off`), which the teardown removes. Before it deletes anything it counts the five fixed ids in
-every uuid column of `public` and in `auth.users` and `auth.identities`, foreign keys included, and refuses on any row it does not expect;
+every uuid column of `public`, in `auth.users.id` and in every column of any other schema with a foreign key to `auth.users`, `users`,
+`organizations`, `organization_members` or `organization_plans`, and refuses on any row it does not expect;
 each delete must hit exactly one row. The person, organization, membership, plan row and computer have fixed ids; the deal, the person on
 it and the add-on get theirs from the product's functions and are found by their owner. Sequences stay advanced.
 
@@ -295,11 +299,21 @@ No table-level exclusive lock in any of them.
 
 ### Scheduled jobs while the fixture is there
 
+Inside the window (minute 0 to 18):
+
+- **Every five minutes:** expired support sessions (20260308_cleanup_expired_impersonation_sessions.sql:24, `impersonation_sessions`) and
+  unclaimed expired token claims (20260412_create_token_claims.sql:89, `token_claims`): the fixture has no row in either.
+- **Minute 17:** expired support attachments (20260802:262): the fixture has none.
+
+Outside it, should the fixture stay longer:
+
 - **Attachment erase, minute 23** (practice mode; 20270103100000:296): counts messages, files and blobs, of which the fixture has none, and
   lists people with messages from another computer (:457-462), so not this one. Nothing is written about the person, live or in practice.
 - **History purge, 04:13 UTC** (20270106100000:237, :244, :251): deletes history rows older than 30 days; the fixture never has a committed
   one. The setup refuses in that hour all the same.
-- **Todo purge, 04:37 UTC** (20261118110000:1261): works on removed or old rows only.
+- **Todo purge, 04:37 UTC** (20261118110000:2531, body from :1261): works on removed or old rows only.
+- Minutes 23 and 41, 03:41, 03:53 and 04:17 UTC: old audit rows, submissions, message read marks, unused app registrations and pilot reports.
+  The fixture has none of these except the audit row the teardown removes itself.
 
 ## Rollback
 

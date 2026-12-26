@@ -505,7 +505,7 @@ def static_problems(files, readme=None):
                 if re.search(r'cloud_deal_history|deal_history|[^\']part_meta', m.group(2)):
                     bad.append(f'{p}: LANGUAGE sql helper {m.group(1)} names an object the migration adds')
     # the committed fixture: its two files end in one SELECT, hold every refusal once per place, and no transaction statement
-    marks = {'setup': ['minute', 'hour', 'ledger', 'switch', 'deals', 'other', 'exists'] + ['call'] * 5 + ['made', 'pick'],
+    marks = {'setup': ['minute', 'hour', 'ledger', 'switch', 'deals', 'other', 'slow', 'unread', 'exists'] + ['call'] * 5 + ['made', 'pick'],
              'down': ['found', 'off', 'left_by_off'] + ['one'] * len(RC.DELETES) + ['empty'], 'a2': ['fixture', 'late'], 'a3': ['fixture', 'late'], 'state': []}
     for k, f in RC.FILES.items():
         t = files[f'{REL}/{f}']
@@ -672,7 +672,14 @@ def selftest(green_ok=False):
     join = lambda xs: '\n'.join(('' if ' ' in n else f'RACE-{n}-ANSWER ') + json.dumps(x) for n, x in xs)
     put = lambda i, **k: join([(n, {**x, **k} if j == i else x) for j, (n, x) in enumerate(a)])
     more = lambda i, t, d: put(i, counts={**a[i][1]['counts'], t: a[i][1]['counts'][t] + d})
-    for what, t in [('first state read not clean', put(0, clean=False)), ('last state read not clean', put(9, clean=False, rows={'public.users.id': 1})), ('the switch left on', put(9, deal_history=True)),
+    # the same answers as the sender and the SQL tool write them: a body per call, compact, indented or wrapped
+    http = lambda dump, box: '\n'.join('kt-sql: sent\n' + dump(box([{'answer': x}]) if ' ' in n else {'message': f'Failed to run sql query: ERROR:  P0001: RACE-{n}-ANSWER {json.dumps(x)}\nCONTEXT:  PL/pgSQL function inline_code_block line 9 at RAISE\n'}) for n, x in a)
+    tight = lambda v: json.dumps(v, separators=(',', ':'))
+    for what, t in [('compact bodies', http(tight, lambda v: v)), ('indented bodies', http(lambda v: json.dumps(v, indent=2), lambda v: v)),
+                    ('rows inside a result text', http(tight, lambda v: {'result': 'Below is the result.\n<data>\n' + tight(v) + '\n</data>'}))]:
+        say(not R.judge(t), f'race judge: {what}: passes')
+        say(bool(R.judge(t.replace('40P01', 'ok'))), f'MUTATION APPLIED J_race: {what}, no deadlock in 3a: refused')
+    for what, t in [('a table that could not be read', put(0, unread=['auth.x'])), ('first state read not clean', put(0, clean=False)), ('last state read not clean', put(9, clean=False, rows={'public.users.id': 1})), ('the switch left on', put(9, deal_history=True)),
                     ('a row too many after the teardown', more(9, 'auth.users', 1)), ('the setup added two rows somewhere', more(1, 'public.cloud_deals', 1)), ('a deadlocked', put(2, t='40P01')),
                     ('a kept no history', put(2, history_rows=0)), ('b did not wait', put(3, waited_s=0.0)), ('2a deadlocked: the real order is wrong', put(4, t='40P01', saved=None)),
                     ('2a: nobody waited', put(4, someone_waited=False)), ('2a ran on another body', put(4, body='0' * 32)), ('3a: no deadlock, the pair is blind', put(6, t='ok', saved='applied')),
@@ -739,7 +746,7 @@ def main(argv):
         print('\n'.join([f"{only or 'BACKLOG-4294 phase 1 controls'}: RED, {len(bad)} problem(s)"] + bad) if bad else 's0: structure OK' if only == 's0' else 'BACKLOG-4294 phase 1 controls: OK')
         return 1 if bad else 0
     if cmd == 'race' and len(argv) == 3:
-        bad = R.judge(G97.unwrap(open(argv[2], encoding='utf-8').read()))
+        bad = R.judge(open(argv[2], encoding='utf-8').read())
         print('\n'.join(['BACKLOG-4294 two sessions: RED'] + bad) if bad else 'BACKLOG-4294 two sessions: OK')
         return 1 if bad else 0
     if cmd == 'selftest':

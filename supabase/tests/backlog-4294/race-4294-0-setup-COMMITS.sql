@@ -24,7 +24,7 @@ DECLARE
   v_m uuid := '00000000-0000-4294-8101-000000000003';   -- pii-allow-uuid: invented fixture id
   v_p uuid := '00000000-0000-4294-8101-000000000004';   -- pii-allow-uuid: invented fixture id
   v_i uuid := '00000000-0000-4294-8101-000000000005';   -- pii-allow-uuid: invented fixture id
-  v_mail text := 'fx4294race@example.test'; v_slug text := 'fx4294race'; v_have jsonb := '{}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[];
+  v_mail text := 'fx4294race@example.test'; v_slug text := 'fx4294race'; v_have jsonb := '{}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[]; v_t timestamptz := clock_timestamp(); v_unread text[] := '{}';
 BEGIN
   IF extract(minute FROM clock_timestamp()) > 10 THEN   /*RACE:minute*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: minute % is not in 0 to 10: wait for the next hour', extract(minute FROM clock_timestamp());
@@ -44,17 +44,27 @@ BEGIN
   IF EXISTS (SELECT 1 FROM auth.users u WHERE u.id = '00000000-0000-4275-8103-000000000001' /* pii-allow-uuid: invented fixture id */ OR lower(u.email) = 'fx4275race@example.test') THEN   /*RACE:other*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: the person of the trim kit''s two-session files is there: one sitting at a time';
   END IF;
+  v_t := clock_timestamp();
   v_have := '{}';
   FOR v_c IN
     SELECT format('%I.%I', ns.nspname, cl.relname) AS tbl, string_agg(format('%L, count(*) FILTER (WHERE %I = ANY ($1))', att.attname, att.attname), ', ' ORDER BY att.attnum) AS cols
       FROM pg_catalog.pg_class cl JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace
       JOIN pg_catalog.pg_attribute att ON att.attrelid = cl.oid AND att.attnum > 0 AND NOT att.attisdropped AND att.atttypid = 'uuid'::regtype
-     WHERE cl.relkind IN ('r', 'p') AND NOT cl.relispartition AND (ns.nspname = 'public' OR (ns.nspname, cl.relname, att.attname) IN (('auth', 'users', 'id'), ('auth', 'identities', 'user_id')))
+     WHERE cl.relkind IN ('r', 'p') AND NOT cl.relispartition AND (ns.nspname = 'public' OR (ns.nspname, cl.relname, att.attname) = ('auth', 'users', 'id')
+         OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.contype = 'f' AND k.conrelid = cl.oid AND att.attnum = ANY (k.conkey)
+                       AND k.confrelid IN ('auth.users'::regclass, 'public.users'::regclass, 'public.organizations'::regclass, 'public.organization_members'::regclass, 'public.organization_plans'::regclass)))
      GROUP BY ns.nspname, cl.relname
   LOOP
+    IF NOT (has_schema_privilege(split_part(v_c.tbl, '.', 1), 'USAGE') AND has_table_privilege(v_c.tbl, 'SELECT')) THEN v_unread := v_unread || v_c.tbl; CONTINUE; END IF;
     EXECUTE format('SELECT jsonb_build_object(%s) FROM %s', v_c.cols, v_c.tbl) INTO v_row USING ARRAY[v_z, v_o, v_m, v_p, v_i];
     v_have := v_have || (SELECT coalesce(jsonb_object_agg(v_c.tbl || '.' || e.key, e.value) FILTER (WHERE e.value <> '0'::jsonb), '{}') FROM jsonb_each(v_row) e);
   END LOOP;
+  IF clock_timestamp() - v_t > interval '3 seconds' THEN   /*RACE:slow*/
+    RAISE EXCEPTION 'race setup REFUSED, nothing kept: one count of the fixed ids took more than 3 s; the teardown needs three within 25 s';
+  END IF;
+  IF v_unread <> '{}' THEN   /*RACE:unread*/
+    RAISE EXCEPTION 'race setup REFUSED, nothing kept: tables that cannot be read here: %', v_unread;
+  END IF;
   IF v_have <> '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail) OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail)
      OR EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug) THEN   /*RACE:exists*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: a fixed id, the address or the slug is already there: %', v_have;
@@ -101,9 +111,12 @@ BEGIN
     SELECT format('%I.%I', ns.nspname, cl.relname) AS tbl, string_agg(format('%L, count(*) FILTER (WHERE %I = ANY ($1))', att.attname, att.attname), ', ' ORDER BY att.attnum) AS cols
       FROM pg_catalog.pg_class cl JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace
       JOIN pg_catalog.pg_attribute att ON att.attrelid = cl.oid AND att.attnum > 0 AND NOT att.attisdropped AND att.atttypid = 'uuid'::regtype
-     WHERE cl.relkind IN ('r', 'p') AND NOT cl.relispartition AND (ns.nspname = 'public' OR (ns.nspname, cl.relname, att.attname) IN (('auth', 'users', 'id'), ('auth', 'identities', 'user_id')))
+     WHERE cl.relkind IN ('r', 'p') AND NOT cl.relispartition AND (ns.nspname = 'public' OR (ns.nspname, cl.relname, att.attname) = ('auth', 'users', 'id')
+         OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.contype = 'f' AND k.conrelid = cl.oid AND att.attnum = ANY (k.conkey)
+                       AND k.confrelid IN ('auth.users'::regclass, 'public.users'::regclass, 'public.organizations'::regclass, 'public.organization_members'::regclass, 'public.organization_plans'::regclass)))
      GROUP BY ns.nspname, cl.relname
   LOOP
+    IF NOT (has_schema_privilege(split_part(v_c.tbl, '.', 1), 'USAGE') AND has_table_privilege(v_c.tbl, 'SELECT')) THEN v_unread := v_unread || v_c.tbl; CONTINUE; END IF;
     EXECUTE format('SELECT jsonb_build_object(%s) FROM %s', v_c.cols, v_c.tbl) INTO v_row USING ARRAY[v_z, v_o, v_m, v_p, v_i];
     v_have := v_have || (SELECT coalesce(jsonb_object_agg(v_c.tbl || '.' || e.key, e.value) FILTER (WHERE e.value <> '0'::jsonb), '{}') FROM jsonb_each(v_row) e);
   END LOOP;

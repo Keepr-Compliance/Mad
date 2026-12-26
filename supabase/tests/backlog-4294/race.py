@@ -46,14 +46,17 @@ class Race:
         js = lambda x: M.lit(json.dumps(x, separators=(',', ':'), sort_keys=True)) + '::jsonb'
         self.js = js
         self.DECL = ("DECLARE\n" + ''.join(f"  {v} uuid := '{ID[k]}';   -- {OUT}\n" for v, k in (('v_z', 'person'), ('v_o', 'org'), ('v_m', 'member'), ('v_p', 'plan'), ('v_i', 'install')))
-                     + f"  v_mail text := '{MAIL}'; v_slug text := '{SLUG}'; v_have jsonb := '{{}}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[];\n")
-        # one scan per table: every uuid column of public, and the two of auth, against the five fixed ids
+                     + f"  v_mail text := '{MAIL}'; v_slug text := '{SLUG}'; v_have jsonb := '{{}}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[]; v_t timestamptz := clock_timestamp(); v_unread text[] := '{{}}';\n")
+        # one scan per table: every uuid column of public, auth.users.id, and in any other schema every column with a foreign key to a table of the fixture
         self.CENSUS = ("  v_have := '{}';\n  FOR v_c IN\n"
                        "    SELECT format('%I.%I', ns.nspname, cl.relname) AS tbl, string_agg(format('%L, count(*) FILTER (WHERE %I = ANY ($1))', att.attname, att.attname), ', ' ORDER BY att.attnum) AS cols\n"
                        "      FROM pg_catalog.pg_class cl JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace\n"
                        "      JOIN pg_catalog.pg_attribute att ON att.attrelid = cl.oid AND att.attnum > 0 AND NOT att.attisdropped AND att.atttypid = 'uuid'::regtype\n"
-                       "     WHERE cl.relkind IN ('r', 'p') AND NOT cl.relispartition AND (ns.nspname = 'public' OR (ns.nspname, cl.relname, att.attname) IN (('auth', 'users', 'id'), ('auth', 'identities', 'user_id')))\n"
+                       "     WHERE cl.relkind IN ('r', 'p') AND NOT cl.relispartition AND (ns.nspname = 'public' OR (ns.nspname, cl.relname, att.attname) = ('auth', 'users', 'id')\n"
+                       "         OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.contype = 'f' AND k.conrelid = cl.oid AND att.attnum = ANY (k.conkey)\n"
+                       "                       AND k.confrelid IN ('auth.users'::regclass, 'public.users'::regclass, 'public.organizations'::regclass, 'public.organization_members'::regclass, 'public.organization_plans'::regclass)))\n"
                        "     GROUP BY ns.nspname, cl.relname\n  LOOP\n"
+                       "    IF NOT (has_schema_privilege(split_part(v_c.tbl, '.', 1), 'USAGE') AND has_table_privilege(v_c.tbl, 'SELECT')) THEN v_unread := v_unread || v_c.tbl; CONTINUE; END IF;\n"
                        "    EXECUTE format('SELECT jsonb_build_object(%s) FROM %s', v_c.cols, v_c.tbl) INTO v_row USING ARRAY[v_z, v_o, v_m, v_p, v_i];\n"
                        "    v_have := v_have || (SELECT coalesce(jsonb_object_agg(v_c.tbl || '.' || e.key, e.value) FILTER (WHERE e.value <> '0'::jsonb), '{}') FROM jsonb_each(v_row) e);\n"
                        "  END LOOP;\n")
@@ -74,13 +77,14 @@ class Race:
         return f"  IF {cond} THEN   /*RACE:{mark}*/\n    RAISE EXCEPTION 'race {who} REFUSED, nothing kept: {why}'{args};\n  END IF;\n"
 
     def state(self):
-        return (self.head('state', ['Read-only. Answer (HTTP 400): RACE-STATE-ANSWER {"clean", "rows", "counts", "deal_history", "other_kit"}.',
-                                    'Before the setup and after the teardown: clean true, rows {}, deal_history false, other_kit false, and the SAME counts both times.'])
-                + "DO $race$\n" + self.DECL + "BEGIN\n" + self.CENSUS +
+        return (self.head('state', ['Read-only. Answer (HTTP 400): RACE-STATE-ANSWER {"clean", "rows", "counts", "deal_history", "other_kit", "unread", "census_s"}.',
+                                    'Before the setup and after the teardown: clean true, rows {}, deal_history false, other_kit false, unread [], and the SAME counts both times. census_s above 3: no setup.'])
+                + "DO $race$\n" + self.DECL.replace('v_unread text[]', 'v_s numeric; v_unread text[]') + "BEGIN\n" + self.CENSUS +
+                "  v_s := round(extract(epoch FROM clock_timestamp() - v_t)::numeric, 2);\n"
                 "  RAISE EXCEPTION 'RACE-STATE-ANSWER %', jsonb_build_object('clean', v_have = '{}'::jsonb AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail)\n"
                 "    AND NOT EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail) AND NOT EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug), 'rows', v_have,\n"
                 f"    'counts', {self.COUNTS},\n"
-                "    'deal_history', (SELECT w.deal_history FROM public.cloud_release_switches w), 'other_kit', " + self.other() + f",\n    'minute', {MINUTE});\nEND\n$race$;\n")
+                "    'deal_history', (SELECT w.deal_history FROM public.cloud_release_switches w), 'other_kit', " + self.other() + f",\n    'unread', v_unread, 'census_s', v_s,\n    'minute', {MINUTE});\nEND\n$race$;\n")
 
     def other(self):
         return f"EXISTS (SELECT 1 FROM auth.users u WHERE u.id = '{TRIM_ID}' /* {OUT} */ OR lower(u.email) = '{TRIM_MAIL}')"
@@ -94,7 +98,9 @@ class Race:
                 + self.refuse('setup', "(SELECT w.deal_history FROM public.cloud_release_switches w) IS DISTINCT FROM false", 'switch', 'the switch deal_history is not off')
                 + self.refuse('setup', "EXISTS (SELECT 1 FROM public.cloud_deals d)", 'deals', 'cloud_deals is not empty: the two-session files take the first live deal')
                 + self.refuse('setup', self.other(), 'other', "the person of the trim kit's two-session files is there: one sitting at a time")
-                + self.CENSUS
+                + "  v_t := clock_timestamp();\n" + self.CENSUS
+                + self.refuse('setup', "clock_timestamp() - v_t > interval '3 seconds'", 'slow', 'one count of the fixed ids took more than 3 s; the teardown needs three within 25 s')
+                + self.refuse('setup', "v_unread <> '{}'", 'unread', 'tables that cannot be read here: %', ", v_unread")
                 + self.refuse('setup', "v_have <> '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail) OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail)\n"
                               "     OR EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug)", 'exists', 'a fixed id, the address or the slug is already there: %', ", v_have")
                 + "  -- the account, the organization, its plan and the membership: no function of the product makes them alone; triggers off, so nothing else is written\n"
@@ -178,9 +184,30 @@ class Race:
                 f'{self.REL}/{FILES["a3"]}': self.waited('a3'), f'{self.REL}/{FILES["down"]}': self.down()}
 
     # ---------------------------------------------------------------- judge
+    def plain(self, text):
+        """JSON documents that start a line (the sender's bodies, compact or indented) become their message or rows; other lines stay"""
+        out, i, text = [], 0, text.replace('\r\n', '\n')
+        while i < len(text):
+            e = text.find('\n', i)
+            e = len(text) if e < 0 else e
+            if text[i:i + 1] in ('{', '['):
+                try:
+                    v, e = json.JSONDecoder().raw_decode(text, i)
+                except ValueError:
+                    v = None
+                if v is not None:
+                    while isinstance(v, dict) and set(v) & {'message', 'error', 'result'}:
+                        v = v.get('message', v.get('error', v.get('result')))
+                    out.append(self.plain(v) if isinstance(v, str) else json.dumps(v))
+                    i = e
+                    continue
+            out.append(text[i:e])
+            i = e + 1
+        return '\n'.join(out)
+
     def answers(self, text):
-        out = []
-        for m in re.finditer(r'RACE-(\w+)-ANSWER\s+(?=\{)|(?=\{"race": ")', text):
+        out, text = [], self.plain(text)
+        for m in re.finditer(r'RACE-(\w+)-ANSWER\s+(?=\{)|(?=\{\s*"race"\s*:\s*")', text):
             a = json.JSONDecoder().raw_decode(text, m.end())[0]
             out.append((m.group(1) or a['race'], a))
         return out
@@ -195,7 +222,7 @@ class Race:
         a = [x for _, x in got]
         need = lambda ok, what: None if ok else bad.append(what)
         for k, s in (('first', a[0]), ('last', a[9])):
-            need(s.get('clean') is True and s.get('rows') == {} and s.get('deal_history') is False and s.get('other_kit') is False, f'{k} state read: not clean: {json.dumps(s)[:200]}')
+            need(s.get('clean') is True and s.get('rows') == {} and s.get('deal_history') is False and s.get('other_kit') is False and s.get('unread') == [], f'{k} state read: not clean: {json.dumps(s)[:200]}')
         need(a[0].get('counts') == a[9].get('counts') == a[8].get('counts') and bool(a[0].get('counts')), 'the counts after the teardown are not those before the setup')
         made = {k.rsplit('.', 1)[0] for k in MADE}
         need({t: (n or 0) + (1 if t in made else 0) for t, n in (a[0].get('counts') or {}).items()} == a[1].get('counts'), 'the setup did not add exactly one row to each of its tables')
