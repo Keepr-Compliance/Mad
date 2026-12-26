@@ -7,16 +7,21 @@ Writes and checks, in this folder:
                             card's conditions, and the settings the last cumulative post-check pins (cut from that file).
   check-c03-, -c05-, -c06-, -c08-, -c09-4297s5.sql   reads, raise: the kit's post-check of that version, every pre-check term of the
                             next one, the conditions, one transaction wrote it all.
-  apply-prod-20270110100000.sql   the apply file of the hosted test database, byte for byte, behind a limit for each statement.
   postread-4297s5.sql       read, raises: the ledger, the thirteen replaced functions with EXECUTE per role, the conditions.
-  rollback-preread-4297s5-*.sql, marker-read-4297s5.sql, readback-4297s5.sql   never listed.
+  survey-*-4297s5.sql       never listed: the seven reads again, word for word, answering the red terms in a row instead of raising. Read-only
+                            on any database; expected-reads-4297s5.txt says what each answers on the hosted test database and on production.
+  rollback-preread-4297s5-*.sql, rollback-guarded-*.sql, marker-read-4297s5.sql, readback-4297s5.sql   never listed.
   DRAFT-ROLLBACK-LIST-<version>.txt in each kit's folder: one per stop point (never armed).
   README.md, RELEASE-LIST.txt   the section and the entries, only by write-list.
 The applies, rollbacks and post-checks are other generators' files, pinned here by md5. As long as the files of 20270110100000 are not
-in the tree, nothing is written and check says that it waits.
+in the tree, nothing is written and check says that it waits. The apply of 20270110100000 is PENDING until the hosted test database has run
+the one with the statement limit: then CONFIRMED is set, and until then check refuses.
 
-Usage: gen_4297s5.py [write | write-list | check | section | table | expected-red | selftest [--control-green-ok]]
+Usage: gen_4297s5.py [write | write-list | check | section | table | selftest [--control-green-ok] |
+       judge-survey <test-9|test-10|production> <read> <saved answer>]
 """
+import functools
+import json
 import os
 import re
 import sys
@@ -32,7 +37,7 @@ BASE_MD5 = 'ceb72412671072befbca1eb8c2fc4373'      # md5 of RELEASE-LIST.txt thr
 ROWS_BEFORE = 389                                  # ledger rows once 20270102100000 is applied (tracker row f4c09c5d)
 TEST_LOG_ROWS = 101                                # rows of mcp_call_log on the hosted test database when 20270110100000 was measured there
 LOG_LIMIT = 10 * TEST_LOG_ROWS                     # above it, a measurement on the test database first (coordinator, row 5d77c682)
-STATEMENT_LIMIT = '10s'                            # for each statement of the last apply
+LIMIT_LINE = "SET LOCAL statement_timeout = '10s';"   # in the kit's apply of 20270110100000 (coordinator, row 166afcd2, 3)
 T = 'supabase/tests'
 TRIM, SWITCH, HIST, MOVE, NOTE, DISC = VERSIONS = ('20270103100000', '20270105100000', '20270106100000', '20270108100000', '20270109100000', '20270110100000')
 PREV = '20270102100000'
@@ -40,7 +45,7 @@ KIT = {TRIM: f'{T}/backlog-4275-trim', SWITCH: f'{T}/backlog-4297-p2', HIST: f'{
 MARKER = {TRIM: ('pre4275', 'trim'), SWITCH: ('pre4297', 'p2'), HIST: ('pre4294', 'p1'), MOVE: ('pre4294', 'p2'), NOTE: ('pre4297', 'n'), DISC: ('pre', '4305')}
 TAG = {v: 'c' + v[6:8] for v in VERSIONS}          # c03, c05, c06, c08, c09, c10
 KIT_APPLY = {v: f'{KIT[v]}/apply-{v}.sql' for v in VERSIONS}
-APPLY = {**KIT_APPLY, DISC: f'{REL}/apply-prod-{DISC}.sql'}
+APPLY = KIT_APPLY
 ROLLBACK = {v: f'{KIT[v]}/rollback-{v}.sql' for v in VERSIONS}
 KITPOST = {v: f'{KIT[v]}/postcheck-{v}.sql' for v in VERSIONS}
 PER = {v: f'{PROD}/postcheck-{v}.sql' for v in VERSIONS}
@@ -49,11 +54,16 @@ DRAFT = {v: f'{KIT[v]}/DRAFT-ROLLBACK-LIST-{v}.txt' for v in VERSIONS}
 PREREAD, POSTREAD = f'{REL}/preread-4297s5.sql', f'{REL}/postread-4297s5.sql'
 CHECK = {v: f'{REL}/check-{TAG[v]}-4297s5.sql' for v in VERSIONS[:-1]}
 MARKER_READ, READBACK = f'{REL}/marker-read-4297s5.sql', f'{REL}/readback-4297s5.sql'
-RB_PREREAD = {v: f'{REL}/rollback-preread-4297s5-{TAG[v]}.sql' for v in VERSIONS}
+RB_PREREAD = {v: f'{REL}/rollback-preread-4297s5-{TAG[v]}.sql' for v in VERSIONS if v not in (TRIM, HIST)}
+GUARDED = {v: f'{REL}/rollback-guarded-{v}.sql' for v in (TRIM, HIST)}     # the read that refuses and the rollback in one call (row 166afcd2)
+READS = {'preread': PREREAD, **{f'check-{TAG[v]}': p for v, p in CHECK.items()}, 'postread': POSTREAD}
+SURVEY = {n: f'{REL}/survey-{n}-4297s5.sql' for n in READS}
+EXPECTED = f'{REL}/expected-reads-4297s5.txt'
 WAITS = not os.path.exists(os.path.join(REPO, KIT_APPLY[DISC]))
 # the bytes applied on the hosted test database: the applies are pinned without the marker at the end of line 1
 SENT = {TRIM: '439710066f5198f28eb0971cc530067b', SWITCH: '5818845d986597511868c16136e0cc77', HIST: 'd0bc46cbe9c71100d7b8ac8eea93db02',
-        MOVE: '4ac0ce3125c799ee4a4ce529e0a80a8c', NOTE: 'e9f79c88214ac7eb96ec54c4776c7c32', DISC: '05d00b50f45cfb0fa4d9b6d206bc2853'}
+        MOVE: '4ac0ce3125c799ee4a4ce529e0a80a8c', NOTE: 'e9f79c88214ac7eb96ec54c4776c7c32', DISC: '656c04662d69d8d310cdd69134f85708'}
+CONFIRMED = False                                  # True once the hosted test database ran that file and the coordinator confirmed its md5; until then check refuses
 SENT_WITH_MARKER = (SWITCH, NOTE, DISC)            # these three had the marker when they were sent there
 PIN = {g76.mig_path(v) if not (WAITS and v == DISC) else 'waits': m for v, m in zip(VERSIONS, (
     'afd84818ba93c9fec65aa8091e658f3f', '7b99b03b69e96571c0739455a01f51a4', '5e61c14004f18e3808b4b19a33ed813f',
@@ -78,7 +88,7 @@ for _v, _n in zip(VERSIONS, (*VERSIONS[1:], None)):
 B_FIRST = [p for _, p, _ in ENTRIES].index(APPLY[MOVE]) - 1
 SITTINGS = {'5A': ENTRIES[:B_FIRST], '5B': ENTRIES[B_FIRST:]}
 assert [len(x) for x in SITTINGS.values()] == [13, 14] and all(len(x) <= 20 for x in SITTINGS.values()), {k: len(x) for k, x in SITTINGS.items()}
-NEVER = [*RB_PREREAD.values(), MARKER_READ, READBACK, *ROLLBACK.values(), *DRAFT.values(), KIT_APPLY[DISC], *(KITPOST[v] for v in VERSIONS[:-1])]
+NEVER = [*RB_PREREAD.values(), MARKER_READ, READBACK, *ROLLBACK.values(), *DRAFT.values(), *SURVEY.values(), *GUARDED.values(), *(KITPOST[v] for v in VERSIONS[:-1])]
 BEGIN_LINE = f'<!-- gen_4297s5 begin: generated by {REL}/gen_4297s5.py; do not hand-edit -->'
 END_LINE = '<!-- gen_4297s5 end -->'
 LEDGER = 'supabase_migrations.schema_migrations'
@@ -115,6 +125,7 @@ PLAIN_IF = re.compile(r"^  IF ((?:(?!f ->|cardinality)(?!\n  (?:IF|END IF)).)+?)
 N_PRE = {TRIM: 8, SWITCH: 16, HIST: 7, MOVE: 6, NOTE: 13, DISC: 21}
 
 
+@functools.lru_cache(maxsize=None)
 def pre_terms_of(v):
     """every pre-check term of the migration, as (name, truth)"""
     blk = s4.block(rt(g76.mig_path(v)), PRE_TAG[v])
@@ -136,6 +147,7 @@ def pre_terms_of(v):
 KIT_START = {TRIM: '  FROM (VALUES\n', SWITCH: 'WITH term(k, ok) AS (VALUES\n', HIST: 'FROM (VALUES\n', MOVE: 'FROM (VALUES\n', NOTE: 'WITH term(k, ok) AS (VALUES\n', DISC: 'WITH term(k, ok) AS (VALUES\n'}
 
 
+@functools.lru_cache(maxsize=None)
 def kit_terms(v):
     t = rt(KITPOST[v])
     out = rows_of(t, KIT_START[v])
@@ -168,12 +180,20 @@ CONDITIONS = [('no run of the erase job on record is anything but a practice run
               (f'enabled plan rows of {KEY}: 0', f'(SELECT count(*) {KEY_ROWS} AND pf.enabled) = 0'),
               (f'organization overrides naming {KEY}: 0', f"(SELECT count(*) FROM public.organization_plans op WHERE op.feature_overrides ? '{KEY}') = 0"),
               ('brokerages with AI app connections off: 0', f'{OFF} = 0')]
-HISTORY_OFF = [('the deal history switch is off', '(SELECT count(*) = 1 AND bool_and(w.deal_history IS FALSE) FROM public.cloud_release_switches w)'),
-               ('no deal history row', '(SELECT count(*) FROM public.cloud_deal_history) = 0')]
+# a table that may not be there yet: counted through query_to_xml, so that every read runs on a database in any state (the idiom of entries 426 and 448)
+counted = lambda t: (f"(CASE WHEN pg_catalog.to_regclass('public.{t}') IS NULL THEN NULL ELSE (pg_catalog.xpath('/row/n/text()', pg_catalog.query_to_xml('SELECT count(*) AS n FROM public.{t}', false, true, '')))[1]::text::bigint END)")
+HISTORY_OFF = [('the deal history switch is off', "(SELECT count(*) = 1 AND bool_and((to_jsonb(w) ->> 'deal_history') = 'false') FROM public.cloud_release_switches w)"),
+               ('no deal history row', f"{counted('cloud_deal_history')} = 0")]
+# from the apply of 20270105100000 on; its transaction time is the created_at of the plan key
+PLAN_QUIET = [(f'no plan row of {KEY}, enabled or not: nobody created a plan', f'(SELECT count(*) {KEY_ROWS}) = 0'),
+              (f'no plan created and no plan feature saved since {SWITCH} was applied',
+               f"(SELECT count(*) FROM public.feature_definitions f WHERE f.key = '{KEY}') = 1 AND NOT EXISTS (SELECT 1 FROM public.admin_audit_logs a JOIN public.feature_definitions f ON f.key = '{KEY}'"
+               " WHERE a.action IN ('plan.created', 'plan_feature.updated') AND a.created_at >= f.created_at)")]
+CANNOT_WRITE = [('this transaction is read-only', "pg_catalog.current_setting('transaction_read_only') = 'on'")]
 LOG_SIZE = [(f'mcp_call_log has at most {LOG_LIMIT} rows, ten times the hosted test database', f'(SELECT count(*) FROM public.mcp_call_log) <= {LOG_LIMIT}')]
 FRESH_RUN = [('the newest run of the erase job is a practice run of the last 3 hours',
               "(SELECT r.mode = 'dry_run' AND r.started_at > pg_catalog.now() - interval '3 hours' FROM public.cloud_blob_erase_runs r ORDER BY r.started_at DESC LIMIT 1) IS TRUE")]
-conditions_after = lambda v: CONDITIONS + (HISTORY_OFF if v >= HIST else []) + (LOG_SIZE if v < DISC else [])
+conditions_after = lambda v: CONDITIONS + FRESH_RUN + (PLAN_QUIET if v >= SWITCH else []) + (HISTORY_OFF if v >= HIST else []) + (LOG_SIZE if v < DISC else []) + CANNOT_WRITE
 LOCKED = {TRIM: ('public.cloud_message_files', 'public.cloud_autosave_settings'), SWITCH: ('public.org_ai_connection_settings',),
           HIST: ('public.cloud_release_switches', 'public.cloud_deals', 'public.cloud_deal_parties'), MOVE: (), NOTE: ('public.org_ai_connection_settings_audit',),
           DISC: ('public.organizations', 'public.mcp_call_log')}
@@ -203,6 +223,7 @@ def live_terms(final=None):
 ROLES = ('PUBLIC', 'anon', 'authenticated', 'service_role', 'mcp_reader')
 
 
+@functools.lru_cache(maxsize=None)
 def functions_of(v):
     """[(signature as the final spells it, body md5)] of the functions a migration writes"""
     names = re.findall(r'^CREATE (?:OR REPLACE )?FUNCTION (public\.\w+)\(', rt(g76.mig_path(v)), re.M)
@@ -211,6 +232,7 @@ def functions_of(v):
     return out
 
 
+@functools.lru_cache(maxsize=None)
 def replaced():
     """the thirteen functions the six migrations replace: written by an earlier migration too"""
     out = [(v, s, m) for v in VERSIONS for s, m in functions_of(v) if g76.writer(g76.fname(s), TRIM) is not None]
@@ -249,7 +271,7 @@ def preread_terms(final=None):
     pres = [(TAG[v], [t for t in pre_terms_of(v) if t[0] not in LATER]) for v in VERSIONS]
     left = [t[0] for v in VERSIONS for t in pre_terms_of(v) if t[0] in LATER]
     assert left == [f'ledger {SWITCH} present', f'ledger {SWITCH} present', f'ledger {NOTE} present'], left
-    return merged([('card', ledger_terms(PREV)), *pres, ('card', CONDITIONS + LOG_SIZE + FRESH_RUN), ('final', live_terms(final)), ('card', no_old(TRIM))])
+    return merged([('card', ledger_terms(PREV)), *pres, ('card', CONDITIONS + LOG_SIZE + FRESH_RUN + CANNOT_WRITE), ('final', live_terms(final)), ('card', no_old(TRIM))])
 
 
 def check_terms(v):
@@ -264,13 +286,13 @@ def postread_terms():
 
 
 RB_GUARD = {
-    DISC: [('the action was never used', '(SELECT count(*) FROM public.org_ai_disconnect_events) = 0'),
+    DISC: [('the action was never used', f"{counted('org_ai_disconnect_events')} = 0"),
            ('no log row of the three new events', "NOT EXISTS (SELECT 1 FROM public.mcp_call_log l WHERE l.event IN ('org_disconnect', 'removed_from_org', 'deactivated_in_org'))")],
     NOTE: [('no notice of a switch change waits to be sent', "NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.status = 'due')")],
     MOVE: [CONDITIONS[0]],
     HIST: HISTORY_OFF,
-    SWITCH: [(f'no plan row names {KEY}, enabled or not', f'(SELECT count(*) {KEY_ROWS}) = 0'), CONDITIONS[2], CONDITIONS[3]],
-    TRIM: []}
+    SWITCH: [PLAN_QUIET[0], CONDITIONS[2], CONDITIONS[3]],
+    TRIM: [CONDITIONS[0]]}
 RB_LOCKED = {**LOCKED, MOVE: ('public.cloud_blob_erase_runs',), HIST: LOCKED[HIST] + ('public.cloud_deal_history',), NOTE: LOCKED[NOTE] + ('public.org_ai_connection_notices',),
              DISC: ('public.org_ai_disconnect_events', 'public.org_ai_disconnect_notices', 'public.mcp_call_log')}
 
@@ -281,9 +303,14 @@ def rb_terms(v):
 
 
 # ------------------------------------------------------------------------------------------------ the reads
+# the hosted test database is known by its marker account (md5 of its id, as in every kit's guard)
+DATABASE = "(SELECT CASE WHEN EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = '53a385187695375e2e8695625a20a77a') THEN 'hosted test database' ELSE 'not the hosted test database' END)"
+
+
 def report(v):
     """reported values: counts, settings and times, never an id or a name of a person or an organization"""
-    rows = [('ledger_max', f'(SELECT max(m.version) FROM {LEDGER} m)'), ('ledger_rows', f'(SELECT count(*) FROM {LEDGER} m)'),
+    rows = [('database', DATABASE), ('transaction_read_only', "pg_catalog.current_setting('transaction_read_only')"),
+            ('ledger_max', f'(SELECT max(m.version) FROM {LEDGER} m)'), ('ledger_rows', f'(SELECT count(*) FROM {LEDGER} m)'),
             ('ledger_tail', f"(SELECT jsonb_agg(m.version ORDER BY m.version) FROM {LEDGER} m WHERE m.version >= '{PREV}')"),
             ('erase_runs_by_mode', '(SELECT jsonb_object_agg(k.mode, k.n) FROM (SELECT r.mode, count(*) AS n FROM public.cloud_blob_erase_runs r GROUP BY r.mode) k)'),
             ('newest_erase_run', '(SELECT max(r.started_at) FROM public.cloud_blob_erase_runs r)'),
@@ -293,11 +320,11 @@ def report(v):
             ('plan_changes_last_24_hours', "(SELECT count(*) FROM public.admin_audit_logs a WHERE a.action IN ('plan.created', 'plan_feature.updated') AND a.created_at > pg_catalog.now() - interval '24 hours')"),
             ('mcp_call_log_rows', '(SELECT count(*) FROM public.mcp_call_log)')]
     if v in VERSIONS and v >= HIST:
-        rows += [('deal_history_switch', '(SELECT bool_or(w.deal_history) FROM public.cloud_release_switches w)'), ('deal_history_rows', '(SELECT count(*) FROM public.cloud_deal_history)')]
+        rows += [('deal_history_switch', "(SELECT string_agg(to_jsonb(w) ->> 'deal_history', ',') FROM public.cloud_release_switches w)"), ('deal_history_rows', counted('cloud_deal_history'))]
     if v in VERSIONS and v >= NOTE:
-        rows += [('switch_notices', '(SELECT count(*) FROM public.org_ai_connection_notices)')]
+        rows += [('switch_notices', counted('org_ai_connection_notices'))]
     if v == DISC:
-        rows += [('disconnect_events', '(SELECT count(*) FROM public.org_ai_disconnect_events)')]
+        rows += [('disconnect_events', counted('org_ai_disconnect_events'))]
     rows += [('waiting_locks', '(SELECT count(*) FROM pg_catalog.pg_locks l WHERE NOT l.granted)'),
              ('oldest_transaction_seconds', "(SELECT round(extract(epoch FROM max(pg_catalog.now() - a.xact_start))::numeric, 1) FROM pg_catalog.pg_stat_activity a WHERE a.pid <> pg_catalog.pg_backend_pid())"),
              ('server_version', "pg_catalog.current_setting('server_version')"), ('now', 'pg_catalog.now()')]
@@ -315,9 +342,31 @@ def raising_read(path, head, label, terms, state):
             f"WITH\nterm(k, ok) AS (VALUES\n{body}),\n"
             "bad(d) AS (\n  SELECT t.k FROM term t WHERE t.ok IS NOT TRUE),\n"
             f"rep(v) AS (SELECT jsonb_build_object(\n{report(state)}))\n"
-            "SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM bad) THEN 'ok'\n"
-            f"            ELSE ('{label} REFUSED: ' || (SELECT string_agg(b.d, ' | ' ORDER BY b.d COLLATE \"C\") FROM bad b) || ' || VALUES: ' || (SELECT r.v::text FROM rep r))::integer::text END AS answer,\n"
-            "       (SELECT count(*) FROM term) AS terms_read, (SELECT r.v FROM rep r) AS reported;\n")
+            + ANSWER.replace('@@LABEL@@', label))
+
+
+ANSWER = ("SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM bad) THEN 'ok'\n"
+          "            ELSE ('@@LABEL@@ REFUSED: ' || (SELECT string_agg(b.d, ' | ' ORDER BY b.d COLLATE \"C\") FROM bad b) || ' || VALUES: ' || (SELECT r.v::text FROM rep r))::integer::text END AS answer,\n"
+          "       (SELECT count(*) FROM term) AS terms_read, (SELECT r.v FROM rep r) AS reported;\n")
+SURVEY_ANSWER = ("SELECT '@@NAME@@' AS read, (SELECT r.v ->> 'database' FROM rep r) AS database, (SELECT count(*) FROM term) AS terms_read, (SELECT count(*) FROM bad) AS terms_red,\n"
+                 "       (SELECT coalesce(jsonb_agg(b.d ORDER BY b.d COLLATE \"C\"), '[]'::jsonb) FROM bad b) AS red, (SELECT r.v FROM rep r) AS reported;\n")
+
+
+def survey_text(name):
+    """the read, word for word from WITH to its last statement; that one answers the red terms"""
+    t = raw_read(name)
+    body = t[t.index('\nWITH\n') + 1:]
+    label = re.search(r"ELSE \('([A-Z0-9 ]+) REFUSED: '", body).group(1)
+    tail = ANSWER.replace('@@LABEL@@', label)
+    assert body.endswith(tail), name
+    return (f"-- survey-{name}-4297s5.sql  (generated by {REL}/gen_4297s5.py; do not hand-edit). NOT an entry of RELEASE-LIST.txt.\n"
+            f"-- The read {os.path.basename(READS[name])}, word for word, with another last statement: it answers the red terms in a row and does not raise.\n"
+            f"-- For the hosted test database and for production before the first apply; what is expected on each: {os.path.basename(EXPECTED)}.\n"
+            "-- The first statement makes the transaction read-only: nothing in it can write. The answer says which database it is.\n"
+            "SET TRANSACTION READ ONLY;\n" + body[:-len(tail)] + SURVEY_ANSWER.replace('@@NAME@@', name))
+
+
+raw_read = lambda name: {'preread': preread_text, 'postread': postread_text}.get(name, lambda: check_text(next(v for v in CHECK if name == f'check-{TAG[v]}')))()
 
 
 def preread_text(final=None):
@@ -344,14 +393,19 @@ def rb_preread_text(v):
     return raising_read(RB_PREREAD[v], f"-- NOT an entry of RELEASE-LIST.txt; read-only. Read right before the rollback of {v} in the draft rollback lists.\n", f'ROLLBACK PREREAD {TAG[v].upper()} 4297S5', rb_terms(v), v)
 
 
-def apply_text():
-    return (f"-- apply-prod-{DISC}.sql (generated by {REL}/gen_4297s5.py; do not hand-edit) marker: {''.join(MARKER[DISC])}\n"
-            f"-- {KIT_APPLY[DISC]} byte for byte, as applied on the hosted test database, behind one line: a limit for each statement.\n"
-            f"SET LOCAL statement_timeout = '{STATEMENT_LIMIT}';\n" + rt(KIT_APPLY[DISC]))
+def guarded_text(v):
+    """the read that refuses, then the rollback file byte for byte: one call, one transaction; an error in the first undoes and stops everything"""
+    t = raising_read(GUARDED[v], '', f'ROLLBACK {v}', rb_terms(v), v)
+    return (f"-- rollback-guarded-{v}.sql (generated by {REL}/gen_4297s5.py; do not hand-edit). NOT an entry of RELEASE-LIST.txt.\n"
+            f"-- One call: a read that raises, then {ROLLBACK[v]}, byte for byte.\n"
+            f"-- The rollback file does not refuse while a later version is in the ledger; the read does, and then nothing is rolled back:\n"
+            f"--   ERROR 22P02 invalid input syntax for type integer: \"ROLLBACK {v} REFUSED: <term> | ... || VALUES: {{...}}\"\n"
+            "SET LOCAL lock_timeout = '3s';\n" + t[t.index('\nWITH\n') + 1:] + rt(ROLLBACK[v]))
 
 
 def marker_read_text():
-    rows = ',\n'.join([f"    ('apply {v}', '{MARKER[v][0]}' || '{MARKER[v][1]}', '{v}')" for v in VERSIONS] + [f"    ('rollback {v}', '-- rollback-' || '{v}.sql (generated', '{v}')" for v in VERSIONS])
+    rows = ',\n'.join([f"    ('apply {v}', '{MARKER[v][0]}' || '{MARKER[v][1]}', '{v}')" for v in VERSIONS]
+                     + [f"    ('rollback {v}', '-- rollback-' || '{'guarded-' if v in GUARDED else ''}{v}.sql (generated', '{v}')" for v in VERSIONS])
     return (f"-- marker-read-4297s5.sql  (generated by {REL}/gen_4297s5.py; do not hand-edit)\n"
             "-- NOT a list entry; read-only. Sent outside the sender, each time fresh, after an apply or a rollback with no known result.\n"
             "-- running: other backends, not idle, whose query text holds the line-1 text of that file. The patterns are built by\n"
@@ -368,14 +422,14 @@ def marker_read_text():
 def readback_text():
     """one plain SELECT the read-only SQL tool takes: no call that starts with pg_"""
     terms = merged([('card', ledger_terms(DISC)[:1] + [(f'{s} has the body of {v}', f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('{s}')) IS NOT DISTINCT FROM '{m}'") for v, s, m in replaced()]),
-                    ('card', CONDITIONS + HISTORY_OFF)])
+                    ('card', [(k, e.replace('pg_catalog.now()', 'now()')) for k, e in CONDITIONS + FRESH_RUN + PLAN_QUIET + [HISTORY_OFF[0], ('no deal history row', '(SELECT count(*) FROM public.cloud_deal_history) = 0')]])])
     rows = ',\n'.join(f'    ({sql_lit(k)}, {e})' for k, e in terms)
     return (f"-- readback-4297s5.sql  (generated by {REL}/gen_4297s5.py; do not hand-edit). NOT a list entry; read-only.\n"
             "-- Read after the last entry, right before the main merge and again after it. ok must be true and bad empty.\n"
-            f"-- plan_rows_any above 0 or plan_changes above 0 means somebody created a plan or saved plan features since {DISC}\n"
-            "-- was applied, against the card's rule: report it; plan_rows_enabled above 0 is a grant: stop.\n"
-            "-- since: put the UTC time of the first entry in its place. One SELECT. Writes nothing.\n"
-            f"WITH since(t) AS (VALUES ('2000-01-01 00:00:00+00'::timestamptz)),\nterm(k, ok) AS (VALUES\n{rows})\n"
+            "-- plan_rows_any or plan_changes above 0: somebody created a plan or saved plan features, against the card's rule: report it;\n"
+            "-- plan_rows_enabled above 0 is a grant: stop.\n"
+            f"-- Since the apply of {SWITCH}: the plan key's created_at is its transaction time. One SELECT. Writes nothing.\n"
+            f"WITH since(t) AS (SELECT f.created_at FROM public.feature_definitions f WHERE f.key = '{KEY}'),\nterm(k, ok) AS (VALUES\n{rows})\n"
             "SELECT bool_and(t.ok IS TRUE) AS ok, count(*) AS terms_read, coalesce(array_agg(t.k ORDER BY t.k) FILTER (WHERE t.ok IS NOT TRUE), ARRAY[]::text[]) AS bad,\n"
             f"       (SELECT count(*) {KEY_ROWS}) AS plan_rows_any, (SELECT count(*) {KEY_ROWS} AND pf.enabled) AS plan_rows_enabled,\n"
             "       (SELECT count(*) FROM public.admin_audit_logs a, since s WHERE a.action IN ('plan.created', 'plan_feature.updated') AND a.created_at > s.t) AS plan_changes,\n"
@@ -384,8 +438,9 @@ def readback_text():
 
 
 def sql_files():
-    return {APPLY[DISC]: apply_text(), PREREAD: preread_text(), **{CHECK[v]: check_text(v) for v in CHECK}, POSTREAD: postread_text(),
-            **{RB_PREREAD[v]: rb_preread_text(v) for v in VERSIONS}, MARKER_READ: marker_read_text(), READBACK: readback_text()}
+    return {PREREAD: preread_text(), **{CHECK[v]: check_text(v) for v in CHECK}, POSTREAD: postread_text(),
+            **{SURVEY[n]: survey_text(n) for n in SURVEY},
+            **{RB_PREREAD[v]: rb_preread_text(v) for v in RB_PREREAD}, **{GUARDED[v]: guarded_text(v) for v in GUARDED}, MARKER_READ: marker_read_text(), READBACK: readback_text(), EXPECTED: expected_text()}
 
 
 # ------------------------------------------------------------------------------------------------ the lists
@@ -412,12 +467,12 @@ AFTER_UNDO = {DISC: FIN[NOTE], NOTE: FIN[MOVE], MOVE: FIN[HIST], HIST: FIN[SWITC
 def draft_text(v, base, fb=rd):
     n = [p for _, p, _ in ENTRIES].index(APPLY[v]) + 1
     kept = block_text(fb).split('\n')[:2 + n]
-    undo = [r for x in reversed(VERSIONS) if x <= v for r in (('read', RB_PREREAD[x]), ('apply', ROLLBACK[x]), ('read', AFTER_UNDO[x]))]
+    undo = [r for x in reversed(VERSIONS) if x <= v for r in ((('apply', GUARDED[x]),) if x in GUARDED else (('read', RB_PREREAD[x]), ('apply', ROLLBACK[x]))) + (('read', AFTER_UNDO[x]),)]
     return (f"# {os.path.basename(DRAFT[v])} (generated by {REL}/gen_4297s5.py; do not hand-edit). DRAFT: NOT a release list, never armed,\n"
             "# never referenced by RELEASE-LIST.txt. Used only on the coordinator's go, when the newest applied migration is\n"
             f"# {v}: then it is copied over RELEASE-LIST.txt on a branch, committed, and armed from that commit.\n"
             "# Entries before this card are RELEASE-LIST.txt's, unchanged.\n"
-            f"# From {seq(n)}, newest first: the read before a rollback, the rollback, the read that describes the state after it. The operator can stop after\n"
+            f"# From {seq(n)}, newest first: the read before a rollback and the rollback, or both in one call, then the read that describes the state after it. The operator can stop after\n"
             "# any of those last reads.\n" + base + '\n'.join(kept) + '\n' + ''.join(line(seq(n + i), k, p, fb) + '\n' for i, (k, p) in enumerate(undo)))
 
 
@@ -427,9 +482,10 @@ def table(fb=rd):
 
 def readme_section(base, fb=rd):
     a = {v: at(APPLY[v]) for v in VERSIONS}
-    undo = '\n'.join(f'- `{ROLLBACK[v]}` (md5 `{PIN[ROLLBACK[v]]}`), read first: `{os.path.basename(RB_PREREAD[v])}`, read after: `{os.path.basename(AFTER_UNDO[v])}`; stop point after {v}: `{DRAFT[v]}`' for v in reversed(VERSIONS))
+    undo = '\n'.join(f'- `{ROLLBACK[v]}` (md5 `{PIN[ROLLBACK[v]]}`), ' + (f'sent as `{os.path.basename(GUARDED[v])}`' if v in GUARDED else f'read first: `{os.path.basename(RB_PREREAD[v])}`') + f', read after: `{os.path.basename(AFTER_UNDO[v])}`; stop point after {v}: `{DRAFT[v]}`' for v in reversed(VERSIONS))
     finals = '\n'.join(f'| {a[v]} | {v} | {at(FIN[v])} | `{os.path.basename(FIN[v])}` |' for v in VERSIONS)
     checks = ', '.join(at(CHECK[v]) for v in CHECK)
+    surveys = '\n'.join(f"| `{os.path.basename(SURVEY[n])}` | `{md5(fb(SURVEY[n]))}` | {len(terms_of_read(n))} | " + ' | '.join(str(len(red_expected(n, st))) for st in STATES) + ' |' for n in READS)
     return f"""{BEGIN_LINE}
 ## Entries {seq(0)}-{seq(len(ENTRIES) - 1)}: BACKLOG-4275, 4297, 4294 and 4305, migrations {', '.join(VERSIONS)}
 
@@ -458,30 +514,48 @@ A final describes the state through one version. It is read right after that ver
 - **P1.** Every entry before {seq(0)} is done; for 5B every entry before {seq(B_FIRST)}.
 - **P2.** Armed from a pushed commit; the before-note states its SHA and the list md5.
 - **P3.** Each apply is the file applied on the hosted test database, plus the marker at the end of line 1 for {TRIM}, {HIST} and
-  {MOVE}. {a[DISC]} is that file behind one line, `SET LOCAL statement_timeout = '{STATEMENT_LIMIT}'`.
+  {MOVE}. `embed_check_4297s5.py` proves it byte for byte against the commit each was sent from. {a[DISC]} holds the line
+  `{LIMIT_LINE}` in the kit's own file, so it ran on the hosted test database first.{' **PENDING: that run; entries from ' + a[DISC] + ' on are not final.**' if not CONFIRMED else ''}
 - **P4.** {DISC} is applied on the hosted test database, and both forms of its two-session run are done there.
-- **P5.** The two sittings and the main merge are on the same day, the sittings first.
+- **P5.** The two sittings and the main merge are on the same day, the sittings first. If 5B cannot run that day, production stays at {HIST}, the main
+  merge waits, and 5B needs a new slot. It then opens with {seq(B_FIRST)}, the last check of 5A again.
 - **P6.** From {seq(0)} until the read-back after the main merge nobody saves plan features and nobody creates a plan on production, and nobody gives the plan key
   `{KEY}` to a plan or an organization.
 - **P7.** No send in minutes 20 to 30 of the hour (the erase job runs at 23) and none from 04:05 to 04:25 UTC (from {a[HIST]} on a job runs at 04:13).
   The clock is read again before the `next` of each apply.
 - **P8.** `mcp_call_log` holds at most {LOG_LIMIT} rows, ten times the {TEST_LOG_ROWS} of the hosted test database. {seq(0)} and the check before {a[DISC]} refuse above it: then a
   measurement on the test database comes first.
-- **P9.** The version of the deployed `cloud-blob-erase` function is read and written into the before-note. It is not in the database.
+- **P9.** The version of the deployed `cloud-blob-erase` function is read from the project's function list and written into the before-note. It is not in the
+  database. Version: ______ , read at: ______ .
+- **P10.** The seven surveys were answered as expected by the hosted test database, and by production on the day of 5A before {seq(0)}; the answers are in the before-note.
 
 ### Conditions every read holds
 
 | condition | where | when it does not hold |
 |---|---|---|
 | no run of the erase job on record is anything but a practice run | every read of this card | stop |
+| the newest run is a practice run of the last 3 hours | every read | stop. The setting itself is not in the database: these two lines are the evidence |
 | enabled plan rows of `{KEY}`: 0 | every read | stop |
 | organization overrides naming it: 0 | every read | stop |
 | brokerages with AI app connections off: 0 | every read | stop |
+| no plan row of the key, enabled or not; no plan created and no plan feature saved since {a[SWITCH]} | from {at(CHECK[SWITCH])} on, so {seq(B_FIRST)} asks it between the sittings | stop |
 | the deal history switch is off and its table is empty | from {at(CHECK[HIST])} on | stop |
 | the thirteen replaced functions have the new bodies, EXECUTE per role unchanged | {at(POSTREAD)} | stop |
 
-`switch_key_plan_rows` counts rows that are not enabled too. After {a[SWITCH]} it goes above 0 only when somebody creates a plan or saves plan features: P6 was
-broken; report it. `plan_changes_last_24_hours` counts those actions in the admin log.
+A plan that is created gets a row of the key that is not enabled. That is no grant, but it breaks P6, and the rollback of {SWITCH} then refuses.
+`plan_changes_last_24_hours` counts plans created and plan features saved in the admin log, before {a[SWITCH]} too.
+
+### The seven surveys
+
+`survey-*.sql` hold the seven reads of this card word for word, with another last statement: they answer the red terms in a row instead of raising. Their first
+statement makes the transaction read-only, and the answer names the database. `expected-reads-4297s5.txt` lists the red terms of each by name, on the
+hosted test database and on production before {seq(0)}; `gen_4297s5.py judge-survey <state> <read> <answer>` compares.
+
+| survey | md5 | terms | red, test database ({NOTE[4:8]} in) | red, test database ({DISC[4:8]} in) | red, production before {seq(0)} |
+|---|---|---|---|---|---|
+{surveys}
+
+On the hosted test database one term is red in every read for a reason of its own: the override of the plan key that the owner's test left on one brokerage.
 
 ### Locks
 
@@ -505,7 +579,7 @@ The five applied so far took 1 to 2 s each on the hosted test database. {a[DISC]
 | {at(PREREAD)} | 22P02 `PREREAD 4297S5 REFUSED: ...`; or any other error | nothing was applied; report the terms and values |
 | {', '.join(a.values())} | P0001 `MIGRATION <version> REFUSED, nothing changed: ...` or `POST-CHECK <version> FAILED: ...`; or any other SQLSTATE | rolled back, that migration is not applied; report |
 | {', '.join(a.values())} | 55P03 or 40P01 | rolled back; the arm is kept. Do not run `next`: report. One re-send only on the coordinator's go, after `state` and `resolve <entry> --read <state answer>` |
-| {a[DISC]} | 57014 | the limit of one statement; rolled back; report the number of rows |
+| {a[DISC]} | 57014: a statement ran into its 10 s | rolled back; nothing more is sent; tell the coordinator, with the number of rows. The limit is for each statement, not for the whole apply |
 | {', '.join(a.values())} | result unknown | the lost-answer procedure below |
 | {', '.join(a.values())} | ok, but `elapsed_ms` above 10000 in the `.result` file | stop even on ok: send nothing further and delete the arm file; report the time. The migration is applied; no rollback without a go |
 | {checks}, {at(KITPOST[DISC])}, {at(POSTREAD)} | 22P02 `CHECK ...`, `POSTCHECK ...` or `POSTREAD 4297S5 REFUSED: ...`; or any other error | stop: the next apply is not sent. Its own apply is in place: ask before any rollback |
@@ -523,7 +597,7 @@ The five applied so far took 1 to 2 s each on the hosted test database. {a[DISC]
 ### After the last entry
 
 `readback-4297s5.sql`, read-only, outside the sender: once after {at(FIN[DISC])}, once right before the main merge, once after it. `ok` true, `bad` empty, `plan_rows_enabled` 0. `plan_changes`
-counts plans created and plan features saved since the time put into its first line.
+counts plans created and plan features saved since {a[SWITCH]}.
 
 ### Lost answer on an apply or a rollback
 
@@ -544,9 +618,9 @@ Newest first, only on the go of the coordinator and the owner:
 | {DISC} | until the action is used once. After that it refuses; the action is stopped with `REVOKE EXECUTE ON FUNCTION public.disconnect_org_ai_apps(uuid) FROM authenticated` |
 | {NOTE} | while no notice waits to be sent, or with their exact number acknowledged; not before {DISC} is gone |
 | {MOVE} | while no live run of the erase job is on record and no later version is in the ledger. Messages of an earlier computer are hidden again |
-| {HIST} | while its switch is off and the table is empty. The file itself does not refuse for {MOVE}, {NOTE} or {DISC}: the read before it does |
-| {SWITCH} | while no plan row, enabled or not, and no override names the plan key, and no brokerage is off. A plan created after the apply makes it refuse. |
-| {TRIM} | while the erase job only practises. The file itself does not refuse for later versions: the read before it does. Before any rollback of 20261221115000, 20261221110000 or 20261221100000 |
+| {HIST} | while its switch is off and the table is empty. The file itself does not refuse for {MOVE}, {NOTE} or {DISC}: it is only sent as `{os.path.basename(GUARDED[HIST])}`, one call that reads, refuses or rolls back |
+| {SWITCH} | while no plan row, enabled or not, and no override names the plan key, and no brokerage is off. The read before it finds such a row: stop, ask the coordinator |
+| {TRIM} | while the erase job only practises. The file itself does not refuse for later versions: it is only sent as `{os.path.basename(GUARDED[TRIM])}`, one call. Before any rollback of 20261221115000, 20261221110000 or 20261221100000 |
 
 After a rollback `RELEASE-LIST.txt` itself is not used to go forward again: its entries stay recorded as ok.
 {END_LINE}
@@ -570,6 +644,12 @@ def pin_problems(fb=rd):
             bad.append(f"{KIT_APPLY[v]}: line 1 has no marker {''.join(MARKER[v])}")
         bad += [f"{KIT_APPLY[o]}: holds the marker of {v}" for o in VERSIONS if o != v and ''.join(MARKER[v]).encode() in fb(KIT_APPLY[o])]
     return bad
+
+
+def pending_problems():
+    t = rt(KIT_APPLY[DISC])
+    return ([] if CONFIRMED else [f'PENDING: the hosted test database has not run the apply of {DISC} with md5 {SENT[DISC]}; entries from {at(APPLY[DISC])} on are not final']) + (
+        [] if LIMIT_LINE + '\n' in t.split(rt(g76.mig_path(DISC)))[0] else [f'PENDING: {KIT_APPLY[DISC]} has no line {LIMIT_LINE!r} before the migration text'])
 
 
 def list_problems(list_text, fb=rd):
@@ -606,7 +686,7 @@ def guard_problems(p, t, terms):
     return [f'{p}: the term {k!r} is not in it' for k, e in terms if f'    ({sql_lit(k)}, {e})' not in t]
 
 
-GUARDS = {PREREAD: CONDITIONS + LOG_SIZE + FRESH_RUN, **{CHECK[v]: conditions_after(v) for v in CHECK}, POSTREAD: conditions_after(DISC), **{RB_PREREAD[v]: RB_GUARD[v] for v in VERSIONS}}
+GUARDS = {PREREAD: CONDITIONS + LOG_SIZE + FRESH_RUN + CANNOT_WRITE, **{CHECK[v]: conditions_after(v) for v in CHECK}, POSTREAD: conditions_after(DISC), **{RB_PREREAD[v]: RB_GUARD[v] for v in RB_PREREAD}, **{GUARDED[v]: RB_GUARD[v] for v in GUARDED}}
 
 
 def readback_problems(t):
@@ -614,6 +694,30 @@ def readback_problems(t):
     if re.search(r'\b(pg_|lo_)\w*\s*\(|current_setting|set_config|dblink', re.sub(r'^--[^\n]*\n', '', t, flags=re.M)):
         bad.append(f'{READBACK}: calls a function the read-only SQL tool refuses')
     return bad
+
+
+def survey_problems(name, t):
+    """a survey is the read's own terms and reports, read-only from its first statement on, and answers a row"""
+    p, code = SURVEY[name], re.sub(r'^--[^\n]*\n', '', t, flags=re.M)
+    bad = [] if code.startswith('SET TRANSACTION READ ONLY;\nWITH\n') else [f'{p}: does not start read-only']
+    bad += plain_select(p, code[code.index('WITH\n'):])
+    a, b = (x[x.index('\nWITH\n'):x.index('\nSELECT ', x.index('\nrep(v) AS'))] for x in (rt(READS[name]), t))
+    if a != b:
+        bad.append(f'{p}: other terms or reports than {READS[name]}')
+    if '::integer' in t[t.index('\nSELECT ', t.index('\nrep(v) AS')):]:
+        bad.append(f'{p}: raises')
+    return bad
+
+
+def guarded_problems(v, t):
+    p, rb = GUARDED[v], rt(ROLLBACK[v])
+    if not t.endswith(rb):
+        return [f'{p}: does not end with the rollback file byte for byte']
+    head = re.sub(r'^--[^\n]*\n', '', t[:-len(rb)], flags=re.M)
+    bad = [] if head.startswith("SET LOCAL lock_timeout = '3s';\nWITH\n") and s4.RAISES.search(head) else [f'{p}: the read before the rollback does not raise on a red term']
+    if ledger_terms(v)[0][1] not in head:
+        bad.append(f'{p}: does not refuse while a later version is in the ledger')
+    return bad + guard_problems(p, t, RB_GUARD[v])
 
 
 def static_problems():
@@ -626,6 +730,10 @@ def static_problems():
     for p in [PREREAD, *CHECK.values(), POSTREAD, *RB_PREREAD.values()]:
         bad += read_problems(p, rt(p)) + guard_problems(p, rt(p), GUARDS[p])
     bad += readback_problems(rt(READBACK))
+    for n in SURVEY:
+        bad += survey_problems(n, rt(SURVEY[n]))
+    for v in GUARDED:
+        bad += guarded_problems(v, rt(GUARDED[v]))
     base = split_list(rt(LIST_PATH))[0]
     bad += [f'{DRAFT[v]} differs from what gen_4297s5.py writes' for v in VERSIONS if not os.path.exists(os.path.join(REPO, DRAFT[v])) or rt(DRAFT[v]) != draft_text(v, base)]
     readme = rt(README_PATH)
@@ -643,8 +751,8 @@ def check():
         print(f'WAITS: the files of {DISC} are not in this tree; nothing of this card is written or listed')
         return 1 if f'\n# Entries {FIRST}-' in rt(LIST_PATH) or os.path.exists(os.path.join(REPO, PREREAD)) else 0
     bad = pin_problems()
-    bad = bad or static_problems() + list_problems(rt(LIST_PATH))
-    print('\n'.join(bad) if bad else f'sittings 5A and 5B: entries {seq(0)} to {seq(len(ENTRIES) - 1)}, the reads, the last apply and the six draft lists match')
+    bad = bad or static_problems() + list_problems(rt(LIST_PATH)) + pending_problems()
+    print('\n'.join(bad) if bad else f'sittings 5A and 5B: entries {seq(0)} to {seq(len(ENTRIES) - 1)}, the reads, the surveys, the two guarded rollbacks and the six draft lists match')
     return 1 if bad else 0
 
 
@@ -673,11 +781,95 @@ def write(with_list=False):
     return check() if with_list else 0
 
 
-def red_on_test():
-    """the pre-read sent alone to the hosted test database once all six are applied there: the terms that must be red"""
-    gone = {k for k, e in preread_terms() if re.match(r'ledger (ends|has)', k) or 'is the text this migration starts from' in k or k.startswith('not: ') and ('already present' in k or 'later version' in k)
-            or k.endswith(' absent') or 'nothing at or above' in k or re.fullmatch(r'no .* yet(?: \(c\d\d\))?', k) or 'nine events' in k or 'no trigger on the history table' in k}
-    return sorted(gone)
+# ------------------------------------------------------------------------------------------------ what each read answers on a database in a known state
+STATES = {'test-9': (VERSIONS[:5], 389, True, 'hosted test database'), 'test-10': (VERSIONS, 390, True, 'hosted test database'), 'production': ((), ROWS_BEFORE, False, 'not the hosted test database')}
+STATE_TEXT = {'test-9': f'the hosted test database with {TRIM} to {NOTE} applied (its state since 2026-12-26 05:44 UTC)', 'test-10': f'the same once {DISC} is applied too',
+              'production': 'production before entry 504'}
+
+
+def holds(tag, k, e, state):
+    """whether a term is expected to hold: by the versions applied, never by running it"""
+    done, rows, override, _ = STATES[state]
+    newest = max((PREV, *done))
+    there = lambda v: v in done or v <= PREV
+    m = re.fullmatch(r'ledger ends at (\d{14})', k)
+    if m:
+        return newest == m.group(1)
+    m = re.fullmatch(r'ledger has (\d+) rows', k)
+    if m:
+        return rows == int(m.group(1))
+    m = re.search(r"m\.version (=|>=) '(\d{14})'", e)
+    if m and 'pg_proc' not in e:
+        hit = there(m.group(2)) if m.group(1) == '=' else newest >= m.group(2)
+        return hit if (e.count('NOT EXISTS') + e.count('NOT (')) % 2 == 0 else not hit
+    m = re.search(r"m\.version = '(\d{14})' AND m\.xmin = p\.xmin", e)
+    if m:
+        return m.group(1) in done
+    m = re.fullmatch(r'not: an object of (\d{14}) already present', k)
+    if m:
+        return m.group(1) not in done
+    sig, body = re.search(r"to_regprocedure\('(public\.\w+)\(", e), re.search(r"(?:IS NOT DISTINCT FROM|IS DISTINCT FROM|=) '([0-9a-f]{32})'", e)
+    writer = next((v for v in VERSIONS if sig and sig.group(1) in [x.split('(')[0] for x, _ in functions_of(v)]), None)
+    old = {x.split('(')[0] for _, x, _ in replaced()}
+    if sig and body:
+        if writer is None:
+            return True
+        is_new = body.group(1) in [m5 for _, m5 in functions_of(writer)]
+        return is_new == (writer in done)
+    if sig and writer and 'IS NULL' not in e:
+        return sig.group(1) in old or writer in done
+    fixed = {f'organization overrides naming {KEY}: 0': not override, 'functions naming the active computer': MOVE in done, 'cloud_deal_history no privilege public': True,
+             'the log accepts the nine events as read': DISC not in done, 'feature ai_connections_switch absent': SWITCH not in done, 'feature ai_connections_switch': SWITCH in done,
+             PLAN_QUIET[1][0]: SWITCH in done, 'the deal history switch is off': HIST in done, 'no deal history row': HIST in done, 'no trigger on the history table': NOTE not in done,
+             'the trigger: after insert, each row, enabled, the only one': NOTE in done, 'one notice per change and person': NOTE in done, 'no notice table yet': NOTE not in done,
+             'notice table: row security, no policy, no API role': NOTE in done, 'no table of this migration yet': DISC not in done, 'cron job cloud-deal-history-purge': HIST in done,
+             'public.get_my_ai_connections_allowed() absent': SWITCH not in done, 'org_ai_disconnect_notices_who has the text the last post-check reports': DISC in done,
+             'not: cron job cloud-deal-history-purge already present': HIST not in done, 'switch column default false': HIST in done}
+    if k in fixed:
+        return fixed[k]
+    if k.startswith('no function of this migration yet'):
+        return (DISC if 'disconnect_org_ai_apps' in e else NOTE) not in done
+    if re.match(r'column (cloud_message_files\.trimmed_at|cloud_autosave_settings\.files_over)', k):
+        return TRIM in done
+    if re.match(r'cloud_deal_history|cloud_deals\.part_meta|cloud_deal_parties\.part_meta', k):
+        return HIST in done
+    return True
+
+
+@functools.lru_cache(maxsize=None)
+def terms_of_read(name):
+    v = next((x for x in CHECK if name == f'check-{TAG[x]}'), None)
+    return preread_terms() if name == 'preread' else postread_terms() if name == 'postread' else check_terms(v)
+
+
+red_expected = functools.lru_cache(maxsize=None)(lambda name, state: sorted((k for k, e in terms_of_read(name) if not holds(name, k, e, state)), key=lambda x: x.encode()))
+
+
+def expected_text():
+    out = [f'# {os.path.basename(EXPECTED)} (generated by {REL}/gen_4297s5.py; do not hand-edit)', '# The red terms each survey is expected to answer, derived from the versions applied, not measured. Anything else, more or less: report it.',
+           '# A term about locks, sessions or the newest run of the erase job is expected to hold; red there is a passing state: report it.', '']
+    for state, text in STATE_TEXT.items():
+        out += [f'== {state}: {text}', f"   database: {STATES[state][3]}; transaction_read_only: on; ledger rows: {STATES[state][1]}", '']
+        for n in READS:
+            red = red_expected(n, state)
+            out += [f'{n}: {len(terms_of_read(n))} terms, {len(red)} red'] + ['  - ' + k for k in red] + ['']
+    return '\n'.join(out)
+
+
+# how many red terms each read is expected to answer, in the order of READS: a change of the model or of a term is seen here
+RED_PINNED = {'test-9': (28, 12, 9, 7, 7, 2, 5), 'test-10': (33, 11, 9, 7, 7, 7, 2), 'production': (0, 43, 15, 35, 12, 29, 25)}
+
+
+def judge_survey(state, name, text):
+    """[what is not as expected] of one saved answer: the row, or the array the API wraps it in"""
+    row = json.loads(text)
+    row = row[0] if isinstance(row, list) else row
+    red = row['red'] if isinstance(row['red'], list) else json.loads(row['red'])
+    rep = row['reported'] if isinstance(row['reported'], dict) else json.loads(row['reported'])
+    want, bad = red_expected(name, state), []
+    if (row['read'], row['database'], rep['transaction_read_only'], int(row['terms_read'])) != (name, STATES[state][3], 'on', len(terms_of_read(name))):
+        bad.append(f"read {row['read']}, database {row['database']}, read-only {rep['transaction_read_only']}, {row['terms_read']} terms: expected {name}, {STATES[state][3]}, on, {len(terms_of_read(name))}")
+    return bad + [f'red, not expected: {k}' for k in red if k not in want] + [f'expected red, but holds: {k}' for k in want if k not in red]
 
 
 # ------------------------------------------------------------------------------------------------ selftest
@@ -690,7 +882,8 @@ def selftest(green_ok=False):
     base, blk, _ = split_list(lst)
     cases = [('list: as it is', lambda: list_problems(lst), ''),
              ('list: a rollback listed', lambda: list_problems(lst + line('999', 'apply', ROLLBACK[MOVE]) + '\n'), 'must never be listed'),
-             ('list: the kit apply without the limit listed', lambda: list_problems(lst + line('999', 'apply', KIT_APPLY[DISC]) + '\n'), 'must never be listed'),
+             ('list: a survey listed', lambda: list_problems(lst + line('999', 'read', SURVEY['preread']) + '\n'), 'must never be listed'),
+             ('list: a guarded rollback listed', lambda: list_problems(lst + line('999', 'apply', GUARDED[TRIM]) + '\n'), 'must never be listed'),
              ('list: a kit post-check that does not raise listed', lambda: list_problems(lst + line('999', 'read', KITPOST[TRIM]) + '\n'), 'must never be listed'),
              ('list: the withdrawn check named', lambda: list_problems(lst.replace(PIN[PER[NOTE]], next(iter(WITHDRAWN)))), 'withdrawn'),
              ('list: an earlier entry changed', lambda: list_problems(base.replace('100|', '1OO|', 1) + blk), 'are not the pinned ones'),
@@ -709,7 +902,25 @@ def selftest(green_ok=False):
             cases.append((f'{os.path.basename(p)}: without {k!r}', (lambda a, b, g: lambda: guard_problems(a, b, g))(p, t.replace(row, f'    ({sql_lit(k)}, true)'), GUARDS[p]), 'is not in it'))
     rb = rt(READBACK)
     cases += [('read-back: as written', lambda: readback_problems(rb), ''), ('read-back: a call the tool refuses', lambda: readback_problems(rb.replace('now() AS read_at', 'pg_catalog.pg_backend_pid() AS read_at')), 'refuses')]
-    cases += [('last apply: the kit file behind one line', lambda: [] if apply_text().split('\n', 3)[3] == rt(KIT_APPLY[DISC]) and apply_text().split('\n')[2] == f"SET LOCAL statement_timeout = '{STATEMENT_LIMIT}';" else ['no'], '')]
+    for n in SURVEY:
+        t = rt(SURVEY[n])
+        first = terms_of_read(n)[0]
+        cases += [(f'survey {n}: as written', (lambda a, b: lambda: survey_problems(a, b))(n, t), ''),
+                  (f'survey {n}: not read-only', (lambda a, b: lambda: survey_problems(a, b))(n, t.replace('SET TRANSACTION READ ONLY;\n', '')), 'does not start read-only'),
+                  (f'survey {n}: a term made to hold', (lambda a, b: lambda: survey_problems(a, b))(n, t.replace(f'    ({sql_lit(first[0])}, {first[1]})', f'    ({sql_lit(first[0])}, true)')), 'other terms')]
+    for v in GUARDED:
+        t = rt(GUARDED[v])
+        cases += [(f'guarded rollback {v}: as written', (lambda a, b: lambda: guarded_problems(a, b))(v, t), ''),
+                  (f'guarded rollback {v}: a byte of the rollback changed', (lambda a, b: lambda: guarded_problems(a, b))(v, t[:-3] + '~' + t[-2:]), 'byte for byte'),
+                  (f'guarded rollback {v}: does not raise', (lambda a, b: lambda: guarded_problems(a, b))(v, t.replace(')::integer::text END AS answer', ') END AS answer', 1)), 'does not raise'),
+                  (f'guarded rollback {v}: does not look at later versions', (lambda a, b: lambda: guarded_problems(a, b))(v, t.replace(ledger_terms(v)[0][1], 'true', 1)), 'later version')]
+    answer = lambda n, st: json.dumps([{'read': n, 'database': STATES[st][3], 'terms_read': len(terms_of_read(n)), 'red': red_expected(n, st), 'reported': {'transaction_read_only': 'on'}}])
+    for st in STATES:
+        cases += [(f'judge {st}: {n}, the expected answer', (lambda a, b: lambda: judge_survey(b, a, answer(a, b)))(n, st), '') for n in READS]
+    cases += [('judge: the answer of the other database', lambda: judge_survey('production', 'preread', answer('preread', 'test-9')), 'database'),
+              ('judge: one term more red', lambda: judge_survey('production', 'preread', answer('preread', 'production').replace('"red": []', '"red": ["brokerages with AI app connections off: 0"]')), 'not expected'),
+              ('judge: one expected term holds', lambda: judge_survey('test-9', 'check-c09', answer('check-c09', 'test-9').replace(json.dumps(red_expected('check-c09', 'test-9')[0]) + ', ', '')), 'expected red, but holds')]
+    cases += [(f'expected {st}: {n}', (lambda a, b, w: lambda: [] if len(red_expected(a, b)) == w else [f'{len(red_expected(a, b))} red'])(n, st, w), '') for st, ws in RED_PINNED.items() for n, w in zip(READS, ws)]
     fin = rt(FIN[DISC])
     for old, new in (("('mcp_settings.notice_version', '4')", "('mcp_settings.notice_version', '6')"), ("'skips row security false, ", "'skips row security true, ")):
         t2 = fin.replace(old, new)
@@ -737,8 +948,13 @@ def main(argv):
         return check()
     if cmd == 'selftest':
         return selftest(green_ok=len(argv) > 2 and argv[2] == '--control-green-ok')
-    if cmd in ('section', 'table', 'expected-red') and not WAITS:
-        print({'section': lambda: readme_section(split_list(rt(LIST_PATH))[0]), 'table': table, 'expected-red': lambda: '\n'.join(red_on_test())}[cmd](), end='\n')
+    if cmd == 'judge-survey' and len(argv) == 5 and argv[2] in STATES and argv[3] in READS and not WAITS:
+        with open(argv[4], encoding='utf-8') as fh:
+            bad = judge_survey(argv[2], argv[3], fh.read())
+        print('\n'.join(bad) if bad else f'{argv[3]} on {argv[2]}: OK, {len(red_expected(argv[3], argv[2]))} terms red as expected')
+        return 1 if bad else 0
+    if cmd in ('section', 'table') and not WAITS:
+        print({'section': lambda: readme_section(split_list(rt(LIST_PATH))[0]), 'table': table}[cmd](), end='\n')
         return 0
     print(__doc__)
     return 2
