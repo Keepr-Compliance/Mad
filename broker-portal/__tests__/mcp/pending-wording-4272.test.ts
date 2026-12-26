@@ -74,8 +74,8 @@ describe('the pending-wording registry', () => {
       ['move_email_subject', 'K9-1'],
       ['move_email_moved', 'K9-2'],
       ['move_email_if_you', 'K9-3'],
-      ['move_email_nothing_deleted', 'K9-5'], // BACKLOG-4294
       ['move_email_if_not_you', 'K9-4'],
+      ['move_email_nothing_deleted', 'K9-5'], // BACKLOG-4294
       ['notice_late', 'N-LATE'], // BACKLOG-4268
       ['reconnect_needed', 'T-1'], // BACKLOG-4284
       ['template_list_invalid_input', 'T-2'], // BACKLOG-4284
