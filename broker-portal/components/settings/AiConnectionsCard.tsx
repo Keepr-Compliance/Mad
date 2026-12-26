@@ -39,7 +39,7 @@ export function AiConnectionsCard({
 }: {
   initial: AiConnectionsState;
   /** Called with the switch's value each time a change answers with the state read from the database. */
-  onEnabledChange?: (enabled: boolean) => void;
+  onEnabledChange?: (_enabled: boolean) => void;
 }) {
   const { isImpersonating } = useImpersonation();
   const [state, setState] = useState<AiConnectionsState>(initial);
