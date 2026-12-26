@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { AccessList, AccessListAdd, AccessMenuLayer, Dialog, DialogContent, DialogTitle, useAccessMenuHost } from '../../index';
 import type { AccessListProps, AccessListRow } from '../../index';
 
@@ -111,7 +112,7 @@ describe('the menu', () => {
     expect(menu()).toBeInTheDocument();
   });
 
-  it('the arrow keys stop on a disabled choice, so its reason is reached; Enter there does nothing', async () => {
+  it('the arrow keys stop on a disabled choice, so its reason is reached; Enter and Space there do nothing, on the item after it they act', async () => {
     const { log } = setup();
     fireEvent.click(roleOf('Alex Agent'));
     await settle();
@@ -121,14 +122,18 @@ describe('the menu', () => {
     down();
     expect(reviewer).toHaveFocus();
     expect(reviewer).toHaveAccessibleName(`Reviewer ${REASON}`);
-    fireEvent.click(reviewer);
+    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard(' ');
     expect(log).not.toHaveBeenCalled();
+    expect(reviewer).toHaveFocus();
     down();
     expect(remove).toHaveFocus();
     down();
     expect(agent).toHaveFocus();
     fireEvent.keyDown(agent, { key: 'ArrowUp' });
     expect(remove).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(log.mock.calls).toEqual([['remove alex']]);
   });
 
   it("the caller's own items sit before the remove item and close the menu", () => {

@@ -13,9 +13,10 @@
  * - Billing / IT contact: "Choose a user" (the brokerage's members in one searchable Dropdown)
  *   or "Invite new person" (actions.invite, org_people_invite, role preset by slot). Remove sits
  *   in the footer for the IT contact; the billing contact can be changed, not removed.
- * - Office / MSP: the current people with an inline phone and a remove button, an "Add a
- *   person" Dropdown; Save applies the changes one RPC at a time. Office is existing members
- *   only; MSP adds the company name and an invite tab.
+ * - Office / MSP: the kit's AccessList with an inline phone and a remove button per person, and
+ *   its "Add a person" field. All are off while saving: what is added or typed then would be
+ *   lost. Save applies the changes one RPC at a time. Office is existing members only; MSP adds
+ *   the company name and an invite tab.
  * - An agent or broker picked as the IT contact / MSP becomes an IT admin after a confirm.
  * - Phone: shown and editable only for callers who may write phones (can_edit_phone).
  * - userHref: the portal's link to a person's user page (null = plain text).
@@ -25,11 +26,12 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { X } from 'lucide-react';
 import { Alert, Badge, Button, Input, Label, type BadgeHue } from '@keepr/design-system';
+import { cn } from '../lib/cn';
 import { Dropdown, type DropdownOption } from './dropdown';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './dialog';
 import { SegmentedTabs } from './phone/segmented-tabs';
+import { AccessList, AccessListAdd } from './sharing/access-list';
 
 export type OrgContactRole = 'billing' | 'it' | 'office' | 'msp';
 export type OrgPeopleInviteSlot = 'billing' | 'it' | 'msp';
@@ -607,7 +609,7 @@ export function OrgPeoplePanel({
   ) => {
     const showErr = touched[id] === true && !phoneFine(value, opts.required === true);
     return (
-      <div className={opts.compact ? 'w-36 shrink-0' : undefined}>
+      <div className={opts.compact ? 'w-36 shrink-0 max-md:w-full' : undefined}>
         {opts.label ? (
           <Label htmlFor={id} required={opts.required} className="text-gray-900">
             {opts.label}
@@ -617,13 +619,14 @@ export function OrgPeoplePanel({
         <Input
           id={id}
           type="tel"
-          className="text-gray-900"
+          className={opts.compact ? 'text-gray-900 max-md:min-h-11 !text-base md:!text-sm' : 'text-gray-900'}
           placeholder={opts.compact ? 'Phone' : '(202) 555-0100'}
           aria-label={opts.ariaLabel}
           value={value}
           onChange={(e) => onChange(phone.format(e.target.value))}
           onBlur={() => setTouched((t) => ({ ...t, [id]: true }))}
           aria-invalid={showErr}
+          disabled={busy}
         />
         {showErr && !opts.compact ? (
           <p role="alert" className="mt-1 text-sm text-red-600">
@@ -735,77 +738,65 @@ export function OrgPeoplePanel({
   const multiBody = (s: EditorState, rowsPhoneOk: boolean) => (
     <div className="space-y-4" role={canInvite(s.role) ? 'tabpanel' : undefined} id="op-panel">
       {companyField(s)}
-      {s.rows.length > 0 ? (
-        <ul className="max-h-64 divide-y divide-gray-200 overflow-y-auto rounded-lg border border-gray-200" aria-label="People">
-          {s.rows.map((row) => {
-            const m = memberById(row.memberId);
-            const c = row.contactId ? view.contacts.find((x) => x.id === row.contactId) : undefined;
-            const name = m?.name ?? c?.name ?? 'This person';
-            return (
-              <li key={row.memberId} className="flex items-center gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-gray-900">{name}</span>
-                    {c ? loginBadge(c) : m ? memberBadge(m) : null}
-                  </div>
-                  <p className="break-all text-xs text-gray-500">{m?.email ?? c?.email}</p>
-                </div>
-                {phoneEditable
-                  ? phoneInput(
-                      `op-row-phone-${row.memberId}`,
-                      row.phone,
-                      (v) => setEd({ ...s, rows: s.rows.map((x) => (x.memberId === row.memberId ? { ...x, phone: v } : x)) }),
-                      { ariaLabel: `Phone for ${name}`, compact: true }
-                    )
-                  : null}
-                <button
-                  type="button"
-                  aria-label={`Remove ${name}`}
-                  disabled={busy}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-                  onClick={() =>
-                    setEd({
-                      ...s,
-                      confirm: undefined,
-                      rows: s.rows.filter((x) => x.memberId !== row.memberId),
-                      removed: row.contactId ? [...s.removed, row.contactId] : s.removed,
-                    })
-                  }
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="text-sm italic text-gray-500">No one added</p>
-      )}
-      <div>
-        <Dropdown
-          label="Add a person"
-          id="op-add"
-          options={optionsFor(s.role, '', s.rows.map((r) => r.memberId))}
-          value={null}
-          presentation={pickerPresentation}
-          placeholder="Search by name or email"
-          searchPlaceholder="Search name or email"
-          onChange={(v) => {
-            const m = memberById(v);
-            const p = m?.phone ? displayPhone(m.phone) : '';
-            // Re-adding someone removed in this dialog keeps their saved contact.
-            const old = byRole[s.role].find((c) => c.member_id === v && s.removed.includes(c.id));
-            const saved = old?.phone ? displayPhone(old.phone) : '';
-            setEd({
-              ...s,
-              confirm: undefined,
-              rows: [...s.rows, old ? { memberId: v, contactId: old.id, phone: saved, savedPhone: saved, savedCompany: old.company_name ?? '' } : { memberId: v, phone: p, savedPhone: '', savedCompany: '' }],
-              removed: old ? s.removed.filter((id) => id !== old.id) : s.removed,
-            });
-          }}
-        />
-        {s.role === 'office' ? <p className="mt-1 text-xs text-gray-500">Not listed? Invite them from Users first.</p> : null}
-      </div>
+      <AccessList
+        ariaLabel="People"
+        variant="boxed"
+        fallbackFocusId="op-add"
+        disabled={busy}
+        empty={<p className="text-sm italic text-gray-500">No one added</p>}
+        rows={s.rows.map((row) => {
+          const m = memberById(row.memberId);
+          const c = row.contactId ? view.contacts.find((x) => x.id === row.contactId) : undefined;
+          const name = m?.name ?? c?.name ?? 'This person';
+          return {
+            key: row.memberId,
+            kind: 'person',
+            name,
+            badge: c ? loginBadge(c) : m ? memberBadge(m) : null,
+            detail: m?.email ?? c?.email ?? undefined,
+            control: phoneEditable
+              ? phoneInput(
+                  `op-row-phone-${row.memberId}`,
+                  row.phone,
+                  (v) => setEd({ ...s, rows: s.rows.map((x) => (x.memberId === row.memberId ? { ...x, phone: v } : x)) }),
+                  { ariaLabel: `Phone for ${name}`, compact: true }
+                )
+              : undefined,
+          };
+        })}
+        onRemove={(memberId) => {
+          const contactId = s.rows.find((x) => x.memberId === memberId)?.contactId;
+          setEd({
+            ...s,
+            confirm: undefined,
+            rows: s.rows.filter((x) => x.memberId !== memberId),
+            removed: contactId ? [...s.removed, contactId] : s.removed,
+          });
+        }}
+      />
+      <AccessListAdd
+        id="op-add"
+        label="Add a person"
+        options={optionsFor(s.role, '', s.rows.map((r) => r.memberId))}
+        disabled={busy}
+        presentation={pickerPresentation}
+        placeholder="Search by name or email"
+        searchPlaceholder="Search name or email"
+        onAdd={(v) => {
+          const m = memberById(v);
+          const p = m?.phone ? displayPhone(m.phone) : '';
+          // Re-adding someone removed in this dialog keeps their saved contact.
+          const old = byRole[s.role].find((c) => c.member_id === v && s.removed.includes(c.id));
+          const saved = old?.phone ? displayPhone(old.phone) : '';
+          setEd({
+            ...s,
+            confirm: undefined,
+            rows: [...s.rows, old ? { memberId: v, contactId: old.id, phone: saved, savedPhone: saved, savedCompany: old.company_name ?? '' } : { memberId: v, phone: p, savedPhone: '', savedCompany: '' }],
+            removed: old ? s.removed.filter((id) => id !== old.id) : s.removed,
+          });
+        }}
+        hint={s.role === 'office' ? 'Not listed? Invite them from Users first.' : undefined}
+      />
       {!rowsPhoneOk ? (
         <p role="alert" className="text-sm text-red-600">
           {phone.error}
@@ -845,32 +836,37 @@ export function OrgPeoplePanel({
     const canRemove = !inviting && !multi && s.role !== 'billing' && !!s.contactId;
 
     return (
-      <DialogContent className={multi ? 'max-w-[520px] bg-white' : 'max-w-[480px] bg-white'}>
-        <DialogHeader className="pr-8">
-          <DialogTitle className="text-gray-900">{DIALOG[s.role].title}</DialogTitle>
-          <DialogDescription className="text-gray-500">{DIALOG[s.role].sub}</DialogDescription>
-        </DialogHeader>
-        {tabs(s)}
-        {error ? <Alert variant="error">{error}</Alert> : null}
-        {body}
-        <DialogFooter className="sm:items-center">
-          {canRemove ? (
-            <button
-              type="button"
-              disabled={busy}
-              className="rounded-md px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50 sm:mr-auto"
-              onClick={() => void removeSingle(s)}
-            >
-              Remove
-            </button>
-          ) : null}
-          <Button variant="secondary" disabled={busy} onClick={close}>
-            Cancel
-          </Button>
-          <Button variant="primary" disabled={primaryDisabled} onClick={onPrimary}>
-            {busy ? 'Saving…' : primaryLabel}
-          </Button>
-        </DialogFooter>
+      <DialogContent
+        className={cn('bg-white max-md:flex max-md:max-h-[90vh] max-md:flex-col', multi ? 'max-w-[520px]' : 'max-w-[480px]')}
+      >
+        {/* On a phone the window is never taller than the screen: this body scrolls. */}
+        <div className="grid auto-rows-max gap-4 max-md:-m-1 max-md:min-h-0 max-md:overflow-y-auto max-md:p-1">
+          <DialogHeader className="pr-8">
+            <DialogTitle className="text-gray-900">{DIALOG[s.role].title}</DialogTitle>
+            <DialogDescription className="text-gray-500">{DIALOG[s.role].sub}</DialogDescription>
+          </DialogHeader>
+          {tabs(s)}
+          {error ? <Alert variant="error">{error}</Alert> : null}
+          {body}
+          <DialogFooter className="sm:items-center">
+            {canRemove ? (
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-md px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50 sm:mr-auto"
+                onClick={() => void removeSingle(s)}
+              >
+                Remove
+              </button>
+            ) : null}
+            <Button variant="secondary" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button variant="primary" disabled={primaryDisabled} onClick={onPrimary}>
+              {busy ? 'Saving…' : primaryLabel}
+            </Button>
+          </DialogFooter>
+        </div>
       </DialogContent>
     );
   };
