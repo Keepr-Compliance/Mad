@@ -240,6 +240,55 @@ describe('removing a row', () => {
   });
 });
 
+describe('removing a row, when something else takes focus', () => {
+  it('focus stays where the caller put it', async () => {
+    function Notice() {
+      const [rows, setRows] = React.useState(PLAIN_ROWS);
+      const notice = React.useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button ref={notice}>Undo</button>
+          <AccessList
+            ariaLabel="People"
+            rows={rows}
+            onRemove={(key) => {
+              setRows((all) => all.filter((r) => r.key !== key));
+              notice.current?.focus();
+            }}
+          />
+        </>
+      );
+    }
+    render(<Notice />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Blake Broker' }));
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Remove Blake Broker' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+  });
+});
+
+describe('the list goes away with its menu open, and the window stays', () => {
+  it('the layer goes too', async () => {
+    function Swap() {
+      const host = useAccessMenuHost();
+      const [listed, setListed] = React.useState(true);
+      return (
+        <div ref={host.boxRef}>
+          <button onClick={() => setListed(false)}>Other view</button>
+          {listed ? <AccessList<Part> ariaLabel="People" rows={ROWS} menuHost={host} onRemove={() => undefined} /> : null}
+          <AccessMenuLayer host={host} />
+        </div>
+      );
+    }
+    render(<Swap />);
+    fireEvent.click(screen.getByRole('button', { name: /^Access for Blake Broker: / }));
+    expect(document.querySelector('[data-slot="sharing-access-layer"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Other view' }));
+    await settle();
+    expect(document.querySelector('[data-slot="sharing-access-layer"]')).toBeNull();
+  });
+});
+
 describe('rows', () => {
   it('avatar, name, badge, second line and control, in that order before the button; a role says so; a group has an icon', () => {
     setup({
@@ -253,6 +302,9 @@ describe('rows', () => {
     expect(person).toHaveTextContent(/^BBBlake BrokerBrokerMain officeReviewer$/);
     const phone = within(person).getByLabelText('Phone');
     expect(phone.compareDocumentPosition(roleOf('Blake Broker')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Below md a control has its own line, under the text and the button.
+    expect(phone.parentElement).toHaveClass('max-md:order-last', 'max-md:w-full');
+    expect(phone.parentElement!.parentElement).toHaveClass('max-md:flex-wrap');
     expect(role).toHaveTextContent('Role: All agents');
     expect(group).toHaveTextContent(/^North office$/);
     expect(group.querySelector('[data-slot="sharing-avatar"] svg')).not.toBeNull();
@@ -324,6 +376,11 @@ describe('AccessListAdd', () => {
     expect(onAdd.mock.calls).toEqual([['jo']]);
     expect(field()).toHaveTextContent('Search by name');
     expect(field()).toHaveFocus();
+  });
+
+  it('is 44px high below md', () => {
+    add();
+    expect(field().closest('[data-slot="dropdown"]')).toHaveClass('max-md:[&_button]:min-h-11');
   });
 
   it('off while saving; a bottom sheet when the portal asks for one, else a popover', () => {
