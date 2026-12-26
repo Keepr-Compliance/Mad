@@ -2300,13 +2300,13 @@ input 33398b54574552b2b54b6a70a27a19d5 supabase/tests/backlog-4294/harness-4294-
 input d0367f00cb515dd8ca365f12ee86ae94 supabase/tests/backlog-4294/harness-4294-controls-6.sql
 input 3a1b7ea05fb90bef9c05219781a6b846 supabase/tests/backlog-4294/harness-4294-s0-structure.sql
 input f051191f03888758d22007226e052ad2 supabase/tests/backlog-4294/postcheck-20270106100000.sql
-input 1da5e2a8591759c9cc7bd6c3f7af3d47 supabase/tests/backlog-4294/race-4294-0-setup-COMMITS.sql
+input 0515b1cce369dcf8731468b1705696fe supabase/tests/backlog-4294/race-4294-0-setup-COMMITS.sql
 input 54f96ff667d344cdc437ea980f3c040f supabase/tests/backlog-4294/race-4294-2a-people-waited-for.sql
 input 54e36de2d00c713e5b338e87318ee364 supabase/tests/backlog-4294/race-4294-3a-wrong-order.sql
-input 13be0deceb7e85a5793a36dd2571bbc8 supabase/tests/backlog-4294/race-4294-9-teardown-COMMITS.sql
+input 3b2336c0aecf396bc0d87fd2c23de7d3 supabase/tests/backlog-4294/race-4294-9-teardown-COMMITS.sql
 input 713f09c1aa12cf149a5eee19bf8b0b49 supabase/tests/backlog-4294/race-4294-a-people.sql
 input ba74fd6ff3491ac0a0ef38b266979583 supabase/tests/backlog-4294/race-4294-b-todo.sql
-input 2a6d943594d3f7496b958a838ef761c7 supabase/tests/backlog-4294/race-4294-state-read.sql
+input 1cbc917466f847823a2dbb8b88ddc664 supabase/tests/backlog-4294/race-4294-state-read.sql
 input 7e37ff7264162c8e10b93a67eb9f7239 supabase/tests/backlog-4294/rollback-20270106100000.sql
 input 2c54ba6ae7dd37309e7a32bdb310cfc0 supabase/tests/backlog-4295/apply-20261231100000.sql
 input 58ce831cab6347563d4426611fdb00b2 supabase/tests/backlog-4295/harness-4295-controls-1.sql

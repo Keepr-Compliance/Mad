@@ -17,7 +17,8 @@ OUT = 'pii-allow-uuid: invented fixture id'
 N = {'person': 1, 'org': 2, 'member': 3, 'plan': 4, 'install': 5}
 ID = {k: f'00000000-0000-4294-8101-{n:012d}' for k, n in N.items()}   # pii-allow-uuid: invented fixture ids, zeros
 TRIM_ID = '00000000-0000-4275-8103-000000000001'   # pii-allow-uuid: the invented person of the trim kit (backlog-4275-trim)
-MAIL, SLUG, TRIM_MAIL = 'fx4294race@example.test', 'fx4294race', 'fx4275race@example.test'
+# every two-session fixture's invented account is race-<kit>@example.test; a setup refuses while any of them is there
+MAIL, SLUG, RACE_LIKE = 'race-4294p1@example.test', 'fx4294race', 'race-%@example.test'
 MINUTE, HOUR = 'extract(minute FROM clock_timestamp())', "extract(hour FROM clock_timestamp() AT TIME ZONE 'UTC')"
 FILES = {'state': 'race-4294-state-read.sql', 'setup': 'race-4294-0-setup-COMMITS.sql', 'a2': 'race-4294-2a-people-waited-for.sql', 'a3': 'race-4294-3a-wrong-order.sql',
          'down': 'race-4294-9-teardown-COMMITS.sql'}
@@ -77,17 +78,19 @@ class Race:
         return f"  IF {cond} THEN   /*RACE:{mark}*/\n    RAISE EXCEPTION 'race {who} REFUSED, nothing kept: {why}'{args};\n  END IF;\n"
 
     def state(self):
-        return (self.head('state', ['Read-only. Answer (HTTP 400): RACE-STATE-ANSWER {"clean", "rows", "counts", "deal_history", "other_kit", "unread", "census_s"}.',
-                                    'Before the setup and after the teardown: clean true, rows {}, deal_history false, other_kit false, unread [], and the SAME counts both times. census_s above 3: no setup.'])
-                + "DO $race$\n" + self.DECL.replace('v_unread text[]', 'v_s numeric; v_unread text[]') + "BEGIN\n" + self.CENSUS +
+        return (self.head('state', ['Read-only. Answer (HTTP 400): RACE-STATE-ANSWER {"clean", "rows", "counts", "deal_history", "race_accounts", "unread", "census_s"}.',
+                                    'Before the setup and after the teardown: clean true, rows {}, deal_history false, race_accounts [], unread [], and the SAME counts both times. census_s above 3: no setup.'])
+                + "DO $race$\n" + self.DECL.replace('v_unread text[]', 'v_s numeric; v_race text[] := ' + self.other() + ';\n  v_unread text[]') + "BEGIN\n" + self.CENSUS +
                 "  v_s := round(extract(epoch FROM clock_timestamp() - v_t)::numeric, 2);\n"
-                "  RAISE EXCEPTION 'RACE-STATE-ANSWER %', jsonb_build_object('clean', v_have = '{}'::jsonb AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail)\n"
-                "    AND NOT EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail) AND NOT EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug), 'rows', v_have,\n"
+                "  RAISE EXCEPTION 'RACE-STATE-ANSWER %', jsonb_build_object('clean', v_have = '{}'::jsonb AND cardinality(v_race) = 0\n"
+                "    AND NOT EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug), 'rows', v_have,\n"
                 f"    'counts', {self.COUNTS},\n"
-                "    'deal_history', (SELECT w.deal_history FROM public.cloud_release_switches w), 'other_kit', " + self.other() + f",\n    'unread', v_unread, 'census_s', v_s,\n    'minute', {MINUTE});\nEND\n$race$;\n")
+                "    'deal_history', (SELECT w.deal_history FROM public.cloud_release_switches w), 'race_accounts', v_race" + f",\n    'unread', v_unread, 'census_s', v_s,\n    'minute', {MINUTE});\nEND\n$race$;\n")
 
     def other(self):
-        return f"EXISTS (SELECT 1 FROM auth.users u WHERE u.id = '{TRIM_ID}' /* {OUT} */ OR lower(u.email) = '{TRIM_MAIL}')"
+        """the accounts of any two-session fixture, this one included, by address (and the trim kit's by its fixed id)"""
+        return ("ARRAY(SELECT lower(a.email) FROM (SELECT u.id, u.email FROM auth.users u UNION SELECT u.id, u.email FROM public.users u) a\n"
+                f"              WHERE lower(a.email) LIKE '{RACE_LIKE}' OR a.id = '{TRIM_ID}' /* {OUT} */ ORDER BY 1)")
 
     def setup(self):
         P = self.H.PAY
@@ -96,13 +99,12 @@ class Race:
                 + self.refuse('setup', f"{HOUR} = 4", 'hour', 'the daily history purge runs at 04:13 UTC: not in this hour')
                 + self.refuse('setup', f"NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{self.V}')", 'ledger', f'migration {self.V} is not applied')
                 + self.refuse('setup', "(SELECT w.deal_history FROM public.cloud_release_switches w) IS DISTINCT FROM false", 'switch', 'the switch deal_history is not off')
+                + self.refuse('setup', f"cardinality({self.other()}) > 0", 'other', "the account of a two-session fixture is there, one sitting at a time: %", ", " + self.other())
                 + self.refuse('setup', "EXISTS (SELECT 1 FROM public.cloud_deals d)", 'deals', 'cloud_deals is not empty: the two-session files take the first live deal')
-                + self.refuse('setup', self.other(), 'other', "the person of the trim kit's two-session files is there: one sitting at a time")
                 + "  v_t := clock_timestamp();\n" + self.CENSUS
                 + self.refuse('setup', "clock_timestamp() - v_t > interval '3 seconds'", 'slow', 'one count of the fixed ids took more than 3 s; the teardown needs three within 25 s')
                 + self.refuse('setup', "v_unread <> '{}'", 'unread', 'tables that cannot be read here: %', ", v_unread")
-                + self.refuse('setup', "v_have <> '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail) OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail)\n"
-                              "     OR EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug)", 'exists', 'a fixed id, the address or the slug is already there: %', ", v_have")
+                + self.refuse('setup', "v_have <> '{}'::jsonb OR EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug)", 'exists', 'a fixed id or the slug is already there: %', ", v_have")
                 + "  -- the account, the organization, its plan and the membership: no function of the product makes them alone; triggers off, so nothing else is written\n"
                   "  SET LOCAL session_replication_role = replica;\n"
                   "  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)\n"
@@ -222,7 +224,7 @@ class Race:
         a = [x for _, x in got]
         need = lambda ok, what: None if ok else bad.append(what)
         for k, s in (('first', a[0]), ('last', a[9])):
-            need(s.get('clean') is True and s.get('rows') == {} and s.get('deal_history') is False and s.get('other_kit') is False and s.get('unread') == [], f'{k} state read: not clean: {json.dumps(s)[:200]}')
+            need(s.get('clean') is True and s.get('rows') == {} and s.get('deal_history') is False and s.get('race_accounts') == [] and s.get('unread') == [], f'{k} state read: not clean: {json.dumps(s)[:200]}')
         need(a[0].get('counts') == a[9].get('counts') == a[8].get('counts') and bool(a[0].get('counts')), 'the counts after the teardown are not those before the setup')
         made = {k.rsplit('.', 1)[0] for k in MADE}
         need({t: (n or 0) + (1 if t in made else 0) for t, n in (a[0].get('counts') or {}).items()} == a[1].get('counts'), 'the setup did not add exactly one row to each of its tables')

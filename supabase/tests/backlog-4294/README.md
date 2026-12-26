@@ -241,7 +241,7 @@ Session A and session B are two connections. One call per file. A waits for its 
 
 | Step | Session | File | Must answer |
 |---|---|---|---|
-| 1 | A | `race-4294-state-read.sql` | HTTP 400 `RACE-STATE-ANSWER`: `clean` true, `rows` {}, `deal_history` false, `other_kit` false, `unread` [], `census_s` 3 or less. Keep `counts`. Anything else: stop here |
+| 1 | A | `race-4294-state-read.sql` | HTTP 400 `RACE-STATE-ANSWER`: `clean` true, `rows` {}, `deal_history` false, `race_accounts` [], `unread` [], `census_s` 3 or less. Keep `counts`. Anything else: stop here |
 | 2 | A, minute 0 to 10 | `race-4294-0-setup-COMMITS.sql` | HTTP 200, `race: setup done`: nine tables one row more than in step 1 |
 | 3 | A | `race-4294-a-people.sql` | HTTP 400 `RACE-A-ANSWER`: `t` ok, `first` and `second` applied, `history_rows` 2 |
 | 4 | B, 2 s after 3 was sent | `race-4294-b-todo.sql` | HTTP 400 `RACE-B-ANSWER`: `t` ok, `status` not_found, `waited_s` about 4 |
@@ -252,7 +252,7 @@ Session A and session B are two connections. One call per file. A waits for its 
 | 9 | A, always, before minute 18 | `race-4294-9-teardown-COMMITS.sql` | HTTP 200, `race: teardown done`: the `counts` of step 1 |
 | 10 | A | `race-4294-state-read.sql` | as step 1, with the same `counts` (`census_s` may differ) |
 
-Then `gen.py race <answers>` with the ten answers in one file, in this order, as the sender or the SQL tool wrote them. `race-answers-sample.txt` is what a local PostgreSQL 18
+`gen.py race` also compares the row totals of every table the setup writes: step 10 must equal step 1. Run `gen.py race <answers>` with the ten answers in one file, in this order, as the sender or the SQL tool wrote them. `race-answers-sample.txt` is what a local PostgreSQL 18
 answered; the selftest plants every fault in it.
 
 **What a deadlock looks like:** SQLSTATE `40P01` as the value of `t` in one of the two answers, about 1 s after `2a` or `3a` starts its
@@ -263,7 +263,8 @@ one is required: none means the pair is blind. `someone_waited` false: `b` came 
 count takes more than 3 s. How long a count takes on the hosted database is not measured yet: step 1 says it (`census_s`). The setup also refuses after minute 10 and in the hour of 04:13 UTC; `2a` and `3a` refuse after minute 16; the teardown never
 refuses for the time. After any stop once step 2 was sent: the teardown, the state read, nothing else. Lost answer of 2 or 9: the state
 read, never the same file again. A teardown that refuses changes nothing: report what it names, delete nothing by hand. One sitting at a
-time: the setup refuses while the person of the trim kit's two-session files (`../backlog-4275-trim/`) is there.
+time: the invented account of every two-session fixture is `race-<kit>@example.test`, and each setup refuses while any such account is
+there, its own included, and names it. Other `@example.test` accounts are left alone and do not stop it.
 
 ### What the setup writes
 

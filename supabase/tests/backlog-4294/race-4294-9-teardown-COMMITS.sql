@@ -25,7 +25,7 @@ DECLARE
   v_m uuid := '00000000-0000-4294-8101-000000000003';   -- pii-allow-uuid: invented fixture id
   v_p uuid := '00000000-0000-4294-8101-000000000004';   -- pii-allow-uuid: invented fixture id
   v_i uuid := '00000000-0000-4294-8101-000000000005';   -- pii-allow-uuid: invented fixture id
-  v_mail text := 'fx4294race@example.test'; v_slug text := 'fx4294race'; v_have jsonb := '{}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[]; v_t timestamptz := clock_timestamp(); v_unread text[] := '{}';
+  v_mail text := 'race-4294p1@example.test'; v_slug text := 'fx4294race'; v_have jsonb := '{}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[]; v_t timestamptz := clock_timestamp(); v_unread text[] := '{}';
 BEGIN
   v_have := '{}';
   FOR v_c IN

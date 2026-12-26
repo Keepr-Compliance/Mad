@@ -24,7 +24,7 @@ DECLARE
   v_m uuid := '00000000-0000-4294-8101-000000000003';   -- pii-allow-uuid: invented fixture id
   v_p uuid := '00000000-0000-4294-8101-000000000004';   -- pii-allow-uuid: invented fixture id
   v_i uuid := '00000000-0000-4294-8101-000000000005';   -- pii-allow-uuid: invented fixture id
-  v_mail text := 'fx4294race@example.test'; v_slug text := 'fx4294race'; v_have jsonb := '{}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[]; v_t timestamptz := clock_timestamp(); v_unread text[] := '{}';
+  v_mail text := 'race-4294p1@example.test'; v_slug text := 'fx4294race'; v_have jsonb := '{}'; v_c record; v_row jsonb; v_n bigint; v_a jsonb; v_deal uuid; v_pick uuid[]; v_t timestamptz := clock_timestamp(); v_unread text[] := '{}';
 BEGIN
   IF extract(minute FROM clock_timestamp()) > 10 THEN   /*RACE:minute*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: minute % is not in 0 to 10: wait for the next hour', extract(minute FROM clock_timestamp());
@@ -38,11 +38,13 @@ BEGIN
   IF (SELECT w.deal_history FROM public.cloud_release_switches w) IS DISTINCT FROM false THEN   /*RACE:switch*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: the switch deal_history is not off';
   END IF;
+  IF cardinality(ARRAY(SELECT lower(a.email) FROM (SELECT u.id, u.email FROM auth.users u UNION SELECT u.id, u.email FROM public.users u) a
+              WHERE lower(a.email) LIKE 'race-%@example.test' OR a.id = '00000000-0000-4275-8103-000000000001' /* pii-allow-uuid: invented fixture id */ ORDER BY 1)) > 0 THEN   /*RACE:other*/
+    RAISE EXCEPTION 'race setup REFUSED, nothing kept: the account of a two-session fixture is there, one sitting at a time: %', ARRAY(SELECT lower(a.email) FROM (SELECT u.id, u.email FROM auth.users u UNION SELECT u.id, u.email FROM public.users u) a
+              WHERE lower(a.email) LIKE 'race-%@example.test' OR a.id = '00000000-0000-4275-8103-000000000001' /* pii-allow-uuid: invented fixture id */ ORDER BY 1);
+  END IF;
   IF EXISTS (SELECT 1 FROM public.cloud_deals d) THEN   /*RACE:deals*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: cloud_deals is not empty: the two-session files take the first live deal';
-  END IF;
-  IF EXISTS (SELECT 1 FROM auth.users u WHERE u.id = '00000000-0000-4275-8103-000000000001' /* pii-allow-uuid: invented fixture id */ OR lower(u.email) = 'fx4275race@example.test') THEN   /*RACE:other*/
-    RAISE EXCEPTION 'race setup REFUSED, nothing kept: the person of the trim kit''s two-session files is there: one sitting at a time';
   END IF;
   v_t := clock_timestamp();
   v_have := '{}';
@@ -65,9 +67,8 @@ BEGIN
   IF v_unread <> '{}' THEN   /*RACE:unread*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: tables that cannot be read here: %', v_unread;
   END IF;
-  IF v_have <> '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail) OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail)
-     OR EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug) THEN   /*RACE:exists*/
-    RAISE EXCEPTION 'race setup REFUSED, nothing kept: a fixed id, the address or the slug is already there: %', v_have;
+  IF v_have <> '{}'::jsonb OR EXISTS (SELECT 1 FROM public.organizations g WHERE g.slug = v_slug) THEN   /*RACE:exists*/
+    RAISE EXCEPTION 'race setup REFUSED, nothing kept: a fixed id or the slug is already there: %', v_have;
   END IF;
   -- the account, the organization, its plan and the membership: no function of the product makes them alone; triggers off, so nothing else is written
   SET LOCAL session_replication_role = replica;
