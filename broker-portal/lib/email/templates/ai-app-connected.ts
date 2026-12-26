@@ -10,7 +10,7 @@
  */
 
 import { buildSimpleNotice } from './simple-notice';
-import { PROVIDER_LABELS, type Provider } from '@/lib/mcp/account/messages';
+import { PROVIDER_LABELS, PROVIDER_SHORT_NAMES, type Provider } from '@/lib/mcp/account/messages';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 import { withLateLine } from './notice-late';
 import type { EmailContent } from '../types';
@@ -38,12 +38,6 @@ export interface AiAppConnectedParams {
   /** BACKLOG-4268: built more than 30 minutes after connectedAt; the late sentence goes first. */
   late?: boolean;
 }
-
-/** Short app names for the subject and the "replaces" line; PROVIDER_LABELS has the long form. */
-export const PROVIDER_SHORT_NAMES: Record<Provider, string> = {
-  anthropic: 'Claude',
-  openai: 'ChatGPT',
-};
 
 export const AI_APPS_PATH = '/dashboard/account/ai-apps';
 

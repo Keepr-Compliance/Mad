@@ -12,6 +12,12 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   openai: 'ChatGPT (OpenAI)',
 };
 
+/** Short names of the supported AI apps (e-mails, the organization settings card); PROVIDER_LABELS has the long form. */
+export const PROVIDER_SHORT_NAMES: Record<Provider, string> = {
+  anthropic: 'Claude',
+  openai: 'ChatGPT',
+};
+
 export function isProvider(v: unknown): v is Provider {
   return v === 'anthropic' || v === 'openai';
 }

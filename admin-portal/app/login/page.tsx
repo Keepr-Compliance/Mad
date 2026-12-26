@@ -11,6 +11,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Alert } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
+import { VersionLabel } from '@/components/shared/VersionLabel';
 import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { useStillSignedIn } from '@/lib/auth/useStillSignedIn';
 
@@ -71,7 +72,7 @@ function LoginForm() {
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8"
+      className="relative min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8"
       style={{
         background:
           'radial-gradient(120% 80% at 50% -10%, rgba(79,70,229,0.10), transparent 60%), #F1F2F8',
@@ -202,6 +203,7 @@ function LoginForm() {
           .
         </p>
       </div>
+      <VersionLabel />
     </div>
   );
 }
