@@ -3,12 +3,13 @@
  * said, offered and sent before they used AccessList. Steps, fixtures and what is recorded:
  * packages/ui/test/org-people-story.ts. peopleList.recorded.json was RECORDED on that older code
  * (int-portal/ai-access-controls at 6e9dfc548) by this file run with RECORD_PEOPLE=1.
- * Changed on purpose since, and recorded again: "Add a person" is off while a save runs, and after a
- * removal focus goes to the next person or to "Add a person".
+ * Changed on purpose since, and recorded again: "Add a person" and the phones are off while a save
+ * runs, and after a removal focus goes to the next person or to "Add a person".
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { STORIES, playStory, type FakePeople } from '../../../packages/ui/test/org-people-story';
 
@@ -49,8 +50,13 @@ describe.each([['computer', false], ['phone', true]] as const)('%s', (width, pho
   });
 });
 
-/** Before: the field stayed open, the person showed in the list, and the window closed without sending them. */
-it('nobody can be added while a save is running, so nobody is lost when it ends', async () => {
+const settle = (first = () => {}) =>
+  act(async () => {
+    first();
+    await new Promise((r) => setTimeout(r, 25));
+  });
+/** The office window with a changed phone and its save sent, not answered yet. `finish` answers it. */
+async function whileSaving() {
   setPhone(false);
   const people = (mockServer.people = STORIES['office: while saving'].people());
   let finish = () => {};
@@ -60,24 +66,45 @@ it('nobody can be added while a save is running, so nobody is lost when it ends'
     return save(input);
   };
   render(<PeopleCard organizationId="org-1" />);
-  const settle = () =>
-    act(async () => {
-      await new Promise((r) => setTimeout(r, 25));
-    });
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Office contacts' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Edit Office contacts' }));
+  await userEvent.type(screen.getByLabelText('Phone for Blake Morgan'), '2025550144');
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   await settle();
-  fireEvent.change(screen.getByLabelText('Phone for Blake Morgan'), { target: { value: '2025550144' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await settle();
+  return { people, finish: () => settle(() => finish()) };
+}
+
+/** Before: the field stayed open, the person showed in the list, and the window closed without sending them. */
+it('nobody can be added while a save is running, so nobody is lost when it ends', async () => {
+  const { people, finish } = await whileSaving();
   const add = document.getElementById('op-add') as HTMLButtonElement;
   expect(add).toBeDisabled();
-  fireEvent.click(add);
+  await userEvent.click(add);
   expect(screen.queryAllByRole('option')).toEqual([]);
-  finish();
-  await settle();
+  await finish();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(people.calls).toHaveLength(1);
+});
+
+/** Before: the number showed in the field, and the window closed without sending it. */
+it('no phone can be typed while a save is running, so no number is lost when it ends', async () => {
+  const { people, finish } = await whileSaving();
+  const phone = screen.getByLabelText('Phone for Avery Stone') as HTMLInputElement;
+  const before = phone.value;
+  await userEvent.type(phone, '9');
+  expect(phone).toBeDisabled();
+  expect(phone).toHaveValue(before);
+  await finish();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(people.calls).toEqual([expect.stringContaining('"member_id":"m-blake"')]);
+});
+
+it('a failed save opens the phone fields again', async () => {
+  const { people, finish } = await whileSaving();
+  people.answers = [{ ok: false, error: 'contact_not_found' }];
+  await finish();
+  expect(screen.getByLabelText('Phone for Blake Morgan')).toBeEnabled();
+  expect(screen.getByLabelText('Phone for Blake Morgan')).toHaveValue('(202) 555-0144');
 });
 
 it('phone layout (classes only: jsdom has no widths): the phone field fills its own line, 44px targets, and the window scrolls inside itself', async () => {

@@ -4,8 +4,8 @@
  * said, offered and sent before they used AccessList. Steps, fixtures and what is recorded:
  * packages/ui/test/org-people-story.ts. peopleList.recorded.json was RECORDED on that older code
  * (int-portal/ai-access-controls at 6e9dfc548) by this file run with RECORD_PEOPLE=1.
- * Changed on purpose since, and recorded again: "Add a person" is off while a save runs, and after a
- * removal focus goes to the next person or to "Add a person".
+ * Changed on purpose since, and recorded again: "Add a person" and the phones are off while a save
+ * runs, and after a removal focus goes to the next person or to "Add a person".
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

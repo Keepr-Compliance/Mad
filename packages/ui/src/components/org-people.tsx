@@ -14,9 +14,9 @@
  *   or "Invite new person" (actions.invite, org_people_invite, role preset by slot). Remove sits
  *   in the footer for the IT contact; the billing contact can be changed, not removed.
  * - Office / MSP: the kit's AccessList with an inline phone and a remove button per person, and
- *   its "Add a person" field (off while saving: someone added then would be lost). Save applies
- *   the changes one RPC at a time. Office is existing members only; MSP adds the company name and
- *   an invite tab.
+ *   its "Add a person" field. All are off while saving: what is added or typed then would be
+ *   lost. Save applies the changes one RPC at a time. Office is existing members only; MSP adds
+ *   the company name and an invite tab.
  * - An agent or broker picked as the IT contact / MSP becomes an IT admin after a confirm.
  * - Phone: shown and editable only for callers who may write phones (can_edit_phone).
  * - userHref: the portal's link to a person's user page (null = plain text).
@@ -626,6 +626,7 @@ export function OrgPeoplePanel({
           onChange={(e) => onChange(phone.format(e.target.value))}
           onBlur={() => setTouched((t) => ({ ...t, [id]: true }))}
           aria-invalid={showErr}
+          disabled={busy}
         />
         {showErr && !opts.compact ? (
           <p role="alert" className="mt-1 text-sm text-red-600">

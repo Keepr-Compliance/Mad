@@ -822,11 +822,11 @@
     "Saving…"
    ],
    "tabStops": [
-    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "input Phone for Avery Stone = \"(202) 555-0131\" (off)",
     "button Remove Avery Stone (off)",
-    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "input Phone for Blake Morgan = \"(202) 555-0144\" (off)",
     "button Remove Blake Morgan (off)",
-    "input Phone for Drew Parker = \"\"",
+    "input Phone for Drew Parker = \"\" (off)",
     "button Remove Drew Parker (off)",
     "button Add a person Search by name or email (off)",
     "button Cancel (off)",
@@ -2434,11 +2434,11 @@
     "Saving…"
    ],
    "tabStops": [
-    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "input Phone for Avery Stone = \"(202) 555-0131\" (off)",
     "button Remove Avery Stone (off)",
-    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "input Phone for Blake Morgan = \"(202) 555-0144\" (off)",
     "button Remove Blake Morgan (off)",
-    "input Phone for Drew Parker = \"\"",
+    "input Phone for Drew Parker = \"\" (off)",
     "button Remove Drew Parker (off)",
     "button Add a person Search by name or email (off)",
     "button Cancel (off)",
