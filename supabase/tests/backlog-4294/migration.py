@@ -154,9 +154,15 @@ PART_ROWS = [part_row(e, p) for e in ('deal', 'party') for p in PARTS[e]]
 ADD_OWNER = ("  IF p_owner IS NULL OR p_owner IS DISTINCT FROM auth.uid() THEN                               /*ADD:owner*/\n"
              "    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';\n  END IF;\n")
 ADD_COMPARE = "    v_diff := o IS DISTINCT FROM n;                                                            /*ADD:compare*/\n"
-ADD_ELSEWHERE = ("\n                 OR EXISTS (SELECT 1 FROM public.cloud_deal_parties w WHERE w.owner_user_id = p_owner AND w.removed_at IS NULL"
-                 "\n                             AND w.local_contact_id = p_new ->> 'local_contact_id' AND w.details_withheld)")
-ADD_HIDE = ("  -- withheld on this row, or on another live deal of the owner that was already saved as withheld\n"
+ADD_SAME = "w.local_contact_id = p_new ->> 'local_contact_id'"
+ADD_LIVE = " AND q.removed_at IS NULL"
+ADD_LIFT = ("\n                       AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_parties q WHERE q.owner_user_id = p_owner AND q.local_contact_id = w.local_contact_id"
+            f"\n                                         AND NOT q.details_withheld{ADD_LIVE} AND q.updated_at > w.updated_at)")
+ADD_ELSEWHERE = ("\n             OR (p_outcome = 'removed' AND EXISTS (SELECT 1 FROM public.cloud_deal_parties w WHERE w.owner_user_id = p_owner"
+                 f"\n                       AND {ADD_SAME} AND w.details_withheld{ADD_LIFT}))")
+ADD_HIDE = ("  -- a contact is withheld for the owner from a save that says so, on any deal, until a later save says otherwise. A save is judged\n"
+            "  -- by what it says itself; a removal by the saves: a removed row still counts as withheld and never as the proof that it is\n"
+            "  -- over, because removing writes updated_at too\n"
             "  v_hide := p_entity = 'party' AND (coalesce(p_new -> 'details_withheld' = 'true'::jsonb, false)" + ADD_ELSEWHERE + ");   /*ADD:hide*/\n")
 ADD_WITHHELD = (f"    IF v_hide AND r.part = ANY ({IDENTITY_SQL}) THEN                                /*ADD:withheld*/\n"
                 "      o := '{\"details_withheld\": true}'::jsonb;\n      n := o;\n    END IF;\n")
@@ -342,8 +348,8 @@ HEADER = f"""-- ================================================================
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
 -- New functions (no API role may execute them):
 --   _cloud_deal_history_add: compares a row before and after by part, writes the history rows, returns the new part_meta.
---     Never stores the identity values (name, company, emails, phones, contact) of a person whose details are withheld, on this
---     row or on another live deal of the owner.
+--     Never stores the identity values (name, company, emails, phones, contact) of a person whose details are withheld. A contact is
+--     withheld for the owner from a save that says so, on any deal, until a later save says otherwise; a removal changes nothing.
 --   _cloud_deal_history_purge: daily job '{JOB}' ({JOB_AT} UTC).
 -- Replaced (same signature, owner, settings, grants):
 --   cloud_upsert_deal, cloud_upsert_parties: as above. cloud_upsert_parties also erases the stored identity values of a

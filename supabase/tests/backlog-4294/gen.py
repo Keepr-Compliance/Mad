@@ -75,7 +75,9 @@ class Model:
         cut = [i for i in (y.find('DELETE FROM public.cloud_deal_history'), y.find('UPDATE public.cloud_deal_history h')) if i > 0] + [len(y)]
         dele, upd = (y[cut[0]:cut[1]], y[cut[1]:]) if len(cut) == 3 else (y[cut[0]:], '')
         self.rows_contact, self.copies_contact = M.CONTACT_ROWS in dele or 'p.local_contact_id' in dele, 'p.local_contact_id' in upd
-        self.any_owner, self.elsewhere = 'x.owner_user_id = v_uid' not in y, M.ADD_ELSEWHERE in a
+        self.any_owner, self.elsewhere = 'x.owner_user_id = v_uid' not in y, "p_outcome = 'removed' AND EXISTS" in a
+        self.live_only, self.lifts, self.lift_removed = 'w.removed_at IS NULL' in a, 'q.updated_at > w.updated_at' in a, M.ADD_LIVE not in a
+        self.null_mask, self.null_erase, self.clock_now = 'w.local_contact_id IS NOT DISTINCT' in a, 'IS NOT DISTINCT FROM cur' in upd, 0
         self.restore_copy = 'SET display_name = (SELECT x.old_value' in y
         begin = '-- REMOVED-PERSON:begin'
         arm = t.index("UPDATE public.cloud_deal_parties SET removed_at = now()")
@@ -120,8 +122,7 @@ class Model:
             meta[k] = {'rev': max(meta.get(k, {}).get('rev', 1), floor) + 1, **{c: NOW for c in (self.clock if k != 'removed' else ())}}
             return meta[k]['rev']
         ins = lambda part, rev, o, n, how: self.hist.append(dict(owner=owner, who=who, part=part, rev=rev, old=copy.deepcopy(o), new=copy.deepcopy(n), outcome=how, at=NOW))
-        hide = who != 'deal' and (new.get('details_withheld') is True or self.elsewhere and any(
-            k[0] == owner and r['removed_at'] is None and r.get('details_withheld') and r.get('local_contact_id') == new.get('local_contact_id') for k, r in self.people.items()))
+        hide = who != 'deal' and (new.get('details_withheld') is True or outcome == 'removed' and self.elsewhere and self.withheld_for(owner, new.get('local_contact_id')))
         for part, fields in self.parts['deal' if who == 'deal' else 'party'].items():
             o, n = {f: self.at(old, f) for f in fields}, {f: self.at(new, f) for f in fields}
             diff = o != n if self.compare else True
@@ -144,6 +145,18 @@ class Model:
         ok = '_row' in meta and meta['_row']['version'] == row['version']
         return {p: max(meta.get(p, {}).get('rev', 1), meta['_row']['floor']) if ok else None for p in parts}
 
+    def withheld_for(self, owner, contact):
+        """is the contact withheld for the owner, as the EXISTS in _cloud_deal_history_add reads the people's rows"""
+        same = lambda a, b: a == b and (a is not None or self.null_mask)
+        mine = [r for k, r in self.people.items() if k[0] == owner]
+        return any(r.get('details_withheld') and same(r.get('local_contact_id'), contact) and not (self.live_only and r['removed_at'] is not None)
+                   and not (self.lifts and any(same(q.get('local_contact_id'), r.get('local_contact_id')) and q.get('local_contact_id') is not None and not q.get('details_withheld')
+                                               and (q['removed_at'] is None or self.lift_removed) and q['updated_at'] > r['updated_at'] for q in mine)) for r in mine)
+
+    def tick(self):
+        self.clock_now += 1
+        return self.clock_now
+
     def save(self, table, key, payload, h, owner, who, first, switch):
         row = table.setdefault(key, {'version': 0, 'removed_at': None, 'part_meta': {}, 'content_hash': None})
         status = 'unchanged' if row['version'] > 0 and row['removed_at'] is None and row['content_hash'] == h else 'applied'
@@ -151,13 +164,14 @@ class Model:
             return status
         before = copy.deepcopy(row)
         row.update({k: copy.deepcopy(v) for k, v in payload.items() if k not in ('content_hash', 'local_id', 'source_install_id')})
-        row.update(content_hash=h, version=row['version'] + 1, removed_at=None)
+        row.update(content_hash=h, version=row['version'] + 1, removed_at=None, updated_at=self.tick())
         if who != 'deal' and self.restore_copy and before['removed_at'] is not None:
             copies = [x['old'] for x in self.hist if x['owner'] == owner and x['who'] == who and x['outcome'] == 'removed']
             row['display_name'] = (copies[-1].get('name') or {}).get('display_name') if copies else None
         if who != 'deal' and row.get('details_withheld') and self.erase and (self.on and self.p_switch or not self.erase_on):
-            same = {k for k, r in self.people.items() if r.get('local_contact_id') == row.get('local_contact_id') and (self.any_owner or k[0] == owner)}
-            rows, copies = {(owner, who)} | (same if self.rows_contact else set()), {(owner, who)} | (same if self.copies_contact else set())
+            rel = lambda nulls: {k for k, r in self.people.items() if r.get('local_contact_id') == row.get('local_contact_id') and (nulls or row.get('local_contact_id') is not None)
+                                 and (self.any_owner or k[0] == owner)}
+            rows, copies = {(owner, who)} | (rel(False) if self.rows_contact else set()), {(owner, who)} | (rel(self.null_erase) if self.copies_contact else set())
             self.hist = [x for x in self.hist if not ((x['owner'], x['who']) in rows and x['part'] in self.erase)]
             for x in self.hist:
                 if (x['owner'], x['who']) in copies and x['part'] == 'removed' and x['old']:
@@ -190,7 +204,7 @@ class Model:
             return 'unchanged'
         if self.copy_before:
             keep()
-        row.update({'removed_at': NOW, 'version': row['version'] + 1, **{c: None for c in self.cleared}})
+        row.update({'removed_at': NOW, 'updated_at': self.tick(), 'version': row['version'] + 1, **{c: None for c in self.cleared}})
         if self.copy_after:
             keep()
         return 'removed'
@@ -209,7 +223,7 @@ class Model:
         self.hist = keep
 
     def stored(self, u):
-        drop = lambda r: {k: v for k, v in r.items() if k != 'part_meta'}
+        drop = lambda r: {k: v for k, v in r.items() if k not in ('part_meta', 'updated_at')}
         return copy.deepcopy([drop(self.deals[u]), sorted((k[1], json.dumps(drop(r), sort_keys=True)) for k, r in self.people.items() if k[0] == u)])
 
     def script(self):
@@ -331,26 +345,38 @@ def run_model(extra):
     m.ppl('BC', 'people_identity', 'pt-4294-2')
 
     def contact(which):
-        """pg_temp.contact: the contact of pt-4294-2 on a second deal (its rows are pt-4294-2b)"""
-        x = copy.deepcopy(m)
+        """pg_temp.contact: the contact of pt-4294-2 (deal A) on deals B and C, through the steps of which"""
+        x, nul, before, saved = copy.deepcopy(m), False, None, []
         rows = lambda u: json.dumps([h for h in x.hist if h['owner'] == u]).lower()
         other = rows('BC')
-        if which != 'restored':
-            x.ppl('AG', 'b_people')
-        if which != 'later':
-            x.rmp('AG', 'pt-4294-2')
-        before = 'gina' in rows('AG')
-        x.ppl('AG', 'people_withheld', 'pt-4294-2') if which == 'restored' else x.ppl('AG', 'b_people_withheld')
-        if which == 'later':
-            x.rmp('AG', 'pt-4294-2')
-        return before and 'gina' not in rows('AG'), 'gina' in other and rows('BC') == other, [h for h in x.hist if h['owner'] == 'AG'][-1]['outcome'], x.people[('AG', 'pt-4294-2')]
-    clean, res['C_withheld_other_owner'], _, _ = contact('removed')
-    res['C_withheld_other_deal'] = clean
-    clean, _, last, row = contact('later')
-    res['C_withheld_then_removed'] = clean and last == 'removed' and row['removed_at'] is not None
-    clean, _, last, row = contact('restored')
-    res['C_restore_withheld'] = clean and last == 'restored' and row['removed_at'] is None and row['details_withheld'] is True and not any(row[c] for c in ('display_name', 'company', 'emails', 'phones'))
-
+        for st in which.split(' '):
+            if st == 'N':
+                nul = True
+                continue
+            deal, what = st
+            lid = 'pt-4294-2' + ('' if deal == 'A' else deal.lower())
+            before = rows('AG') if what == 'W' and before is None else before
+            if what == 'R':
+                saved.append(x.rmp('AG', lid))
+                continue
+            row = H.PAY['people_withheld' if what == 'W' else 'people_identity'][1] if deal == 'A' else H.PAY['b_people_withheld' if what == 'W' else 'b_people'][0]
+            row = {**row, 'local_id': lid, **({'local_contact_id': None, 'content_hash': 'n' + st} if nul else {})}
+            x.uid = 'AG'
+            saved.append(x.save(x.people, ('AG', lid), row, row['content_hash'], 'AG', lid, x.p_first, x.p_switch))
+        copies = [h for h in x.hist if h['owner'] == 'AG' and h['who'] == 'pt-4294-2' and h['outcome'] == 'removed']
+        return dict(hidden='gina' in before and 'gina' not in rows('AG'), other='gina' in other and rows('BC') == other, last=[h for h in x.hist if h['owner'] == 'AG'][-1]['outcome'],
+                    row=x.people[('AG', 'pt-4294-2')], copy=bool(copies) and 'gina' in json.dumps(copies[-1]['old']).lower(), saved=saved)
+    c = contact('BS AR BW')
+    res['C_withheld_other_deal'], res['C_withheld_other_owner'] = c['hidden'] and c['saved'] == ['applied', 'removed', 'applied'], c['other']
+    c = contact('BS BW AR')
+    res['C_withheld_then_removed'] = c['hidden'] and c['last'] == 'removed' and c['row']['removed_at'] is not None
+    res['C_withheld_gone'] = contact('BS BW BR AR')['hidden']
+    res['C_withheld_third_deal'] = contact('BS CS BW AR CR')['hidden']
+    res['C_withheld_lifted'] = contact('BS CS BW CW BS AR')['copy']
+    res['C_null_contact'] = contact('N AS BS BW AR')['copy'] and contact('N AS BS AR BW')['copy']
+    c = contact('AR AW')
+    row = c['row']
+    res['C_restore_withheld'] = c['hidden'] and c['last'] == 'restored' and row['removed_at'] is None and row['details_withheld'] is True and not any(row[f] for f in ('display_name', 'company', 'emails', 'phones'))
     res['C_never_added'] = len(m.deals) == 2 and not any(h['outcome'] == 'added' for h in m.hist)
 
     def add_as(who, owner):

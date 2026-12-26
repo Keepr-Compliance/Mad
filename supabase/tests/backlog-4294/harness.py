@@ -198,32 +198,42 @@ BEGIN
   END;
   RETURN jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', r::text ~* 'gina', 'rows', jsonb_array_length(r), 'saved', t #>> '{results,0,status}');
 END $h$;
--- the contact of pt-4294-2 on a second deal as well (pt-4294-2b); then, by which:
---   'removed': removed from the first deal, then withheld on the second; 'later': withheld on the second, then removed from the first;
---   'restored': on the first deal alone, removed, then sent again as withheld. The history of that contact before and after; undone
+-- the contact of pt-4294-2 (deal A) on further deals B and C, moved through the steps of `which`, one minute apart: S saved, W saved as
+-- withheld, R removed; N gives the contact of every save from there on no local_contact_id (the desktop always sends one). The
+-- history before the first W and at the end, the last copy of pt-4294-2, and whether the history of `other` stayed; undone
 CREATE FUNCTION pg_temp.contact(u text, other text, which text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
-DECLARE bd uuid; b jsonb; r jsonb; o0 jsonb; a jsonb; c jsonb;
+DECLARE st text; row_ jsonb; lid text; did_ uuid; nul boolean := false; b jsonb; r jsonb; o0 jsonb; a jsonb := '[]'; c jsonb; h1 jsonb;
 BEGIN
   BEGIN
     o0 := pg_temp.hist(other);
-    a := jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_deal(%L::uuid, %L::jsonb)', pg_temp.s(u),
-           pg_temp.pay('b_deal') || jsonb_build_object('source_install_id', pg_temp.s('I_' || u)))));
-    SELECT d.id INTO bd FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(u) AND d.local_transaction_id = pg_temp.pay('b_deal') ->> 'local_id';
-    IF which <> 'restored' THEN
-      a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), bd, pg_temp.pay('b_people'))));
-    END IF;
-    IF which <> 'later' THEN a := a || jsonb_build_array(pg_temp.rmp(u, 'pt-4294-2')); END IF;
-    b := pg_temp.hist(u);
-    IF which = 'restored' THEN
-      a := a || jsonb_build_array(pg_temp.ppl(u, 'people_withheld', 'pt-4294-2'));
-    ELSE
-      a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), bd, pg_temp.pay('b_people_withheld'))));
-    END IF;
-    IF which = 'later' THEN a := a || jsonb_build_array(pg_temp.rmp(u, 'pt-4294-2')); END IF;
+    FOREACH st IN ARRAY ARRAY['b', 'c'] LOOP
+      PERFORM pg_temp.as_user(u, format('SELECT public.cloud_upsert_deal(%L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.pay('b_deal')
+                || jsonb_build_object('source_install_id', pg_temp.s('I_' || u), 'local_id', 'deal-4294-' || st)));
+    END LOOP;
+    FOREACH st IN ARRAY string_to_array(which, ' ') LOOP
+      IF st = 'N' THEN nul := true; CONTINUE; END IF;
+      IF right(st, 1) = 'W' AND b IS NULL THEN b := pg_temp.hist(u); END IF;
+      UPDATE public.cloud_deal_parties p SET updated_at = p.updated_at - interval '1 minute' WHERE p.owner_user_id = pg_temp.f(u);
+      lid := CASE left(st, 1) WHEN 'A' THEN 'pt-4294-2' ELSE 'pt-4294-2' || lower(left(st, 1)) END;
+      SELECT d.id INTO did_ FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(u)
+         AND d.local_transaction_id = CASE left(st, 1) WHEN 'A' THEN pg_temp.pay('deal_first') ->> 'local_id' ELSE 'deal-4294-' || lower(left(st, 1)) END;
+      IF right(st, 1) = 'R' THEN
+        a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, ''party'', ARRAY[%L]::uuid[])', pg_temp.s(u), pg_temp.s('I_' || u),
+               (SELECT p.id FROM public.cloud_deal_parties p WHERE p.cloud_deal_id = did_ AND p.local_party_id = lid))));
+      ELSE
+        row_ := CASE WHEN left(st, 1) = 'A' THEN pg_temp.pay(CASE right(st, 1) WHEN 'W' THEN 'people_withheld' ELSE 'people_identity' END) -> 1
+                     ELSE pg_temp.pay(CASE right(st, 1) WHEN 'W' THEN 'b_people_withheld' ELSE 'b_people' END) -> 0 END || jsonb_build_object('local_id', lid);
+        IF nul THEN row_ := row_ || jsonb_build_object('local_contact_id', NULL, 'content_hash', md5(st) || md5('n')); END IF;
+        a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), did_, jsonb_build_array(row_))));
+      END IF;
+    END LOOP;
+    h1 := pg_temp.hist(u);
     c := (SELECT jsonb_build_object('name', p.display_name, 'company', p.company, 'emails', p.emails, 'phones', p.phones, 'withheld', p.details_withheld, 'live', p.removed_at IS NULL)
             FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid(u, 'pt-4294-2'));
-    r := jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', pg_temp.hist(u)::text ~* 'gina', 'other_same', pg_temp.hist(other) = o0, 'other_named', o0::text ~* 'gina',
-           'last', pg_temp.hist(u) -> -1, 'row', c, 'saved', (SELECT jsonb_agg(e #>> '{results,0,status}') FROM jsonb_array_elements(a) e));
+    r := jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', h1::text ~* 'gina', 'other_same', pg_temp.hist(other) = o0, 'other_named', o0::text ~* 'gina',
+           'last', h1 -> -1, 'copy_named', (SELECT (t.e -> 'old')::text ~* 'gina' FROM jsonb_array_elements(h1) WITH ORDINALITY t(e, o)
+                                              WHERE t.e ->> 'who' = 'pt-4294-2' AND t.e ->> 'outcome' = 'removed' ORDER BY t.o DESC LIMIT 1),
+           'row', c, 'saved', (SELECT jsonb_agg(e #>> '{results,0,status}') FROM jsonb_array_elements(a) e));
     RAISE EXCEPTION 'undo-contact';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-contact' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
@@ -437,13 +447,25 @@ CHECK_BODY = (
     + "  a := pg_temp.up('BC', 'deal_first', NULL);\n  a := pg_temp.up('BC', 'deal_price', NULL);\n"
     + "  -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id\n"
     + "  s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));\n"
-    + "  b := pg_temp.contact('AG', 'BC', 'removed');\n"
-    + P('C_withheld_other_deal', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '[\"applied\", \"applied\", \"removed\", \"applied\"]'::jsonb", "b")
+    + "  b := pg_temp.contact('AG', 'BC', 'BS AR BW');\n"
+    + P('C_withheld_other_deal', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '[\"applied\", \"removed\", \"applied\"]'::jsonb", "b")
     + P('C_withheld_other_owner', "b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb", "b")
-    + "  b := pg_temp.contact('AG', 'BC', 'later');\n"
+    + "  b := pg_temp.contact('AG', 'BC', 'BS BW AR');\n"
     + P('C_withheld_then_removed', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb", "b")
+    + "  -- removing the row that says withheld does not end it; nor does a row removed later without having said it\n"
+    + "  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');\n"
+    + P('C_withheld_gone', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '[\"applied\", \"applied\", \"removed\", \"removed\"]'::jsonb", "b")
+    + "  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');\n"
+    + P('C_withheld_third_deal', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '[\"applied\", \"applied\", \"applied\", \"removed\", \"removed\"]'::jsonb", "b")
+    + "  -- a later save that says not withheld ends it: a copy keeps the identity again\n"
+    + "  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');\n"
+    + P('C_withheld_lifted', "b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '[\"applied\", \"applied\", \"applied\", \"applied\", \"applied\", \"removed\"]'::jsonb", "b")
+    + "  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched\n"
+    + "  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');\n"
+    + "  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');\n"
+    + P('C_null_contact', "b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '[\"applied\", \"applied\", \"applied\", \"removed\"]'::jsonb AND a -> 'saved' = '[\"applied\", \"applied\", \"removed\", \"applied\"]'::jsonb", "jsonb_build_array(b, a)")
     + "  -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back\n"
-    + "  b := pg_temp.contact('AG', 'BC', 'restored');\n"
+    + "  b := pg_temp.contact('AG', 'BC', 'AR AW');\n"
     + P('C_restore_withheld', "b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored'"
         " AND b -> 'row' = '{\"name\": null, \"company\": null, \"emails\": null, \"phones\": null, \"withheld\": true, \"live\": true}'::jsonb", "b")
     + P('C_owner_guard', "pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501'", "jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC'))")
@@ -525,7 +547,13 @@ def mutations():
         'M_withheld_copy_this_deal': (Y(M.ERASE_COPIES, M.ERASE_COPIES.replace(M.CONTACT_ROWS, '')), ['C_withheld_other_deal']),
         # the owner is asked twice (the history row, the person's row): one of the two alone keeps the other owner's rows
         'M_withheld_any_owner': (Y(M.PARTY_ERASE, M.PARTY_ERASE.replace("x.owner_user_id = v_uid AND ", '').replace("p.owner_user_id = v_uid AND ", '')), ['C_withheld_other_owner']),
-        'M_withheld_elsewhere_ignored': (A(M.ADD_ELSEWHERE, ''), ['C_withheld_then_removed']),
+        'M_withheld_elsewhere_ignored': (A(M.ADD_ELSEWHERE, ''), ['C_withheld_then_removed', 'C_withheld_gone', 'C_withheld_third_deal']),
+        # the build this replaced: only a live row counts, so removing it lifts the protection
+        'M_withheld_live_only': (A("AND w.details_withheld", "AND w.removed_at IS NULL AND w.details_withheld"), ['C_withheld_gone']),
+        'M_withheld_never_lifts': (A(M.ADD_LIFT, ''), ['C_withheld_lifted']),
+        'M_lifted_by_removal': (A(M.ADD_LIVE, ''), ['C_withheld_third_deal']),
+        'M_null_contact_masked': (A(M.ADD_SAME, "w.local_contact_id IS NOT DISTINCT FROM p_new ->> 'local_contact_id'"), ['C_null_contact']),
+        'M_null_contact_erased': (Y(M.ERASE_COPIES, M.ERASE_COPIES.replace('p.local_contact_id = cur', 'p.local_contact_id IS NOT DISTINCT FROM cur')), ['C_null_contact']),
         'M_restore_from_copy': (Y(M.PARTY_ERASE, "      IF v_before ->> 'removed_at' IS NOT NULL THEN\n"
                                     "        UPDATE public.cloud_deal_parties SET display_name = (SELECT x.old_value #>> '{name,display_name}' FROM public.cloud_deal_history x\n"
                                     "            WHERE x.entity_id = cur.id AND x.outcome = 'removed' ORDER BY x.id DESC LIMIT 1) WHERE id = cur.id RETURNING * INTO cur;\n"
@@ -574,7 +602,8 @@ CALLS = {
             'M_rb_on_ignored', 'M_rb_rows_ignored'], 'harness-4294-controls-3.sql'),
     'c4': (['M_identity_one_part', 'M_meta_at', 'M_withheld_company_kept', 'M_gap_ignored', 'M_gap_hidden', 'M_row_version_stale', 'M_removal_not_counted',
             'M_lost_refused', 'M_outcome_free', 'M_sequence_usable', 'M_first_deal_added', 'M_first_person_added'], 'harness-4294-controls-4.sql'),
-    'c5': (['M_withheld_rows_this_deal', 'M_withheld_copy_this_deal', 'M_withheld_any_owner', 'M_withheld_elsewhere_ignored', 'M_restore_from_copy'], 'harness-4294-controls-5.sql'),
+    'c5': (['M_withheld_rows_this_deal', 'M_withheld_copy_this_deal', 'M_withheld_any_owner', 'M_withheld_elsewhere_ignored', 'M_restore_from_copy', 'M_withheld_live_only', 'M_withheld_never_lifts',
+            'M_lifted_by_removal', 'M_null_contact_masked', 'M_null_contact_erased'], 'harness-4294-controls-5.sql'),
 }
 TIMEOUT_S = 25
 

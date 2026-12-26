@@ -24,8 +24,8 @@
 --   with their deal (ON DELETE CASCADE): turning Keepr Cloud off and deleting a deal for good erase them.
 -- New functions (no API role may execute them):
 --   _cloud_deal_history_add: compares a row before and after by part, writes the history rows, returns the new part_meta.
---     Never stores the identity values (name, company, emails, phones, contact) of a person whose details are withheld, on this
---     row or on another live deal of the owner.
+--     Never stores the identity values (name, company, emails, phones, contact) of a person whose details are withheld. A contact is
+--     withheld for the owner from a save that says so, on any deal, until a later save says otherwise; a removal changes nothing.
 --   _cloud_deal_history_purge: daily job 'cloud-deal-history-purge' (13 4 * * * UTC).
 -- Replaced (same signature, owner, settings, grants):
 --   cloud_upsert_deal, cloud_upsert_parties: as above. cloud_upsert_parties also erases the stored identity values of a
@@ -144,10 +144,14 @@ BEGIN
       AND ((p_entity = 'deal' AND p_outcome = 'changed') OR (p_entity = 'party' AND p_outcome IN ('changed', 'removed', 'restored')))) IS NOT TRUE THEN
     RAISE EXCEPTION '_cloud_deal_history_add: invalid input' USING ERRCODE = '22023';
   END IF;
-  -- withheld on this row, or on another live deal of the owner that was already saved as withheld
+  -- a contact is withheld for the owner from a save that says so, on any deal, until a later save says otherwise. A save is judged
+  -- by what it says itself; a removal by the saves: a removed row still counts as withheld and never as the proof that it is
+  -- over, because removing writes updated_at too
   v_hide := p_entity = 'party' AND (coalesce(p_new -> 'details_withheld' = 'true'::jsonb, false)
-                 OR EXISTS (SELECT 1 FROM public.cloud_deal_parties w WHERE w.owner_user_id = p_owner AND w.removed_at IS NULL
-                             AND w.local_contact_id = p_new ->> 'local_contact_id' AND w.details_withheld));   /*ADD:hide*/
+             OR (p_outcome = 'removed' AND EXISTS (SELECT 1 FROM public.cloud_deal_parties w WHERE w.owner_user_id = p_owner
+                       AND w.local_contact_id = p_new ->> 'local_contact_id' AND w.details_withheld
+                       AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_parties q WHERE q.owner_user_id = p_owner AND q.local_contact_id = w.local_contact_id
+                                         AND NOT q.details_withheld AND q.removed_at IS NULL AND q.updated_at > w.updated_at))));   /*ADD:hide*/
   IF v_row IS NOT NULL AND (v_row ->> 'version')::bigint IS DISTINCT FROM (p_old ->> 'version')::bigint THEN   /*ADD:gap*/
     v_floor := 1 + greatest(v_floor, (SELECT max((e.value ->> 'rev')::bigint) FROM jsonb_each(v_meta) e));
   END IF;
@@ -629,7 +633,7 @@ BEGIN
     ('cloud_tombstone execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = false),
     ('cloud_tombstone execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = true),
     ('cloud_tombstone execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = false),
-    ('_cloud_deal_history_add body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS NOT DISTINCT FROM '29532bf9aeb8221d4d1d8a0fe8baaf77'),
+    ('_cloud_deal_history_add body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS NOT DISTINCT FROM '12668ea76918d07a80c75d1c65af9654'),
     ('_cloud_deal_history_add owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS TRUE),
     ('_cloud_deal_history_add execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')::oid, 'EXECUTE') = false),
     ('_cloud_deal_history_add execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')::oid, 'EXECUTE') = false),

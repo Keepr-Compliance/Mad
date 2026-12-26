@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- BACKLOG-4294 phase 1 controls, call c3 (send order s0, c1, c2, c3, c4, c5; stop unless s0 is OK). Per unit: migration 20270106100000
--- (md5 ce11f3937986524b620ebb6b57d5c5da) as committed or with one named mutation on top, and its rollback.
+-- (md5 1b5eec6e7d8acd57ad70ec25b8e0557f) as committed or with one named mutation on top, and its rollback.
 -- Units: clean, M_purge_no_copy_rule, M_purge_no_gone_rule, M_purge_no_50, M_purge_no_age, M_table_readable, M_add_callable, M_no_cascade, M_no_link_to_deal, M_rb_on_ignored, M_rb_rows_ignored.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4294/gen.py judge <saved answers> [s0]
 DO $guard4294$
@@ -334,32 +334,42 @@ BEGIN
   END;
   RETURN jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', r::text ~* 'gina', 'rows', jsonb_array_length(r), 'saved', t #>> '{results,0,status}');
 END $h$;
--- the contact of pt-4294-2 on a second deal as well (pt-4294-2b); then, by which:
---   'removed': removed from the first deal, then withheld on the second; 'later': withheld on the second, then removed from the first;
---   'restored': on the first deal alone, removed, then sent again as withheld. The history of that contact before and after; undone
+-- the contact of pt-4294-2 (deal A) on further deals B and C, moved through the steps of `which`, one minute apart: S saved, W saved as
+-- withheld, R removed; N gives the contact of every save from there on no local_contact_id (the desktop always sends one). The
+-- history before the first W and at the end, the last copy of pt-4294-2, and whether the history of `other` stayed; undone
 CREATE FUNCTION pg_temp.contact(u text, other text, which text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
-DECLARE bd uuid; b jsonb; r jsonb; o0 jsonb; a jsonb; c jsonb;
+DECLARE st text; row_ jsonb; lid text; did_ uuid; nul boolean := false; b jsonb; r jsonb; o0 jsonb; a jsonb := '[]'; c jsonb; h1 jsonb;
 BEGIN
   BEGIN
     o0 := pg_temp.hist(other);
-    a := jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_deal(%L::uuid, %L::jsonb)', pg_temp.s(u),
-           pg_temp.pay('b_deal') || jsonb_build_object('source_install_id', pg_temp.s('I_' || u)))));
-    SELECT d.id INTO bd FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(u) AND d.local_transaction_id = pg_temp.pay('b_deal') ->> 'local_id';
-    IF which <> 'restored' THEN
-      a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), bd, pg_temp.pay('b_people'))));
-    END IF;
-    IF which <> 'later' THEN a := a || jsonb_build_array(pg_temp.rmp(u, 'pt-4294-2')); END IF;
-    b := pg_temp.hist(u);
-    IF which = 'restored' THEN
-      a := a || jsonb_build_array(pg_temp.ppl(u, 'people_withheld', 'pt-4294-2'));
-    ELSE
-      a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), bd, pg_temp.pay('b_people_withheld'))));
-    END IF;
-    IF which = 'later' THEN a := a || jsonb_build_array(pg_temp.rmp(u, 'pt-4294-2')); END IF;
+    FOREACH st IN ARRAY ARRAY['b', 'c'] LOOP
+      PERFORM pg_temp.as_user(u, format('SELECT public.cloud_upsert_deal(%L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.pay('b_deal')
+                || jsonb_build_object('source_install_id', pg_temp.s('I_' || u), 'local_id', 'deal-4294-' || st)));
+    END LOOP;
+    FOREACH st IN ARRAY string_to_array(which, ' ') LOOP
+      IF st = 'N' THEN nul := true; CONTINUE; END IF;
+      IF right(st, 1) = 'W' AND b IS NULL THEN b := pg_temp.hist(u); END IF;
+      UPDATE public.cloud_deal_parties p SET updated_at = p.updated_at - interval '1 minute' WHERE p.owner_user_id = pg_temp.f(u);
+      lid := CASE left(st, 1) WHEN 'A' THEN 'pt-4294-2' ELSE 'pt-4294-2' || lower(left(st, 1)) END;
+      SELECT d.id INTO did_ FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(u)
+         AND d.local_transaction_id = CASE left(st, 1) WHEN 'A' THEN pg_temp.pay('deal_first') ->> 'local_id' ELSE 'deal-4294-' || lower(left(st, 1)) END;
+      IF right(st, 1) = 'R' THEN
+        a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, ''party'', ARRAY[%L]::uuid[])', pg_temp.s(u), pg_temp.s('I_' || u),
+               (SELECT p.id FROM public.cloud_deal_parties p WHERE p.cloud_deal_id = did_ AND p.local_party_id = lid))));
+      ELSE
+        row_ := CASE WHEN left(st, 1) = 'A' THEN pg_temp.pay(CASE right(st, 1) WHEN 'W' THEN 'people_withheld' ELSE 'people_identity' END) -> 1
+                     ELSE pg_temp.pay(CASE right(st, 1) WHEN 'W' THEN 'b_people_withheld' ELSE 'b_people' END) -> 0 END || jsonb_build_object('local_id', lid);
+        IF nul THEN row_ := row_ || jsonb_build_object('local_contact_id', NULL, 'content_hash', md5(st) || md5('n')); END IF;
+        a := a || jsonb_build_array(pg_temp.as_user(u, format('SELECT public.cloud_upsert_parties(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s(u), pg_temp.s('I_' || u), did_, jsonb_build_array(row_))));
+      END IF;
+    END LOOP;
+    h1 := pg_temp.hist(u);
     c := (SELECT jsonb_build_object('name', p.display_name, 'company', p.company, 'emails', p.emails, 'phones', p.phones, 'withheld', p.details_withheld, 'live', p.removed_at IS NULL)
             FROM public.cloud_deal_parties p WHERE p.id = pg_temp.pid(u, 'pt-4294-2'));
-    r := jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', pg_temp.hist(u)::text ~* 'gina', 'other_same', pg_temp.hist(other) = o0, 'other_named', o0::text ~* 'gina',
-           'last', pg_temp.hist(u) -> -1, 'row', c, 'saved', (SELECT jsonb_agg(e #>> '{results,0,status}') FROM jsonb_array_elements(a) e));
+    r := jsonb_build_object('named_before', b::text ~* 'gina', 'named_after', h1::text ~* 'gina', 'other_same', pg_temp.hist(other) = o0, 'other_named', o0::text ~* 'gina',
+           'last', h1 -> -1, 'copy_named', (SELECT (t.e -> 'old')::text ~* 'gina' FROM jsonb_array_elements(h1) WITH ORDINALITY t(e, o)
+                                              WHERE t.e ->> 'who' = 'pt-4294-2' AND t.e ->> 'outcome' = 'removed' ORDER BY t.o DESC LIMIT 1),
+           'row', c, 'saved', (SELECT jsonb_agg(e #>> '{results,0,status}') FROM jsonb_array_elements(a) e));
     RAISE EXCEPTION 'undo-contact';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-contact' THEN RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200)); END IF;
@@ -523,10 +533,14 @@ BEGIN
       AND ((p_entity = 'deal' AND p_outcome = 'changed') OR (p_entity = 'party' AND p_outcome IN ('changed', 'removed', 'restored')))) IS NOT TRUE THEN
     RAISE EXCEPTION '_cloud_deal_history_add: invalid input' USING ERRCODE = '22023';
   END IF;
-  -- withheld on this row, or on another live deal of the owner that was already saved as withheld
+  -- a contact is withheld for the owner from a save that says so, on any deal, until a later save says otherwise. A save is judged
+  -- by what it says itself; a removal by the saves: a removed row still counts as withheld and never as the proof that it is
+  -- over, because removing writes updated_at too
   v_hide := p_entity = 'party' AND (coalesce(p_new -> 'details_withheld' = 'true'::jsonb, false)
-                 OR EXISTS (SELECT 1 FROM public.cloud_deal_parties w WHERE w.owner_user_id = p_owner AND w.removed_at IS NULL
-                             AND w.local_contact_id = p_new ->> 'local_contact_id' AND w.details_withheld));   /*ADD:hide*/
+             OR (p_outcome = 'removed' AND EXISTS (SELECT 1 FROM public.cloud_deal_parties w WHERE w.owner_user_id = p_owner
+                       AND w.local_contact_id = p_new ->> 'local_contact_id' AND w.details_withheld
+                       AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_parties q WHERE q.owner_user_id = p_owner AND q.local_contact_id = w.local_contact_id
+                                         AND NOT q.details_withheld AND q.removed_at IS NULL AND q.updated_at > w.updated_at))));   /*ADD:hide*/
   IF v_row IS NOT NULL AND (v_row ->> 'version')::bigint IS DISTINCT FROM (p_old ->> 'version')::bigint THEN   /*ADD:gap*/
     v_floor := 1 + greatest(v_floor, (SELECT max((e.value ->> 'rev')::bigint) FROM jsonb_each(v_meta) e));
   END IF;
@@ -983,7 +997,7 @@ BEGIN
     ('cloud_tombstone execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = false),
     ('cloud_tombstone execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = true),
     ('cloud_tombstone execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')::oid, 'EXECUTE') = false),
-    ('_cloud_deal_history_add body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS NOT DISTINCT FROM '29532bf9aeb8221d4d1d8a0fe8baaf77'),
+    ('_cloud_deal_history_add body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS NOT DISTINCT FROM '12668ea76918d07a80c75d1c65af9654'),
     ('_cloud_deal_history_add owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')) IS TRUE),
     ('_cloud_deal_history_add execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')::oid, 'EXECUTE') = false),
     ('_cloud_deal_history_add execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_deal_history_add(uuid,uuid,text,uuid,jsonb,jsonb,text,text)')::oid, 'EXECUTE') = false),
@@ -2263,13 +2277,25 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -2425,13 +2451,25 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBL
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -2589,13 +2627,25 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBL
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -2753,13 +2803,25 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBL
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -2917,13 +2979,25 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_deal_history_purge() FROM PUBL
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -3050,13 +3124,25 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -3183,13 +3269,25 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -3316,13 +3414,25 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -3449,13 +3559,25 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -3582,13 +3704,25 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -3715,13 +3849,25 @@ BEGIN
   a := pg_temp.up('BC', 'deal_price', NULL);
   -- the same contact on another deal: no identity value is left there either; BC has a contact with the same id
   s1 := jsonb_build_array(pg_temp.ppl('BC', 'people_first', NULL), pg_temp.ppl('BC', 'people_identity', 'pt-4294-2'));
-  b := pg_temp.contact('AG', 'BC', 'removed');
-  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS AR BW');
+  res := res || jsonb_build_object('C_withheld_other_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "removed", "applied"]'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_withheld_other_owner', pg_temp.pass(b -> 'other_named' = 'true'::jsonb AND b -> 'other_same' = 'true'::jsonb, left((b)::text, 900)));
-  b := pg_temp.contact('AG', 'BC', 'later');
+  b := pg_temp.contact('AG', 'BC', 'BS BW AR');
   res := res || jsonb_build_object('C_withheld_then_removed', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'removed' AND b #> '{row,live}' = 'false'::jsonb, left((b)::text, 900)));
+  -- removing the row that says withheld does not end it; nor does a row removed later without having said it
+  b := pg_temp.contact('AG', 'BC', 'BS BW BR AR');
+  res := res || jsonb_build_object('C_withheld_gone', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW AR CR');
+  res := res || jsonb_build_object('C_withheld_third_deal', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed", "removed"]'::jsonb, left((b)::text, 900)));
+  -- a later save that says not withheld ends it: a copy keeps the identity again
+  b := pg_temp.contact('AG', 'BC', 'BS CS BW CW BS AR');
+  res := res || jsonb_build_object('C_withheld_lifted', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "applied", "applied", "removed"]'::jsonb, left((b)::text, 900)));
+  -- two people without a contact id are two people: neither the copy made after nor the one made before is touched
+  b := pg_temp.contact('AG', 'BC', 'N AS BS BW AR');
+  a := pg_temp.contact('AG', 'BC', 'N AS BS AR BW');
+  res := res || jsonb_build_object('C_null_contact', pg_temp.pass(b -> 'copy_named' = 'true'::jsonb AND a -> 'copy_named' = 'true'::jsonb AND b -> 'saved' = '["applied", "applied", "applied", "removed"]'::jsonb AND a -> 'saved' = '["applied", "applied", "removed", "applied"]'::jsonb, left((jsonb_build_array(b, a))::text, 900)));
   -- a restore takes the identity from the save, never from the history: sent as withheld, nothing comes back
-  b := pg_temp.contact('AG', 'BC', 'restored');
+  b := pg_temp.contact('AG', 'BC', 'AR AW');
   res := res || jsonb_build_object('C_restore_withheld', pg_temp.pass(b -> 'named_before' = 'true'::jsonb AND b -> 'named_after' = 'false'::jsonb AND b #>> '{last,outcome}' = 'restored' AND b -> 'row' = '{"name": null, "company": null, "emails": null, "phones": null, "withheld": true, "live": true}'::jsonb, left((b)::text, 900)));
   res := res || jsonb_build_object('C_owner_guard', pg_temp.pass(pg_temp.hn('BC') = 2 AND pg_temp.add_as('BC', 'BC') = 'ok' AND pg_temp.add_as('AG', 'BC') = '42501', left((jsonb_build_array(pg_temp.hn('BC'), pg_temp.add_as('BC', 'BC'), pg_temp.add_as('AG', 'BC')))::text, 900)));
   res := res || jsonb_build_object('C_never_added', pg_temp.pass((SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN (pg_temp.f('AG'), pg_temp.f('BC'))) = 2 AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_history h WHERE h.outcome = 'added'), left(((SELECT coalesce(jsonb_agg(h.entity || ' ' || h.outcome), '[]') FROM public.cloud_deal_history h WHERE h.outcome = 'added'))::text, 900)));
@@ -3749,7 +3895,7 @@ END $h$;
 DO $unitsc3$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c3', 'migration_md5', 'ce11f3937986524b620ebb6b57d5c5da', 'rollback_md5', '7e37ff7264162c8e10b93a67eb9f7239');
+  meta := jsonb_build_object('call', 'c3', 'migration_md5', '1b5eec6e7d8acd57ad70ec25b8e0557f', 'rollback_md5', '7e37ff7264162c8e10b93a67eb9f7239');
   r := NULL;
   t0 := clock_timestamp();
   BEGIN

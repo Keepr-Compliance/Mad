@@ -23,8 +23,11 @@ jest suite below. The first send of s0 is the first time a database reads them.
 - Nothing reads the history yet. No screen, function or API role can see it.
 - A person whose details become withheld loses the stored identity values at once, whatever the switch says: on this deal and on
   every other deal of the owner with the same contact (`local_contact_id`), deals the person was removed from included, because
-  the desktop sends only people who are still on a deal. A copy made while the contact is withheld on another live deal is
-  masked from the start.
+  the desktop sends only people who are still on a deal.
+- **Withheld rule:** a contact is withheld for the owner from a save that says so, on any deal, until a later save of the same
+  contact says otherwise; removing a person changes nothing. A copy made while the contact is withheld is masked from the start.
+  A removed row still counts as withheld, and never as the proof that it is over (a removal writes `updated_at` too), so in doubt
+  the values stay hidden. People without a `local_contact_id` are never taken for one another; the desktop always sends one.
   Limit: when the contact is on no live deal at the moment the link to Google Contacts appears, nothing is sent, and the copy of
   the removal stays until its 30 days are over. The restore rule below covers that case.
 - **Restore rule:** a removed person's name, company, emails and phones come back only from a save by the collecting computer that
@@ -124,7 +127,7 @@ is left; its mutation takes the DELETE out. The same contact's values on deals i
 | 3 | `harness-4294-controls-2.sql` | clean, 9 mutations (people, erasure) |
 | 4 | `harness-4294-controls-3.sql` | clean, 10 mutations (purge, access, rollback) |
 | 5 | `harness-4294-controls-4.sql` | clean, 12 mutations (parts of a person, revisions, outcomes, the id sequence) |
-| 6 | `harness-4294-controls-5.sql` | clean, 5 mutations (one contact on two deals, restore) |
+| 6 | `harness-4294-controls-5.sql` | clean, 10 mutations (one contact on several deals, restore) |
 
 For the hosted test database only: every file refuses elsewhere. Each is one call ending in `RAISE EXCEPTION 'CONTROLS-ANSWER
 <json>'`, so nothing persists. Limits: 25 s per statement (all units of a call are one statement), lock_timeout 3 s.
@@ -144,7 +147,7 @@ model. It is not PostgreSQL. `selftest` fails unless the committed text is green
 
 | Checks | Mutation run offline |
 |---|---|
-| `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard`, `C_phone_alone`, `C_no_false_gap`, `C_gap_*`, `C_never_added`, `C_restore_withheld` | yes, red |
+| `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard`, `C_phone_alone`, `C_no_false_gap`, `C_gap_*`, `C_never_added`, `C_restore_withheld`, `C_null_contact` | yes, red |
 | `C_outcomes`, `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** |
 | the purge's id order with SKIP LOCKED, and the erase's id order | text rules only (one planted, red); that no deadlock is left is **database only**, no two-session file is written for it |
 | the lock order | the text rule in `check` was run (red); the deadlock itself is decided only by the two-session files |
