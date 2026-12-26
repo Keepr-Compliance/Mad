@@ -3,10 +3,12 @@
  * said, offered and sent before they used AccessList. Steps, fixtures and what is recorded:
  * packages/ui/test/org-people-story.ts. peopleList.recorded.json was RECORDED on that older code
  * (int-portal/ai-access-controls at 6e9dfc548) by this file run with RECORD_PEOPLE=1.
+ * Changed on purpose since, and recorded again: "Add a person" is off while a save runs, and after a
+ * removal focus goes to the next person or to "Add a person".
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { STORIES, playStory, type FakePeople } from '../../../packages/ui/test/org-people-story';
 
@@ -45,4 +47,51 @@ describe.each([['computer', false], ['phone', true]] as const)('%s', (width, pho
     if (RECORD) recorded[key] = now;
     expect(now).toEqual(recorded[key]);
   });
+});
+
+/** Before: the field stayed open, the person showed in the list, and the window closed without sending them. */
+it('nobody can be added while a save is running, so nobody is lost when it ends', async () => {
+  setPhone(false);
+  const people = (mockServer.people = STORIES['office: while saving'].people());
+  let finish = () => {};
+  const save = people.save;
+  people.save = async (input) => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    return save(input);
+  };
+  render(<PeopleCard organizationId="org-1" />);
+  const settle = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Office contacts' }));
+  await settle();
+  fireEvent.change(screen.getByLabelText('Phone for Blake Morgan'), { target: { value: '2025550144' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await settle();
+  const add = document.getElementById('op-add') as HTMLButtonElement;
+  expect(add).toBeDisabled();
+  fireEvent.click(add);
+  expect(screen.queryAllByRole('option')).toEqual([]);
+  finish();
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(people.calls).toHaveLength(1);
+});
+
+it('phone layout (classes only: jsdom has no widths): the phone field fills its own line, 44px targets, and the window scrolls inside itself', async () => {
+  setPhone(true);
+  mockServer.people = STORIES['office: while saving'].people();
+  render(<PeopleCard organizationId="org-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Office contacts' }));
+  const phone = await screen.findByLabelText('Phone for Blake Morgan');
+  expect(phone).toHaveClass('max-md:min-h-11', '!text-base');
+  expect(phone.parentElement).toHaveClass('w-36', 'max-md:w-full');
+  expect(phone.parentElement!.parentElement).toHaveClass('max-md:order-last', 'max-md:w-full');
+  expect(screen.getByRole('button', { name: 'Remove Blake Morgan' })).toHaveClass('max-md:h-11', 'max-md:w-11');
+  const window_ = screen.getByRole('dialog');
+  expect(window_).toHaveClass('max-md:max-h-[90vh]');
+  expect(window_.firstElementChild).toHaveClass('max-md:overflow-y-auto', 'max-md:min-h-0');
+  expect(window_.firstElementChild).toContainElement(screen.getByRole('button', { name: 'Save' }));
 });

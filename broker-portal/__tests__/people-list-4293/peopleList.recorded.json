@@ -62,7 +62,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "remove the last": {
@@ -87,7 +87,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "type a phone": {
@@ -112,7 +112,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "who can be added": {
@@ -293,7 +293,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "list": {
@@ -516,7 +516,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "Cancel": {
@@ -620,7 +620,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "phone": {
@@ -650,7 +650,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "Save fails": {
@@ -821,7 +821,7 @@
     "button Remove Blake Morgan (off)",
     "input Phone for Drew Parker = \"\"",
     "button Remove Drew Parker (off)",
-    "button Add a person Search by name or email",
+    "button Add a person Search by name or email (off)",
     "button Cancel (off)",
     "button Saving… (off)",
     "button Close"
@@ -1340,7 +1340,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit IT provider",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "list": {
@@ -1566,7 +1566,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit IT provider",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "Save": {
@@ -1664,7 +1664,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "remove the last": {
@@ -1689,7 +1689,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "type a phone": {
@@ -1714,7 +1714,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "who can be added": {
@@ -1882,7 +1882,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "list": {
@@ -2094,7 +2094,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "Cancel": {
@@ -2198,7 +2198,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "phone": {
@@ -2228,7 +2228,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit office contacts",
+   "focus": "button Remove Blake Morgan",
    "calls": []
   },
   "Save fails": {
@@ -2399,7 +2399,7 @@
     "button Remove Blake Morgan (off)",
     "input Phone for Drew Parker = \"\"",
     "button Remove Drew Parker (off)",
-    "button Add a person Search by name or email",
+    "button Add a person Search by name or email (off)",
     "button Cancel (off)",
     "button Saving… (off)",
     "button Close"
@@ -2871,7 +2871,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit IT provider",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "list": {
@@ -3081,7 +3081,7 @@
     "button Close"
    ],
    "offered": [],
-   "focus": "dialog Edit IT provider",
+   "focus": "button Add a person Search by name or email",
    "calls": []
   },
   "Save": {
