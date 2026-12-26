@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20270105100000
-files 1043
+files 1044
 statements 1259
 wrong_role 0
 migration_wrong_role 0
@@ -2143,12 +2143,13 @@ input 978bed5a9d4f26f4a6ebcfb1c3bddc39 supabase/tests/backlog-4275-trim/harness-
 input 998bc4fe17cf8e358e71089a31b6187d supabase/tests/backlog-4275-trim/harness-4275trim-controls-9.sql
 input f3d2d0f40b81c7f6014eed29401ba83a supabase/tests/backlog-4275-trim/harness-4275trim-s0-structure.sql
 input 6d4859ca67f7fa08aa88a50b04279285 supabase/tests/backlog-4275-trim/postcheck-20270103100000.sql
-input 60f91a8fc0eb3075a960c37e71110e78 supabase/tests/backlog-4275-trim/race-4275trim-0-setup-COMMITS.sql
-input b331dc859688141088742c9098f29dac supabase/tests/backlog-4275-trim/race-4275trim-1a-upload-holds.sql
-input c4232a8f0ebdd2cc979560a9a78144d4 supabase/tests/backlog-4275-trim/race-4275trim-1b-trim-skips.sql
-input 6d973e5e311ca102bbd0f72c79fc7921 supabase/tests/backlog-4275-trim/race-4275trim-2a-trim-holds.sql
-input fa2a91623cca41924753c400fb217e94 supabase/tests/backlog-4275-trim/race-4275trim-2b-upload-waits.sql
-input 25a4cff4a79fc947c731762450eab993 supabase/tests/backlog-4275-trim/race-4275trim-9-teardown-COMMITS.sql
+input 7fcd1435f1bc47c159cd75a971d4524c supabase/tests/backlog-4275-trim/race-4275trim-0-setup-COMMITS.sql
+input b289af73560f37d621e4f21428ef5bfb supabase/tests/backlog-4275-trim/race-4275trim-1a-upload-holds.sql
+input 88e925bd79c14e4adf3df6d0aa6fda0d supabase/tests/backlog-4275-trim/race-4275trim-1b-trim-skips.sql
+input 9ddc545700482a2db41f9c2f33d2696c supabase/tests/backlog-4275-trim/race-4275trim-2a-trim-holds.sql
+input 7cbd831530a0bf6761f20a96d1daa74a supabase/tests/backlog-4275-trim/race-4275trim-2b-upload-waits.sql
+input f5d331e81838369ce97a7f3033508dac supabase/tests/backlog-4275-trim/race-4275trim-9-teardown-COMMITS.sql
+input 855885f2186782dfe85b1d2fdca90179 supabase/tests/backlog-4275-trim/race-4275trim-state-read.sql
 input c04eea19cf9fc78942b5a47c36bc48fe supabase/tests/backlog-4275-trim/rollback-20270103100000.sql
 input ef7b172be8e225c9c84e5ece89560da7 supabase/tests/backlog-4275/apply-20261221100000.sql
 input 530f17d4d54c9b8f5d5a1b50155472d1 supabase/tests/backlog-4275/apply-20261221110000.sql

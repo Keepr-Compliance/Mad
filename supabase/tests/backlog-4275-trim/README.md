@@ -1,7 +1,8 @@
 # BACKLOG-4275: migration 20270103100000, online file copies over a lowered attachment limit (WRITTEN, NOT SENT)
 
-`gen_trim.py` (with `harness_trim.py`) writes every `.sql` here and the migration. The first send of `s0` stopped in the fixture (a
-loop variable that was also a table alias); no unit has run on PostgreSQL yet.
+`gen_trim.py` (with `harness_trim.py`) writes every `.sql` here and the migration. The ten
+staged calls and the apply ran on the hosted test database on 2026-12-25. The migration is frozen: `gen_trim.py` must keep writing
+md5 `afd84818ba93c9fec65aa8091e658f3f`. The two-session files have not run.
 
 | File | What |
 |---|---|
@@ -10,7 +11,7 @@ loop variable that was also a table alias); no unit has run on PostgreSQL yet.
 | `rollback-20270103100000.sql` | the claim byte for byte, the new functions and columns dropped. Commits |
 | `postcheck-20270103100000.sql` | one read-only SELECT after the apply |
 | `harness-4275trim-s0-structure.sql`, `harness-4275trim-controls-1..9.sql` | the staged rolled-back calls |
-| `race-4275trim-*.sql` | the two-session files. Not for the staged sitting |
+| `race-4275trim-*.sql` (from `race_trim.py`) | the two-session files, their committed fixture person, its removal, and a state read. Not for the staged sitting |
 
 ```
 python3 -I gen_trim.py            write the files
@@ -80,7 +81,7 @@ The blob counts must be 0 because the calls run the erase job's claim: with blob
 
 1. `s0`. Stop unless `judge ANSWERS s0` prints `s0: structure OK`.
 2. `c1` to `c9`, in order. Save every answer in one file; `judge ANSWERS` must print `TRIM controls: OK`.
-3. The apply, then the post-check, then the two-session files with their own before-note.
+3. The apply, then the post-check, then the two-session files with their own before-note ("Two sessions" below).
 
 Outside minutes 20 to 26 (the erase job runs at 23). Limits in every call: statement 25 s, transaction 30 s, lock 3 s; no new
 unit after 20 s. If a call skips a unit for time, split it (a new file, a new md5).
@@ -91,7 +92,7 @@ unit after 20 s. If a call skips a unit for time, split it (a new file, a new md
 |---|---|
 | `harness-*` (all ten), `apply-*`, `rollback-*` | **yes**: ACCESS EXCLUSIVE on `cloud_message_files` and `cloud_autosave_settings` (ALTER TABLE). In a harness call each unit holds both until it is undone, and the units run back to back |
 | `postcheck-*` | no |
-| `race-*` | no: one settings row, for up to 12 s in 1a and 2a |
+| `race-*` | no: the fixture person's own rows; one settings row for up to 12 s in 1a and 2a |
 
 `cloud_autosave_settings` is read by every Keepr Cloud call: the desktop's state read and saves wait while a harness call
 runs. Estimates are reasoned from the 4275 kits' measured units, not measured here. Each unit reports the modes held (`I_locks`).
@@ -150,6 +151,47 @@ until it fits", with the limit at every partial sum and one byte either side; fi
 the clock's own conditions over 8 stories and 32000 random runs against the rule written out separately, and the limit reader's
 own conditions over 23 cases; five mutants of each must differ. SQLite, not PostgreSQL: no syntax, locks, time budget or grants.
 
+## Two sessions
+
+They show what one session cannot: an upload that started first makes the erase job SKIP the person (1a, 1b); a trim that started
+first makes an upload WAIT (2a, 2b). They do not show a trim deleting anything: the staged calls do.
+
+**The person** is invented: one fixed id, `00000000-0000-4275-8103-000000000001`, <!-- pii-allow-uuid: invented fixture id -->
+and two rows, `auth.users` and a marked
+`cloud_autosave_settings` row. No profile, brokerage, licence, plan or file. The setup writes them with the triggers off
+(`SET LOCAL session_replication_role = replica`, before anything else, so a role that may not do that fails with nothing written).
+With the triggers on, the account would also get a `public.users` row, which has no foreign key to `auth.users`; that is why the
+count below reads `public.users` by its own id.
+
+**The count** finds every row that names the id: every foreign key to `auth.users` and `public.users`, cascading ones included, and
+every uuid column of `public` named `user_id` or `owner_user_id`. The setup refuses unless it is empty before and exactly the two rows
+after; the teardown refuses unless it is exactly those two, deletes them by id and address, and refuses if anything is left.
+
+| # | Session | File | Must answer |
+|---|---|---|---|
+| 1 | A | `race-4275trim-state-read.sql` | HTTP 400, `RACE-STATE-ANSWER`: `clean` true, `rows` {}, `live_run_2_days` false. Note `auth_users` = N |
+| 2 | A | `race-4275trim-0-setup-COMMITS.sql`, minute 0 to 10 | HTTP 200, one row: `rows` 2, `marked` 1, `auth_users` N + 1 |
+| 3 | A | `race-4275trim-1a-upload-holds.sql` | HTTP 400 after about 12 s: `RACE-A1-ANSWER`, answer `not_entitled`, `held_s` about 12 |
+| 4 | B, 2 to 4 s after 3 started | `race-4275trim-1b-trim-skips.sql` | HTTP 400, before 3 answers: `RACE-B1-ANSWER`, `trim_busy` 1, `trim_errors` 0, `waited_s` under 1 |
+| 5 | A, after 3 and 4 answered | `race-4275trim-2a-trim-holds.sql` | HTTP 400 after about 12 s: `RACE-A2-ANSWER`, `trim_busy` 0, `trim_errors` 0, `held_s` about 12 |
+| 6 | B, 2 to 4 s after 5 started | `race-4275trim-2b-upload-waits.sql` | HTTP 400: `RACE-B2-ANSWER`, answer `blocked`, `waited_s` about 3 |
+| 7 | A, after 5 and 6 answered, before minute 18 | `race-4275trim-9-teardown-COMMITS.sql` | HTTP 200, one row: `rows` 0, `marked` 0, `auth_users` N |
+| 8 | A | `race-4275trim-state-read.sql` | as in 1, with `auth_users` = N |
+
+The state read may also be sent between the steps: with the fixture there it answers `clean` false, the two rows, `marked` 1.
+
+Stop rules. The setup refuses after minute 10, the race steps after minute 16; the teardown never refuses for the time. After any
+stop, the teardown is the only next send, then the state read. A lost answer of 2 or 7: send the state read, never the file again.
+If the teardown refuses, stop and report the rows it names; no delete by hand.
+
+**The hourly erase job (minute 23) and the marked person.** In practice mode the claim takes its dry branch, which never calls the trim
+(migration :332 and :358-366): the person is not read. If the job were live, the limit reader answers NULL without a licence (:95-96),
+and NULL clears the mark and goes on to the next person (:227-230): nothing is deleted, no row is added. The setup refuses when a live
+run was recorded in the last two days.
+
+Offline, `selftest` runs the setup's and the teardown's own conditions and statements in SQLite: 15 cases, eight mutations, each red on
+the cases it must break. It does not test triggers, rights, locks or the catalogue query of the count.
+
 ## Apply card notes
 
 - The trim does nothing while the erase job runs dry, and nothing useful before the desktop release that sends trimmed files
@@ -166,4 +208,4 @@ own conditions over 23 cases; five mutants of each must differ. SQLite, not Post
 
 ## Not proven without PostgreSQL
 
-Everything that runs: the syntax, the pre- and post-check, every check and mutant, the locks and the timings.
+The two-session files: rights on every table the count reads, the locks, the waits and the timings.
