@@ -20,6 +20,8 @@ import type { SharingDialogProps } from './types';
  * `capped` adds `maxLevel`, which the kit supports and no producer sends today.
  *
  * The people's ids are shortened to `user-<tail>`.
+ * Changed on purpose since: the arrow keys stop on greyed-out menu items (`capped`, "down" steps).
+ * Recording again keeps the old lines and their order, so the diff shows only what changed.
  * Generated ids are renamed in order of appearance, one new name per id, never dropped.
  */
 const uid = (tail: string) => `user-${tail}`;
@@ -125,10 +127,10 @@ interface Recording {
 }
 const FILE = path.join(__dirname, 'sharing-parity.recorded.json');
 const RECORD = process.env.RECORD_SHARING === '1';
-const recorded: Recording = RECORD ? { lines: [], steps: {} } : JSON.parse(fs.readFileSync(FILE, 'utf8'));
+const recorded: Recording = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : { lines: [], steps: {} };
 const PARTS = ['focus', 'calls', 'tabStops', 'menu', 'html'] as const;
 
-const indexOfLine = new Map<string, number>();
+const indexOfLine = new Map(recorded.lines.map((line, i) => [line, i] as const));
 function store(line: string): number {
   if (!indexOfLine.has(line)) indexOfLine.set(line, recorded.lines.push(line) - 1);
   return indexOfLine.get(line)!;
