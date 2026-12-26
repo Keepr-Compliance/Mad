@@ -458,7 +458,7 @@ export default function OrgSettingsClient({
         </Link>
       )}
 
-      {/* AI app connections — BACKLOG-4297, BACKLOG-4305. For an admin and an IT admin, in every plan; never in a support session. */}
+      {/* AI app connections — BACKLOG-4297, and the disconnect card below it, BACKLOG-4305. For an admin and an IT admin, in every plan; never in a support session. */}
       {aiConnections !== undefined && !isImpersonating && <AiConnectionsCard initial={aiConnections} onEnabledChange={setConnectionsEnabled} />}
 
       {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfirmationDialog } from './confirmation-dialog';
 
@@ -55,6 +55,23 @@ describe('ConfirmationDialog', () => {
     expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass(
       'bg-destructive'
     );
+  });
+
+  it('emphasizeCancel swaps the two looks; without it confirm is the filled button', () => {
+    const looks = () => ['Cancel', 'Confirm'].map((name) => screen.getByRole('button', { name }).classList.contains('bg-primary'));
+    setup();
+    expect(looks()).toEqual([false, true]);
+    cleanup();
+    setup({ emphasizeCancel: true });
+    expect(looks()).toEqual([true, false]);
+    expect(screen.getByRole('button', { name: 'Confirm' })).toHaveClass('bg-background', 'border', 'border-input');
+  });
+
+  it('emphasizeCancel with isDestructive: confirm is white, not red', () => {
+    setup({ emphasizeCancel: true, isDestructive: true });
+    expect(screen.getByRole('button', { name: 'Confirm' })).toHaveClass('bg-background', 'border', 'border-input');
+    expect(screen.getByRole('button', { name: 'Confirm' })).not.toHaveClass('bg-destructive');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('bg-primary');
   });
 
   it('confirmDisabled disables confirm only; cancel still works', async () => {

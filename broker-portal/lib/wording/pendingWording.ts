@@ -195,6 +195,7 @@ export const PENDING_WORDING: {
   // BACKLOG-4305: ending every AI app connection of the brokerage, the last part of the same card. Approved by the lane
   // under the owner's delegation of wording on 2026-12-26 (pm_comments 705225e1)
   readonly ai_disc_title: PendingText;
+  readonly ai_disc_card_title: PendingText;
   readonly ai_disc_line: PendingText;
   readonly ai_disc_line_off: PendingText;
   readonly ai_disc_button: PendingText;
@@ -1189,8 +1190,15 @@ export const PENDING_WORDING: {
   // BACKLOG-4305: CONN-X1 to X10 approved by the lane under the owner's delegation of wording, 2026-12-26 (pm_comments 705225e1)
   ai_disc_title: {
     id: 'CONN-X1',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the card title when the card has no switch (outside the plan, or not read)',
+    servedAt: 'NOT SERVED: was the title of the card without a switch; the disconnect button now has its own card, with its own title (ai_disc_card_title)',
     text: 'AI app connections',
+    approved: true,
+  },
+  // CONN-X1-CARD: card title, approved under the owner's wording delegation, 2026-12-26 (founder QA: the part moves to its own card).
+  ai_disc_card_title: {
+    id: 'CONN-X1-CARD',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the card title',
+    text: 'Disconnect everyone\'s AI apps',
     approved: true,
   },
   ai_disc_line: {

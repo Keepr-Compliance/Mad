@@ -210,6 +210,7 @@ describe('the pending-wording registry', () => {
       ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
       ['ai_conn_team_tools_note', 'CONN-S7'], // BACKLOG-4297
       ['ai_disc_title', 'CONN-X1'], // BACKLOG-4305
+      ['ai_disc_card_title', 'CONN-X1-CARD'], // BACKLOG-4305
       ['ai_disc_line', 'CONN-X2'], // BACKLOG-4305
       ['ai_disc_line_off', 'CONN-X2-OFF'], // BACKLOG-4305
       ['ai_disc_button', 'CONN-X3'], // BACKLOG-4305
@@ -521,6 +522,8 @@ describe('the pending-wording registry', () => {
     ['ai_conn_team_tools_note', 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.'],
     // BACKLOG-4305 CONN-X*: approved on 2026-12-26 by the lane, under the owner's delegation of wording (pm_comments 705225e1)
     ['ai_disc_title', 'AI app connections'],
+    // CONN-X1-CARD: approved the same way on 2026-12-26
+    ['ai_disc_card_title', 'Disconnect everyone\'s AI apps'],
     ['ai_disc_line', 'End every AI app connection in your brokerage. Each person has to connect and approve again.'],
     ['ai_disc_line_off', 'End every AI app connection in your brokerage. After AI app connections are turned back on, each person has to connect and approve again.'],
     ['ai_disc_button', 'Disconnect everyone\'s AI apps'],
@@ -748,11 +751,13 @@ describe('the pending-wording registry', () => {
     }
   });
 
-  it('the BACKLOG-4305 texts (CONN-X*) are approved; each is served from the one file its entry names', () => {
-    const entries = ENTRIES.filter(([k]) => k.startsWith('ai_disc_'));
-    expect(entries).toHaveLength(15);
+  it('the BACKLOG-4305 texts (CONN-X*) are approved; each is served from the one file its entry names, and CONN-X1 is not served', () => {
+    const all = ENTRIES.filter(([k]) => k.startsWith('ai_disc_'));
+    expect(all).toHaveLength(16);
+    expect([PENDING_WORDING.ai_disc_title.approved, PENDING_WORDING.ai_disc_title.servedAt.startsWith('NOT SERVED'), filesWith('PENDING_WORDING.ai_disc_title')]).toEqual([true, true, []]);
+    const entries = all.filter(([k]) => k !== 'ai_disc_title');
     for (const [k, e] of entries) {
-      const place = `components/settings/${k === 'ai_disc_title' ? 'AiConnectionsCard' : 'AiDisconnectPart'}.tsx`;
+      const place = 'components/settings/AiDisconnectPart.tsx';
       expect([k, e.approved, e.servedAt.startsWith(`${place};`), filesWith(`PENDING_WORDING.${k}.text`)]).toEqual([k, true, true, k === 'ai_disc_done' ? [] : [place]]);
     }
     // read whole, for its form for exactly one
