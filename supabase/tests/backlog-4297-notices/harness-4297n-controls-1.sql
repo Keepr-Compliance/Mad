@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call c1 (send order s0, c1, c2, c3, c4, c5, c6, c7; stop unless s0 is OK). Units: clean, M_to_every_role, M_to_admins_only, M_to_brokers_too, M_to_any_status, M_to_not_deactivated, M_to_any_brokerage, M_not_the_changer.
+-- BACKLOG-4297 switch notices, call c1 (send order s0, c1, c2, c3, c4, c5, c6, c7, c8, r1, r2, c9; stop unless s0 is OK). Units: clean, M_to_every_role, M_to_admins_only, M_to_brokers_too, M_to_any_status, M_to_not_deactivated, M_not_the_changer.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -634,23 +634,6 @@ RETURNS void LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
      AND m.license_status NOT IN ('suspended', 'expired')   /*TO:active*/
   ON CONFLICT (audit_id, user_id) DO NOTHING   /*TO:once*/
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._org_ai_connection_notice_queue(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]),
-('M_to_any_brokerage', ARRAY[$m$CREATE OR REPLACE FUNCTION public._org_ai_connection_notice_queue(p_audit uuid)
-RETURNS void LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
-  INSERT INTO public.org_ai_connection_notices (audit_id, user_id, changed_at, changed_by_email, changed_by_name)
-  SELECT a.id, m.user_id, a.changed_at,
-         acc.email,   /*BY:address*/
-         left(coalesce(nullif(btrim(p.display_name), ''), nullif(btrim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), '')), 200)   /*BY:name*/
-    FROM public.org_ai_connection_settings_audit a
-    JOIN public.organization_members m ON true   /*TO:brokerage*/
-    LEFT JOIN auth.users acc ON acc.id = a.changed_by
-    LEFT JOIN public.users p ON p.id = a.changed_by
-   WHERE a.id = p_audit   /*TO:change*/
-     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*TO:changed*/
-     AND m.user_id IS NOT NULL   /*TO:person*/
-     AND m.role IN ('admin', 'it_admin')   /*TO:role*/
-     AND public.member_status_grants_access(m.license_status)   /*TO:active*/
-  ON CONFLICT (audit_id, user_id) DO NOTHING   /*TO:once*/
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._org_ai_connection_notice_queue(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]),
 ('M_not_the_changer', ARRAY[$m$CREATE OR REPLACE FUNCTION public._org_ai_connection_notice_queue(p_audit uuid)
 RETURNS void LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
   INSERT INTO public.org_ai_connection_notices (audit_id, user_id, changed_at, changed_by_email, changed_by_name)
@@ -705,7 +688,7 @@ BEGIN
   PERFORM pg_temp.fixture();
 END
 $fxrun$;
-CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
 BEGIN
   res := res || jsonb_build_object('C_needs_enforcement', pg_temp.pass(pg_temp.run_undo(ARRAY['DELETE FROM supabase_migrations.schema_migrations WHERE version = ''20270105100000'''] || mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%ledger 20270105100000 present%', 'applied without 20270105100000'));
@@ -786,9 +769,11 @@ BEGIN
   cnt := jsonb_array_length(c);
   FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;
   res := res || jsonb_build_object('C_fair_drops_none', pg_temp.pass(cnt = 202, cnt::text));
+  IF swept THEN
   raw := pg_temp.sweep();
   res := res || jsonb_build_object('sweep', raw -> 'places');
   res := res || jsonb_build_object('C_fair_sweep', pg_temp.pass(raw ->> 'bad' = '', raw ->> 'bad'));
+  END IF;
   a := pg_temp.setc('IT', 'OT', false);
   t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');
   c := pg_temp.mine(pg_temp.claim(50));
@@ -841,7 +826,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
     clean := r -> 'live';
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -855,7 +840,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_every_role'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_every_role'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -869,7 +854,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_admins_only'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_admins_only'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -883,7 +868,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_brokers_too'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_brokers_too'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -897,7 +882,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_any_status'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_any_status'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -911,7 +896,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_not_deactivated'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_not_deactivated'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -925,21 +910,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_any_brokerage'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_to_any_brokerage', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_to_any_brokerage', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_not_the_changer'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_not_the_changer'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN

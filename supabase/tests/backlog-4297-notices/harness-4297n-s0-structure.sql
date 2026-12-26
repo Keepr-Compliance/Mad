@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call s0 (send order s0, c1, c2, c3, c4, c5, c6, c7; stop unless s0 is OK). Units: clean, M_no_trigger.
+-- BACKLOG-4297 switch notices, call s0 (send order s0, c1, c2, c3, c4, c5, c6, c7, c8, r1, r2, c9; stop unless s0 is OK). Units: clean, M_no_trigger.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -587,7 +587,7 @@ BEGIN
   PERFORM pg_temp.fixture();
 END
 $fxrun$;
-CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
 BEGIN
   res := res || jsonb_build_object('C_needs_enforcement', pg_temp.pass(pg_temp.run_undo(ARRAY['DELETE FROM supabase_migrations.schema_migrations WHERE version = ''20270105100000'''] || mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%ledger 20270105100000 present%', 'applied without 20270105100000'));
@@ -668,9 +668,11 @@ BEGIN
   cnt := jsonb_array_length(c);
   FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;
   res := res || jsonb_build_object('C_fair_drops_none', pg_temp.pass(cnt = 202, cnt::text));
+  IF swept THEN
   raw := pg_temp.sweep();
   res := res || jsonb_build_object('sweep', raw -> 'places');
   res := res || jsonb_build_object('C_fair_sweep', pg_temp.pass(raw ->> 'bad' = '', raw ->> 'bad'));
+  END IF;
   a := pg_temp.setc('IT', 'OT', false);
   t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');
   c := pg_temp.mine(pg_temp.claim(50));
@@ -723,7 +725,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
     clean := r -> 'live';
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -737,7 +739,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_no_trigger'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_no_trigger'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN

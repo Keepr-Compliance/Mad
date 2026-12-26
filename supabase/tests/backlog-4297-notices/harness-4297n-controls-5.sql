@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call c5 (send order s0, c1, c2, c3, c4, c5, c6, c7; stop unless s0 is OK). Units: clean, M_claim_any_caller, M_done_any_caller, M_list_any_caller, M_ack_any_caller, M_claim_granted, M_queue_granted, M_table_writable, M_table_readable, M_table_truncate, M_rb_unsent_ignored, M_rb_any_count.
+-- BACKLOG-4297 switch notices, call c5 (send order s0, c1, c2, c3, c4, c5, c6, c7, c8, r1, r2, c9; stop unless s0 is OK). Units: clean, M_name_read_later, M_address_from_profile, M_gap_hidden, M_gap_every_call, M_gap_late_uncounted, M_enforcement_not_required.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -549,7 +549,7 @@ BEGIN
   END IF;
 END
 $post4297nrb$;$m$]::text[]),
-('M_claim_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
+('M_name_read_later', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_rows jsonb;
@@ -559,7 +559,490 @@ DECLARE
   v_late integer := 0;
   v_missing integer;
 BEGIN
-  IF false THEN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
+  END IF;
+  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
+  -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
+  FOR v_audit IN SELECT q.id
+                   FROM (SELECT a.id, a.changed_at, row_number() OVER (PARTITION BY a.organization_id ORDER BY a.changed_at, a.id) AS turn
+                           FROM public.org_ai_connection_settings_audit a
+                          WHERE a.changed_at > now() - interval '7 days'   /*BACKSTOP:window*/
+                            AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after
+                            AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)) q
+                  ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
+    BEGIN
+      PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/
+      v_late := v_late + (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.audit_id = v_audit);   /*GAP:late*/
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
+    END;
+  END LOOP;
+  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
+  SELECT count(*) INTO v_missing
+    FROM public.org_ai_connection_settings_audit a
+   WHERE a.changed_at > now() - interval '7 days'
+     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*GAP:changed*/
+     AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)
+     AND EXISTS (SELECT 1 FROM public.organization_members m
+                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
+                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
+  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
+                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
+  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
+                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
+                     AND x.attempts >= v_min   /*GIVEUP:count*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
+  DELETE FROM public.org_ai_connection_notices n
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.changed_at < now() - interval '30 days')   /*KEEP:finished*/
+                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.changed_at < now() - interval '90 days')   /*KEEP:failed*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  WITH r AS (
+    SELECT x.id, row_number() OVER (PARTITION BY a.organization_id ORDER BY x.changed_at, x.id) AS turn
+      FROM public.org_ai_connection_notices x
+      JOIN public.org_ai_connection_settings_audit a ON a.id = x.audit_id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:ranked*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:ranked*/
+  ),
+  c AS (
+    SELECT x.id, r.turn
+      FROM public.org_ai_connection_notices x
+      JOIN r ON r.id = x.id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
+     ORDER BY r.turn, x.changed_at, x.id   /*FAIR:claim*/
+     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
+     FOR UPDATE OF x SKIP LOCKED),
+  u AS (
+    UPDATE public.org_ai_connection_notices n
+       SET attempts = n.attempts + 1, lease_until = now() + interval '5 minutes',
+           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
+           next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)   /*NEXT:claim*/
+      FROM c
+     WHERE n.id = c.id
+    RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
+                                               'enabled', a.enabled_after, 'organization_name', o.name,
+                                               'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
+                                                 jsonb_build_object('email', u.changed_by_email, 'name', (SELECT z.display_name FROM public.users z WHERE z.email LIKE '%-renamed-profile@example.test' LIMIT 1)) END)
+                            ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
+    INTO v_rows
+    FROM u
+    JOIN public.org_ai_connection_settings_audit a ON a.id = u.audit_id
+    JOIN public.organizations o ON o.id = a.organization_id;
+  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
+('M_address_from_profile', ARRAY[$m$CREATE OR REPLACE FUNCTION public._org_ai_connection_notice_queue(p_audit uuid)
+RETURNS void LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+  INSERT INTO public.org_ai_connection_notices (audit_id, user_id, changed_at, changed_by_email, changed_by_name)
+  SELECT a.id, m.user_id, a.changed_at,
+         p.email,   /*BY:address*/
+         left(coalesce(nullif(btrim(p.display_name), ''), nullif(btrim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), '')), 200)   /*BY:name*/
+    FROM public.org_ai_connection_settings_audit a
+    JOIN public.organization_members m ON m.organization_id = a.organization_id   /*TO:brokerage*/
+    LEFT JOIN auth.users acc ON acc.id = a.changed_by
+    LEFT JOIN public.users p ON p.id = a.changed_by
+   WHERE a.id = p_audit   /*TO:change*/
+     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*TO:changed*/
+     AND m.user_id IS NOT NULL   /*TO:person*/
+     AND m.role IN ('admin', 'it_admin')   /*TO:role*/
+     AND public.member_status_grants_access(m.license_status)   /*TO:active*/
+  ON CONFLICT (audit_id, user_id) DO NOTHING   /*TO:once*/
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._org_ai_connection_notice_queue(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]),
+('M_gap_hidden', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_rows jsonb;
+  v_after interval;
+  v_min integer;
+  v_audit uuid;
+  v_late integer := 0;
+  v_missing integer;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
+  END IF;
+  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
+  -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
+  FOR v_audit IN SELECT q.id
+                   FROM (SELECT a.id, a.changed_at, row_number() OVER (PARTITION BY a.organization_id ORDER BY a.changed_at, a.id) AS turn
+                           FROM public.org_ai_connection_settings_audit a
+                          WHERE a.changed_at > now() - interval '7 days'   /*BACKSTOP:window*/
+                            AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after
+                            AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)) q
+                  ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
+    BEGIN
+      PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/
+      v_late := v_late + (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.audit_id = v_audit);   /*GAP:late*/
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
+    END;
+  END LOOP;
+  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
+  SELECT count(*) INTO v_missing
+    FROM public.org_ai_connection_settings_audit a
+   WHERE a.changed_at > now() - interval '7 days'
+     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after AND false
+     AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)
+     AND EXISTS (SELECT 1 FROM public.organization_members m
+                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
+                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
+  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
+                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
+  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
+                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
+                     AND x.attempts >= v_min   /*GIVEUP:count*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
+  DELETE FROM public.org_ai_connection_notices n
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.changed_at < now() - interval '30 days')   /*KEEP:finished*/
+                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.changed_at < now() - interval '90 days')   /*KEEP:failed*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  WITH r AS (
+    SELECT x.id, row_number() OVER (PARTITION BY a.organization_id ORDER BY x.changed_at, x.id) AS turn
+      FROM public.org_ai_connection_notices x
+      JOIN public.org_ai_connection_settings_audit a ON a.id = x.audit_id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:ranked*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:ranked*/
+  ),
+  c AS (
+    SELECT x.id, r.turn
+      FROM public.org_ai_connection_notices x
+      JOIN r ON r.id = x.id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
+     ORDER BY r.turn, x.changed_at, x.id   /*FAIR:claim*/
+     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
+     FOR UPDATE OF x SKIP LOCKED),
+  u AS (
+    UPDATE public.org_ai_connection_notices n
+       SET attempts = n.attempts + 1, lease_until = now() + interval '5 minutes',
+           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
+           next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)   /*NEXT:claim*/
+      FROM c
+     WHERE n.id = c.id
+    RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
+                                               'enabled', a.enabled_after, 'organization_name', o.name,
+                                               'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
+                                                 jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
+                            ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
+    INTO v_rows
+    FROM u
+    JOIN public.org_ai_connection_settings_audit a ON a.id = u.audit_id
+    JOIN public.organizations o ON o.id = a.organization_id;
+  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
+('M_gap_every_call', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_rows jsonb;
+  v_after interval;
+  v_min integer;
+  v_audit uuid;
+  v_late integer := 0;
+  v_missing integer;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
+  END IF;
+  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
+  -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
+  FOR v_audit IN SELECT q.id
+                   FROM (SELECT a.id, a.changed_at, row_number() OVER (PARTITION BY a.organization_id ORDER BY a.changed_at, a.id) AS turn
+                           FROM public.org_ai_connection_settings_audit a
+                          WHERE a.changed_at > now() - interval '7 days'   /*BACKSTOP:window*/
+                            AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after
+                            AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)) q
+                  ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
+    BEGIN
+      PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/
+      v_late := v_late + (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.audit_id = v_audit);   /*GAP:late*/
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
+    END;
+  END LOOP;
+  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
+  SELECT count(*) INTO v_missing
+    FROM public.org_ai_connection_settings_audit a
+   WHERE a.changed_at > now() - interval '7 days'
+     AND true
+     AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)
+     AND EXISTS (SELECT 1 FROM public.organization_members m
+                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
+                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
+  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
+                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
+  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
+                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
+                     AND x.attempts >= v_min   /*GIVEUP:count*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
+  DELETE FROM public.org_ai_connection_notices n
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.changed_at < now() - interval '30 days')   /*KEEP:finished*/
+                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.changed_at < now() - interval '90 days')   /*KEEP:failed*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  WITH r AS (
+    SELECT x.id, row_number() OVER (PARTITION BY a.organization_id ORDER BY x.changed_at, x.id) AS turn
+      FROM public.org_ai_connection_notices x
+      JOIN public.org_ai_connection_settings_audit a ON a.id = x.audit_id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:ranked*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:ranked*/
+  ),
+  c AS (
+    SELECT x.id, r.turn
+      FROM public.org_ai_connection_notices x
+      JOIN r ON r.id = x.id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
+     ORDER BY r.turn, x.changed_at, x.id   /*FAIR:claim*/
+     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
+     FOR UPDATE OF x SKIP LOCKED),
+  u AS (
+    UPDATE public.org_ai_connection_notices n
+       SET attempts = n.attempts + 1, lease_until = now() + interval '5 minutes',
+           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
+           next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)   /*NEXT:claim*/
+      FROM c
+     WHERE n.id = c.id
+    RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
+                                               'enabled', a.enabled_after, 'organization_name', o.name,
+                                               'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
+                                                 jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
+                            ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
+    INTO v_rows
+    FROM u
+    JOIN public.org_ai_connection_settings_audit a ON a.id = u.audit_id
+    JOIN public.organizations o ON o.id = a.organization_id;
+  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
+('M_gap_late_uncounted', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_rows jsonb;
+  v_after interval;
+  v_min integer;
+  v_audit uuid;
+  v_late integer := 0;
+  v_missing integer;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
+  END IF;
+  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
+  -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
+  FOR v_audit IN SELECT q.id
+                   FROM (SELECT a.id, a.changed_at, row_number() OVER (PARTITION BY a.organization_id ORDER BY a.changed_at, a.id) AS turn
+                           FROM public.org_ai_connection_settings_audit a
+                          WHERE a.changed_at > now() - interval '7 days'   /*BACKSTOP:window*/
+                            AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after
+                            AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)) q
+                  ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
+    BEGIN
+      PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
+    END;
+  END LOOP;
+  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
+  SELECT count(*) INTO v_missing
+    FROM public.org_ai_connection_settings_audit a
+   WHERE a.changed_at > now() - interval '7 days'
+     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*GAP:changed*/
+     AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)
+     AND EXISTS (SELECT 1 FROM public.organization_members m
+                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
+                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
+  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
+                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
+  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
+  UPDATE public.org_ai_connection_notices n
+     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE x.status = 'due'
+                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
+                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
+                     AND x.attempts >= v_min   /*GIVEUP:count*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
+  DELETE FROM public.org_ai_connection_notices n
+   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
+                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.changed_at < now() - interval '30 days')   /*KEEP:finished*/
+                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.changed_at < now() - interval '90 days')   /*KEEP:failed*/
+                   LIMIT 500 FOR UPDATE SKIP LOCKED);
+  WITH r AS (
+    SELECT x.id, row_number() OVER (PARTITION BY a.organization_id ORDER BY x.changed_at, x.id) AS turn
+      FROM public.org_ai_connection_notices x
+      JOIN public.org_ai_connection_settings_audit a ON a.id = x.audit_id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:ranked*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:ranked*/
+  ),
+  c AS (
+    SELECT x.id, r.turn
+      FROM public.org_ai_connection_notices x
+      JOIN r ON r.id = x.id
+     WHERE x.status = 'due'
+       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
+       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
+     ORDER BY r.turn, x.changed_at, x.id   /*FAIR:claim*/
+     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
+     FOR UPDATE OF x SKIP LOCKED),
+  u AS (
+    UPDATE public.org_ai_connection_notices n
+       SET attempts = n.attempts + 1, lease_until = now() + interval '5 minutes',
+           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
+           next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)   /*NEXT:claim*/
+      FROM c
+     WHERE n.id = c.id
+    RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
+                                               'enabled', a.enabled_after, 'organization_name', o.name,
+                                               'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
+                                                 jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
+                            ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
+    INTO v_rows
+    FROM u
+    JOIN public.org_ai_connection_settings_audit a ON a.id = u.audit_id
+    JOIN public.organizations o ON o.id = a.organization_id;
+  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
+('M_enforcement_not_required', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$DO $pre4297n$
+DECLARE bad text[];
+BEGIN
+  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
+    ('ledger 20270101100000 present', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000')),
+    ('ledger has nothing at or above 20270109100000', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '20270109100000')),
+    ('the history table carries who, when, before and after', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('organization_id', 'uuid'), ('changed_by', 'uuid'), ('enabled_before', 'boolean'), ('enabled_after', 'boolean'), ('changed_at', 'timestamp with time zone')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('the member columns', NOT EXISTS (SELECT 1 FROM (VALUES ('organization_id', 'uuid'), ('user_id', 'uuid'), ('role', ''), ('license_status', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.organization_members') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('the name columns', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('display_name', ''), ('first_name', ''), ('last_name', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.users') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('the account columns', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('email', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('auth.users') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('public.member_status_grants_access(text) as read', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.member_status_grants_access(text)')) IS NOT DISTINCT FROM 'f9e7a2defaa0de6e96d4feee43527c3c'),
+    ('public._security_notice_backoff(integer) as read', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._security_notice_backoff(integer)')) IS NOT DISTINCT FROM '58e1777e6bb811f60172633679fc96e7'),
+    ('public._security_notice_giveup() as read', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._security_notice_giveup()')) IS NOT DISTINCT FROM 'a3e4486e55c4dadf3fba2ef37c41a259'),
+    ('no notice table yet', pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL),
+    ('no function of this migration yet', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('_org_ai_connection_notice_queue', '_org_ai_connection_notice_on_change', 'org_ai_connection_notice_claim', 'org_ai_connection_notice_done', 'org_ai_connection_notice_gave_up_list', 'org_ai_connection_notice_gave_up_ack'))),
+    ('no trigger on the history table', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND NOT t.tgisinternal))
+  ) c(k, ok)
+   WHERE c.ok IS NOT TRUE;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'MIGRATION 20270109100000 REFUSED, nothing changed: %', bad;
+  END IF;
+END
+$pre4297n$;$m$, $m$CREATE TABLE public.org_ai_connection_notices (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id          uuid NOT NULL,
+  audit_id         uuid NOT NULL REFERENCES public.org_ai_connection_settings_audit (id) ON DELETE CASCADE,
+  changed_at       timestamptz NOT NULL,
+  changed_by_email text NULL,
+  changed_by_name  text NULL,
+  status           text NOT NULL DEFAULT 'due' CHECK (status IN ('due', 'sent', 'queued', 'failed', 'skipped')),
+  attempts         smallint NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  lease_until      timestamptz NULL,
+  sent_at          timestamptz NULL,
+  last_error       text NULL CHECK (last_error IS NULL OR char_length(last_error) <= 40),
+  next_attempt_at  timestamptz NULL DEFAULT now(),
+  first_attempt_at timestamptz NULL,
+  gave_up_at       timestamptz NULL,
+  alerted_at       timestamptz NULL,
+  alert_tried_at   timestamptz NULL,
+  CONSTRAINT org_ai_connection_notices_once UNIQUE (audit_id, user_id)
+);$m$, $m$CREATE INDEX org_ai_connection_notices_due_idx ON public.org_ai_connection_notices (changed_at) WHERE status = 'due';$m$, $m$CREATE INDEX org_ai_connection_notices_user_idx ON public.org_ai_connection_notices (user_id);$m$, $m$ALTER TABLE public.org_ai_connection_notices ENABLE ROW LEVEL SECURITY;$m$, $m$REVOKE ALL ON TABLE public.org_ai_connection_notices FROM PUBLIC, anon, authenticated, service_role;$m$, $m$REVOKE TRUNCATE ON TABLE public.org_ai_connection_notices FROM anon, authenticated;$m$, $m$CREATE OR REPLACE FUNCTION public._org_ai_connection_notice_queue(p_audit uuid)
+RETURNS void LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+  INSERT INTO public.org_ai_connection_notices (audit_id, user_id, changed_at, changed_by_email, changed_by_name)
+  SELECT a.id, m.user_id, a.changed_at,
+         acc.email,   /*BY:address*/
+         left(coalesce(nullif(btrim(p.display_name), ''), nullif(btrim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), '')), 200)   /*BY:name*/
+    FROM public.org_ai_connection_settings_audit a
+    JOIN public.organization_members m ON m.organization_id = a.organization_id   /*TO:brokerage*/
+    LEFT JOIN auth.users acc ON acc.id = a.changed_by
+    LEFT JOIN public.users p ON p.id = a.changed_by
+   WHERE a.id = p_audit   /*TO:change*/
+     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*TO:changed*/
+     AND m.user_id IS NOT NULL   /*TO:person*/
+     AND m.role IN ('admin', 'it_admin')   /*TO:role*/
+     AND public.member_status_grants_access(m.license_status)   /*TO:active*/
+  ON CONFLICT (audit_id, user_id) DO NOTHING   /*TO:once*/
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._org_ai_connection_notice_queue(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE FUNCTION public._org_ai_connection_notice_on_change()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' SET lock_timeout = '1s' AS $fn$
+BEGIN
+  BEGIN
+    PERFORM public._org_ai_connection_notice_queue(NEW.id);
+  EXCEPTION WHEN OTHERS THEN   /*ON_CHANGE:keep*/
+    RAISE WARNING 'org_ai_connection_notices: not queued with the change (% %), the claim queues it', SQLSTATE, left(SQLERRM, 200);
+  END;
+  RETURN NULL;
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._org_ai_connection_notice_on_change() FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE TRIGGER org_ai_connection_notice_on_change AFTER INSERT ON public.org_ai_connection_settings_audit
+  FOR EACH ROW EXECUTE FUNCTION public._org_ai_connection_notice_on_change();$m$, $m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_rows jsonb;
+  v_after interval;
+  v_min integer;
+  v_audit uuid;
+  v_late integer := 0;
+  v_missing integer;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
     RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
@@ -648,13 +1131,12 @@ BEGIN
     JOIN public.organizations o ON o.id = a.organization_id;
   RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
-('M_done_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_done(p_id uuid, p_attempts integer, p_status text, p_error text)
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$, $m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_done(p_id uuid, p_attempts integer, p_status text, p_error text)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_n integer;
 BEGIN
-  IF false THEN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:done*/
     RAISE EXCEPTION 'Unauthorized';
   END IF;
   IF (p_status IN ('due', 'sent', 'queued', 'failed', 'skipped')) IS NOT TRUE THEN
@@ -673,13 +1155,12 @@ BEGIN
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n = 1;
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) TO service_role;$m$]::text[]),
-('M_list_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_gave_up_list()
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) TO service_role;$m$, $m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_gave_up_list()
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_rows jsonb;
 BEGIN
-  IF false THEN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:list*/
     RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   WITH u AS (
@@ -698,13 +1179,12 @@ BEGIN
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'code', u.code) ORDER BY u.id), '[]'::jsonb) INTO v_rows FROM u;
   RETURN v_rows;
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_gave_up_list() FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_gave_up_list() TO service_role;$m$]::text[]),
-('M_ack_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_gave_up_ack(p_ids uuid[])
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_gave_up_list() FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_gave_up_list() TO service_role;$m$, $m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_gave_up_ack(p_ids uuid[])
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_n integer;
 BEGIN
-  IF false THEN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:ack*/
     RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   IF p_ids IS NULL OR cardinality(p_ids) > 500 THEN   /*ACK:cap*/
@@ -715,96 +1195,45 @@ BEGIN
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]) TO service_role;$m$]::text[]),
-('M_claim_granted', ARRAY[$m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO authenticated;$m$]::text[]),
-('M_queue_granted', ARRAY[$m$GRANT EXECUTE ON FUNCTION public._org_ai_connection_notice_queue(uuid) TO service_role;$m$]::text[]),
-('M_table_writable', ARRAY[$m$GRANT INSERT ON TABLE public.org_ai_connection_notices TO service_role;$m$]::text[]),
-('M_table_readable', ARRAY[$m$GRANT SELECT ON TABLE public.org_ai_connection_notices TO authenticated;$m$]::text[]),
-('M_table_truncate', ARRAY[$m$GRANT TRUNCATE ON TABLE public.org_ai_connection_notices TO anon;$m$]::text[]),
-('M_rb_unsent_ignored', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$LOCK TABLE public.org_ai_connection_settings_audit, public.org_ai_connection_notices IN ACCESS EXCLUSIVE MODE;$m$, $m$DO $pre4297nrb$
-DECLARE bad text[] := '{}'; v text; r record; v_due bigint; v_ack text;
-BEGIN
-  FOR r IN SELECT * FROM (VALUES
-      ('public._org_ai_connection_notice_queue(uuid)', '31f366c2136c6c94fac028f0ecc1b1bd'),
-      ('public._org_ai_connection_notice_on_change()', 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
-      ('public.org_ai_connection_notice_claim(integer)', '25544c38bed7cad9e1635e429016bad8'),
-      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', 'cbeb30cc8a095c0217988720a0dcb40e'),
-      ('public.org_ai_connection_notice_gave_up_list()', '904e7a6bebaa53cde88ac0073a0d4876'),
-      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', 'd534b729cce3f64144f7e34e191b6f43')) x(fn, want) LOOP
-    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
-    IF v IS DISTINCT FROM r.want THEN
-      bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
-    END IF;
-  END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20270109100000') THEN
-    bad := bad || 'a later version is in the ledger: roll it back first'::text;
-  END IF;
-  v_due := (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.status = 'due');
-  v_ack := nullif(pg_catalog.current_setting('keepr.rollback_4297n_ack_due_count', true), '');
-  IF false THEN
-    bad := bad || format('%s notice(s) not sent yet, none acknowledged: they would never be sent; keepr.rollback_4297n_ack_due_count not set', v_due);
-  ELSIF v_ack IS NOT NULL AND v_ack IS DISTINCT FROM v_due::text THEN   /*RB:ack_compare*/
-    bad := bad || format('acknowledged %s notice(s) not sent, found %s', v_ack, v_due);
-  END IF;
-  IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20270109100000 REFUSED, nothing changed: %', bad;
-  END IF;
-END
-$pre4297nrb$;$m$, $m$DROP TRIGGER org_ai_connection_notice_on_change ON public.org_ai_connection_settings_audit;$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_list();$m$, $m$DROP FUNCTION public.org_ai_connection_notice_done(uuid,integer,text,text);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_claim(integer);$m$, $m$DROP FUNCTION public._org_ai_connection_notice_on_change();$m$, $m$DROP FUNCTION public._org_ai_connection_notice_queue(uuid);$m$, $m$DROP TABLE public.org_ai_connection_notices;$m$, $m$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270109100000';$m$, $m$DO $post4297nrb$
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]) TO service_role;$m$, $m$DO $post4297n$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('the trigger, the table and the functions are gone', pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND NOT t.tgisinternal) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('_org_ai_connection_notice_queue', '_org_ai_connection_notice_on_change', 'org_ai_connection_notice_claim', 'org_ai_connection_notice_done', 'org_ai_connection_notice_gave_up_list', 'org_ai_connection_notice_gave_up_ack'))),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270109100000'))
+    ('_org_ai_connection_notice_queue body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_queue(uuid)')) IS NOT DISTINCT FROM '31f366c2136c6c94fac028f0ecc1b1bd'),
+    ('_org_ai_connection_notice_queue owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_queue(uuid)')) IS TRUE),
+    ('_org_ai_connection_notice_queue exact grants', pg_catalog.to_regprocedure('public._org_ai_connection_notice_queue(uuid)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_queue(uuid)') AND a.grantee <> o.proowner) g) = ARRAY[]::text[]),
+    ('_org_ai_connection_notice_on_change body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()')) IS NOT DISTINCT FROM 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
+    ('_org_ai_connection_notice_on_change owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '7fb148ac04ba7d83a973bdb0503055c3' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()')) IS TRUE),
+    ('_org_ai_connection_notice_on_change exact grants', pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()') AND a.grantee <> o.proowner) g) = ARRAY[]::text[]),
+    ('org_ai_connection_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)')) IS NOT DISTINCT FROM '25544c38bed7cad9e1635e429016bad8'),
+    ('org_ai_connection_notice_claim owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)')) IS TRUE),
+    ('org_ai_connection_notice_claim exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
+    ('org_ai_connection_notice_done body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM 'cbeb30cc8a095c0217988720a0dcb40e'),
+    ('org_ai_connection_notice_done owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)')) IS TRUE),
+    ('org_ai_connection_notice_done exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
+    ('org_ai_connection_notice_gave_up_list body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()')) IS NOT DISTINCT FROM '904e7a6bebaa53cde88ac0073a0d4876'),
+    ('org_ai_connection_notice_gave_up_list owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()')) IS TRUE),
+    ('org_ai_connection_notice_gave_up_list exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
+    ('org_ai_connection_notice_gave_up_ack body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])')) IS NOT DISTINCT FROM 'd534b729cce3f64144f7e34e191b6f43'),
+    ('org_ai_connection_notice_gave_up_ack owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])')) IS TRUE),
+    ('org_ai_connection_notice_gave_up_ack exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
+    ('notice table: row security, no policy, no API role', (SELECT c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE a.grantee <> c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.org_ai_connection_notices')) IS TRUE),
+    ('one notice per change and person', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid = pg_catalog.to_regclass('public.org_ai_connection_notices') AND c.conname = 'org_ai_connection_notices_once' AND c.contype = 'u')),
+    ('the trigger: after insert, each row, enabled, the only one', (SELECT count(*) = 1 AND bool_and(t.tgname = 'org_ai_connection_notice_on_change' AND t.tgtype = 5 AND t.tgenabled = 'O' AND t.tgqual IS NULL AND t.tgfoid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()')) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND NOT t.tgisinternal) IS TRUE),
+    ('the history table carries who, when, before and after', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('organization_id', 'uuid'), ('changed_by', 'uuid'), ('enabled_before', 'boolean'), ('enabled_after', 'boolean'), ('changed_at', 'timestamp with time zone')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('the member columns', NOT EXISTS (SELECT 1 FROM (VALUES ('organization_id', 'uuid'), ('user_id', 'uuid'), ('role', ''), ('license_status', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.organization_members') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('the name columns', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('display_name', ''), ('first_name', ''), ('last_name', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.users') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('the account columns', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('email', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('auth.users') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
+    ('public.member_status_grants_access(text) unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.member_status_grants_access(text)')) IS NOT DISTINCT FROM 'f9e7a2defaa0de6e96d4feee43527c3c'),
+    ('public._security_notice_backoff(integer) unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._security_notice_backoff(integer)')) IS NOT DISTINCT FROM '58e1777e6bb811f60172633679fc96e7'),
+    ('public._security_notice_giveup() unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._security_notice_giveup()')) IS NOT DISTINCT FROM 'a3e4486e55c4dadf3fba2ef37c41a259')
   ) c(k, ok)
    WHERE c.ok IS NOT TRUE;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20270109100000 FAILED: %', bad;
+    RAISE EXCEPTION 'POST-CHECK 20270109100000 FAILED: %', bad;
   END IF;
 END
-$post4297nrb$;$m$]::text[]),
-('M_rb_any_count', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$LOCK TABLE public.org_ai_connection_settings_audit, public.org_ai_connection_notices IN ACCESS EXCLUSIVE MODE;$m$, $m$DO $pre4297nrb$
-DECLARE bad text[] := '{}'; v text; r record; v_due bigint; v_ack text;
-BEGIN
-  FOR r IN SELECT * FROM (VALUES
-      ('public._org_ai_connection_notice_queue(uuid)', '31f366c2136c6c94fac028f0ecc1b1bd'),
-      ('public._org_ai_connection_notice_on_change()', 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
-      ('public.org_ai_connection_notice_claim(integer)', '25544c38bed7cad9e1635e429016bad8'),
-      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', 'cbeb30cc8a095c0217988720a0dcb40e'),
-      ('public.org_ai_connection_notice_gave_up_list()', '904e7a6bebaa53cde88ac0073a0d4876'),
-      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', 'd534b729cce3f64144f7e34e191b6f43')) x(fn, want) LOOP
-    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
-    IF v IS DISTINCT FROM r.want THEN
-      bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
-    END IF;
-  END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20270109100000') THEN
-    bad := bad || 'a later version is in the ledger: roll it back first'::text;
-  END IF;
-  v_due := (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.status = 'due');
-  v_ack := nullif(pg_catalog.current_setting('keepr.rollback_4297n_ack_due_count', true), '');
-  IF v_due > 0 AND v_ack IS NULL THEN   /*RB:ack_missing*/
-    bad := bad || format('%s notice(s) not sent yet, none acknowledged: they would never be sent; keepr.rollback_4297n_ack_due_count not set', v_due);
-  ELSIF false THEN
-    bad := bad || format('acknowledged %s notice(s) not sent, found %s', v_ack, v_due);
-  END IF;
-  IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20270109100000 REFUSED, nothing changed: %', bad;
-  END IF;
-END
-$pre4297nrb$;$m$, $m$DROP TRIGGER org_ai_connection_notice_on_change ON public.org_ai_connection_settings_audit;$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_list();$m$, $m$DROP FUNCTION public.org_ai_connection_notice_done(uuid,integer,text,text);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_claim(integer);$m$, $m$DROP FUNCTION public._org_ai_connection_notice_on_change();$m$, $m$DROP FUNCTION public._org_ai_connection_notice_queue(uuid);$m$, $m$DROP TABLE public.org_ai_connection_notices;$m$, $m$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270109100000';$m$, $m$DO $post4297nrb$
-DECLARE bad text[];
-BEGIN
-  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('the trigger, the table and the functions are gone', pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND NOT t.tgisinternal) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('_org_ai_connection_notice_queue', '_org_ai_connection_notice_on_change', 'org_ai_connection_notice_claim', 'org_ai_connection_notice_done', 'org_ai_connection_notice_gave_up_list', 'org_ai_connection_notice_gave_up_ack'))),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270109100000'))
-  ) c(k, ok)
-   WHERE c.ok IS NOT TRUE;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20270109100000 FAILED: %', bad;
-  END IF;
-END
-$post4297nrb$;$m$]::text[]);
+$post4297n$;$m$]::text[]);
 CREATE FUNCTION pg_temp.fixture() RETURNS void LANGUAGE plpgsql VOLATILE AS $fx$
 BEGIN
   PERFORM pg_temp.put('RUN', gen_random_uuid());
@@ -842,7 +1271,7 @@ BEGIN
   PERFORM pg_temp.fixture();
 END
 $fxrun$;
-CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
 BEGIN
   res := res || jsonb_build_object('C_needs_enforcement', pg_temp.pass(pg_temp.run_undo(ARRAY['DELETE FROM supabase_migrations.schema_migrations WHERE version = ''20270105100000'''] || mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%ledger 20270105100000 present%', 'applied without 20270105100000'));
@@ -923,9 +1352,11 @@ BEGIN
   cnt := jsonb_array_length(c);
   FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;
   res := res || jsonb_build_object('C_fair_drops_none', pg_temp.pass(cnt = 202, cnt::text));
+  IF swept THEN
   raw := pg_temp.sweep();
   res := res || jsonb_build_object('sweep', raw -> 'places');
   res := res || jsonb_build_object('C_fair_sweep', pg_temp.pass(raw ->> 'bad' = '', raw ->> 'bad'));
+  END IF;
   a := pg_temp.setc('IT', 'OT', false);
   t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');
   c := pg_temp.mine(pg_temp.claim(50));
@@ -978,7 +1409,7 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
     clean := r -> 'live';
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
@@ -992,155 +1423,85 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_claim_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_name_read_later'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_claim_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_claim_any_caller', r);
+  um := um || jsonb_build_object('M_name_read_later', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_name_read_later', r);
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_done_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_address_from_profile'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_done_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_done_any_caller', r);
+  um := um || jsonb_build_object('M_address_from_profile', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_address_from_profile', r);
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_list_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_gap_hidden'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_list_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_list_any_caller', r);
+  um := um || jsonb_build_object('M_gap_hidden', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_gap_hidden', r);
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_ack_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_gap_every_call'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_ack_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_ack_any_caller', r);
+  um := um || jsonb_build_object('M_gap_every_call', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_gap_every_call', r);
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_claim_granted'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_gap_late_uncounted'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_claim_granted', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_claim_granted', r);
+  um := um || jsonb_build_object('M_gap_late_uncounted', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_gap_late_uncounted', r);
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_queue_granted'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_enforcement_not_required'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_queue_granted', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_queue_granted', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_table_writable'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_table_writable', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_table_writable', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_table_readable'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_table_readable', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_table_readable', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_table_truncate'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_table_truncate', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_table_truncate', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_rb_unsent_ignored'));
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_rb_unsent_ignored', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_rb_unsent_ignored', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_rb_any_count'));
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_rb_any_count', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_rb_any_count', r);
+  um := um || jsonb_build_object('M_enforcement_not_required', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_enforcement_not_required', r);
   meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));
   RAISE EXCEPTION 'CONTROLS-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
 END

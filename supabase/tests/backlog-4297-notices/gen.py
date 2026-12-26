@@ -4,7 +4,8 @@
   python3 -I gen.py                 write the migration, apply, rollback, pre-check, post-check and the calls
   python3 -I gen.py check           fail if a written file differs, or a text rule is red
   python3 -I gen.py sends           md5 of every file, in sending order
-  python3 -I gen.py judge <answers> [s0]
+  python3 -I gen.py plan            per call: units, clean, runs, expected seconds; the stop rule
+  python3 -I gen.py judge <answers> [call]
   python3 -I gen.py selftest [--control-green-ok]   the recipients statement and the claim's order offline (model.py; SQLite), every mutation applied and, where the
                                     model can run it, red; text rules on plants; the judge on planted answers (negative control: exits 1)
 Texts: migration.py. Calls and mutations: harness.py. PostgreSQL has not parsed any of these files."""
@@ -62,6 +63,9 @@ def static_problems(files):
     for p in (MIG, RB_P):
         if re.search(r'REFERENCES auth\.|LOCK TABLE[^;]*auth\.|(ALTER|DROP) TABLE auth\.|(INSERT INTO|UPDATE|DELETE FROM) auth\.', files[p]):
             bad.append(f'{p}: locks or writes auth.users')
+    for l in stop_lines():
+        if l not in rd(f'{REL}/README.md'):
+            bad.append(f'README: the stop rule does not say: {l}')
     # a check must answer red on any input, never raise: jsonb_object_keys and jsonb_array_* raise on a scalar. Keys go through pg_temp.keys, and
     # arrays only come from pg_temp.mine, which always answers one
     # a list built without an order comes in any order: every aggregate that builds one says its order
@@ -105,10 +109,16 @@ def static_problems(files):
             for call, name in set(re.findall(r'pg_temp\.(?:(\w+)\(|(t_\w+))', m.group(2))):
                 if (f'CREATE FUNCTION pg_temp.{call}(' if call else f'CREATE TEMP TABLE {name} ') not in own[:m.start()]:
                     bad.append(f'{p}: the sql helper {m.group(1)} is created before {call or name}')
-    if sorted(u for c in H.CALLS.values() for u in c if c is not H.CALLS['s0']) != sorted(set(H.MUT) - {'M_no_trigger'}) or len(set(H.CHECKS)) != len(H.CHECKS):
+    if sorted(u for c in H.CALLS.values() for u in c) != sorted(H.MUT) or len(set(H.CHECKS)) != len(H.CHECKS):
         bad.append('harness: a mutation is in no call or in two, or a check name is used twice')
     bad += [f'{u}: names a check that does not exist: {c}' for u, (_, red) in H.MUT.items() for c in red if c not in H.CHECKS]
     return bad
+
+
+def stop_lines():
+    """the stop rule, one line per call, as the README must have it"""
+    order = list(H.UNITS)
+    return [f'- after `{c}`: stop if its slowest unit is over **{H.limit_ms(c)} ms** (next: `{n}`, {len(H.UNITS[n])} units)' for c, n in zip(order, order[1:])]
 
 
 def in_effect(u, got):
@@ -125,7 +135,7 @@ def in_effect(u, got):
 
 
 def judge(text, only=None):
-    bad, calls, lines = [], {}, []
+    bad, calls, metas, lines = [], {}, {}, []
     text = H.P1.unwrap(text)
     if any('HTTP 200' in l and H.MARK not in l for l in text.split('\n')):
         bad.append('HTTP 200: a call COMMITTED. Stop and report')
@@ -140,12 +150,12 @@ def judge(text, only=None):
             bad.append(f"{meta['call']}: made for other files")
         if meta['call'] in calls:
             bad.append(f"{meta['call']}: answered twice")
-        calls[meta['call']] = a['units']
+        calls[meta['call']], metas[meta['call']] = a['units'], meta
         for u, got in a['units'].items():
             if isinstance(got, dict) and 'place' in got:
                 lines.append(f"{meta['call']} {u}: run {got.get('run')}, OX's notice handed out as number {got['place']}; in the sweep {json.dumps(got.get('sweep'))}")
             if isinstance(got, dict) and u in H.MUT:
-                more = [c for c in H.CHECKS if got.get(c) != 'PASS' and c not in H.MUT[u][1]]
+                more = [c for c in H.checks_of(u) if got.get(c) != 'PASS' and c not in H.MUT[u][1]]
                 lines.append(f"{meta['call']} {u}: also red {', '.join(more) or '-'}")
             if isinstance(got, dict) and u in H.MUT:
                 lines.append(f"{meta['call']} {u}: differs {json.dumps(got.get('differs'))} " + ' '.join(str((got.get('live') or {}).get(k))[:40] for k in got.get('differs') or []))
@@ -161,22 +171,31 @@ def judge(text, only=None):
                 continue
             bad += [f'{call} {u}: {x}' for x in in_effect(u, got)]
             if u in ['clean'] + H.RUNS:
-                bad += [f'{call} {u}: {c} {str(got.get(c, "missing"))[:300]}' for c in H.CHECKS if got.get(c) != 'PASS']
+                bad += [f'{call} {u}: {c} {str(got.get(c, "missing"))[:300]}' for c in H.checks_of(u) if got.get(c) != 'PASS']
             else:
                 if isinstance(H.MUT[u][0], str) and got.get('T_applied') != 'PASS':
                     bad.append(f"{call} {u}: did not apply ({str(got.get('T_applied'))[:200]})")
                 bad += [f'{call} {u}: {r} ' + ('missing' if r not in got else 'stayed green (not a control)') for r in H.MUT[u][1] if got.get(r, 'PASS') == 'PASS']
                 # any other check that is red: a problem, unless the table says why it may be (harness.py, ALSO)
-                bad += [f'{call} {u}: {c} is red and nothing says why it may be: {str(got.get(c, "missing"))[:200]}' for c in H.CHECKS if got.get(c) != 'PASS' and c not in H.may_be_red(u)]
-        if call == H.REPEAT:
-            runs = [g for g in (calls[call].get(u) for u in H.RUNS) if isinstance(g, dict)]
-            if len({g.get('run') for g in runs}) != len(H.RUNS):
-                bad.append(f'{call}: the runs did not each build their own fixture')
-            for c in H.ORDERED:
-                n = sum(g.get(c) == 'PASS' for g in runs)
-                lines.append(f'{call}: {c} {n} of {len(H.RUNS)}')
-                if n != len(H.RUNS):
-                    bad.append(f'{call}: {c} holds in {n} of {len(H.RUNS)} runs')
+                bad += [f'{call} {u}: {c} is red and nothing says why it may be: {str(got.get(c, "missing"))[:200]}' for c in H.checks_of(u) if got.get(c) != 'PASS' and c not in H.may_be_red(u)]
+        times = [t for t in (metas[call].get('unit_ms') or {}).values() if isinstance(t, (int, float))]
+        limit = H.limit_ms(call)
+        if only and limit:
+            nxt = list(H.UNITS)[list(H.UNITS).index(call) + 1]
+            lines.append(f'{call}: slowest unit {max(times, default=0)} ms; {nxt} may be sent up to {limit} ms')
+            if not times or max(times) > limit:
+                bad.append(f'{call}: slowest unit {max(times, default=None)} ms, over {limit} ms: STOP, do not send {nxt}')
+    # the repeated clean unit: per file, and all 12 together
+    asked = [c for c in ([only] if only else H.UNITS) if c in H.REPEATS and c in calls]
+    names = [u for c in asked for u in H.REPEATS[c]]
+    runs = [g for c in asked for g in (calls[c].get(u) for u in H.REPEATS[c]) if isinstance(g, dict)]
+    if names and len({g.get('run') for g in runs}) != len(names):
+        bad.append('the runs did not each build their own fixture')
+    for c in H.ORDERED if names else []:
+        n = sum(g.get(c) == 'PASS' for g in runs)
+        lines.append(f'repeated clean unit: {c} {n} of {len(names)}')
+        if n != len(names):
+            bad.append(f'repeated clean unit: {c} holds in {n} of {len(names)} runs')
     return bad, lines
 
 
@@ -219,6 +238,13 @@ def selftest(green_ok):
     say(all(k.values()), f'offline, the copy of who made the change, per way a notice ends: {k}')
     o = model.order_sweep(M.FN[C])
     say(all(o.values()), f'offline, the order of the answer: 36 cases, 2 sets of random ids, 2 orders of writing: {o}')
+    # the boundary cases left out of a mutation unit: only where no offline run turns them red
+    for u, (what, red) in H.MUT.items():
+        fn = re.match(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', what) if isinstance(what, str) else None
+        if fn and fn.group(1) in (Q, C):
+            ok = model.order_sweep(what)['C_fair_sweep'] if fn.group(1) == C else model.recipients_sweep(what)
+            say(ok or u in H.SWEPT, f'MUTATION APPLIED {u}: the 30 cases {"stay green" if ok else "GO RED"}; its unit {"runs" if u in H.SWEPT else "leaves out"} them')
+    say(model.recipients_sweep(M.FN[Q]) and sorted(c for c in H.UNITS if not {'clean', *H.RUNS} & set(H.UNITS[c])) == [], 'offline, the 30 cases with the committed recipients: green; every call has a clean unit')
     # claims whose order is not determined, or not fair when times tie: refused
     final, ranked = 'ORDER BY u.turn, u.changed_at, u.id', 'PARTITION BY a.organization_id ORDER BY x.changed_at, x.id'
     for what, old, new in (('the answer ordered by the random id', final, 'ORDER BY u.id'), ('the answer without a unique last key', final, 'ORDER BY u.turn, u.changed_at'),
@@ -239,7 +265,7 @@ def selftest(green_ok):
         gone = [l for l in (M.MIGRATION if 'mig' in what and not isinstance(what, str) else whole).split('\n') if l not in text.split('\n')]
         say(bool(diff or gone), f'MUTATION APPLIED {u}: ' + (f'+ {diff[0].strip()[:130]}' if diff else f'- {gone[0].strip()[:130]}' if gone else 'NOTHING CHANGED'))
         queued = text.startswith(f'CREATE OR REPLACE FUNCTION public.{Q}(')
-        claim = {'M_oldest_first': model.fair, 'M_one_per_brokerage': model.fair, 'M_fair_but_sent_last': model.order_sweep, 'M_order_by_random_id': model.order_sweep, 'M_sent_again': model.fair, 'M_gap_hidden': model.gaps, 'M_gap_every_call': model.gaps,
+        claim = {'M_oldest_first': lambda t: {**model.fair(t), **model.order_sweep(t)}, 'M_one_per_brokerage': model.fair, 'M_fair_but_sent_last': model.order_sweep, 'M_order_by_random_id': model.order_sweep, 'M_sent_again': model.fair, 'M_gap_hidden': model.gaps, 'M_gap_every_call': model.gaps,
                  'M_deleted_handed_out': model.gaps, 'M_deleted_alerted': model.gaps}.get(u)
         if u.startswith('M_copy_'):
             fn = re.search(r'public\.(\w+)\(', what).group(1)
@@ -261,20 +287,25 @@ def selftest(green_ok):
     say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that reads the raw answer as an array')
     H.BODY = body
     state = lambda u: {'live': H.EXPECT[u], 'ran_as': H.RAN_AS, **({} if u == 'clean' else {'differs': sorted(H.changes(u))})}
-    good = {c: {'clean': {**state('clean'), **{x: 'PASS' for x in H.CHECKS}}, **{u: {'T_applied': 'PASS', **state(u), **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.CHECKS}} for u in us}} for c, us in H.CALLS.items()}
-    good[H.REPEAT] = {u: {**state('clean'), 'run': u, 'place': 2, 'sweep': [], **{x: 'PASS' for x in H.CHECKS}} for u in H.RUNS}
+    good = {c: {'clean': {**state('clean'), **{x: 'PASS' for x in H.checks_of('clean')}}, **{u: {'T_applied': 'PASS', **state(u), **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.checks_of(u)}} for u in us}} for c, us in H.CALLS.items()}
+    for c, us in H.REPEATS.items():
+        good[c] = {u: {**state('clean'), 'run': u, 'place': 2, 'sweep': [], **{x: 'PASS' for x in H.CHECKS}} for u in us}
     wrap = lambda calls, **k: ''.join(json.dumps({'message': f'ERROR: P0001: {H.MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': M.MIG_MD5, 'rollback_md5': md5(M.ROLLBACK), **k}, 'units': u}) + '\nCONTEXT: x'}) + '\nHTTP 400\n' for c, u in calls.items())
     alter = lambda c, u, x, v: {**good, c: {**good[c], u: {**good[c][u], x: v} if x else v}}
     first = H.CALLS['c1'][0]
     for what, text, only, want in [
-            ('a good answer', wrap(good), None, False), ('s0 alone as s0', wrap({'s0': good['s0']}), 's0', False), ('s0 alone as all', wrap({'s0': good['s0']}), None, True), ('other files', wrap(good, migration_md5='0'), None, True),
+            ('a good answer', wrap(good), None, False), ('s0 alone as s0', wrap({'s0': good['s0']}, unit_ms={'clean': 1566.0, 'M_no_trigger': 1086.0}), 's0', False), ('s0 alone as all', wrap({'s0': good['s0']}), None, True), ('other files', wrap(good, migration_md5='0'), None, True),
             ('a clean check red', wrap(alter('c2', 'clean', 'C_leased', 'FAIL: x')), None, True), ('a clean check missing', wrap(alter('c2', 'clean', 'C_leased', None)), None, True),
             ('a mutation that stays green', wrap(alter('c1', first, None, {'T_applied': 'PASS', **state(first), **{x: 'PASS' for x in H.CHECKS}})), None, not green_ok),
             ('a role that is not the one a check needs', wrap(alter('c5', 'clean', 'ran_as', {**H.RAN_AS, 'job': 'postgres/service_role'})), None, True), ('a unit that does not say what was in place', wrap(alter('c1', first, 'live', None)), None, True),
-            ('one of the runs with OX not first in line', wrap(alter(H.REPEAT, 'run07', 'C_fair_sent_early', 'FAIL: x')), None, True), ('a run missing', wrap(alter(H.REPEAT, 'run12', None, None)), None, True),
-            ('two runs on one fixture', wrap(alter(H.REPEAT, 'run02', 'run', 'run01')), None, True),
-            ('a red check nothing explains, in a mutation unit', wrap(alter('c5', 'M_table_readable', 'C_order_exact', 'FAIL: x')), None, True),
-            ('a red check the table explains, in a mutation unit', wrap(alter('c4', 'M_name_read_later', 'C_on_says', 'FAIL: x')), None, False),
+            ('one of the runs with OX not first in line', wrap(alter('r2', 'run07', 'C_fair_sent_early', 'FAIL: x')), None, True), ('a run missing', wrap(alter('r2', 'run12', None, None)), None, True),
+            ('a run of the second file on a fixture of the first', wrap(alter('r2', 'run07', 'run', 'run01')), None, True), ('r1 alone as r1', wrap({'r1': good['r1']}, unit_ms={'run01': 1600}), 'r1', False),
+            ('a clean unit without the boundary cases', wrap(alter('c7', 'clean', 'C_fair_sweep', None)), None, True), ('a repeated run without them', wrap(alter('r1', 'run03', 'C_fair_sweep', None)), None, True),
+            ('s0 just under the time limit', wrap({'s0': good['s0']}, unit_ms={'clean': H.limit_ms('s0')}), 's0', False), ('s0 over the time limit', wrap({'s0': good['s0']}, unit_ms={'clean': H.limit_ms('s0') + 0.1}), 's0', True),
+            ('s0 without times', wrap({'s0': good['s0']}), 's0', True),
+            ('two runs on one fixture', wrap(alter('r1', 'run02', 'run', 'run01')), None, True),
+            ('a red check nothing explains, in a mutation unit', wrap(alter('c8', 'M_table_readable', 'C_order_exact', 'FAIL: x')), None, True),
+            ('a red check the table explains, in a mutation unit', wrap(alter('c5', 'M_name_read_later', 'C_on_says', 'FAIL: x')), None, False),
             ('a mutation that did not apply', wrap(alter('c1', first, 'T_applied', 'FAIL: x')), None, True), ('a unit not run', wrap(alter('c3', H.CALLS['c3'][-1], None, 'NOT RUN: 20 s used')), None, True),
             ('a call twice', wrap(good) + wrap({'s0': good['s0']}), None, True), ('a committed call', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True)]:
         say(bool(judge(text, only)[0]) == want, f'judge: {what}')
@@ -301,6 +332,11 @@ def main(argv):
     if cmd == 'sends':
         for p in [f'{REL}/{n}' for n in H.FNAME.values()] + [PRE_P, AP_P, POST_P, RB_P, MIG]:
             print(f'{md5(files[p])}  {len(files[p]):>6}  {p}')
+        return 0
+    if cmd == 'plan':
+        for c, us in H.UNITS.items():
+            print(f"{H.FNAME[c]:34} {c}: {len(us)} units, {sum(u == 'clean' for u in us)} clean, {sum(u in H.RUNS for u in us)} runs, {sum(H.swept(u) for u in us)} with the 30 cases, expected {H.expected(c):.1f} s, units x 1.6 = {len(us) * 1.6:.1f} s")
+        print('\n'.join(stop_lines()))
         return 0
     if cmd == 'judge' and len(argv) in (3, 4):
         bad, lines = judge(open(argv[2], encoding='utf-8').read(), argv[3] if len(argv) == 4 else None)

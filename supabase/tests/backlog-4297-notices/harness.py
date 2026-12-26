@@ -319,8 +319,8 @@ BODY = (
     + ck('C_order_exact', 'pg_temp.exact(raw)', 'pg_temp.shown(raw)')
     + "  cnt := jsonb_array_length(c);\n  FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;\n"
     + ck('C_fair_drops_none', "cnt = 202", 'cnt::text')
-    + "  raw := pg_temp.sweep();\n  res := res || jsonb_build_object('sweep', raw -> 'places');\n"
-    + ck('C_fair_sweep', "raw ->> 'bad' = ''", "raw ->> 'bad'")
+    + "  IF swept THEN\n  raw := pg_temp.sweep();\n  res := res || jsonb_build_object('sweep', raw -> 'places');\n"
+    + ck('C_fair_sweep', "raw ->> 'bad' = ''", "raw ->> 'bad'") + "  END IF;\n"
     # the changer's own account is deleted before the send: that notice is skipped, the others still name the person
     + "  a := pg_temp.setc('IT', 'OT', false);\n  t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');\n  c := pg_temp.mine(pg_temp.claim(50));\n"
     + ck('C_deleted_skipped', "(SELECT string_agg(z.k, ',' ORDER BY z.k) FROM jsonb_array_elements(c) x JOIN pg_temp.t_fx z ON z.v = (x ->> 'user_id')::uuid) = 'A2,AD'"
@@ -415,8 +415,6 @@ MUT = {
     'M_rb_unsent_ignored': ({'rb': edit(M.ROLLBACK, M.RB_MISSING, '  IF false THEN\n')}, ['C_rb_refuses_unsent']),
     'M_rb_any_count': ({'rb': edit(M.ROLLBACK, M.RB_COMPARE, '  ELSIF false THEN\n')}, ['C_rb_refuses_wrong_count']),
 }
-_n = list(MUT)
-_at = lambda a, b: _n[_n.index(a):_n.index(b)]
 # ------------------------------------------------------------------------------------------------ what else may go red with a mutation, and why
 # The judge reports any other red as a problem. Not required to be red: some depend on which notice comes first, or on other brokerages' rows.
 _first = ['C_claim_keys', 'C_claim_says', 'C_identity_at_change', 'C_fixed_at_change', 'C_done_answers', 'C_copy_kept', 'C_copy_cleared_sent', 'C_failed_retried', 'C_sent_never_again', 'C_late_done_ignored',
@@ -483,40 +481,71 @@ assert set(ALSO) <= set(MUT) and all(c in CHECKS for u in MUT for c in may_be_re
 for _u in MUT:
     assert changes(_u) and all(CLEAN_LIVE[k] != v for k, v in changes(_u).items()), _u
 EXPECT = {'clean': CLEAN_LIVE, **{u: {**CLEAN_LIVE, **changes(u)} for u in MUT}}
-CALLS = {'s0': ['M_no_trigger'], 'c1': _at('M_to_every_role', 'M_every_call'), 'c2': _at('M_every_call', 'M_no_trigger') + _at('M_error_stops_change', 'M_no_lease'),
-         'c3': _at('M_no_lease', 'M_oldest_first'), 'c4': _at('M_oldest_first', 'M_gap_hidden'), 'c5': _at('M_claim_any_caller', 'M_rb_unsent_ignored') + _n[_n.index('M_rb_unsent_ignored'):],
-         'c6': _at('M_gap_hidden', 'M_claim_any_caller')}
-# the clean unit, over and over, each time with a fixture built anew (new ids of people, brokerages, changes and notices)
-REPEAT, RUNS = 'c7', [f'run{i:02}' for i in range(1, 13)]
+# The 30 boundary cases run in EVERY clean unit and every repeated run. A mutation unit runs them when its subject is the order or the choice of the
+# rows handed out, or when they can go red with it (selftest proves offline that no other mutation of the claim or of the recipients turns them red)
+SWEPT = {'M_oldest_first', 'M_fair_but_sent_last', 'M_order_by_random_id', 'M_one_per_brokerage',      # the order
+         'M_no_lease', 'M_sent_again', 'M_rest_skipped', 'M_deleted_handed_out',      # the choice of rows
+         'M_no_trigger', 'M_to_admins_only', 'M_to_any_brokerage', 'M_one_hour_window'}      # others that turn them red
+CALLS = {'s0': ['M_no_trigger'],
+         'c1': ['M_to_every_role', 'M_to_admins_only', 'M_to_brokers_too', 'M_to_any_status', 'M_to_not_deactivated', 'M_not_the_changer'],
+         'c2': ['M_every_call', 'M_never_set_is_unknown', 'M_first_change_missed', 'M_off_only', 'M_one_hour_window', 'M_error_stops_change'],
+         'c3': ['M_no_lock_limit', 'M_no_backstop', 'M_no_lease', 'M_sent_again', 'M_old_attempt_accepted', 'M_one_more_key'],
+         'c4': ['M_ack_any_status', 'M_oldest_first', 'M_fair_but_sent_last', 'M_order_by_random_id', 'M_one_per_brokerage', 'M_rest_skipped'],
+         'c5': ['M_name_read_later', 'M_address_from_profile', 'M_gap_hidden', 'M_gap_every_call', 'M_gap_late_uncounted', 'M_enforcement_not_required'],
+         'c6': ['M_deleted_handed_out', 'M_deleted_alerted', 'M_copy_outlives_send', 'M_copy_cleared_on_retry', 'M_copy_outlives_ack', 'M_copy_outlives_skip'],
+         'c7': ['M_claim_any_caller', 'M_done_any_caller', 'M_list_any_caller', 'M_ack_any_caller', 'M_claim_granted', 'M_queue_granted'],
+         'c8': ['M_table_writable', 'M_table_readable', 'M_table_truncate', 'M_rb_unsent_ignored', 'M_rb_any_count'],
+         # alone and last: it queues for every admin of the test database, so its time depends on that database
+         'c9': ['M_to_any_brokerage']}
+# the clean unit, 12 times in two calls, each time with a fixture built anew (new ids of people, brokerages, changes and notices)
+RUNS = [f'run{i:02}' for i in range(1, 13)]
+REPEATS = {'r1': RUNS[:6], 'r2': RUNS[6:]}
 ORDERED = ['C_fair', 'C_fair_sent_early', 'C_order_exact', 'C_fair_sweep', 'C_fair_drops_none', 'C_failed_retried', 'C_sent_never_again', 'C_leased', 'C_retry_waits']
-UNITS = {**{c: ['clean'] + us for c, us in CALLS.items()}, REPEAT: RUNS}
-FNAME = {'s0': 'harness-4297n-s0-structure.sql', **{f'c{i}': f'harness-4297n-controls-{i}.sql' for i in (1, 2, 3, 4, 5, 6)}, REPEAT: 'harness-4297n-repeat.sql'}
+UNITS = {**{c: ['clean'] + us for c, us in CALLS.items() if c != 'c9'}, **REPEATS, 'c9': ['clean'] + CALLS['c9']}      # in sending order
+swept = lambda u: u == 'clean' or u in RUNS or u in SWEPT
+checks_of = lambda u: [c for c in CHECKS if c != 'C_fair_sweep' or swept(u)]
+# seconds assumed per unit: with the 30 cases (measured 1.57 for the first unit of a call), without them, and for every admin of the test database
+SECONDS = {True: 1.6, False: 0.8, 'M_to_any_brokerage': 3.6}
+expected = lambda c: sum(SECONDS.get(u, SECONDS[swept(u)]) for u in UNITS[c])
+STOP_S = 18
+_order = list(UNITS)
+
+
+def limit_ms(c):
+    """the slowest unit of call c may take this long for the next call to be sent: the next call's units, each that slow, within STOP_S"""
+    k = _order.index(c) + 1
+    return None if k == len(_order) else STOP_S * 1000 // len(UNITS[_order[k]]) // 50 * 50
+
+
+assert all(len(us) * 1.6 <= 12 for c, us in UNITS.items()) and all(expected(c) <= 12 for c in UNITS)
+assert sorted(u for us in CALLS.values() for u in us) == sorted(MUT) and all(u in SWEPT for u in MUT if 'C_fair_sweep' in may_be_red(u))
+FNAME = {'s0': 'harness-4297n-s0-structure.sql', **{c: f'harness-4297n-controls-{c[1]}.sql' for c in CALLS if c != 's0'}, 'r1': 'harness-4297n-repeat-1.sql', 'r2': 'harness-4297n-repeat-2.sql'}
 
 
 def call_file(call):
     stmts = lambda t: H1.arr(H1.statements(t), '$m$')
-    rows, keys = [f"('mig', {stmts(M.MIGRATION)})", f"('rb', {stmts(M.ROLLBACK)})"], {u: ('mig', None, 'rb') for u in (RUNS if call == REPEAT else ['clean'])}
+    rows, keys = [f"('mig', {stmts(M.MIGRATION)})", f"('rb', {stmts(M.ROLLBACK)})"], {u: ('mig', None, 'rb') for u in REPEATS.get(call, ['clean'])}
     for u in CALLS.get(call, []):
         what = MUT[u][0]
         rows.append(f"('{u}', {stmts(what if isinstance(what, str) else next(iter(what.values())))})")
         keys[u] = ('mig', u, 'rb') if isinstance(what, str) else (u, None, 'rb') if 'mig' in what else ('mig', None, u)
     q = lambda k: 'NULL' if k is None else f"(SELECT x.v FROM pg_temp.t_sql x WHERE x.k = '{k}')"
-    unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
+    unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
             "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
     main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;", "BEGIN",
             f"  meta := jsonb_build_object('call', '{call}', 'migration_md5', '{M.MIG_MD5}', 'rollback_md5', '{md5(M.ROLLBACK)}');"]
     for u in keys:
-        fresh = ["    PERFORM pg_temp.fixture();"] if call == REPEAT else []
+        fresh = ["    PERFORM pg_temp.fixture();"] if call in REPEATS else []
         main += ["  r := NULL;", "  t0 := clock_timestamp();", f"  IF t0 - now() > interval '{NO_NEW_UNIT_S} seconds' THEN r := to_jsonb('NOT RUN: {NO_NEW_UNIT_S} s used'::text);", "  ELSE", "  BEGIN", *fresh,
-                 f"    r := pg_temp.unit({', '.join(q(k) for k in keys[u])});",
-                 "    clean := r -> 'live';" if u == 'clean' or call == REPEAT else "    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));", "    RAISE EXCEPTION 'undo-unit';", "  EXCEPTION WHEN OTHERS THEN",
+                 f"    r := pg_temp.unit({', '.join(q(k) for k in keys[u])}, {str(swept(u)).lower()});",
+                 "    clean := r -> 'live';" if u == 'clean' or call in REPEATS else "    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));", "    RAISE EXCEPTION 'undo-unit';", "  EXCEPTION WHEN OTHERS THEN",
                  "    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;", "  END;", "  END IF;",
                  f"  um := um || jsonb_build_object('{u}', pg_temp.ms(t0, clock_timestamp()));", f"  res := res || jsonb_build_object('{u}', r);"]
     main += ["  meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));",
              f"  RAISE EXCEPTION '{MARK} %', jsonb_build_object('meta', meta, 'units', res)::text;", f"END\n$units{call}$;\n"]
     return (HEAD + f"-- BACKLOG-4297 switch notices, call {call} (send order {', '.join(UNITS)}; stop unless s0 is OK). Units: {', '.join(keys)}.\n"
             f"-- Read the answer with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n" + HELPERS
-            + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\nINSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n" + FIXTURES + ('' if call == REPEAT else FIXTURE_ONCE) + unit + '\n'.join(main))
+            + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\nINSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n" + FIXTURES + ('' if call in REPEATS else FIXTURE_ONCE) + unit + '\n'.join(main))
 
 
 def files():

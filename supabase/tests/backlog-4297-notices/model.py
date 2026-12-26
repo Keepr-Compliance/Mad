@@ -228,3 +228,18 @@ def order_sweep(stmt, seeds=2, size=20):
                         fair_ &= sorted(of[i] for i in got[:3]) == ['A', 'B', 'C']
                         exact &= got == want
     return {'C_fair_sweep': fair_ and exact, 'C_order_exact': exact}
+
+
+def recipients_sweep(stmt):
+    """the 30 cases as the harness writes them, through the recipients statement: OT's changes by A2, OX's by XA, after a notice of everybody at now.
+    True when each change queues exactly one notice for AD (OT) or XI (OX) among the rows the case keeps"""
+    ok = True
+    for many in (1, 2, 3, 20, 21):
+        for shift in (-3600, 0, 3600):
+            for tied in (True, False):
+                before = [('p', 'OT', 'A2', 1, 0, 1000000), ('q', 'OX', 'XA', 1, 0, 1000000)]
+                now = [(f'a{g:02}', 'OT', 'A2', 1, 0, 989200 + (0 if tied else g)) for g in range(many)] + [('x', 'OX', 'XA', 1, 0, 989200 + shift)]
+                got = queue(stmt, before + now)
+                kept = [(a, u) for a, us in got.items() if a not in ('p', 'q') for u in us if u in ('AD', 'XI')]
+                ok &= sorted(kept) == sorted([(f'a{g:02}', 'AD') for g in range(many)] + [('x', 'XI')])
+    return ok

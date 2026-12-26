@@ -41,16 +41,24 @@ No existing function is replaced. The sender is `broker-portal/lib/aiApps/switch
 
 ## Calls
 
-| Order | File | Units |
-|---|---|---|
-| 1 | `harness-4297n-s0-structure.sql` | clean, 1 mutation |
-| 2 | `harness-4297n-controls-1.sql` | clean, 7 mutations (who gets one) |
-| 3 | `harness-4297n-controls-2.sql` | clean, 8 mutations (which changes, an error, the lock limit, the backstop) |
-| 4 | `harness-4297n-controls-3.sql` | clean, 5 mutations (the e-mail job) |
-| 5 | `harness-4297n-controls-4.sql` | clean, 7 mutations (turns between brokerages, who made the change) |
-| 6 | `harness-4297n-controls-5.sql` | clean, 11 mutations (callers, grants, rollback) |
-| 7 | `harness-4297n-controls-6.sql` | clean, 10 mutations (gaps, deleted accounts, the copy, the ledger rule) |
-| 8 | `harness-4297n-repeat.sql` (c7) | the clean unit 12 times, each with a fixture built anew |
+Send in this order. `gen.py plan` prints the units and the expected seconds from the files. Assumed: 1.6 s for a unit with the 30 boundary cases
+(measured 1.57 s for the first unit of s0 on 26 December), 0.8 s for one without (the slowest measured without them: 0.77 s), 3.6 s for
+`M_to_any_brokerage`, which queues for every admin of the test database (estimated).
+
+| Order | Call | File `harness-4297n-` | Units | Expected |
+|---|---|---|---|---|
+| 1 | s0 | `s0-structure.sql` | clean, 1 mutation | 3.2 s |
+| 2 | c1 | `controls-1.sql` | clean, 6 mutations (who gets one) | 7.2 s |
+| 3 | c2 | `controls-2.sql` | clean, 6 mutations (which changes, an error) | 7.2 s |
+| 4 | c3 | `controls-3.sql` | clean, 6 mutations (the lock limit, the backstop, lease, attempts, keys) | 8.0 s |
+| 5 | c4 | `controls-4.sql` | clean, 6 mutations (the order and the choice of rows) | 10.4 s |
+| 6 | c5 | `controls-5.sql` | clean, 6 mutations (who made the change, gaps, the ledger rule) | 6.4 s |
+| 7 | c6 | `controls-6.sql` | clean, 6 mutations (deleted accounts, the copy) | 7.2 s |
+| 8 | c7 | `controls-7.sql` | clean, 6 mutations (callers, grants) | 6.4 s |
+| 9 | c8 | `controls-8.sql` | clean, 5 mutations (table grants, rollback) | 5.6 s |
+| 10 | r1 | `repeat-1.sql` | the clean unit 6 times, each with a fixture built anew | 9.6 s |
+| 11 | r2 | `repeat-2.sql` | the same, 6 more | 9.6 s |
+| 12 | c9 | `controls-9.sql` | clean, `M_to_any_brokerage` | 5.2 s |
 
 Hosted test database only, with 20270101100000 and 20270105100000 applied and nothing at or above 20270109100000. Each is one call that ends in
 `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means something was committed: stop. Limits: statement 25 s,
@@ -59,10 +67,23 @@ transaction 30 s, lock wait 3 s; no unit starts after 20 s.
 1. `gen.py check`, then `gen.py sends` for the md5 of every file.
 2. Send the pre-check. **Stop rule: send nothing more unless it says `ok` and `changes_last_7_days` is 0.** Two checks count the whole
    database. The calls refuse too: a change of the last 7 days ends them with `FIXTURE no change of the switch ... failed`.
-3. Send s0, save the answer; `gen.py judge answers.txt s0` must say OK. If 12 times its slowest unit (`unit_ms`) is over 18 s, stop.
-4. Send c1 into the same file. Read `unit_ms` again: if 12 times c1's slowest unit is over 18 s, stop before c5 and c6 and split them.
-5. Send c2 to c7 one at a time. Judge after every file, `gen.py judge answers.txt <call>`: anything but OK is a stop. At the end `gen.py judge
-   answers.txt` must exit 0.
+3. Send one file at a time, append its answer to one file and judge it before the next: `gen.py judge answers.txt <call>`. Anything but OK is a
+   stop. The judge also applies the time rule below and names the next call.
+4. At the end `gen.py judge answers.txt` must exit 0: it also wants all 12 repeated runs together, on 12 different fixtures.
+
+**Time rule** (the next call's units, each as slow as the slowest seen, within 18 s; the statement limit is 25 s):
+
+- after `s0`: stop if its slowest unit is over **2550 ms** (next: `c1`, 7 units)
+- after `c1`: stop if its slowest unit is over **2550 ms** (next: `c2`, 7 units)
+- after `c2`: stop if its slowest unit is over **2550 ms** (next: `c3`, 7 units)
+- after `c3`: stop if its slowest unit is over **2550 ms** (next: `c4`, 7 units)
+- after `c4`: stop if its slowest unit is over **2550 ms** (next: `c5`, 7 units)
+- after `c5`: stop if its slowest unit is over **2550 ms** (next: `c6`, 7 units)
+- after `c6`: stop if its slowest unit is over **2550 ms** (next: `c7`, 7 units)
+- after `c7`: stop if its slowest unit is over **3000 ms** (next: `c8`, 6 units)
+- after `c8`: stop if its slowest unit is over **3000 ms** (next: `r1`, 6 units)
+- after `r1`: stop if its slowest unit is over **3000 ms** (next: `r2`, 6 units)
+- after `r2`: stop if its slowest unit is over **9000 ms** (next: `c9`, 2 units)
 
 ### The order of the claim, and how the kit reads it
 
@@ -78,7 +99,11 @@ notice ids. `mine` now keeps the order, the order checks read the claim's own an
 
 - `C_fair_sent_early`, `C_order_exact`: one notice of a brokerage against 201 older ones of another.
 - `C_fair_sweep`: one against 1, 2, 3, 20 and 21; older, at the same time, newer; the others at one time or a second apart (30 cases).
-- c7 runs the clean unit 12 times, each with new random ids. The judge wants every order-dependent check in 12 of 12 and prints each run's position.
+- These three run in every clean unit and in every repeated run. r1 and r2 run the clean unit 12 times, each with new random ids. The judge wants every
+  order-dependent check in all of them and prints each run's position.
+- A mutation unit leaves out the 30 cases (`C_fair_sweep`) unless it is in `SWEPT` (`harness.py`): the mutations of the order or of the choice of rows, and
+  the others that turn the cases red. `gen.py selftest` runs the 30 cases offline for every mutation of the claim and of the recipients
+  statement and fails when one that turns them red leaves them out. The rest change no text the cases run.
 - Each unit answers `order` (the whole hand-out: brokerage, turn, seconds before now, person, notice), `place` and `sweep` (positions).
 
 **Limits of the offline model.** It runs the recipients statement and the claim's choice and order of rows. It does not run the kit's own helpers, so it
