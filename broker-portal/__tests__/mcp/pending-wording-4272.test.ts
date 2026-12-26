@@ -292,8 +292,8 @@ describe('the pending-wording registry', () => {
     ['move_email_subject', 'Keepr Cloud moved to another computer'],
     ['move_email_moved', 'On {when}, Keepr Cloud on your account started saving from a different computer.'],
     ['move_email_if_you', 'If you chose this, you do not need to do anything.'],
-    // BACKLOG-4294 K9-5: approved by the lane on 2026-12-26 (pm_comments 098b5947)
-    ['move_email_nothing_deleted', 'Nothing was deleted. To remove what your other computer saved online, open Settings, Keepr Cloud on the computer you use now.'],
+    // BACKLOG-4294 K9-5: approved by the lane on 2026-12-26 (pm_comments 098b5947, amended per SR 39889fc4 W1)
+    ['move_email_nothing_deleted', 'The move deleted nothing. If you made it and want to remove what your other computer saved online, open Settings, Keepr Cloud on the computer that saves now.'],
     ['move_email_if_not_you', 'If you did not, contact Keepr support now.'],
     ['notice_late', 'This notice is late: it could not be sent when it happened.'],
     // BACKLOG-4284 T-1..T-8: approved by the owner on 2026-12-23 (q21)

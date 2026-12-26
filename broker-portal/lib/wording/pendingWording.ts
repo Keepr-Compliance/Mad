@@ -300,11 +300,11 @@ export const PENDING_WORDING: {
     text: 'If you did not, contact Keepr support now.',
     approved: true,
   },
-  // BACKLOG-4294: approved by the lane under the owner's delegation of wording, 2026-12-26 (pm_comments 098b5947)
+  // BACKLOG-4294: approved by the lane under the owner's delegation of wording, 2026-12-26 (pm_comments 098b5947, amended per SR 39889fc4 W1)
   move_email_nothing_deleted: {
     id: 'K9-5',
     servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (fourth line)',
-    text: 'Nothing was deleted. To remove what your other computer saved online, open Settings, Keepr Cloud on the computer you use now.',
+    text: 'The move deleted nothing. If you made it and want to remove what your other computer saved online, open Settings, Keepr Cloud on the computer that saves now.',
     approved: true,
   },
   // BACKLOG-4268: the first line of a security notice e-mail built more than 30 minutes after the event
