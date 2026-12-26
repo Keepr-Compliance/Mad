@@ -21,7 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 MIGDIR = os.path.join(REPO, 'supabase', 'migrations')
-LAST = '20270105100000'
+LAST = '20270106100000'
 SESSION = 'postgres'
 
 
@@ -277,7 +277,7 @@ FOLDERS = ['backlog-4236', 'backlog-4238', 'backlog-4243', 'backlog-4244', 'back
            'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req', 'backlog-4271-s3a',
            'backlog-4271-s3a-vol', 'backlog-4268', 'backlog-4257-prod', 'backlog-4272-held-prod', 'backlog-4272-rehearsal', 'backlog-4284',
            'backlog-4271-sw', 'backlog-4276', 'backlog-4276-tc', 'backlog-4276-term', 'backlog-4275', 'backlog-4275-trim', 'backlog-4271-idx', 'backlog-4271-chunk', 'backlog-4295',
-           'backlog-4293-p2b', 'backlog-4297-p2']
+           'backlog-4293-p2b', 'backlog-4297-p2', 'backlog-4294']
 
 # Fragments: .sql files of a listed folder that are never sent alone. Each is composed, byte for byte, into the texts
 # named here, inside ONE `SET ROLE <role>;` ... `RESET ROLE;` block; read alone it would run as the session user. Each

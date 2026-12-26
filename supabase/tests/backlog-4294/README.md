@@ -1,0 +1,252 @@
+# BACKLOG-4294 phase 1 kit: history of deal details and people (off by default)
+
+`gen.py` writes the migration `supabase/migrations/20270106100000_backlog_4294_deal_history.sql` and every `.sql` file here
+from `migration.py` (the texts) and `harness.py` (the calls and mutations). Do not hand-edit them.
+
+**State.** The seven rolled-back calls ran on the hosted test database on 2026-12-26, from commit 0ab3a0af8: 59 units (7 clean, 52
+mutations), every file judged on its own and all together, green on first contact; the database was as before afterwards. The
+slowest unit took 1637 ms, in c2. 11 times that is 18.0 s against the 20 s rule below: there is room, but not much. So a re-send
+after any change of a text measures again, and c2 is split if it is over. Not run there: the two-session files, `variant.py`.
+
+| File | What it is |
+|---|---|
+| `payloads.json` | what the desktop's real projection sends; written with `UPDATE_4294_PAYLOADS=1` and checked by `electron/services/cloudSync/__tests__/cloudSyncDealParts-4294.test.ts` |
+| `../../contracts/cloud-deal-parts-v1.json` | which stored fields change together (a part) |
+| `harness-4294-*.sql` | the seven rolled-back calls |
+| `race-4294-*.sql` | the two-session files (not part of the sitting) |
+| `apply-`, `postcheck-`, `rollback-20270106100000.sql` | apply, read-only check after it, undo |
+| `scope.py` | the collision scan that `check` runs |
+| `variant.py` | makes the change for a "no" to question 3 |
+| `answers/` | the answers as the sender saves them |
+
+## What the migration does
+
+- A switch, `cloud_release_switches.deal_history`, false. While it is false, answers and stored rows are what they were.
+- While it is true, saving a deal or person again keeps the earlier value of each changed part in `cloud_deal_history`, and
+  `part_meta` on the row counts the revisions. Nothing is merged or refused, and the desktop's answers stay the same.
+- Nothing reads the history yet. No screen, function or API role can see it.
+- A person whose details become withheld loses the stored identity values at once, whatever the switch says: on this deal and on
+  every other deal of the owner with the same contact (`local_contact_id`), deals the person was removed from included, because
+  the desktop sends only people who are still on a deal.
+- **Withheld rule:** a contact is withheld for the owner from a save that says so, on any deal, until a later save of the same
+  contact says otherwise; removing a person changes nothing. A copy made while the contact is withheld is masked from the start.
+  A removed row still counts as withheld, and never as the proof that it is over (a removal writes `updated_at` too), so in doubt
+  the values stay hidden. People without a `local_contact_id` are never taken for one another; the desktop always sends one.
+  Limit: when the contact is on no live deal at the moment the link to Google Contacts appears, nothing is sent, and the copy of
+  the removal stays until its 30 days are over. The restore rule below covers that case.
+- **Restore rule:** a removed person's name, company, emails and phones come back only from a save by the collecting computer that
+  says the person is not withheld; never from the history alone. In this phase that save is the only way back. A later phase that
+  lets someone restore a person elsewhere must bring the person back without those four until that save arrives.
+- **Rule for later, `updated_at`:** "a later save" is read from `cloud_deal_parties.updated_at`. Today only the collecting
+  computer's save and a removal write it. An edit made anywhere else must not write that column, or a column of its own must be
+  added and read here first; otherwise the edit of a role or a note would end the hiding of a withheld contact.
+- The history of a deal goes with the deal (ON DELETE CASCADE): turning Keepr Cloud off and "delete for good" erase it.
+- Daily at 04:13 UTC (`cloud-deal-history-purge`): copies of removed people after 30 days; every row of a person removed more
+  than 30 days ago; other rows after 30 days, except the last 50 of a deal or person (the todo history's rule: migration
+  20261118110000, lines 1323 to 1326). So the last 50 changes of a deal or person that is still there never expire by age.
+  Each delete takes its rows in id order and leaves a row another session holds for the next day.
+
+## Parts of a person
+
+`name`, `company`, `emails` and `phones` are four parts, each with its own revision and history rows, because the latest change
+wins per field. `contact` is the fifth: what only the computer sets (contact id, source, deleted, reason, withheld). All five are
+hidden and erased together when a person's details become withheld.
+
+## This phase records, it does not arbitrate
+
+Nothing here decides by time: only the collecting computer writes. The two clocks kept are named for what they are:
+- `received_at` (in `part_meta` and in the history): the server's clock when the save arrived.
+- `source_updated_at` (history only): the computer's clock for the last change of the whole row, any field; NULL for people,
+  whose rows are sent without it.
+
+Neither is the time a field was edited. A later phase that has to pick the latest of two edits must store that time itself.
+
+## Revisions, and the switch turned off and on
+
+While `deal_history` is off nothing is counted and no row differs from today. So that a revision given out earlier can never
+pass as current afterwards, `part_meta._row` holds `version` (the row's own version up to which revisions were counted; it
+rises on every save, switch on or off) and `floor`.
+
+- Current revision of a part = the greater of its `rev` (absent: 1) and `floor`, **only while `_row.version` equals the row's
+  version**. Otherwise, and when `_row` is absent, it is unknown: no base revision may be accepted as current.
+- Saved while off: the versions differ, so every revision of that row is unknown. Not saved while off: the values did not
+  change, and the revisions stay valid.
+- The first save after it is on again raises `floor` above every revision that row ever had, for every part.
+
+A row has no `_row` until its first save after `deal_history` is on (a new row: its second save). A later phase that hands out
+revisions must write it first for such a row.
+
+**Rule for later:** a switch that lets deals or people be edited elsewhere (`deal_edits`) must require `deal_history`, because
+revisions are counted only while it is on.
+
+`outcome` also allows `lost` (an edit that did not win) and `held` (a value sent back from a deal that may not change); nothing
+writes them yet. `added` is allowed for later phases; phase 1 never writes it. They are allowed now because adding one later means replacing the CHECK (the whole table is read again under an
+exclusive lock) whose value list the cumulative production post-check holds as a must. An operation id is NOT here: a nullable
+column can be added later without rewriting the table.
+
+## If this version is no longer the newest
+
+The version comes from the block 20270106 reserved for this item. The pre-check refuses when 20270106100000 **or any later
+version** is in the ledger. If another block's migration reaches the test database first, renumber this one above every applied
+version before it is applied anywhere: change `V` and `RANGE_END` in `migration.py`, the path in the jest suite and in
+`broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send s0 to c6 again.
+
+## Question 3, answered yes
+
+**Decided by the owner on 2026-12-26 (decision 2 = A): the copy of a removed person stays 30 days. The migration stays as built.**
+The two noes below were not taken; they are kept as written in case the question comes back before the migration is applied
+anywhere. After that, a change needs a new migration.
+
+Question 3: may a removed person's details stay online for 30 days, so that a removal can be undone? This is built as yes, in
+one piece marked `REMOVED-PERSON` in the migration. **What is kept as built, with the switch on:** the copy made at the removal,
+and the earlier values of that person (an old phone number, an old note); both go 30 days after the removal.
+
+### If the answer to question 3 is no
+
+There are two different noes. `variant.py` makes either change to the kit's sources; it stops when a place does not match exactly
+once. Only before the migration is applied anywhere:
+
+1. `python3 -I variant.py copy` or `python3 -I variant.py trace`, then `gen.py`, `gen.py check`, `gen.py selftest`. To try it
+   first, give it a folder that holds a copy of the repository's `supabase` folder: `variant.py copy <folder>`.
+2. By hand: this README (this section, the bullets that speak of the copy, the call table), and the md5s in the tracker.
+3. The jest suites that read the kit, then send s0 to c6 again.
+
+Both were run on a copy when this was written: files written, `check` and `selftest` green. Neither has run on PostgreSQL.
+
+#### "No copy" (`copy`): no values are kept at the removal; earlier values stay up to 30 days after it
+
+- `cloud_tombstone` stays replaced. The history says that the person was removed, and when, with no value (`old_value` NULL). The
+  revisions go on being counted, so nothing else about them changes.
+- The mask for a withheld contact and the erase of copies go: they had only copies to act on. The erase of changed values stays.
+- Checks that go: `C_withheld_then_removed`, `C_withheld_gone`, `C_withheld_third_deal`, `C_withheld_lifted`, `C_null_contact`.
+  `C_removed_copy` then asks for a row without values. `C_removed_row_cleared` with `M_removed_not_cleared` stays.
+- Mutations that go, because nothing is left for them to turn red: `M_copy_after_clear`, `M_withheld_copy_kept`,
+  `M_withheld_copy_this_deal`, `M_withheld_elsewhere_ignored`, `M_withheld_live_only`, `M_withheld_never_lifts`,
+  `M_lifted_by_removal`, `M_null_contact_masked`, `M_null_contact_erased`, `M_restore_from_copy`. `C_restore_withheld` is then
+  turned red by `M_withheld_kept`.
+
+#### "No trace" (`trace`): neither the copy nor any earlier value of a removed person
+
+- All of the above, and the marked block first deletes the history of that person on that deal, whatever the switch says. With the
+  switch on, what is left is one row that says a person was removed, and when; it names nobody, and goes after 30 days.
+- The same contact's values on deals it is still on are not affected.
+- New: `C_removed_no_trace` (it replaces `C_removed_copy`), turned red by `M_trace_kept` and `M_no_copy`. `C_restore_withheld` goes:
+  nothing is kept that a restore could read. `C_withheld_other_deal` then uses a second deal the contact is still on.
+
+## Controls
+
+| Order | File | Units |
+|---|---|---|
+| 1 | `harness-4294-s0-structure.sql` | clean, 1 mutation |
+| 2 | `harness-4294-controls-1.sql` | clean, 10 mutations (deals, answers) |
+| 3 | `harness-4294-controls-2.sql` | clean, 9 mutations (people, erasure) |
+| 4 | `harness-4294-controls-3.sql` | clean, 10 mutations (purge, access, rollback) |
+| 5 | `harness-4294-controls-4.sql` | clean, 6 mutations (parts of a person, revisions) |
+| 6 | `harness-4294-controls-5.sql` | clean, 6 mutations (removals counted, outcomes, the id sequence, first saves) |
+| 7 | `harness-4294-controls-6.sql` | clean, 10 mutations (one contact on several deals, restore) |
+
+For the hosted test database only: every file refuses elsewhere. Each is one call ending in `RAISE EXCEPTION 'CONTROLS-ANSWER
+<json>'`, so nothing persists. Limits: 25 s per statement (all units of a call are one statement), lock_timeout 3 s.
+
+1. `python3 -I supabase/tests/backlog-4294/gen.py check`, then `gen.py sends` for the md5 of every file.
+2. Send s0 and save the answer as received. `gen.py judge answers.txt s0` must print `s0: structure OK`. Otherwise stop.
+3. s0 prints `unit_ms`. If 11 times its slowest unit (no call has more than 11 units) is over 20 s, do not send c1 to c6 as they
+   are. s0 has only 2 units: read `unit_ms` of c1 as well, and go on only if 11 times the slowest unit seen so far is under 20 s.
+4. Send c1 to c6 one at a time, all answers in one file. After each, `gen.py judge answers.txt cN` for that call alone; after the
+   last, `gen.py judge answers.txt` must exit 0. (Before all are in, that form prints `cN: no answer` for the missing ones.)
+
+**Is each mutation in effect?** Every unit answers `units.<name>.live`, read from the database after its statements ran: the md5 of
+the five live function bodies, what the API roles may do with the table (`table`), its id sequence (`sequence`) and the internal
+functions (`execute`), the `delete_rule` of the link to the deal, the `outcomes` CHECK, and the md5 of the `rollback` the unit
+runs. The judge computes from the mutation's own text what each of these must be, and refuses any other value; when it is the
+committed one it says `THE MUTATION IS NOT IN EFFECT`. So a mutation that stays green is either not in effect (the judge says so)
+or not seen by its check.
+
+Every call is expected to answer with an error (HTTP 400). HTTP 200 means something was committed: stop and report.
+
+### What was run offline
+
+`gen.py model` ports the five functions to Python, taking its behaviour from the SQL text, so a mutated statement gives a mutated
+model. It is not PostgreSQL. `selftest` fails unless the committed text is green and each mutation turns its named checks red.
+
+| Checks | Mutation run offline |
+|---|---|
+| `C_off_same`, `C_off_no_history`, `C_on_same`, all `C_deal_*`, `C_people_*`, `C_removed_*`, `C_restored_*`, `C_withheld_*`, `C_purge_*`, `C_owner_guard`, `C_phone_alone`, `C_no_false_gap`, `C_gap_*`, `C_never_added`, `C_restore_withheld`, `C_null_contact` | yes, red |
+| `C_outcomes`, `C_no_api_role`, `C_turn_off_erases`, `C_delete_for_good_erases`, `C_rb_refuses_on`, `C_rb_refuses_rows` | no: **decided only on the database** (run there on 2026-12-26: green, each mutation red) |
+| the purge's id order with SKIP LOCKED, and the erase's id order | text rules only (one planted, red); that no deadlock is left is **database only**, no two-session file is written for it |
+| the lock order | the text rule in `check` was run (red); the deadlock itself is decided only by the two-session files |
+
+`check` also reads every PL/pgSQL body (`scope.py`): no variable or parameter may carry the name of a table alias, or of an
+unqualified column of a table that its statement reads. Only a real run shows such a fault otherwise.
+
+Two things the runs showed:
+- A repeated save is kept quiet twice: by the `unchanged` branch and by the comparison. Removing either one alone leaves
+  `C_deal_repeat_none` green, so `M_repeat_writes` removes both.
+- The withheld erasure asks for the owner twice (the history row and the person's row). Either one alone keeps another owner's
+  rows, so `M_withheld_any_owner` removes both.
+
+### Checks without their own mutation
+
+`T_applied` and `T_script_ran` prove the unit ran at all; `live` proves what it ran on. `C_rerun_refused` and `C_rb_runs` go through the pre-checks and
+post-checks written into the migration and the rollback.
+
+## Locks and tables written
+
+Everything below is rolled back.
+
+- **Table locks, per unit:** the migration's ALTER TABLEs take ACCESS EXCLUSIVE on `cloud_release_switches`, `cloud_deals` and
+  `cloud_deal_parties` until the unit is undone. During that time every Keepr Cloud save and every AI-app or web read of deals on
+  that database waits. Nothing is rewritten or scanned. Measured on 2026-12-26: whole units of up to
+  1.6 s and calls of 2.6 to 11.7 s, with short gaps between units; the locks are held for less than the unit.
+- `auth.users` gets only row writes (the fixture people). No table lock on it.
+- Row locks for the whole call: the row of `mcp_settings`, and the shared `mcp_rate_counters` row of app registrations.
+- Inserted, updated or deleted by the calls themselves: `auth.users`, `users`, `organizations`, `organization_plans`,
+  `organization_members`, `mcp_settings`, `mcp_rate_counters`, `cloud_release_switches`, `cloud_deal_parties`, `cloud_deal_history`.
+- Named in the embedded function texts (written only through those functions): `cloud_deals`, `cloud_messages`,
+  `cloud_message_links`, `cloud_message_files`.
+- Through other product functions: `mcp_oauth_clients`, `member_addons`, `cloud_autosave_settings`, `cloud_todo_feed_head`,
+  `cloud_todo_history`, `cloud_todo_ops`, `cloud_removed_installs`, `cloud_off_purges`, `cloud_file_purges`, `cloud_blobs`.
+- `cron.job` (one row per unit) and `supabase_migrations.schema_migrations` (a DELETE of 0 rows by the rollback).
+
+A real apply holds the same three table locks once, until its commit.
+
+## Apply
+
+Read the ledger first: `apply-20270106100000.sql` refuses when 20270106100000 or any later version is in it. Send the file as ONE
+call: it holds no BEGIN or COMMIT, so only one call makes it one transaction. Then, in this order:
+
+1. `postcheck-20270106100000.sql` of this folder: `all_ok` true, `failed` empty.
+2. The cumulative files (last section), before any other migration.
+3. Read the live switch and the table; the post-check files read only the column and its default:
+   `SELECT w.deal_history FROM public.cloud_release_switches w;` must be `false`, and
+   `SELECT count(*) FROM public.cloud_deal_history;` must be 0.
+
+## Two sessions
+
+`race-4294-a-people.sql` and `race-4294-b-todo.sql` show that saving a person and sending a todo change for the same deal do not
+deadlock. **They must run before the switch is turned on.** They need:
+- the migration applied (committed) on the test database;
+- a committed live deal with a live person, both saved at least once, of an entitled account with Keepr Cloud on, whose active
+  computer is the one that saved the deal. Without one both files answer `no committed deal with a person on an active computer`
+  and prove nothing; on 2026-12-26 the test database held no cloud deal;
+- two sessions, B two seconds after A, and their own before-note.
+
+## Rollback
+
+`rollback-20270106100000.sql` puts the three functions back byte for byte and drops the rest. It refuses while the switch is on,
+and while history rows exist unless their exact number is acknowledged in the same call:
+`SET LOCAL keepr.rollback_4294_ack_history_rows = '<n>';`. The rows are lost, on purpose: a copy set aside would keep people's
+details where turning Keepr Cloud off could not erase them.
+
+**Run it only while 20270106100000 is the highest version in the ledger: read the ledger first.** The file itself refuses later
+versions only up to 20270106190000. A later migration would not stop it, and the apply file could then never fill the gap, because
+it refuses any later version.
+
+## Not in this kit
+
+The release list and any desktop change.
+
+The cumulative stage is in `../backlog-4263-prod/`: after the apply and this folder's post-check, `postcheck-20270106100000.sql`, then
+`postcheck-final-4294p1.sql` (the state through this version). After a rollback of this version alone the matching final is
+`postcheck-final-4297p2.sql`. If the migration text changes before its first apply (`variant.py`), run that folder's `gen.py`, then
+`../backlog-4271-m2/gen.py`, then `../backlog-4263-sync2-t/gen.py`.

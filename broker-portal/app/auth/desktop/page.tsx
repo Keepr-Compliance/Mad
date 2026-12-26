@@ -19,7 +19,7 @@ import {
   markArrivedFromDesktop,
   notePurpose,
 } from '@/lib/desktop-handoff';
-import { signInErrorFromHash } from '@/lib/auth/failedSignIn';
+import { messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { signOutLocal } from '@/lib/auth/signOutLocal';
 
 // Error messages for auth failure states
@@ -56,7 +56,7 @@ function DesktopLoginForm() {
 
   // Get error from URL params (set by auth callback)
   const urlError = searchParams.get('error');
-  const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
+  const displayError = error || hashError || messageForCode(ERROR_MESSAGES, urlError);
 
   const handleOAuthLogin = async (provider: 'google' | 'azure') => {
     // Dynamic import to avoid SSR issues

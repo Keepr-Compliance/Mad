@@ -4,7 +4,7 @@
 `check` fails when this harness and the finals differ.
 
 `harness-4276-term.sql` is one `DO` block that ends in `RAISE`, so nothing is kept. It evaluates the term of
-`postcheck-final-4297p2.sql` (new) and of `postcheck-final-4276tc.sql` (old), copied from those files, on four states:
+`postcheck-final-4294p1.sql` (new) and of `postcheck-final-4276tc.sql` (old), copied from those files, on four states:
 
 | Arm | New term | Old term |
 |---|---|---|

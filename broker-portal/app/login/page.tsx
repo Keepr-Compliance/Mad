@@ -13,7 +13,7 @@ import { Alert, Spinner } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
 import { Loader2, XCircle } from 'lucide-react';
 import { BROKERAGE_SUSPENDED_ERROR } from '@/lib/auth/orgSuspension';
-import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, signInErrorFromHash } from '@/lib/auth/failedSignIn';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { useStillSignedIn } from '@/lib/auth/useStillSignedIn';
 import { TOUCH_LINK } from '@/components/billing/touch';
 
@@ -153,7 +153,7 @@ function LoginForm() {
   // Get error from URL params (set by auth callback)
   const urlError = searchParams.get('error');
   const signedIn = useStillSignedIn(isFailedSignIn(urlError));
-  const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
+  const displayError = error || hashError || messageForCode(ERROR_MESSAGES, urlError);
 
   const handleOAuthLogin = async (provider: 'google' | 'azure') => {
     // Dynamic import to avoid SSR issues
