@@ -3,12 +3,20 @@
 `gen.py` writes the migration `supabase/migrations/20270108100000_backlog_4294_move_keeps_messages.sql` and every `.sql` file
 here, from `migration.py` (the texts) and `harness.py` (the calls and mutations). Do not hand-edit them.
 
-**State of the evidence.** The five calls ran on the hosted test database on 2026-12-26, 00:42 to 00:44 UTC, at commit a6cc169eb, each
-rolled back; the judge answered `BACKLOG-4294 phase 2 controls: OK` (tracker row 6e1a5d24 in pm_comments). The results are under "Two
-barriers". The ledger ended at 20270105100000 then. 20270106100000 (deal history) has been applied there since: it replaces two functions the
-fixture calls (`cloud_upsert_deal`, `cloud_tombstone`), whose answers stay the same while its switch is off, and nothing that this
-migration replaces, pins or reads by name. Send the calls again on that state before the apply. A first version (e9cd7b325, 2026-12-25) had four control lines that did not prove what they named. The migration is not
-applied anywhere yet.
+**State.** Tracker rows are in pm_comments on BACKLOG-4294.
+
+| When (UTC) | On the hosted test database | Result |
+|---|---|---|
+| 2026-12-26 00:42 | the five calls, rolled back; ledger ending 20270105100000 | `BACKLOG-4294 phase 2 controls: OK` (6e1a5d24) |
+| 2026-12-26 03:32 | the same five files; ledger ending 20270106100000 | OK; 43 units, 1,553 fields, no difference from the first (3754c041) |
+| 2026-12-26 03:37 | `apply-20270108100000.sql`, one send | applied; the four reads under "After an apply" as expected (c2d8ba4c) |
+
+The migration text is **frozen** at md5 480d00dc0b1474153d6ae469cbc210ad: no byte of it changes any more. It is not applied in production.
+
+**The calls are sent BEFORE the apply, never after.** Once 20270108100000 is in a ledger, the fixture and the migration's pre-check
+refuse, on any database. On the test database they can no longer be sent.
+
+A first version of the calls (e9cd7b325, 2026-12-25) had four control lines that did not prove what they named; see "Two barriers".
 
 ## What the migration does
 
@@ -30,12 +38,11 @@ that does nothing; its present body is that of 20270103100000, which lists peopl
 of rows removed for another reason; turning Keepr Cloud off. No edge function is deployed: the job already ends a person's
 round on `not_applicable` (`supabase/functions/cloud-blob-erase/handler.ts:260-267`, checked by `gen.py check`).
 
-## If this version is no longer the newest
+## Order of versions
 
-The version comes from the block 20270108 reserved for this item. The pre-check needs 20270102100000 in the ledger and refuses
-when 20270108100000 **or any later version** is there. If a later block reaches the test database first, renumber this one above
-every applied version before it is applied anywhere: change `V` in `migration.py` and the path in
-`broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts`, delete the old files, run `gen.py`, and send the calls again.
+The pre-check needs 20270102100000 in the ledger and refuses when 20270108100000 **or any later version** is there. The version is
+applied on the test database, so it is not renumbered: on any other database it goes in before every later version, and after
+20270103100000, 20270105100000 and 20270106100000, whose own pre-checks refuse once it is there.
 
 The read-only post-check and the calls hold the exact list of functions that name the active computer (`NAMES_ACTIVE`). If a
 migration that lands earlier adds one more, they go red: read the new function, then add its name. The migration itself checks
@@ -229,22 +236,48 @@ post-checks written into the migration and the rollback. `C_delete_copy` states 
   `cloud_computer_move_notices`, `cloud_removed_installs`, `cloud_todo_feed_head`, `cloud_todo_history`, `cloud_file_purges`.
 - `supabase_migrations.schema_migrations`: a DELETE of 0 rows by the rollback.
 
+## After an apply: what to read, in this order
+
+One send of `apply-20270108100000.sql`; a second send is refused by the pre-check and changes nothing. If the answer is lost, read the
+ledger once before anything else. Then, all read-only:
+
+1. `postcheck-20270108100000.sql` in this folder: one row, `all_ok` true, 26 checks, `failed` {}. Bodies, owners, grants, the exact list
+   of functions that name the active computer, the ledger row.
+2. `../backlog-4263-prod/postcheck-20270108100000.sql`: `postcheck` ok, `report_only` empty. The same facts from a second, independent
+   file, and who may call the AI functions.
+3. `../backlog-4263-prod/postcheck-final-4294p2.sql`: `postcheck` ok, `report_only` equal to what `postcheck-final-4294p1.sql` printed on the
+   same database before this version. (On the test database that is one line, about the grants of `submission_checklist_items` for
+   service_role; production has to be compared with its own earlier output.) Nothing else moved, the policies and the readers' role
+   included. A failure is an error that names the term, not a row.
+4. Own reads:
+   - the ledger ends at 20270108100000, `backlog_4294_move_keeps_messages`, with one row more than before;
+   - the bodies read 2a9eb470 (`_mcp_r_list_deal_messages`), 3546b576 (`_mcp_r_get_message`), 677ecc55 (`cloud_blob_erase_scrub`);
+   - `mcp_reader` does not skip row security;
+   - 0 live runs in `cloud_blob_erase_runs`, and the job's mode, read as its setting, is a dry run;
+   - `cloud_release_switches.deal_history` is what it was before;
+   - 0 waiting locks.
+
+A red in step 2 or 3 with step 1 all_ok is a stop, not a reason to roll back: read the term it names first.
+
 ## Rollback
 
-`rollback-20270108100000.sql` puts the three functions back byte for byte. It refuses, and changes nothing, when any live run of
-the erase job is on record: the earlier body would remove messages at the job's next run. Such rows are kept for 30 days, and
-setting the job to a dry run does not remove them, so after the job has been live this rollback stays closed for that time. A
-later version in the ledger, or a changed body, refuses too.
+`rollback-20270108100000.sql` puts the three functions back byte for byte. It deletes no message. Messages saved from a computer that
+is not the active one are then not answered again.
 
-Steps:
+**Only when all three hold:**
 
-1. **Read the job's mode first; it must be a dry run.** The rollback sees only runs on record. If the job is already set live and
-   has not run live yet, the rollback passes, and the next run removes messages with the earlier body. The mode is the edge
-   function's setting `CLOUD_BLOB_ERASE_MODE` (live only when it is exactly `live`); the newest rows of `cloud_blob_erase_runs` show the
-   mode it last ran in, which is not the same thing. If it is live: set it to a dry run, wait for a `dry_run` row newer than the
-   change, then go on.
-2. Send the file outside minutes 20 to 26 of the hour.
-3. Keep the job a dry run for as long as the earlier bodies are in place.
+1. 20270108100000 is the highest version in the ledger. (The file refuses otherwise.)
+2. The erase job's mode has been **read** and is a dry run. The file does not check this: it sees only runs on record, so with the job
+   already set live and no live run yet it would pass. The mode is the edge function's setting `CLOUD_BLOB_ERASE_MODE` (live only when it
+   is exactly `live`); the newest rows of `cloud_blob_erase_runs` show the mode it last ran in, which is not the same thing. If it is
+   live: set it to a dry run, wait for a `dry_run` row newer than the change, then go on.
+3. No live run is on record. (The file refuses otherwise.) Such rows are kept for 30 days, and setting the job to a dry run does not
+   remove them: after the job has been live, this rollback stays closed for that time.
+
+**After it, the job must stay a dry run for as long as the earlier bodies are in place.** A live run would erase the emails, texts and
+files saved from every computer that is not the active one, with the earlier body of `cloud_blob_erase_scrub`.
+
+Send it outside minutes 20 to 26 of the hour. A changed body refuses too.
 
 ## Not in this kit
 
