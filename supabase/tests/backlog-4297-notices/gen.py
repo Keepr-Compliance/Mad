@@ -64,6 +64,15 @@ def static_problems(files):
             bad.append(f'{p}: locks or writes auth.users')
     # a check must answer red on any input, never raise: jsonb_object_keys and jsonb_array_* raise on a scalar. Keys go through pg_temp.keys, and
     # arrays only come from pg_temp.mine, which always answers one
+    # a list built without an order comes in any order: every aggregate that builds one says its order
+    for p, t in files.items():
+        for m in re.finditer(r'\b(jsonb_agg|json_agg|array_agg|string_agg)\(', t):
+            depth, i = 1, m.end()
+            while depth:
+                depth += {'(': 1, ')': -1}.get(t[i], 0)
+                i += 1
+            if 'ORDER BY' not in t[m.end():i]:
+                bad.append(f'{p}: {m.group(0)}...) without ORDER BY: {t[m.start():i][:80]}')
     raw = 'jsonb_object_keys(' in H.BODY
     for m in re.finditer(r'jsonb_array_(?:elements|length)\((\w+)', H.BODY):
         raw |= m.group(1) != 'pg_temp' and re.findall(rf'(?<!\w){m.group(1)} := (\S+?)\(', H.BODY[:m.start()])[-1:] != ['pg_temp.mine']
@@ -104,11 +113,11 @@ def static_problems(files):
 
 def in_effect(u, got):
     """what was really in place while the unit ran: exactly the committed state, plus exactly what the mutation changes"""
-    want, live, ran = H.EXPECT[u], got.get('live'), got.get('ran_as')
+    want, live, ran = H.EXPECT.get(u, H.CLEAN_LIVE), got.get('live'), got.get('ran_as')
     if not isinstance(live, dict):
         return [f'does not say what was in place (live is {str(live)[:80]})']
     out = [f'NOT IN EFFECT: {k} is {str(live.get(k))[:80]!r}, must be {v!r}' for k, v in want.items() if live.get(k) != v] + [f'live names {k}, which nothing expects' for k in live if k not in want]
-    if u != 'clean' and got.get('differs') != sorted(H.changes(u)):
+    if u in H.MUT and got.get('differs') != sorted(H.changes(u)):
         out.append(f"differs from the clean unit in {got.get('differs')}, must be {sorted(H.changes(u))}")
     if ran != H.RAN_AS:
         out.append(f'ran as {ran}, must be {H.RAN_AS}')
@@ -133,25 +142,41 @@ def judge(text, only=None):
             bad.append(f"{meta['call']}: answered twice")
         calls[meta['call']] = a['units']
         for u, got in a['units'].items():
-            if isinstance(got, dict) and u != 'clean':
+            if isinstance(got, dict) and 'place' in got:
+                lines.append(f"{meta['call']} {u}: run {got.get('run')}, OX's notice handed out as number {got['place']}; in the sweep {json.dumps(got.get('sweep'))}")
+            if isinstance(got, dict) and u in H.MUT:
+                more = [c for c in H.CHECKS if got.get(c) != 'PASS' and c not in H.MUT[u][1]]
+                lines.append(f"{meta['call']} {u}: also red {', '.join(more) or '-'}")
+            if isinstance(got, dict) and u in H.MUT:
                 lines.append(f"{meta['call']} {u}: differs {json.dumps(got.get('differs'))} " + ' '.join(str((got.get('live') or {}).get(k))[:40] for k in got.get('differs') or []))
         lines.append(f"{meta['call']}: total_s {meta.get('total_s')}; unit_ms {json.dumps(meta.get('unit_ms'))}")
-    for call in [only] if only else H.CALLS:
+    for call in [only] if only else H.UNITS:
         if call not in calls:
             bad.append(f'{call}: no answer')
             continue
-        for u in ['clean'] + H.CALLS[call]:
+        for u in H.UNITS[call]:
             got = calls[call].get(u)
             if not isinstance(got, dict):
                 bad.append(f'{call} {u}: {str(got)[:300]}')
                 continue
             bad += [f'{call} {u}: {x}' for x in in_effect(u, got)]
-            if u == 'clean':
-                bad += [f'{call} clean: {c} {str(got.get(c, "missing"))[:300]}' for c in H.CHECKS if got.get(c) != 'PASS']
+            if u in ['clean'] + H.RUNS:
+                bad += [f'{call} {u}: {c} {str(got.get(c, "missing"))[:300]}' for c in H.CHECKS if got.get(c) != 'PASS']
             else:
                 if isinstance(H.MUT[u][0], str) and got.get('T_applied') != 'PASS':
                     bad.append(f"{call} {u}: did not apply ({str(got.get('T_applied'))[:200]})")
                 bad += [f'{call} {u}: {r} ' + ('missing' if r not in got else 'stayed green (not a control)') for r in H.MUT[u][1] if got.get(r, 'PASS') == 'PASS']
+                # any other check that is red: a problem, unless the table says why it may be (harness.py, ALSO)
+                bad += [f'{call} {u}: {c} is red and nothing says why it may be: {str(got.get(c, "missing"))[:200]}' for c in H.CHECKS if got.get(c) != 'PASS' and c not in H.may_be_red(u)]
+        if call == H.REPEAT:
+            runs = [g for g in (calls[call].get(u) for u in H.RUNS) if isinstance(g, dict)]
+            if len({g.get('run') for g in runs}) != len(H.RUNS):
+                bad.append(f'{call}: the runs did not each build their own fixture')
+            for c in H.ORDERED:
+                n = sum(g.get(c) == 'PASS' for g in runs)
+                lines.append(f'{call}: {c} {n} of {len(H.RUNS)}')
+                if n != len(H.RUNS):
+                    bad.append(f'{call}: {c} holds in {n} of {len(H.RUNS)} runs')
     return bad, lines
 
 
@@ -172,6 +197,7 @@ def plants():
             ('a write in the pre-check file', {**f, PRE_P: f[PRE_P] + 'DELETE FROM public.x;\n'}, 'not one read-only statement'),
             ('a post-check that only answers', sub(POST_P, '::integer::text END AS answer', '::text END AS answer'), 'does not raise'),
             ('a call that commits', {**f, c0: f[c0] + 'COMMIT;\n'}, 'may commit'), ('a longer limit', sub(c0, "transaction_timeout = '30s'", "transaction_timeout = '90s'"), 'time limits'),
+            ('a list built without an order (the helper as it was sent on 26 December)', sub(c0, 'jsonb_agg(x.v ORDER BY x.i)', 'jsonb_agg(x.v)'), 'without ORDER BY'),
             ('a variable that is also a table alias', sub(c0, 'i2 text; cnt bigint;', 'i2 text; n bigint; cnt bigint;'), 'alias'),
             ('a helper that is not there', sub(c0, 'CREATE FUNCTION pg_temp.due_now(', 'CREATE FUNCTION pg_temp.due_then('), 'pg_temp.due_now')]
 
@@ -191,6 +217,16 @@ def selftest(green_ok):
     say(model.identities(M.FN[Q]), 'offline, who made the change: display name, first and last name, none, 200 characters, no account')
     k = model.copies(M.FN)
     say(all(k.values()), f'offline, the copy of who made the change, per way a notice ends: {k}')
+    o = model.order_sweep(M.FN[C])
+    say(all(o.values()), f'offline, the order of the answer: 36 cases, 2 sets of random ids, 2 orders of writing: {o}')
+    # claims whose order is not determined, or not fair when times tie: refused
+    final, ranked = 'ORDER BY u.turn, u.changed_at, u.id', 'PARTITION BY a.organization_id ORDER BY x.changed_at, x.id'
+    for what, old, new in (('the answer ordered by the random id', final, 'ORDER BY u.id'), ('the answer without a unique last key', final, 'ORDER BY u.turn, u.changed_at'),
+                           ('time before turn', final, 'ORDER BY u.changed_at, u.turn, u.id'), ('the turn without a unique last key', ranked, 'PARTITION BY a.organization_id ORDER BY x.changed_at'),
+                           ('the choice of rows without the turn', 'ORDER BY r.turn, x.changed_at, x.id', 'ORDER BY x.changed_at, x.id')):
+        t = M.edit(M.FN[C], old, new, what)
+        o = model.order_sweep(t)
+        say(not all(o.values()), f'MUTATION APPLIED: {new}: refused offline ({what}) {o}')
     f = model.fair(M.FN[C])
     g = model.gaps(M.FN[C])
     say(all(g.values()), f'offline, changes without notices (9 cases) and deleted accounts (5 rows): {g}')
@@ -203,7 +239,7 @@ def selftest(green_ok):
         gone = [l for l in (M.MIGRATION if 'mig' in what and not isinstance(what, str) else whole).split('\n') if l not in text.split('\n')]
         say(bool(diff or gone), f'MUTATION APPLIED {u}: ' + (f'+ {diff[0].strip()[:130]}' if diff else f'- {gone[0].strip()[:130]}' if gone else 'NOTHING CHANGED'))
         queued = text.startswith(f'CREATE OR REPLACE FUNCTION public.{Q}(')
-        claim = {'M_oldest_first': model.fair, 'M_one_per_brokerage': model.fair, 'M_sent_again': model.fair, 'M_gap_hidden': model.gaps, 'M_gap_every_call': model.gaps,
+        claim = {'M_oldest_first': model.fair, 'M_one_per_brokerage': model.fair, 'M_fair_but_sent_last': model.order_sweep, 'M_order_by_random_id': model.order_sweep, 'M_sent_again': model.fair, 'M_gap_hidden': model.gaps, 'M_gap_every_call': model.gaps,
                  'M_deleted_handed_out': model.gaps, 'M_deleted_alerted': model.gaps}.get(u)
         if u.startswith('M_copy_'):
             fn = re.search(r'public\.(\w+)\(', what).group(1)
@@ -213,7 +249,7 @@ def selftest(green_ok):
             continue
         offline += 1
         r = model.checks(what) if queued else claim(what)
-        say(not any(r[c] for c in red), f'     offline red: {[c for c, v in r.items() if not v]}')
+        say(not any(r.get(c, False) for c in red) and any(not v for v in r.values()), f'     offline red: {[c for c, v in r.items() if not v]}')
     print(f'{offline} mutations red offline; {len(db)} decided only on the database: {", ".join(db)}')
     say(not static_problems(all_files()), f'text rules green on the committed files {static_problems(all_files())}')
     for what, files, words in plants():
@@ -221,11 +257,12 @@ def selftest(green_ok):
     body = H.BODY
     H.BODY = M.edit(body, "pg_temp.keys(x -> 'changed_by') = 'email,name'", "(SELECT string_agg(k, ',') FROM jsonb_object_keys(x -> 'changed_by') k) = 'email,name'")
     say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that raises when changed_by is null')
-    H.BODY = M.edit(body, 'c := pg_temp.mine(pg_temp.claim(20));', 'c := pg_temp.claim(20);')
+    H.BODY = M.edit(body, 'c := pg_temp.mine(raw);', 'c := pg_temp.claim(20);')
     say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that reads the raw answer as an array')
     H.BODY = body
     state = lambda u: {'live': H.EXPECT[u], 'ran_as': H.RAN_AS, **({} if u == 'clean' else {'differs': sorted(H.changes(u))})}
     good = {c: {'clean': {**state('clean'), **{x: 'PASS' for x in H.CHECKS}}, **{u: {'T_applied': 'PASS', **state(u), **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.CHECKS}} for u in us}} for c, us in H.CALLS.items()}
+    good[H.REPEAT] = {u: {**state('clean'), 'run': u, 'place': 2, 'sweep': [], **{x: 'PASS' for x in H.CHECKS}} for u in H.RUNS}
     wrap = lambda calls, **k: ''.join(json.dumps({'message': f'ERROR: P0001: {H.MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': M.MIG_MD5, 'rollback_md5': md5(M.ROLLBACK), **k}, 'units': u}) + '\nCONTEXT: x'}) + '\nHTTP 400\n' for c, u in calls.items())
     alter = lambda c, u, x, v: {**good, c: {**good[c], u: {**good[c][u], x: v} if x else v}}
     first = H.CALLS['c1'][0]
@@ -234,6 +271,10 @@ def selftest(green_ok):
             ('a clean check red', wrap(alter('c2', 'clean', 'C_leased', 'FAIL: x')), None, True), ('a clean check missing', wrap(alter('c2', 'clean', 'C_leased', None)), None, True),
             ('a mutation that stays green', wrap(alter('c1', first, None, {'T_applied': 'PASS', **state(first), **{x: 'PASS' for x in H.CHECKS}})), None, not green_ok),
             ('a role that is not the one a check needs', wrap(alter('c5', 'clean', 'ran_as', {**H.RAN_AS, 'job': 'postgres/service_role'})), None, True), ('a unit that does not say what was in place', wrap(alter('c1', first, 'live', None)), None, True),
+            ('one of the runs with OX not first in line', wrap(alter(H.REPEAT, 'run07', 'C_fair_sent_early', 'FAIL: x')), None, True), ('a run missing', wrap(alter(H.REPEAT, 'run12', None, None)), None, True),
+            ('two runs on one fixture', wrap(alter(H.REPEAT, 'run02', 'run', 'run01')), None, True),
+            ('a red check nothing explains, in a mutation unit', wrap(alter('c5', 'M_table_readable', 'C_order_exact', 'FAIL: x')), None, True),
+            ('a red check the table explains, in a mutation unit', wrap(alter('c4', 'M_name_read_later', 'C_on_says', 'FAIL: x')), None, False),
             ('a mutation that did not apply', wrap(alter('c1', first, 'T_applied', 'FAIL: x')), None, True), ('a unit not run', wrap(alter('c3', H.CALLS['c3'][-1], None, 'NOT RUN: 20 s used')), None, True),
             ('a call twice', wrap(good) + wrap({'s0': good['s0']}), None, True), ('a committed call', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True)]:
         say(bool(judge(text, only)[0]) == want, f'judge: {what}')
@@ -243,7 +284,7 @@ def selftest(green_ok):
     say(not missed, f'judge: a mutation that silently did not apply is refused, for each of {sum(map(len, H.CALLS.values()))} mutation units {missed}')
     other = [f'{c} {u}' for c, us in H.CALLS.items() for u in us for k in H.changes(u) if not judge(wrap({**good, c: {**good[c], u: {**good[c][u], 'live': {**H.EXPECT[u], k: 'another'}}}}))[0]]
     say(not other, f'judge: another mutant than the generated one in place is refused {other}')
-    print(f'checks per unit: {len(H.CHECKS)}; mutations: {len(H.MUT)}; calls: {len(H.CALLS)}\nselftest: ' + ('OK' if not wrong else f'{wrong} wrong'))
+    print(f'checks per unit: {len(H.CHECKS)}; mutations: {len(H.MUT)}; calls: {len(H.UNITS)}\nselftest: ' + ('OK' if not wrong else f'{wrong} wrong'))
     return 1 if wrong else 0
 
 

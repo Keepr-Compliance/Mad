@@ -33,8 +33,54 @@ CREATE FUNCTION pg_temp.job(q text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ S
 CREATE FUNCTION pg_temp.claim(n int) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ SELECT pg_temp.job(format('public.org_ai_connection_notice_claim(%s)', n)) $h$;
 -- the claimed rows of this call's people (the test database may hold others)
 CREATE FUNCTION pg_temp.mine(a jsonb) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
-  SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a -> 'notices') = 'array' THEN a -> 'notices' ELSE '[]' END) x WHERE (x ->> 'user_id')::uuid IN (SELECT t.v FROM pg_temp.t_fx t)
+  SELECT coalesce(jsonb_agg(x.v ORDER BY x.i), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a -> 'notices') = 'array' THEN a -> 'notices' ELSE '[]' END) WITH ORDINALITY x(v, i)
+   WHERE (x.v ->> 'user_id')::uuid IN (SELECT t.v FROM pg_temp.t_fx t)
 $h$;
+-- the three below read the claim's own answer, not a filtered copy.
+-- every notice in the order handed out: brokerage, its number within that brokerage, seconds before now, person, notice id
+CREATE FUNCTION pg_temp.handed(a jsonb) RETURNS TABLE (i bigint, nid uuid, org uuid, turn bigint, at timestamptz, person uuid) LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN QUERY SELECT x.i, w.id, y.organization_id, row_number() OVER (PARTITION BY y.organization_id ORDER BY w.changed_at, w.id), w.changed_at, w.user_id
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a -> 'notices') = 'array' THEN a -> 'notices' ELSE '[]' END) WITH ORDINALITY x(v, i)
+    JOIN public.org_ai_connection_notices w ON w.id = (x.v ->> 'id')::uuid JOIN public.org_ai_connection_settings_audit y ON y.id = w.audit_id;
+END $h$;
+CREATE FUNCTION pg_temp.place(a jsonb, u text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$ SELECT min(z.i) FROM pg_temp.handed(a) z WHERE z.person = pg_temp.f(u) $h$;
+-- exactly the promised order: each brokerage's first, then each one's second; within a round the older first, then the notice id
+CREATE FUNCTION pg_temp.exact(a jsonb) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce(array_agg(z.nid ORDER BY z.i) = array_agg(z.nid ORDER BY z.turn, z.at, z.nid), false) FROM pg_temp.handed(a) z
+$h$;
+CREATE FUNCTION pg_temp.shown(a jsonb) RETURNS text LANGUAGE sql VOLATILE AS $h$
+  SELECT string_agg(coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = z.org), '?') || ' ' || z.turn || ' ' || round(extract(epoch FROM (z.at - now()))) || ' ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = z.person), '?')
+                    || ' ' || left(z.nid::text, 8), ', ' ORDER BY z.i) FROM pg_temp.handed(a) z
+$h$;
+-- one notice of OX against many of OT, one claim of the sender's size each: many = 1, 2, 3, the size, the size + 1; OX an hour older, at the very same
+-- time as OT's first, an hour newer; OT's at one time or a second apart. All times are set by hand. Everything is undone, case by case
+CREATE FUNCTION pg_temp.sweep() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE many integer; shift integer; tied boolean; ans jsonb; ox bigint; places jsonb := '[]'; bad text := ''; say text;
+BEGIN
+  FOREACH many IN ARRAY ARRAY[1, 2, 3, 20, 21] LOOP FOREACH shift IN ARRAY ARRAY[-3600, 0, 3600] LOOP FOREACH tied IN ARRAY ARRAY[true, false] LOOP
+    ox := NULL; say := NULL;
+    BEGIN
+      UPDATE public.org_ai_connection_notices SET lease_until = now() + interval '1 hour';
+      INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after, changed_at)
+      SELECT pg_temp.f('OT'), pg_temp.f('A2'), true, false, now() - interval '3 hours' + (CASE WHEN tied THEN 0 ELSE g - 1 END) * interval '1 second' FROM generate_series(1, many) g;
+      INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after, changed_at)
+      VALUES (pg_temp.f('OX'), pg_temp.f('XA'), true, false, now() - interval '3 hours' + shift * interval '1 second');
+      DELETE FROM public.org_ai_connection_notices WHERE lease_until IS NULL AND user_id NOT IN (pg_temp.f('AD'), pg_temp.f('XI'));
+      ans := pg_temp.claim(20);
+      ox := pg_temp.place(ans, 'XI');
+      IF coalesce(ox, 99) > 2 THEN say := 'OX at ' || coalesce(ox::text, 'none'); END IF;
+      IF jsonb_array_length(CASE WHEN jsonb_typeof(ans -> 'notices') = 'array' THEN ans -> 'notices' ELSE '[]' END) <> least(many + 1, 20) THEN say := coalesce(say || ' ', '') || 'not ' || least(many + 1, 20); END IF;
+      IF NOT pg_temp.exact(ans) THEN say := coalesce(say || ' ', '') || 'another order'; END IF;
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN say := left(SQLERRM, 80); END IF;
+    END;
+    places := places || jsonb_build_array(ox);
+    IF say IS NOT NULL THEN bad := bad || many || '/' || shift || '/' || tied || ': ' || say || '; '; END IF;
+  END LOOP; END LOOP; END LOOP;
+  RETURN jsonb_build_object('places', places, 'bad', bad);
+END $h$;
 CREATE FUNCTION pg_temp.done(i text, n int, st text, e text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
   SELECT pg_temp.job(format('public.org_ai_connection_notice_done(%L::uuid, %s, %L, %L)', i, n, st, e))
 $h$;
@@ -157,7 +203,7 @@ WANT = ['A2', 'AD', 'IT']
 XWANT = ['AG', 'XA', 'XI']
 who = lambda ks, n=1: ','.join(f'{k}:{n}' for k in ks)
 arr = lambda xs: 'ARRAY[' + ', '.join(lit(x) for x in xs) + ']'
-FIXTURES = f"""DO $fx$
+FIXTURES = f"""CREATE FUNCTION pg_temp.fixture() RETURNS void LANGUAGE plpgsql VOLATILE AS $fx$
 BEGIN
   PERFORM pg_temp.put('RUN', gen_random_uuid());
   PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest({arr(PEOPLE + ORGS)}) x;
@@ -190,6 +236,7 @@ BEGIN
 END
 $fx$;
 """
+FIXTURE_ONCE = "DO $fxrun$\nBEGIN\n  PERFORM pg_temp.fixture();\nEND\n$fxrun$;\n"
 
 # ------------------------------------------------------------------------------------------------ the unit: check name, condition, detail
 ck = lambda name, cond, detail: f"  res := res || jsonb_build_object('{name}', pg_temp.pass({cond}, {detail}));\n"
@@ -266,11 +313,14 @@ BODY = (
     "  SELECT pg_temp.f('OT'), pg_temp.f('AD'), true, false, now() - interval '2 hours' + g * interval '1 second' FROM generate_series(1, 67) g;\n"
     "  a := pg_temp.setc('XI', 'OX', true);\n"
     "  DELETE FROM public.org_ai_connection_notices WHERE status = 'due' AND attempts = 0 AND user_id IN (pg_temp.f('XA'), pg_temp.f('AG'));\n"
-    "  c := pg_temp.mine(pg_temp.claim(20));\n"
+    "  raw := pg_temp.claim(20);\n  c := pg_temp.mine(raw);\n  res := res || jsonb_build_object('order', pg_temp.shown(raw), 'place', pg_temp.place(raw, 'XI'), 'run', left(pg_temp.s('RUN'), 8));\n"
     + ck('C_fair', "(SELECT count(*) = 20 AND count(*) FILTER (WHERE x ->> 'user_id' = pg_temp.s('XI')) = 1 FROM jsonb_array_elements(c) x)", 'c::text')
-    + ck('C_fair_sent_early', "(SELECT min(x.i) <= 2 FROM jsonb_array_elements(c) WITH ORDINALITY x(v, i) WHERE x.v ->> 'user_id' = pg_temp.s('XI'))", 'c::text')
+    + ck('C_fair_sent_early', "pg_temp.place(raw, 'XI') <= 2", 'pg_temp.shown(raw)')
+    + ck('C_order_exact', 'pg_temp.exact(raw)', 'pg_temp.shown(raw)')
     + "  cnt := jsonb_array_length(c);\n  FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;\n"
     + ck('C_fair_drops_none', "cnt = 202", 'cnt::text')
+    + "  raw := pg_temp.sweep();\n  res := res || jsonb_build_object('sweep', raw -> 'places');\n"
+    + ck('C_fair_sweep', "raw ->> 'bad' = ''", "raw ->> 'bad'")
     # the changer's own account is deleted before the send: that notice is skipped, the others still name the person
     + "  a := pg_temp.setc('IT', 'OT', false);\n  t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');\n  c := pg_temp.mine(pg_temp.claim(50));\n"
     + ck('C_deleted_skipped', "(SELECT string_agg(z.k, ',' ORDER BY z.k) FROM jsonb_array_elements(c) x JOIN pg_temp.t_fx z ON z.v = (x ->> 'user_id')::uuid) = 'A2,AD'"
@@ -333,8 +383,9 @@ MUT = {
     'M_old_attempt_accepted': (e('org_ai_connection_notice_done', '     AND n.attempts = p_attempts\n', ''), ['C_late_done_ignored']),
     'M_one_more_key': (e(_cl, "'enabled', a.enabled_after,", "'enabled', a.enabled_after, 'organization_id', o.id,"), ['C_claim_keys']),
     'M_ack_any_status': (e('org_ai_connection_notice_gave_up_ack', "AND n.status = 'failed' AND n.alerted_at IS NULL", 'AND n.alerted_at IS NULL'), ['C_gave_up_acked']),
-    'M_oldest_first': (e(_cl, 'ORDER BY r.turn, x.changed_at, x.id', 'ORDER BY x.changed_at, x.id'), ['C_fair']),
-    'M_fair_but_sent_last': (e(_cl, 'ORDER BY u.turn, u.changed_at, u.id', 'ORDER BY u.changed_at, u.id'), ['C_fair_sent_early']),
+    'M_oldest_first': (e(_cl, 'ORDER BY r.turn, x.changed_at, x.id', 'ORDER BY x.changed_at, x.id'), ['C_fair', 'C_fair_sent_early', 'C_fair_sweep']),
+    'M_fair_but_sent_last': (e(_cl, 'ORDER BY u.turn, u.changed_at, u.id', 'ORDER BY u.changed_at, u.id'), ['C_fair_sent_early', 'C_order_exact', 'C_fair_sweep']),
+    'M_order_by_random_id': (e(_cl, 'ORDER BY u.turn, u.changed_at, u.id', 'ORDER BY u.id'), ['C_order_exact', 'C_fair_sweep']),
     'M_one_per_brokerage': (e(_cl, 'JOIN r ON r.id = x.id\n', 'JOIN r ON r.id = x.id AND r.turn = 1\n'), ['C_fair']),
     'M_rest_skipped': (e(_cl, M.RETURN, f"  UPDATE {T} n SET status = 'skipped' WHERE n.status = 'due' AND n.attempts = 0;\n" + M.RETURN), ['C_fair_drops_none']),
     'M_name_read_later': (e(_cl, "jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name)",
@@ -366,6 +417,47 @@ MUT = {
 }
 _n = list(MUT)
 _at = lambda a, b: _n[_n.index(a):_n.index(b)]
+# ------------------------------------------------------------------------------------------------ what else may go red with a mutation, and why
+# The judge reports any other red as a problem. Not required to be red: some depend on which notice comes first, or on other brokerages' rows.
+_first = ['C_claim_keys', 'C_claim_says', 'C_identity_at_change', 'C_fixed_at_change', 'C_done_answers', 'C_copy_kept', 'C_copy_cleared_sent', 'C_failed_retried', 'C_sent_never_again', 'C_late_done_ignored',
+          'C_gave_up_listed', 'C_copy_kept_unacked', 'C_gave_up_acked', 'C_copy_cleared_acked']      # read the first claim's notices
+_sets = ['C_same_value_none', 'C_fixed_at_change', 'C_two_changes_two_sets', 'C_on_says', 'C_fair_drops_none', 'C_deleted_skipped']      # count the recipients of OT's changes
+_ox = ['C_error_queued_later', 'C_gap_closed', 'C_changer_gone_null', 'C_fair', 'C_fair_sent_early']      # need XA, XI and AG to get OX's changes
+_gone = ['C_deleted_skipped', 'C_copy_cleared_skipped', 'C_deleted_changer_named']      # need IT's last change to be queued for A2, AD and IT, and handed out
+ALSO = {
+    # queued by the claim instead: later, for the admins of that moment (LA, not A2), without the changer (the history has forgotten it); the
+    # fair and sweep cases delete rows before the claim that queues them; the rollback stops at DROP TRIGGER (42704)
+    'M_no_trigger': ['C_changer_included', 'C_same_value_none', 'C_claim_keys', 'C_identity_at_change', 'C_fixed_at_change', 'C_copy_kept', 'C_two_changes_two_sets', 'C_fair_sent_early', 'C_fair_sweep', 'C_fair_drops_none', 'C_deleted_changer_named', 'C_rb_runs'],
+    # more or other recipients
+    'M_to_every_role': _sets, 'M_to_brokers_too': _sets, 'M_to_any_status': _sets + _gone, 'M_to_not_deactivated': _sets + _gone,
+    'M_to_admins_only': _sets + _ox + ['C_copy_cleared_skipped', 'C_fair_sweep'],      # IT and XI get none
+    'M_not_the_changer': _sets + _ox + ['C_copy_cleared_skipped'],      # AD, IT, XA and XI make the changes
+    'M_to_any_brokerage': _sets + _ox + _gone + _first + ['C_leased', 'C_retry_waits', 'C_fair_sweep'],      # also every admin of the test database, in id order
+    # more or fewer changes count
+    'M_every_call': ['C_identity_at_change', 'C_fixed_at_change', 'C_two_changes_two_sets', 'C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],
+    'M_never_set_is_unknown': ['C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],      # XA's first "on" already queued OX's three
+    'M_first_change_missed': _first + ['C_changer_included', 'C_same_value_none', 'C_two_changes_two_sets', 'C_gap_reported', 'C_gap_closed'],      # nothing at the first change
+    'M_off_only': ['C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'],      # the gap count still counts "on"; XI's change is an "on"
+    'M_one_hour_window': _gone + ['C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none', 'C_fair_sweep'],      # the same person's next notices
+    'M_error_stops_change': ['C_gap_reported', 'C_error_queued_later', 'C_gap_closed', 'C_changer_gone_null', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'],      # OX never went off, so XI's "on" is no change
+    'M_no_backstop': ['C_gap_closed', 'C_changer_gone_null'],
+    # the claim hands out other rows
+    'M_no_lease': ['C_done_answers', 'C_copy_cleared_sent', 'C_retry_waits', 'C_failed_retried', 'C_sent_never_again', 'C_late_done_ignored', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'] + _gone,
+    'M_sent_again': ['C_failed_retried'],
+    'M_rest_skipped': ['C_changer_gone_null'],
+    'M_order_by_random_id': ['C_fair_sent_early'],
+    'M_one_per_brokerage': _first + _gone + ['C_leased', 'C_retry_waits', 'C_on_says', 'C_changer_gone_null', 'C_fair_drops_none', 'C_fair_sweep'],
+    'M_name_read_later': ['C_on_says', 'C_deleted_changer_named'], 'M_address_from_profile': ['C_deleted_changer_named'],
+    'M_gap_every_call': ['C_gap_reported'],      # counts OT's same-value call too
+    'M_deleted_handed_out': ['C_copy_cleared_skipped'],
+}
+
+
+def may_be_red(u):
+    # the rollback refuses a function body the migration did not write
+    return set(MUT[u][1]) | set(ALSO.get(u, [])) | ({'C_rb_runs'} if any(k.startswith('body ') for k in changes(u)) else set())
+
+
 # ------------------------------------------------------------------------------------------------ what must be in place in each unit
 _text = lambda t: md5('\n'.join(H1.statements(t)))
 CLEAN_LIVE = {**{f'body {f}': M.FN_MD5[f] for f in FN}, **{f'settings {f}': M.CONFIG_MD5[f] for f in FN}, **{f'mode {f}': 'postgres ' + ('definer' if M.MODES[f][0] else 'invoker') for f in FN},
@@ -387,39 +479,45 @@ def changes(u):
     return {f'body {m.group(1)}': md5(M.prosrc(what))} if m else _other[u]
 
 
+assert set(ALSO) <= set(MUT) and all(c in CHECKS for u in MUT for c in may_be_red(u))
 for _u in MUT:
     assert changes(_u) and all(CLEAN_LIVE[k] != v for k, v in changes(_u).items()), _u
 EXPECT = {'clean': CLEAN_LIVE, **{u: {**CLEAN_LIVE, **changes(u)} for u in MUT}}
 CALLS = {'s0': ['M_no_trigger'], 'c1': _at('M_to_every_role', 'M_every_call'), 'c2': _at('M_every_call', 'M_no_trigger') + _at('M_error_stops_change', 'M_no_lease'),
          'c3': _at('M_no_lease', 'M_oldest_first'), 'c4': _at('M_oldest_first', 'M_gap_hidden'), 'c5': _at('M_claim_any_caller', 'M_rb_unsent_ignored') + _n[_n.index('M_rb_unsent_ignored'):],
          'c6': _at('M_gap_hidden', 'M_claim_any_caller')}
-FNAME = {'s0': 'harness-4297n-s0-structure.sql', **{f'c{i}': f'harness-4297n-controls-{i}.sql' for i in (1, 2, 3, 4, 5, 6)}}
+# the clean unit, over and over, each time with a fixture built anew (new ids of people, brokerages, changes and notices)
+REPEAT, RUNS = 'c7', [f'run{i:02}' for i in range(1, 13)]
+ORDERED = ['C_fair', 'C_fair_sent_early', 'C_order_exact', 'C_fair_sweep', 'C_fair_drops_none', 'C_failed_retried', 'C_sent_never_again', 'C_leased', 'C_retry_waits']
+UNITS = {**{c: ['clean'] + us for c, us in CALLS.items()}, REPEAT: RUNS}
+FNAME = {'s0': 'harness-4297n-s0-structure.sql', **{f'c{i}': f'harness-4297n-controls-{i}.sql' for i in (1, 2, 3, 4, 5, 6)}, REPEAT: 'harness-4297n-repeat.sql'}
 
 
 def call_file(call):
     stmts = lambda t: H1.arr(H1.statements(t), '$m$')
-    rows, keys = [f"('mig', {stmts(M.MIGRATION)})", f"('rb', {stmts(M.ROLLBACK)})"], {'clean': ('mig', None, 'rb')}
-    for u in CALLS[call]:
+    rows, keys = [f"('mig', {stmts(M.MIGRATION)})", f"('rb', {stmts(M.ROLLBACK)})"], {u: ('mig', None, 'rb') for u in (RUNS if call == REPEAT else ['clean'])}
+    for u in CALLS.get(call, []):
         what = MUT[u][0]
         rows.append(f"('{u}', {stmts(what if isinstance(what, str) else next(iter(what.values())))})")
         keys[u] = ('mig', u, 'rb') if isinstance(what, str) else (u, None, 'rb') if 'mig' in what else ('mig', None, u)
     q = lambda k: 'NULL' if k is None else f"(SELECT x.v FROM pg_temp.t_sql x WHERE x.k = '{k}')"
     unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
-            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
+            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
     main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;", "BEGIN",
             f"  meta := jsonb_build_object('call', '{call}', 'migration_md5', '{M.MIG_MD5}', 'rollback_md5', '{md5(M.ROLLBACK)}');"]
     for u in keys:
-        main += ["  r := NULL;", "  t0 := clock_timestamp();", f"  IF t0 - now() > interval '{NO_NEW_UNIT_S} seconds' THEN r := to_jsonb('NOT RUN: {NO_NEW_UNIT_S} s used'::text);", "  ELSE", "  BEGIN",
+        fresh = ["    PERFORM pg_temp.fixture();"] if call == REPEAT else []
+        main += ["  r := NULL;", "  t0 := clock_timestamp();", f"  IF t0 - now() > interval '{NO_NEW_UNIT_S} seconds' THEN r := to_jsonb('NOT RUN: {NO_NEW_UNIT_S} s used'::text);", "  ELSE", "  BEGIN", *fresh,
                  f"    r := pg_temp.unit({', '.join(q(k) for k in keys[u])});",
-                 "    clean := r -> 'live';" if u == 'clean' else "    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));", "    RAISE EXCEPTION 'undo-unit';", "  EXCEPTION WHEN OTHERS THEN",
+                 "    clean := r -> 'live';" if u == 'clean' or call == REPEAT else "    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));", "    RAISE EXCEPTION 'undo-unit';", "  EXCEPTION WHEN OTHERS THEN",
                  "    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;", "  END;", "  END IF;",
                  f"  um := um || jsonb_build_object('{u}', pg_temp.ms(t0, clock_timestamp()));", f"  res := res || jsonb_build_object('{u}', r);"]
     main += ["  meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));",
              f"  RAISE EXCEPTION '{MARK} %', jsonb_build_object('meta', meta, 'units', res)::text;", f"END\n$units{call}$;\n"]
-    return (HEAD + f"-- BACKLOG-4297 switch notices, call {call} (send order {', '.join(CALLS)}; stop unless s0 is OK). Units: {', '.join(keys)}.\n"
+    return (HEAD + f"-- BACKLOG-4297 switch notices, call {call} (send order {', '.join(UNITS)}; stop unless s0 is OK). Units: {', '.join(keys)}.\n"
             f"-- Read the answer with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n" + HELPERS
-            + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\nINSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n" + FIXTURES + unit + '\n'.join(main))
+            + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\nINSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n" + FIXTURES + ('' if call == REPEAT else FIXTURE_ONCE) + unit + '\n'.join(main))
 
 
 def files():
-    return {f'{REL}/{FNAME[c]}': call_file(c) for c in CALLS}
+    return {f'{REL}/{FNAME[c]}': call_file(c) for c in UNITS}

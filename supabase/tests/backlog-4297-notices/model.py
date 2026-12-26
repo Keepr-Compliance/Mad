@@ -5,6 +5,7 @@ skipping of deleted accounts (schemas 'public' and 'auth' attached, so the names
 stay). Stood in for: IS DISTINCT FROM -> IS NOT, btrim, left, least, greatest, now() and intervals as seconds, FOR UPDATE dropped, and
 member_status_grants_access, which runs the body its migration wrote. Everything else of the migration (trigger, grants, leases, locks) is
 decided only on the database."""
+import random
 import re
 import sqlite3
 
@@ -185,3 +186,45 @@ def copies(fns):
     _run(c, _statement(M.prosrc(fns['org_ai_connection_notice_claim']), '/*LEASE:deleted*/'))
     return {'C_copy_kept': got['due'] == (1, 1), 'C_copy_kept_unacked': got['failed'] == (1, 1) and other == (1, 1), 'C_copy_cleared_sent': got['sent'] == got['queued'] == got['skipped'] == (0, 0),
             'C_copy_cleared_acked': acked == (0, 0), 'C_copy_cleared_skipped': kept(c) == (0, 0)}
+
+
+def answer_order(stmt, rows, limit):
+    """as claim_order, but in the order of the claim's ANSWER: its own ORDER BY, taken from the text. rows: (id, brokerage, changed_at)"""
+    body = M.prosrc(stmt)
+    ctes = body[body.index('  WITH r AS ('):body.index('  u AS (')].rstrip().rstrip(',')
+    last = body[:body.index('/*KEYS:claim*/')]
+    order = last[last.rindex('ORDER BY '):last.rindex("), '[]'::jsonb)")]
+    sql = ctes + f' SELECT u.id FROM (SELECT x.id, x.changed_at, c.turn FROM c JOIN public.org_ai_connection_notices x ON x.id = c.id) u {order}'
+    for a, b in ((r'/\*.*?\*/', ' '), (r'FOR UPDATE OF x SKIP LOCKED', ''), (r"interval '1 minute'", '60'), (r'\bnow\(\)', '1000'), (r'\bleast\(', 'min('), (r'\bgreatest\(', 'max('), (r'\bp_limit\b', ':n')):
+        sql = re.sub(a, b, sql)
+    c = sqlite3.connect(':memory:')
+    c.execute("ATTACH ':memory:' AS public")
+    c.executescript("""CREATE TABLE public.org_ai_connection_settings_audit (id TEXT, organization_id TEXT);
+      CREATE TABLE public.org_ai_connection_notices (id TEXT, audit_id TEXT, changed_at INT, status TEXT, lease_until INT, next_attempt_at INT);""")
+    for i, o, at in rows:
+        c.execute('INSERT INTO public.org_ai_connection_settings_audit VALUES (?, ?)', ('a' + i, o))
+        c.execute("INSERT INTO public.org_ai_connection_notices VALUES (?, ?, ?, 'due', NULL, 0)", (i, 'a' + i, at))
+    return [r[0] for r in c.execute(sql, {'n': limit})]
+
+
+def order_sweep(stmt, seeds=2, size=20):
+    """one notice of B, and one of C at B's time, against N of A: N = 1, 2, 3, the size, the size + 1, 200; B an hour older, at the same time as A's
+    first, an hour newer; A's at one time or a second apart; ids random. Fair: the first three handed out are one of each. Determined: the promised
+    order (turn, time, id), whatever order the rows were written in"""
+    fair_, exact = True, True
+    for seed in range(seeds):
+        rnd = random.Random(seed)
+        for many in (1, 2, 3, size, size + 1, 200):
+            for shift in (-3600, 0, 3600):
+                for tied in (True, False):
+                    new = lambda: f'{rnd.getrandbits(64):016x}'
+                    rows = [(new(), 'A', -10000 + (0 if tied else g)) for g in range(many)] + [(new(), 'B', -10000 + shift), (new(), 'C', -10000 + shift)]
+                    turn = {r[0]: 1 + sum(1 for q in rows if q[1] == r[1] and (q[2], q[0]) < (r[2], r[0])) for r in rows}
+                    want = [r[0] for r in sorted(rows, key=lambda r: (turn[r[0]], r[2], r[0]))][:size]
+                    of = {r[0]: r[1] for r in rows}
+                    for _ in range(2):
+                        rnd.shuffle(rows)
+                        got = answer_order(stmt, rows, size)
+                        fair_ &= sorted(of[i] for i in got[:3]) == ['A', 'B', 'C']
+                        exact &= got == want
+    return {'C_fair_sweep': fair_ and exact, 'C_order_exact': exact}

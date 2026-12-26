@@ -4,7 +4,7 @@
 `migration.py` (texts) and `harness.py` (calls, mutations). Do not hand-edit them. Phase 1 is `../backlog-4297/`.
 
 **No PostgreSQL has parsed any of these files.** Offline, `gen.py selftest` runs the recipients statement and the claim's choice of
-rows as they are written through SQLite (`model.py`), with 24 of the 48 mutations. The other 24, and everything about the trigger, the
+rows as they are written through SQLite (`model.py`), with 26 of the 49 mutations. The other 23, and everything about the trigger, the
 grants, the leases and the rollback, are decided only on the database.
 
 ## What it adds
@@ -47,9 +47,10 @@ No existing function is replaced. The sender is `broker-portal/lib/aiApps/switch
 | 2 | `harness-4297n-controls-1.sql` | clean, 7 mutations (who gets one) |
 | 3 | `harness-4297n-controls-2.sql` | clean, 8 mutations (which changes, an error, the lock limit, the backstop) |
 | 4 | `harness-4297n-controls-3.sql` | clean, 5 mutations (the e-mail job) |
-| 5 | `harness-4297n-controls-4.sql` | clean, 6 mutations (turns between brokerages, who made the change) |
+| 5 | `harness-4297n-controls-4.sql` | clean, 7 mutations (turns between brokerages, who made the change) |
 | 6 | `harness-4297n-controls-5.sql` | clean, 11 mutations (callers, grants, rollback) |
 | 7 | `harness-4297n-controls-6.sql` | clean, 10 mutations (gaps, deleted accounts, the copy, the ledger rule) |
+| 8 | `harness-4297n-repeat.sql` (c7) | the clean unit 12 times, each with a fixture built anew |
 
 Hosted test database only, with 20270101100000 and 20270105100000 applied and nothing at or above 20270109100000. Each is one call that ends in
 `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means something was committed: stop. Limits: statement 25 s,
@@ -60,7 +61,36 @@ transaction 30 s, lock wait 3 s; no unit starts after 20 s.
    database. The calls refuse too: a change of the last 7 days ends them with `FIXTURE no change of the switch ... failed`.
 3. Send s0, save the answer; `gen.py judge answers.txt s0` must say OK. If 12 times its slowest unit (`unit_ms`) is over 18 s, stop.
 4. Send c1 into the same file. Read `unit_ms` again: if 12 times c1's slowest unit is over 18 s, stop before c5 and c6 and split them.
-5. Send c2 to c6 one at a time; `gen.py judge answers.txt` must exit 0.
+5. Send c2 to c7 one at a time. Judge after every file, `gen.py judge answers.txt <call>`: anything but OK is a stop. At the end `gen.py judge
+   answers.txt` must exit 0.
+
+### The order of the claim, and how the kit reads it
+
+The claim's answer is ordered by turn, time of the change, notice id. The turn is the notice's number within its brokerage (by time, then id), so each
+brokerage's first goes before any second. The id is the primary key, so the order is fully determined by the rows. The random id decides only
+between notices of the same turn and the very same time: which person of one change comes first, or which of two brokerages that changed at the same
+instant.
+
+On 26 December `C_fair_sent_early` was red in the clean unit of four calls out of seven. The claim was not the cause. The kit read its answer through
+`pg_temp.mine`, which built its list with `jsonb_agg` and no ORDER BY, so the list came back in the order of a join on the people's ids. Those ids are
+new per call and the same for all units of a call: in c3, c4 and c5 every unit's list began with the same person, although every unit had new
+notice ids. `mine` now keeps the order, the order checks read the claim's own answer, and a text rule refuses any list built without an order.
+
+- `C_fair_sent_early`, `C_order_exact`: one notice of a brokerage against 201 older ones of another.
+- `C_fair_sweep`: one against 1, 2, 3, 20 and 21; older, at the same time, newer; the others at one time or a second apart (30 cases).
+- c7 runs the clean unit 12 times, each with new random ids. The judge wants every order-dependent check in 12 of 12 and prints each run's position.
+- Each unit answers `order` (the whole hand-out: brokerage, turn, seconds before now, person, notice), `place` and `sweep` (positions).
+
+**Limits of the offline model.** It runs the recipients statement and the claim's choice and order of rows. It does not run the kit's own helpers, so it
+could not see the fault above; the text rule does. It runs the order with random ids and equal times (`model.order_sweep`), but SQLite is not
+PostgreSQL: what another session does to the rows between ranking and locking is not shown anywhere in this kit.
+
+**Time.** `now()` is the start of the transaction, so everything written in one call carries the same time unless the kit sets it. No check relies on two
+such rows being apart: times that must differ are written by hand, as offsets from `now()`.
+
+### Other checks that go red with a mutation
+
+`ALSO` in `harness.py` lists, per mutation, which other checks may be red and why. The judge prints them ("also red") and reports any other red as a problem.
 
 ### How to see that a mutation was in place
 

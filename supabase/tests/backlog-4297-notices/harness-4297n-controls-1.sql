@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call c1 (send order s0, c1, c2, c3, c4, c5, c6; stop unless s0 is OK). Units: clean, M_to_every_role, M_to_admins_only, M_to_brokers_too, M_to_any_status, M_to_not_deactivated, M_to_any_brokerage, M_not_the_changer.
+-- BACKLOG-4297 switch notices, call c1 (send order s0, c1, c2, c3, c4, c5, c6, c7; stop unless s0 is OK). Units: clean, M_to_every_role, M_to_admins_only, M_to_brokers_too, M_to_any_status, M_to_not_deactivated, M_to_any_brokerage, M_not_the_changer.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -78,8 +78,54 @@ CREATE FUNCTION pg_temp.job(q text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ S
 CREATE FUNCTION pg_temp.claim(n int) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ SELECT pg_temp.job(format('public.org_ai_connection_notice_claim(%s)', n)) $h$;
 -- the claimed rows of this call's people (the test database may hold others)
 CREATE FUNCTION pg_temp.mine(a jsonb) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
-  SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a -> 'notices') = 'array' THEN a -> 'notices' ELSE '[]' END) x WHERE (x ->> 'user_id')::uuid IN (SELECT t.v FROM pg_temp.t_fx t)
+  SELECT coalesce(jsonb_agg(x.v ORDER BY x.i), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a -> 'notices') = 'array' THEN a -> 'notices' ELSE '[]' END) WITH ORDINALITY x(v, i)
+   WHERE (x.v ->> 'user_id')::uuid IN (SELECT t.v FROM pg_temp.t_fx t)
 $h$;
+-- the three below read the claim's own answer, not a filtered copy.
+-- every notice in the order handed out: brokerage, its number within that brokerage, seconds before now, person, notice id
+CREATE FUNCTION pg_temp.handed(a jsonb) RETURNS TABLE (i bigint, nid uuid, org uuid, turn bigint, at timestamptz, person uuid) LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN QUERY SELECT x.i, w.id, y.organization_id, row_number() OVER (PARTITION BY y.organization_id ORDER BY w.changed_at, w.id), w.changed_at, w.user_id
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a -> 'notices') = 'array' THEN a -> 'notices' ELSE '[]' END) WITH ORDINALITY x(v, i)
+    JOIN public.org_ai_connection_notices w ON w.id = (x.v ->> 'id')::uuid JOIN public.org_ai_connection_settings_audit y ON y.id = w.audit_id;
+END $h$;
+CREATE FUNCTION pg_temp.place(a jsonb, u text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$ SELECT min(z.i) FROM pg_temp.handed(a) z WHERE z.person = pg_temp.f(u) $h$;
+-- exactly the promised order: each brokerage's first, then each one's second; within a round the older first, then the notice id
+CREATE FUNCTION pg_temp.exact(a jsonb) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce(array_agg(z.nid ORDER BY z.i) = array_agg(z.nid ORDER BY z.turn, z.at, z.nid), false) FROM pg_temp.handed(a) z
+$h$;
+CREATE FUNCTION pg_temp.shown(a jsonb) RETURNS text LANGUAGE sql VOLATILE AS $h$
+  SELECT string_agg(coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = z.org), '?') || ' ' || z.turn || ' ' || round(extract(epoch FROM (z.at - now()))) || ' ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = z.person), '?')
+                    || ' ' || left(z.nid::text, 8), ', ' ORDER BY z.i) FROM pg_temp.handed(a) z
+$h$;
+-- one notice of OX against many of OT, one claim of the sender's size each: many = 1, 2, 3, the size, the size + 1; OX an hour older, at the very same
+-- time as OT's first, an hour newer; OT's at one time or a second apart. All times are set by hand. Everything is undone, case by case
+CREATE FUNCTION pg_temp.sweep() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE many integer; shift integer; tied boolean; ans jsonb; ox bigint; places jsonb := '[]'; bad text := ''; say text;
+BEGIN
+  FOREACH many IN ARRAY ARRAY[1, 2, 3, 20, 21] LOOP FOREACH shift IN ARRAY ARRAY[-3600, 0, 3600] LOOP FOREACH tied IN ARRAY ARRAY[true, false] LOOP
+    ox := NULL; say := NULL;
+    BEGIN
+      UPDATE public.org_ai_connection_notices SET lease_until = now() + interval '1 hour';
+      INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after, changed_at)
+      SELECT pg_temp.f('OT'), pg_temp.f('A2'), true, false, now() - interval '3 hours' + (CASE WHEN tied THEN 0 ELSE g - 1 END) * interval '1 second' FROM generate_series(1, many) g;
+      INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after, changed_at)
+      VALUES (pg_temp.f('OX'), pg_temp.f('XA'), true, false, now() - interval '3 hours' + shift * interval '1 second');
+      DELETE FROM public.org_ai_connection_notices WHERE lease_until IS NULL AND user_id NOT IN (pg_temp.f('AD'), pg_temp.f('XI'));
+      ans := pg_temp.claim(20);
+      ox := pg_temp.place(ans, 'XI');
+      IF coalesce(ox, 99) > 2 THEN say := 'OX at ' || coalesce(ox::text, 'none'); END IF;
+      IF jsonb_array_length(CASE WHEN jsonb_typeof(ans -> 'notices') = 'array' THEN ans -> 'notices' ELSE '[]' END) <> least(many + 1, 20) THEN say := coalesce(say || ' ', '') || 'not ' || least(many + 1, 20); END IF;
+      IF NOT pg_temp.exact(ans) THEN say := coalesce(say || ' ', '') || 'another order'; END IF;
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN say := left(SQLERRM, 80); END IF;
+    END;
+    places := places || jsonb_build_array(ox);
+    IF say IS NOT NULL THEN bad := bad || many || '/' || shift || '/' || tied || ': ' || say || '; '; END IF;
+  END LOOP; END LOOP; END LOOP;
+  RETURN jsonb_build_object('places', places, 'bad', bad);
+END $h$;
 CREATE FUNCTION pg_temp.done(i text, n int, st text, e text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
   SELECT pg_temp.job(format('public.org_ai_connection_notice_done(%L::uuid, %s, %L, %L)', i, n, st, e))
 $h$;
@@ -622,7 +668,7 @@ RETURNS void LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
      AND public.member_status_grants_access(m.license_status)   /*TO:active*/
   ON CONFLICT (audit_id, user_id) DO NOTHING   /*TO:once*/
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._org_ai_connection_notice_queue(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
-DO $fx$
+CREATE FUNCTION pg_temp.fixture() RETURNS void LANGUAGE plpgsql VOLATILE AS $fx$
 BEGIN
   PERFORM pg_temp.put('RUN', gen_random_uuid());
   PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['A2', 'AD', 'AG', 'BK', 'EA', 'IT', 'PA', 'SA', 'SI', 'UA', 'XA', 'XI', 'LA', 'OT', 'OX']) x;
@@ -654,8 +700,13 @@ BEGIN
   PERFORM pg_temp.fx_check('the plan lets both brokerages turn the switch off', public._org_feature_allowed(pg_temp.f('OT'), 'ai_connections_switch') AND public._org_feature_allowed(pg_temp.f('OX'), 'ai_connections_switch'), NULL);
 END
 $fx$;
+DO $fxrun$
+BEGIN
+  PERFORM pg_temp.fixture();
+END
+$fxrun$;
 CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
+DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
 BEGIN
   res := res || jsonb_build_object('C_needs_enforcement', pg_temp.pass(pg_temp.run_undo(ARRAY['DELETE FROM supabase_migrations.schema_migrations WHERE version = ''20270105100000'''] || mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%ledger 20270105100000 present%', 'applied without 20270105100000'));
   t := pg_temp.run(mig);
@@ -726,12 +777,18 @@ BEGIN
   SELECT pg_temp.f('OT'), pg_temp.f('AD'), true, false, now() - interval '2 hours' + g * interval '1 second' FROM generate_series(1, 67) g;
   a := pg_temp.setc('XI', 'OX', true);
   DELETE FROM public.org_ai_connection_notices WHERE status = 'due' AND attempts = 0 AND user_id IN (pg_temp.f('XA'), pg_temp.f('AG'));
-  c := pg_temp.mine(pg_temp.claim(20));
+  raw := pg_temp.claim(20);
+  c := pg_temp.mine(raw);
+  res := res || jsonb_build_object('order', pg_temp.shown(raw), 'place', pg_temp.place(raw, 'XI'), 'run', left(pg_temp.s('RUN'), 8));
   res := res || jsonb_build_object('C_fair', pg_temp.pass((SELECT count(*) = 20 AND count(*) FILTER (WHERE x ->> 'user_id' = pg_temp.s('XI')) = 1 FROM jsonb_array_elements(c) x), c::text));
-  res := res || jsonb_build_object('C_fair_sent_early', pg_temp.pass((SELECT min(x.i) <= 2 FROM jsonb_array_elements(c) WITH ORDINALITY x(v, i) WHERE x.v ->> 'user_id' = pg_temp.s('XI')), c::text));
+  res := res || jsonb_build_object('C_fair_sent_early', pg_temp.pass(pg_temp.place(raw, 'XI') <= 2, pg_temp.shown(raw)));
+  res := res || jsonb_build_object('C_order_exact', pg_temp.pass(pg_temp.exact(raw), pg_temp.shown(raw)));
   cnt := jsonb_array_length(c);
   FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;
   res := res || jsonb_build_object('C_fair_drops_none', pg_temp.pass(cnt = 202, cnt::text));
+  raw := pg_temp.sweep();
+  res := res || jsonb_build_object('sweep', raw -> 'places');
+  res := res || jsonb_build_object('C_fair_sweep', pg_temp.pass(raw ->> 'bad' = '', raw ->> 'bad'));
   a := pg_temp.setc('IT', 'OT', false);
   t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');
   c := pg_temp.mine(pg_temp.claim(50));
