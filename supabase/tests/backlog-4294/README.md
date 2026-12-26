@@ -215,8 +215,9 @@ details where turning Keepr Cloud off could not erase them.
 
 ## Not in this kit
 
-The release list, any desktop change, and the production stage in `../backlog-4263-prod/`. That stage must be added before this
-branch can be green: until then its `gen.py check`, the two kits that load it (`../backlog-4272-rehearsal/`) and
-`broker-portal/__tests__/migrations/mcp-prod-postchecks-4263.test.ts` are red, because they list every cloud migration. It needs at
-least: the DO tags `$pre4294$`, `$cron4294$`, `$post4294$`; the version in `apply-order.txt`; a new named final, with
-`final-4297p2` frozen; and the CHECK texts of `cloud_deal_history`.
+The release list and any desktop change.
+
+The cumulative stage is in `../backlog-4263-prod/`: after the apply and this folder's post-check, `postcheck-20270106100000.sql`, then
+`postcheck-final-4294p1.sql` (the state through this version). After a rollback of this version alone the matching final is
+`postcheck-final-4297p2.sql`. If the migration text changes before its first apply (`variant.py`), run that folder's `gen.py`, then
+`../backlog-4271-m2/gen.py`, then `../backlog-4263-sync2-t/gen.py`.
