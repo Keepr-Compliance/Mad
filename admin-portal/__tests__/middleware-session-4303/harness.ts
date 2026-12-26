@@ -10,12 +10,15 @@
  * The same file is in both portals (they share no test package).
  */
 
-import { combineChunks, createChunks, stringFromBase64URL, stringToBase64URL } from '@supabase/ssr';
+import { combineChunks, createChunks, createServerClient, stringFromBase64URL, stringToBase64URL } from '@supabase/ssr';
 import { NextRequest } from 'next/server';
 
 export const SUPABASE_URL = 'https://fixtureref.supabase.co';
 /** The storage key supabase-js derives from SUPABASE_URL. */
 export const KEY = 'sb-fixtureref-auth-token';
+
+/** Where the library keeps the PKCE code verifier between the sign-in click and the callback. */
+export const VERIFIER = `${KEY}-code-verifier`;
 
 export type Jar = Record<string, string>;
 /** How many characters of padding the session carries: sets the cookie count. */
@@ -34,7 +37,7 @@ function user(id: string, pad: Size) {
 }
 
 /** The body GoTrue answers to a refresh; `expiresIn` seconds from now. */
-export function session(tag: 'old' | 'new', userId: string, expiresIn: number, pad: Size) {
+export function session(tag: 'old' | 'new' | 'signin', userId: string, expiresIn: number, pad: Size) {
   return {
     access_token: `access-${tag}`,
     token_type: 'bearer',
@@ -45,9 +48,9 @@ export function session(tag: 'old' | 'new', userId: string, expiresIn: number, p
   };
 }
 
-export function toCookies(value: unknown): Jar {
+export function toCookies(value: unknown, key = KEY): Jar {
   const encoded = `base64-${stringToBase64URL(JSON.stringify(value))}`;
-  return Object.fromEntries(createChunks(KEY, encoded).map((c) => [c.name, c.value]));
+  return Object.fromEntries(createChunks(key, encoded).map((c) => [c.name, c.value]));
 }
 
 /** The refresh token a browser holding `jar` would use, or null when its session cannot be read. */
@@ -110,6 +113,7 @@ export function serve(userId: string, auth: AuthServer, rest: Rest): string[] {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
     calls.push(url.pathname);
+    if (url.search === '?grant_type=pkce') return json(200, session('signin', userId, 3600, 0));
     if (url.pathname === '/auth/v1/token') {
       return 'pad' in auth.token
         ? json(200, session('new', userId, 3600, auth.token.pad))
@@ -140,3 +144,13 @@ export const SHAPES: [string, { before: Size; after: Size; names: string[] }][] 
   ['2 -> 1', { before: 3000, after: 0, names: [KEY] }],
 ];
 export const count = (shape: string) => shape.split(' -> ').map(Number) as [number, number];
+
+/** The callback's exchange, with the cookies the middleware forwarded to it: the session, or the error name. */
+export async function exchange(res: Response): Promise<string | undefined> {
+  const seen = renderSees(res);
+  const client = createServerClient(SUPABASE_URL, 'anon-fixture', {
+    cookies: { getAll: () => Object.entries(seen).map(([name, value]) => ({ name, value })), setAll: () => {} },
+  });
+  const { data, error } = await client.auth.exchangeCodeForSession('code');
+  return error ? error.name : data.session.refresh_token;
+}

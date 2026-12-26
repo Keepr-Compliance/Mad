@@ -5,9 +5,11 @@ import {
   KEY,
   SHAPES,
   SUPABASE_URL,
+  VERIFIER,
   authCookieNames,
   browserAfter,
   count,
+  exchange,
   refreshTokenIn,
   renderSees,
   request,
@@ -175,6 +177,31 @@ describe('the session has ended', () => {
     expect(authCookieNames(browserAfter(jar, res))).toEqual([]);
     const redirect = await run({ path: '/dashboard', user: GONE }, jar, { pad: after });
     expect(redirect.res.headers.getSetCookie()).toEqual([]);
+  });
+});
+
+describe('a sign-in callback keeps its code verifier', () => {
+  const REFUSED = { status: 400, code: 'refresh_token_not_found' };
+  const STATES: [string, number | null, AuthServer['token'] | null][] = [
+    ['signed out', null, null],
+    ['valid', 3600, null],
+    ['under 90 s left', 60, null],
+    ['expired, refreshable', -60, null],
+    ['expired, refused', -60, REFUSED],
+  ];
+  describe.each(['/auth/callback'])('%s', (path) => {
+    it.each(STATES)('%s', async (_state, left, refusal) => {
+      for (const pad of [0, 3000]) {
+        const jar = {
+          ...(left === null ? {} : toCookies(session('old', USER, left, pad))),
+          ...toCookies('fixture-verifier', VERIFIER),
+        };
+        const { res } = await run({ path: `${path}?code=c` }, jar, refusal ?? { pad });
+        expect(renderSees(res)[VERIFIER]).toBe(jar[VERIFIER]);
+        expect(browserAfter(jar, res)[VERIFIER]).toBe(jar[VERIFIER]);
+        expect(await exchange(res)).toBe('refresh-signin');
+      }
+    });
   });
 });
 
