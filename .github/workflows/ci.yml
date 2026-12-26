@@ -1594,6 +1594,11 @@ jobs:
               gate "$T/backlog-4293-p4/gen_p4.py" check
               gate "$T/backlog-4293-p4/gen_p4.py" selftest
               negative "$T/backlog-4293-p4/gen_p4.py" selftest --control-green-ok
+              # BACKLOG-4294 phase 1 (migration 20270106100000): files match gen.py; every mutation through the offline model;
+              # judge on planted answers; negative control
+              gate "$T/backlog-4294/gen.py" check
+              gate "$T/backlog-4294/gen.py" selftest
+              negative "$T/backlog-4294/gen.py" selftest --control-green-ok
               # BACKLOG-4294 phase 2 (migration 20270108100000): files match gen.py; every mutation through the offline model;
               # judge on planted answers; negative control
               gate "$T/backlog-4294-p2/gen.py" check

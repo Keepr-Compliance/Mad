@@ -19,6 +19,7 @@ import {
   markArrivedFromDesktop,
   notePurpose,
 } from '@/lib/desktop-handoff';
+import { messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { signOutLocal } from '@/lib/auth/signOutLocal';
 
 // Error messages for auth failure states
@@ -48,21 +49,14 @@ function DesktopLoginForm() {
     notePurpose(searchParams.get(FROM_DESKTOP_PARAM), searchParams.get(PURPOSE_PARAM));
   }, [searchParams]);
 
-  // Parse error details from URL hash (Supabase puts detailed errors there)
+  // An error reported in the URL hash picks one of our own sentences
   useEffect(() => {
-    const hash = window.location.hash;
-    if (hash) {
-      const params = new URLSearchParams(hash.substring(1));
-      const errorDesc = params.get('error_description');
-      if (errorDesc) {
-        setHashError(decodeURIComponent(errorDesc.replace(/\+/g, ' ')));
-      }
-    }
+    setHashError(signInErrorFromHash(window.location.hash, ERROR_MESSAGES.auth_failed));
   }, []);
 
   // Get error from URL params (set by auth callback)
   const urlError = searchParams.get('error');
-  const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
+  const displayError = error || hashError || messageForCode(ERROR_MESSAGES, urlError);
 
   const handleOAuthLogin = async (provider: 'google' | 'azure') => {
     // Dynamic import to avoid SSR issues

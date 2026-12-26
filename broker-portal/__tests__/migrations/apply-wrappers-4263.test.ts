@@ -221,6 +221,13 @@ const CASES: Array<{
     name: 'backlog_4297_ai_connections_enforce',
   },
   {
+    // BACKLOG-4294 phase 1: version 20270106100000 (block 20270106 reserved on the tracker)
+    migration: 'supabase/migrations/20270106100000_backlog_4294_deal_history.sql',
+    apply: 'supabase/tests/backlog-4294/apply-20270106100000.sql',
+    version: '20270106100000',
+    name: 'backlog_4294_deal_history',
+  },
+  {
     // BACKLOG-4294 phase 2: version 20270108100000 (block 20270108 reserved on the tracker)
     migration: 'supabase/migrations/20270108100000_backlog_4294_move_keeps_messages.sql',
     apply: 'supabase/tests/backlog-4294-p2/apply-20270108100000.sql',
