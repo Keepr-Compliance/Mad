@@ -8,11 +8,13 @@
  * The entries BOTH-*, APPS-* and REFUSED-* (BACKLOG-4276, one connection with personal and team access) were
  * approved by the owner on 2026-12-24 (pm_comments 9691adf8).
  * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): all approved on 2026-12-25.
- * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and five BACKLOG-4297 entries (CONN-S1, CONN-S2, CONN-R1,
- * CONN-R2, CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
- * 3eea3b15). CONN-P1 (pm_comments 76adb553) and CONN-S3, CONN-S4, CONN-S5 (pm_comments fa0131a1) were approved by the
- * lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276). So was CONN-S6 (pm_comments
- * 6eec0ea9).
+ * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and four BACKLOG-4297 entries (CONN-S1, CONN-R1, CONN-R2,
+ * CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
+ * 3eea3b15). CONN-P1 (pm_comments 76adb553), CONN-S3 and CONN-S5 (pm_comments fa0131a1) and CONN-S6 (pm_comments
+ * 6eec0ea9) were approved by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+ * CONN-S2 and TEAM-S1 were reworded and approved under the owner's wording delegation on 2026-12-26 (pm_comments
+ * 0e195738), and so was CONN-S7 (pm_comments 5d9aa9fe). CONN-S2's last sentence came from the SR review (pm_comments
+ * 50d3a3ff). CONN-S4 is retired.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -171,11 +173,12 @@ export const PENDING_WORDING: {
   readonly deals_messages_hidden: PendingText;
   readonly deals_unknown_sender: PendingText;
   readonly deals_unknown_date: PendingText;
-  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, S2, R1, R2, D1 approved by the
-  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553), CONN-S3, S4, S5 (pm_comments fa0131a1) and CONN-S6
-  // (pm_comments 6eec0ea9) by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, R1, R2, D1 approved by the
+  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553), CONN-S3, S5 (pm_comments fa0131a1) and CONN-S6
+  // (pm_comments 6eec0ea9) by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276);
+  // CONN-S2 (pm_comments 0e195738) and CONN-S7 (pm_comments 5d9aa9fe) under that delegation on 2026-12-26.
   // Served today: CONN-R1 to the AI app, CONN-R2 on the approval page, CONN-D1 and CONN-P1 on the AI apps page and the
-  // My Account card, CONN-S1 to CONN-S6 on the organization settings card.
+  // My Account card, CONN-S1 to CONN-S3 and CONN-S5 to CONN-S7 on the organization settings card.
   readonly ai_conn_switch_title: PendingText;
   readonly ai_conn_switch_line: PendingText;
   readonly ai_conn_refused_tool: PendingText;
@@ -512,7 +515,7 @@ export const PENDING_WORDING: {
     text: 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.',
     approved: true,
   },
-  // The title was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane.
+  // The title was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738).
   ai_team_switch_title: {
     id: 'TEAM-S1',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (the card title and the switch label; organization settings, admins only)',
@@ -1056,19 +1059,20 @@ export const PENDING_WORDING: {
     text: 'Unknown date',
     approved: true,
   },
-  // BACKLOG-4297: CONN-S1, S2, R1, R2, D1 were approved by the owner on 2026-12-25 (pm_comments 3eea3b15); CONN-P1,
-  // S3, S4 and S5 have their own lines. Each is served where `servedAt` says.
+  // BACKLOG-4297: CONN-S1, R1, R2, D1 were approved by the owner on 2026-12-25 (pm_comments 3eea3b15); CONN-S2, P1,
+  // S3, S5, S6 and S7 have their own lines. Each is served where `servedAt` says.
   ai_conn_switch_title: {
     id: 'CONN-S1',
     servedAt: 'components/settings/AiConnectionsCard.tsx; organization settings, admins and IT admins: the card title and the switch label',
     text: 'Allow AI app connections',
     approved: true,
   },
-  // CONN-S2 was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane.
+  // CONN-S2 was reworded and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738).
+  // Last sentence: owner's wording delegation, 2026-12-26; fact from SR review (pm_comments 50d3a3ff).
   ai_conn_switch_line: {
     id: 'CONN-S2',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title and the body of the question before turning the switch off ({list} = the PROVIDER_SHORT_NAMES values of lib/email/templates/ai-app-connected.ts, joined with ", ")',
-    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title and the body of the question before turning the switch off ({list} = the PROVIDER_SHORT_NAMES values of lib/mcp/account/messages.ts, joined with ", ")',
+    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.',
     approved: true,
   },
   ai_conn_refused_tool: {
@@ -1118,7 +1122,7 @@ export const PENDING_WORDING: {
     text: 'Your plan does not include turning AI app connections off.',
     approved: true,
   },
-  // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane
+  // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 5d9aa9fe)
   ai_conn_team_tools_note: {
     id: 'CONN-S7',
     servedAt: 'components/settings/AiTeamToolsCard.tsx; the note under the line while the AI app connections switch is off',

@@ -257,7 +257,7 @@ describe('the pending-wording registry', () => {
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20, T-1..T-8 on 2026-12-23 (BACKLOG-4284), the first BACKLOG-4276 texts on 2026-12-23, and TEAM-S7 (the switch card's saving text) and the ten BOTH-*, APPS-* and REFUSED-* texts on 2026-12-24.
-  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25 (CONN-P1 and CONN-S3..S6 by the lane, see their lines).
+  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25 (CONN-P1, S3, S5 and S6 by the lane), except CONN-S2 and CONN-S7 (2026-12-26, see their lines).
   // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
@@ -283,7 +283,7 @@ describe('the pending-wording registry', () => {
     ['consent_v4_team_scope', 'It can read the deals the agents of your brokerage submitted for review in Keepr: each deal\'s address, type, prices, dates and status, the brokerage\'s own checklist checks, which required items are still missing, the review notes written in the brokerage, and reports counted from them. It sees how many emails and files were submitted with a deal, but not what they say. It cannot read anyone\'s personal Keepr data, yours included: deals saved to Keepr Cloud, todos, emails, texts, files or contacts. It cannot change, send or delete anything.'],
     ['consent_v4_team_agreement', 'What it reads, including agents\' names and the brokerage\'s review notes, is sent to {provider}. What {provider} does with it is covered by your agreement with {provider}.'],
     ['connect_email_team', 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.'],
-    // TEAM-S1 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    // TEAM-S1 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738)
     ['ai_team_switch_title', 'AI tools for brokers and admins'],
     ['ai_team_switch_line', 'When on, your admins, IT admins and brokers can connect an AI app that reads the deals your agents submitted for review.'],
     ['ai_team_switch_last_change', 'Last changed by {who} on {when}.'],
@@ -374,7 +374,7 @@ describe('the pending-wording registry', () => {
     ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
     // BACKLOG-4293 G-40: approved by the lane on 2026-12-26 (tracker row a3f00152)
     ['groups_sections', 'Users and groups'],
-    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, S2, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
+    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
     // 3eea3b15). CONN-P1 has its own line below.
     ['deals_title', 'My deals'],
     ['deals_subtitle', 'Your Keepr Cloud deals. To make changes, use the Keepr app.'],
@@ -442,8 +442,9 @@ describe('the pending-wording registry', () => {
     ['deals_unknown_sender', 'Unknown'],
     ['deals_unknown_date', 'Unknown date'],
     ['ai_conn_switch_title', 'Allow AI app connections'],
-    // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane
-    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.'],
+    // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738);
+    // last sentence: fact from SR review (pm_comments 50d3a3ff)
+    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
@@ -455,7 +456,7 @@ describe('the pending-wording registry', () => {
     ['ai_conn_switch_off_confirm', 'Turn off AI connections'],
     // BACKLOG-4297 CONN-S6: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 6eec0ea9)
     ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
-    // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 5d9aa9fe)
     ['ai_conn_team_tools_note', 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.'],
   ];
 

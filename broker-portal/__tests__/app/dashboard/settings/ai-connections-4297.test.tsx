@@ -33,7 +33,7 @@ import OrgSettingsClient from '@/app/dashboard/settings/OrgSettingsClient';
 import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
 import { parseConnectionsAnswer, readAiConnectionsState, writeAiConnections, type AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { SAVED_UNCONFIRMED } from '@/lib/aiApps/teamToolsSwitch';
-import { PROVIDER_SHORT_NAMES } from '@/lib/email/templates/ai-app-connected';
+import { PROVIDER_SHORT_NAMES } from '@/lib/mcp/account/messages';
 import type { OrgSettingsFeatureView } from '@/lib/org-settings-access';
 
 const FEATURES: OrgSettingsFeatureView = {
@@ -44,7 +44,7 @@ const FEATURES: OrgSettingsFeatureView = {
 const ON: AiConnectionsState = { enabled: true, planAllows: true, changedBy: 'Casey Can', changedAt: '2026-12-20T14:55:16.976703+00:00' };
 const OFF: AiConnectionsState = { enabled: false, planAllows: true, changedBy: 'Morgan Moved', changedAt: '2026-12-21T09:00:00Z' };
 const TITLE = 'Allow AI app connections';
-const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again.';
+const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.';
 const SAVING = 'Saving…';
 const NOT_SAVED = 'The change was not saved. Try again.';
 
@@ -143,6 +143,34 @@ describe('the note on the AI team tools card', () => {
     render(<OrgSettingsClient features={FEATURES} aiConnections={connections} aiTeamTools={TEAM} aiTeamToolsCanChange />);
     expect(await screen.findByTestId('ai-team-tools-switch')).toBeInTheDocument();
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  /** Turns the master switch off on the page, with the team card next to it, and waits for the answer's message. */
+  async function turnOffOnThePage(answer: unknown, connections: AiConnectionsState = ON) {
+    mockSet.mockResolvedValue(answer);
+    render(<OrgSettingsClient features={FEATURES} aiConnections={connections} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    await screen.findByTestId('ai-team-tools-switch');
+    await userEvent.click(theSwitch());
+    await userEvent.click(confirmButton());
+    return screen.findByRole('alert');
+  }
+
+  it.each([
+    ['not saved', { ok: false, error: 'failed' }],
+    ['refused for the plan, the switch read back as on', { ok: false, error: 'not_in_plan', state: { ...ON, planAllows: false } }],
+  ])('a turn-off that was %s: no note', async (_w, answer) => {
+    await turnOffOnThePage(answer);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('refused for the plan but the switch read back as already off: the note appears', async () => {
+    await turnOffOnThePage({ ok: false, error: 'not_in_plan', state: { ...OFF, planAllows: false } });
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('a brokerage that never changed the switch still sees that the change was not saved', async () => {
+    const alert = await turnOffOnThePage({ ok: false, error: 'failed' }, { ...ON, changedBy: null, changedAt: null });
+    expect(alert).toHaveTextContent(NOT_SAVED);
   });
 
   it('appears when connections are turned off on the page, and goes when they are turned back on', async () => {
