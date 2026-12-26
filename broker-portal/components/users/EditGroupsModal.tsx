@@ -2,7 +2,7 @@
 
 /**
  * Edit Groups for one person (BACKLOG-4293 phase 5), from the three-dot menu
- * on Users. Same arrangement as components/settings/GroupDialog.tsx, turned
+ * on Users. Same arrangement as GroupDialog.tsx, turned
  * around: the rows are this person's groups. Mounted while open.
  */
 

@@ -35,9 +35,9 @@ const openMenu = (name: string) => user.click(button(`Actions for ${name}`));
 
 async function openUsers(caller: PersonKey = 'drew') {
   world.caller = caller;
-  const view = render(await UsersPage());
+  const view = render(await UsersPage({}));
   mockRefresh.mockImplementation(async () => {
-    const next = await UsersPage();
+    const next = await UsersPage({});
     act(() => view.rerender(next));
   });
 }

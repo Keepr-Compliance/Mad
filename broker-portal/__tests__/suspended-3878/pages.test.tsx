@@ -222,7 +222,7 @@ describe('full-portal gates refuse a suspended account', () => {
 
   it('Users page: suspended admin -> /dashboard; it reads no member list', async () => {
     given([brokerageMembership('admin')], SUSPENDED);
-    expect(await run(() => UsersPage())).toEqual({ redirect: '/dashboard' });
+    expect(await run(() => UsersPage({}))).toEqual({ redirect: '/dashboard' });
     expect(mockEmulator.state.selects.filter((s) => s.table === 'organization_members').length).toBe(1);
   });
 

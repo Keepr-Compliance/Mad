@@ -46,8 +46,6 @@ import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
 import { AiTeamToolsCard } from '@/components/settings/AiTeamToolsCard';
 import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import type { AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
-import { GroupsCard } from '@/components/settings/GroupsCard';
-import type { GroupsWithPeople } from '@/lib/groups/read';
 
 interface ConsentInfo {
   organizationId: string;
@@ -87,8 +85,6 @@ export interface OrgSettingsClientProps {
   aiTeamToolsCanChange?: boolean;
   /** BACKLOG-4297: the brokerage switch for AI app connections, read server-side for an admin or IT admin. Absent: no card. */
   aiConnections?: AiConnectionsState | null;
-  /** BACKLOG-4293: the brokerage's groups, read server-side for an admin or IT admin. Absent: no card. */
-  groups?: GroupsWithPeople;
 }
 
 export default function OrgSettingsClient({
@@ -98,7 +94,6 @@ export default function OrgSettingsClient({
   aiTeamTools = null,
   aiTeamToolsCanChange = false,
   aiConnections = null,
-  groups = { status: 'absent' },
 }: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
   const [consent, setConsent] = useState<ConsentInfo | null>(null);
@@ -110,6 +105,9 @@ export default function OrgSettingsClient({
   // BACKLOG-3851: starts off (the column default); getJitStatus sets the real value.
   const [jitEnabled, setJitEnabled] = useState(false);
   const [savingJit, setSavingJit] = useState(false);
+
+  // BACKLOG-4297: what the AI app connections card shows, for the note on the AI team tools card. null = not known.
+  const [connectionsEnabled, setConnectionsEnabled] = useState<boolean | null>(aiConnections?.enabled ?? null);
 
   const desktopClientId = process.env.NEXT_PUBLIC_DESKTOP_CLIENT_ID || '';
 
@@ -458,14 +456,13 @@ export default function OrgSettingsClient({
       )}
 
       {/* AI app connections — BACKLOG-4297. For an admin and an IT admin, who both change it; never in a support session. */}
-      {aiConnections && !isImpersonating && <AiConnectionsCard initial={aiConnections} />}
+      {aiConnections && !isImpersonating && <AiConnectionsCard initial={aiConnections} onEnabledChange={setConnectionsEnabled} />}
 
       {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,
           q27); never during a support session (the switch's functions refuse one, and the action blocks writes). */}
-      {aiTeamTools && !isImpersonating && <AiTeamToolsCard initial={aiTeamTools} canChange={aiTeamToolsCanChange} />}
-
-      {/* Groups — BACKLOG-4293. Never in a support session (its client has no grant on the group tables). */}
-      {groups.status !== 'absent' && !isImpersonating && <GroupsCard data={groups} />}
+      {aiTeamTools && !isImpersonating && (
+        <AiTeamToolsCard initial={aiTeamTools} canChange={aiTeamToolsCanChange} connectionsOff={connectionsEnabled === false} />
+      )}
 
       {/* People — BACKLOG-4007. Admin and IT admin here; a broker gets a People-only page. */}
       {peopleOrganizationId && <PeopleCard organizationId={peopleOrganizationId} linkUsers />}
