@@ -34,7 +34,6 @@ import { createClient } from '@/lib/supabase/server';
 import { loadVerifiedDomains } from '@/lib/domain/claimView';
 import { readAiConnectionsState, type AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { readAiTeamToolsState, type AiTeamToolsState, type SwitchClient } from '@/lib/aiApps/teamToolsSwitch';
-import { readGroupsWithPeople, type GroupsWithPeople } from '@/lib/groups/read';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import OrgSettingsClient from './OrgSettingsClient';
 
@@ -109,17 +108,6 @@ export default async function SettingsPage() {
     }
   }
 
-  // BACKLOG-4293: the groups card, for an admin and an IT admin (both may change groups; the write functions admit
-  // both). No card when this database has no group tables or the organization is a personal one.
-  let groups: GroupsWithPeople = { status: 'absent' };
-  if (seesOrgPolicy(access.role)) {
-    try {
-      groups = await readGroupsWithPeople(await createClient(), access.organizationId);
-    } catch {
-      groups = { status: 'failed' };
-    }
-  }
-
   return (
     <OrgSettingsClient
       features={features}
@@ -128,7 +116,6 @@ export default async function SettingsPage() {
       aiTeamTools={aiTeamTools}
       aiTeamToolsCanChange={aiTeamToolsCanChange}
       aiConnections={await aiConnectionsRead}
-      groups={groups}
     />
   );
 }

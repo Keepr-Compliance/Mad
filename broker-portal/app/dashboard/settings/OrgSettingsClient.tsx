@@ -46,8 +46,6 @@ import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
 import { AiTeamToolsCard } from '@/components/settings/AiTeamToolsCard';
 import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import type { AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
-import { GroupsCard } from '@/components/settings/GroupsCard';
-import type { GroupsWithPeople } from '@/lib/groups/read';
 
 interface ConsentInfo {
   organizationId: string;
@@ -90,8 +88,6 @@ export interface OrgSettingsClientProps {
    * not be read; the card then has its disconnect part only. Absent: no card (a support session).
    */
   aiConnections?: AiConnectionsState | null;
-  /** BACKLOG-4293: the brokerage's groups, read server-side for an admin or IT admin. Absent: no card. */
-  groups?: GroupsWithPeople;
 }
 
 export default function OrgSettingsClient({
@@ -101,7 +97,6 @@ export default function OrgSettingsClient({
   aiTeamTools = null,
   aiTeamToolsCanChange = false,
   aiConnections,
-  groups = { status: 'absent' },
 }: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
   const [consent, setConsent] = useState<ConsentInfo | null>(null);
@@ -471,9 +466,6 @@ export default function OrgSettingsClient({
       {aiTeamTools && !isImpersonating && (
         <AiTeamToolsCard initial={aiTeamTools} canChange={aiTeamToolsCanChange} connectionsOff={connectionsEnabled === false} />
       )}
-
-      {/* Groups — BACKLOG-4293. Never in a support session (its client has no grant on the group tables). */}
-      {groups.status !== 'absent' && !isImpersonating && <GroupsCard data={groups} />}
 
       {/* People — BACKLOG-4007. Admin and IT admin here; a broker gets a People-only page. */}
       {peopleOrganizationId && <PeopleCard organizationId={peopleOrganizationId} linkUsers />}

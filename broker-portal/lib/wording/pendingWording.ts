@@ -191,8 +191,8 @@ export const PENDING_WORDING: {
   readonly ai_conn_switch_off_confirm: PendingText;
   readonly ai_conn_switch_not_in_plan: PendingText;
   readonly ai_conn_team_tools_note: PendingText;
-  // BACKLOG-4305: ending every AI app connection of the brokerage, the last part of the same card. Approved by the lane under the owner's delegation of wording
-  // on 2026-12-26 (pm_comments 705225e1)
+  // BACKLOG-4305: ending every AI app connection of the brokerage, the last part of the same card. Approved by the lane
+  // under the owner's delegation of wording on 2026-12-26 (pm_comments 705225e1)
   readonly ai_disc_title: PendingText;
   readonly ai_disc_line: PendingText;
   readonly ai_disc_line_off: PendingText;
@@ -207,7 +207,7 @@ export const PENDING_WORDING: {
   readonly ai_disc_not_done: PendingText;
   readonly ai_disc_rate_limited: PendingText;
   readonly ai_disc_unconfirmed: PendingText;
-  // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
+  // BACKLOG-4293 phase 5: the groups screens (Users). Approved by the owner on 2026-12-25
   readonly groups_title: PendingText;
   readonly groups_line: PendingText;
   readonly groups_empty: PendingText;
@@ -247,6 +247,7 @@ export const PENDING_WORDING: {
   readonly groups_filter_label: PendingText;
   readonly groups_part_label: PendingText;
   readonly groups_err_changed: PendingText;
+  readonly groups_sections: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -1236,25 +1237,25 @@ export const PENDING_WORDING: {
   // Read through lib/groups/texts.ts. Seen by a brokerage's admins and IT admins only.
   groups_title: {
     id: 'G-1',
-    servedAt: 'lib/groups/texts.ts; Settings: title of the new card, always there',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: title of the card, and the name of the section',
     text: 'Groups',
     approved: true,
   },
   groups_line: {
     id: 'G-2',
-    servedAt: 'lib/groups/texts.ts; Settings: line under the card title',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: line under the card title',
     text: 'Reviewers see the deals submitted by people in their groups. Admins see all deals.',
     approved: true,
   },
   groups_empty: {
     id: 'G-3',
-    servedAt: 'lib/groups/texts.ts; Settings: when the brokerage has no active group, above any archived ones',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: when the brokerage has no active group, above any archived ones',
     text: 'There are no active groups. Brokers see the deals of every agent.',
     approved: true,
   },
   groups_add: {
     id: 'G-4',
-    servedAt: 'lib/groups/texts.ts; Settings: button on the card, and the title of the window it opens',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: button on the card, and the title of the window it opens',
     text: 'Add group',
     approved: true,
   },
@@ -1296,21 +1297,21 @@ export const PENDING_WORDING: {
   },
   groups_agent_count: {
     id: 'G-11',
-    servedAt: 'lib/groups/texts.ts; Settings: under each group name. For one: "1 agent"',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: under each group name. For one: "1 agent"',
     text: '{n} agents',
     one: '1 agent',
     approved: true,
   },
   groups_reviewers: {
     id: 'G-12',
-    servedAt: 'lib/groups/texts.ts; Settings: beside each group. For one: "Reviewer: {name}". Three names, then "+2 more"',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: beside each group. For one: "Reviewer: {name}". Three names, then "+2 more"',
     text: 'Reviewers: {names}',
     one: 'Reviewer: {name}',
     approved: true,
   },
   groups_no_reviewer: {
     id: 'G-13',
-    servedAt: 'lib/groups/texts.ts; Settings: beside a group that has no reviewer',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: beside a group that has no reviewer',
     text: 'No reviewer yet',
     approved: true,
   },
@@ -1449,7 +1450,7 @@ export const PENDING_WORDING: {
   },
   groups_load_failed: {
     id: 'G-36',
-    servedAt: 'lib/groups/texts.ts; Settings: inside the card. Users: above the list, and the Group column stays away',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: inside the card. Users section: above the list, and the Group column stays away',
     text: 'Groups could not be loaded.',
     approved: true,
   },
@@ -1470,6 +1471,13 @@ export const PENDING_WORDING: {
     id: 'G-39',
     servedAt: 'lib/groups/texts.ts; group windows: someone else changed the group while the window was open (nothing is overwritten)',
     text: 'Someone changed this group while you were editing. Close this window and open it again.',
+    approved: true,
+  },
+  // G-40: approved by the lane on 2026-12-26 (tracker row a3f00152).
+  groups_sections: {
+    id: 'G-40',
+    servedAt: 'lib/groups/texts.ts; Users: name of the Users / Groups switch (screen reader only)',
+    text: 'Users and groups',
     approved: true,
   },
 };
