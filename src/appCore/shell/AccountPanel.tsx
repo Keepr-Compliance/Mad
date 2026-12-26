@@ -27,7 +27,7 @@
  * State: `modalState.showProfile` is "account panel open"; the flow keeps its
  * openProfile / closeProfile names (useModalFlow).
  */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   Database,
   Info,
@@ -54,7 +54,7 @@ import { useLicense } from "../../contexts/LicenseContext";
 import { useEscapeToClose } from "../../hooks/useEscapeToClose";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { useCopyText } from "../../hooks/useCopyText";
-import { systemService } from "../../services/systemService";
+import { useAppVersion } from "../../hooks/useAppVersion";
 import { Z_CLASS } from "../../constants/zLayers";
 import * as Sentry from "@sentry/electron/renderer";
 import logger from "../../utils/logger";
@@ -167,26 +167,6 @@ interface OpenAccountPanelProps {
   onOpenTab: (tabId: string) => void;
   onSignOut: () => void;
   signingOut: boolean;
-}
-
-/** The running app's version, or null while loading or when it cannot be read (BACKLOG-1293). */
-function useAppVersion(): string | null {
-  const [version, setVersion] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    systemService
-      .getAppVersion()
-      .then((result) => {
-        if (!cancelled && result.success && result.data) setVersion(result.data.version);
-      })
-      .catch(() => {
-        // getAppVersion never rejects; the label simply stays hidden.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return version;
 }
 
 const OpenAccountPanel = React.forwardRef<HTMLDivElement, OpenAccountPanelProps>(function OpenAccountPanel(

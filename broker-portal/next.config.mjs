@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withSentryConfig } from '@sentry/nextjs';
+import buildVersion from './lib/build-version.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -8,6 +9,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const nextConfig = {
   // Enable React strict mode for better development
   reactStrictMode: true,
+
+  // BACKLOG-4307: shown on the sign-in pages (components/VersionLabel).
+  env: buildVersion.buildVersionEnv(
+    path.resolve(__dirname, '..', 'package.json'),
+    process.env.VERCEL_GIT_COMMIT_SHA
+  ),
 
   // Transpile shared types from parent directory + the design-system and
   // component-library packages (raw TS source, see packages/*/README/*.md).

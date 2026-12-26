@@ -18,6 +18,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Alert, Spinner } from '@keepr/design-system';
 import { Wordmark } from '@keepr/ui';
+import { VersionLabel } from '@/components/VersionLabel';
 import { Loader2, XCircle } from 'lucide-react';
 import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 
@@ -119,7 +120,7 @@ function SetupForm() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
+    <div className="relative min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-8">
         <div className="text-center">
           <h1 className="text-3xl font-bold text-gray-900"><Wordmark /></h1>
@@ -194,6 +195,7 @@ function SetupForm() {
           </p>
         </div>
       </div>
+      <VersionLabel />
     </div>
   );
 }

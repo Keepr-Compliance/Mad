@@ -13,6 +13,7 @@ import type { User, Subscription } from "../../electron/types/models";
 import logger from '../utils/logger';
 import { getSignInNotice, subscribeSignInNotice } from "../services/sessionActivityService";
 import { AppMark } from "./common/AppMark";
+import { VersionLabel } from "./common/VersionLabel";
 
 // TASK-2044: Login retry configuration
 const LOGIN_RETRY_CONFIG = {
@@ -488,7 +489,7 @@ const Login = ({
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center p-4"
+      className="relative min-h-screen flex items-center justify-center p-4"
       style={{
         background:
           'radial-gradient(120% 80% at 50% -10%, rgba(79,70,229,0.10), transparent 60%), #F1F2F8',
@@ -645,6 +646,9 @@ const Login = ({
         </p>
         )}
       </div>
+
+      {/* BACKLOG-4307: not on the lock screen, which cannot read the version. */}
+      {!lockScreen && <VersionLabel />}
     </div>
   );
 };
