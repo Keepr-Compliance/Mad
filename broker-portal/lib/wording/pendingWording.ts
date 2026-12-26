@@ -183,7 +183,6 @@ export const PENDING_WORDING: {
   readonly ai_conn_desktop_off: PendingText;
   readonly ai_conn_apps_empty_off: PendingText;
   readonly ai_conn_switch_off_title: PendingText;
-  readonly ai_conn_switch_off_line: PendingText;
   readonly ai_conn_switch_off_confirm: PendingText;
   readonly ai_conn_switch_not_in_plan: PendingText;
   // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
@@ -1066,8 +1065,8 @@ export const PENDING_WORDING: {
   // CONN-S2 was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane.
   ai_conn_switch_line: {
     id: 'CONN-S2',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title ({list} = the PROVIDER_SHORT_NAMES values of lib/email/templates/ai-app-connected.ts, joined with ", ")',
-    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title and the body of the question before turning the switch off ({list} = the PROVIDER_SHORT_NAMES values of lib/email/templates/ai-app-connected.ts, joined with ", ")',
+    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.',
     approved: true,
   },
   ai_conn_refused_tool: {
@@ -1103,12 +1102,7 @@ export const PENDING_WORDING: {
     text: 'Turn off AI app connections?',
     approved: true,
   },
-  ai_conn_switch_off_line: {
-    id: 'CONN-S4',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the question before turning the switch off',
-    text: 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.',
-    approved: true,
-  },
+  // CONN-S4 (the body of that question) is retired: the question shows CONN-S2, one text for both places.
   ai_conn_switch_off_confirm: {
     id: 'CONN-S5',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the confirm button of that question',

@@ -27,10 +27,9 @@ import { PROVIDER_SHORT_NAMES } from '@/lib/email/templates/ai-app-connected';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const TITLE = PENDING_WORDING.ai_conn_switch_title.text;
-/** {list}: the AI apps Keepr supports, from PROVIDER_SHORT_NAMES. */
+/** The line under the title and the body of the question are this one text. {list}: the AI apps Keepr supports. */
 const LINE_TEMPLATE = PENDING_WORDING.ai_conn_switch_line.text;
 const ASK_TITLE = PENDING_WORDING.ai_conn_switch_off_title.text;
-const ASK_LINE = PENDING_WORDING.ai_conn_switch_off_line.text;
 const ASK_CONFIRM = PENDING_WORDING.ai_conn_switch_off_confirm.text;
 const NOT_IN_PLAN = PENDING_WORDING.ai_conn_switch_not_in_plan.text;
 
@@ -119,7 +118,7 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
       <ConfirmationDialog
         open={asking}
         title={ASK_TITLE}
-        description={ASK_LINE}
+        description={line}
         confirmLabel={ASK_CONFIRM}
         onConfirm={() => void change(false)}
         onCancel={() => setAsking(false)}

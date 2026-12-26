@@ -44,7 +44,7 @@ const FEATURES: OrgSettingsFeatureView = {
 const ON: AiConnectionsState = { enabled: true, planAllows: true, changedBy: 'Casey Can', changedAt: '2026-12-20T14:55:16.976703+00:00' };
 const OFF: AiConnectionsState = { enabled: false, planAllows: true, changedBy: 'Morgan Moved', changedAt: '2026-12-21T09:00:00Z' };
 const TITLE = 'Allow AI app connections';
-const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again.';
+const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again.';
 const SAVING = 'Saving…';
 const NOT_SAVED = 'The change was not saved. Try again.';
 
@@ -145,15 +145,21 @@ describe('the plan', () => {
 });
 
 describe('the question before turning it off', () => {
+  it('the question shows the same sentence as the card', async () => {
+    render(<AiConnectionsCard initial={ON} />);
+    const onCard = screen.getByTestId('ai-connections-header-row').nextElementSibling!.textContent!;
+    expect(onCard).toBe(LINE);
+    await userEvent.click(theSwitch());
+    expect(within(question()!).getByText(onCard)).toBeInTheDocument();
+  });
+
   it('asks first: nothing is sent and the switch stays on until it is confirmed', async () => {
     mockSet.mockResolvedValue({ ok: true, state: OFF });
     render(<AiConnectionsCard initial={ON} />);
     expect(question()).toBeNull();
     await userEvent.click(theSwitch());
     expect(within(question()!).getByText('Turn off AI app connections?')).toBeInTheDocument();
-    expect(question()).toHaveTextContent(
-      'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.',
-    );
+    expect(within(question()!).getByText(LINE)).toBeInTheDocument();
     expect(mockSet).not.toHaveBeenCalled();
     expect(theSwitch()).toHaveAttribute('aria-checked', 'true');
     await userEvent.click(confirmButton());
