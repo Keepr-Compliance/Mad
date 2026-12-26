@@ -65,6 +65,15 @@ describe('the card', () => {
     expect(screen.getByTestId('ai-team-tools-last-change')).toHaveTextContent('Last changed by Casey Can on Dec 20, 2026.');
   });
 
+  it('the switch is in the header row with the title; the line and who changed it are below that row', () => {
+    render(<AiTeamToolsCard initial={ON} canChange />);
+    const row = screen.getByTestId('ai-team-tools-header-row');
+    expect(row).toContainElement(screen.getByRole('heading', { name: TITLE }));
+    expect(row).toContainElement(screen.getByRole('switch', { name: TITLE }));
+    expect(row).not.toContainElement(screen.getByText(PENDING_WORDING.ai_team_switch_line.text));
+    expect(row).not.toContainElement(screen.getByTestId('ai-team-tools-last-change'));
+  });
+
   it('no state from the page (not an admin, refused, failed): no card', async () => {
     render(<OrgSettingsClient features={FEATURES} />);
     await screen.findByText('Manage your organization settings');

@@ -43,7 +43,7 @@ const FEATURES: OrgSettingsFeatureView = {
 const ON: AiConnectionsState = { enabled: true, planAllows: true, changedBy: 'Casey Can', changedAt: '2026-12-20T14:55:16.976703+00:00' };
 const OFF: AiConnectionsState = { enabled: false, planAllows: true, changedBy: 'Morgan Moved', changedAt: '2026-12-21T09:00:00Z' };
 const TITLE = 'Allow AI app connections';
-const LINE = 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.';
+const LINE = 'When off, no one in your brokerage can use an AI app with Keepr. Nobody has to reconnect when you turn it back on.';
 const SAVING = 'Saving…';
 const NOT_SAVED = 'The change was not saved. Try again.';
 
@@ -78,6 +78,15 @@ describe('the card', () => {
     expect(theSwitch()).toBeEnabled();
     expect(screen.getByText(LINE)).toBeInTheDocument();
     expect(screen.getByTestId('ai-connections-last-change').textContent).toBe('Last changed by Casey Can on Dec 20, 2026.');
+  });
+
+  it('the switch is in the header row with the title; the line and who changed it are below that row', () => {
+    render(<AiConnectionsCard initial={ON} />);
+    const row = screen.getByTestId('ai-connections-header-row');
+    expect(row).toContainElement(screen.getByRole('heading', { name: TITLE }));
+    expect(row).toContainElement(theSwitch());
+    expect(row).not.toContainElement(screen.getByText(LINE));
+    expect(row).not.toContainElement(screen.getByTestId('ai-connections-last-change'));
   });
 
   it('nobody changed it yet: no last-change line', () => {

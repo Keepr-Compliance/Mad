@@ -511,10 +511,11 @@ export const PENDING_WORDING: {
     text: 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.',
     approved: true,
   },
+  // The title was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane.
   ai_team_switch_title: {
     id: 'TEAM-S1',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (the card title and the switch label; organization settings, admins only)',
-    text: 'AI Tools connected',
+    text: 'AI tools for brokers and admins',
     approved: true,
   },
   ai_team_switch_line: {
@@ -1062,10 +1063,11 @@ export const PENDING_WORDING: {
     text: 'Allow AI app connections',
     approved: true,
   },
+  // CONN-S2 was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane.
   ai_conn_switch_line: {
     id: 'CONN-S2',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title',
-    text: 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.',
+    text: 'When off, no one in your brokerage can use an AI app with Keepr. Nobody has to reconnect when you turn it back on.',
     approved: true,
   },
   ai_conn_refused_tool: {

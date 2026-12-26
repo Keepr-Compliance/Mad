@@ -282,7 +282,8 @@ describe('the pending-wording registry', () => {
     ['consent_v4_team_scope', 'It can read the deals the agents of your brokerage submitted for review in Keepr: each deal\'s address, type, prices, dates and status, the brokerage\'s own checklist checks, which required items are still missing, the review notes written in the brokerage, and reports counted from them. It sees how many emails and files were submitted with a deal, but not what they say. It cannot read anyone\'s personal Keepr data, yours included: deals saved to Keepr Cloud, todos, emails, texts, files or contacts. It cannot change, send or delete anything.'],
     ['consent_v4_team_agreement', 'What it reads, including agents\' names and the brokerage\'s review notes, is sent to {provider}. What {provider} does with it is covered by your agreement with {provider}.'],
     ['connect_email_team', 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.'],
-    ['ai_team_switch_title', 'AI Tools connected'],
+    // TEAM-S1 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    ['ai_team_switch_title', 'AI tools for brokers and admins'],
     ['ai_team_switch_line', 'When on, your admins, IT admins and brokers can connect an AI app that reads the deals your agents submitted for review.'],
     ['ai_team_switch_last_change', 'Last changed by {who} on {when}.'],
     ['ai_team_switch_plan_off', 'Your plan does not include AI team tools.'],
@@ -438,7 +439,8 @@ describe('the pending-wording registry', () => {
     ['deals_unknown_sender', 'Unknown'],
     ['deals_unknown_date', 'Unknown date'],
     ['ai_conn_switch_title', 'Allow AI app connections'],
-    ['ai_conn_switch_line', 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.'],
+    // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    ['ai_conn_switch_line', 'When off, no one in your brokerage can use an AI app with Keepr. Nobody has to reconnect when you turn it back on.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],

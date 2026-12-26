@@ -59,27 +59,16 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
     }
   }
 
+  const hasBody = Boolean((state.changedBy && state.changedAt) || failed);
+
   return (
     <Card padding="none" data-testid="ai-connections-card">
-      <CardHeader>
-        <h2 className="text-lg font-semibold text-gray-900">{TITLE}</h2>
-        <p className="mt-1 text-sm text-gray-500">{LINE}</p>
-      </CardHeader>
-      <CardContent>
-        <div className="flex items-center justify-between gap-4">
-          <div className="space-y-1">
-            {state.changedBy && state.changedAt && (
-              <p className="text-sm text-gray-700" data-testid="ai-connections-last-change">
-                {SWITCH_TEXT.lastChange.replace('{who}', state.changedBy).replace('{when}', formatAuditDate(state.changedAt))}
-              </p>
-            )}
-            {failed && (
-              <p className="text-sm text-red-600" role="alert">
-                {failed === 'unconfirmed' ? SWITCH_TEXT.unconfirmed : failed === 'plan' ? NOT_IN_PLAN : SWITCH_TEXT.failed}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
+      {/* w-full: the header row spans the card whatever the length of the line under it. With nothing under the
+          header there is no body, and no divider. */}
+      <CardHeader className={hasBody ? '[&>div]:w-full' : 'border-b-0 [&>div]:w-full'}>
+        <div className="flex items-center justify-between gap-4" data-testid="ai-connections-header-row">
+          <h2 className="min-w-0 text-lg font-semibold text-gray-900">{TITLE}</h2>
+          <div className="flex flex-shrink-0 items-center gap-2">
             {/* Always mounted, so screen readers announce the text when it appears. */}
             <span className="text-sm text-gray-500" aria-live="polite" data-testid="ai-connections-saving">
               {saving ? SWITCH_TEXT.saving : ''}
@@ -105,7 +94,24 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
             </button>
           </div>
         </div>
-      </CardContent>
+        <p className="mt-1 text-sm text-gray-500">{LINE}</p>
+      </CardHeader>
+      {hasBody && (
+        <CardContent>
+          <div className="space-y-1">
+            {state.changedBy && state.changedAt && (
+              <p className="text-sm text-gray-700" data-testid="ai-connections-last-change">
+                {SWITCH_TEXT.lastChange.replace('{who}', state.changedBy).replace('{when}', formatAuditDate(state.changedAt))}
+              </p>
+            )}
+            {failed && (
+              <p className="text-sm text-red-600" role="alert">
+                {failed === 'unconfirmed' ? SWITCH_TEXT.unconfirmed : failed === 'plan' ? NOT_IN_PLAN : SWITCH_TEXT.failed}
+              </p>
+            )}
+          </div>
+        </CardContent>
+      )}
       <ConfirmationDialog
         open={asking}
         title={ASK_TITLE}
