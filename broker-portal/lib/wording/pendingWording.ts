@@ -207,6 +207,7 @@ export const PENDING_WORDING: {
   readonly ai_disc_not_done: PendingText;
   readonly ai_disc_rate_limited: PendingText;
   readonly ai_disc_unconfirmed: PendingText;
+  readonly ai_disc_unconfirmed_mail: PendingText;
   // BACKLOG-4293 phase 5: the groups screens (Users). Approved by the owner on 2026-12-25
   readonly groups_title: PendingText;
   readonly groups_line: PendingText;
@@ -260,6 +261,23 @@ export const PENDING_WORDING: {
   readonly switch_email_off_means: PendingText;
   readonly switch_email_on_means: PendingText;
   readonly switch_email_unexpected: PendingText;
+  readonly disc_email_subject: PendingText;
+  readonly disc_email_subject_none: PendingText;
+  readonly disc_email_admin: PendingText;
+  readonly disc_email_admin_none: PendingText;
+  readonly disc_email_admin_no_name: PendingText;
+  readonly disc_email_admin_none_no_name: PendingText;
+  readonly disc_email_counts: PendingText;
+  readonly disc_email_counts_one_person: PendingText;
+  readonly disc_email_nothing: PendingText;
+  readonly disc_email_own: PendingText;
+  readonly disc_email_again: PendingText;
+  readonly disc_email_again_off: PendingText;
+  readonly disc_email_subject_member: PendingText;
+  readonly disc_email_member: PendingText;
+  readonly disc_email_member_again: PendingText;
+  readonly disc_email_member_again_off: PendingText;
+  readonly disc_email_member_questions: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -1241,8 +1259,16 @@ export const PENDING_WORDING: {
   },
   ai_disc_unconfirmed: {
     id: 'CONN-X10',
-    servedAt: 'components/settings/AiDisconnectPart.tsx; any other answer, or none',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the database does not have the function yet',
     text: 'Keepr could not confirm this. Reload the page and try again.',
+    approved: true,
+  },
+  // The answer was lost. True only where the e-mail job runs, the production portal; decided as one text for every deployment.
+  // Approved by the lane under the owner's delegation of wording on 2026-12-26 (pm_comments f0a33c97).
+  ai_disc_unconfirmed_mail: {
+    id: 'CONN-X10-MAIL',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the answer was lost, or is none this page knows',
+    text: 'Keepr could not confirm this. Admins get an e-mail when it worked. If none comes, try again.',
     approved: true,
   },
   // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
@@ -1543,22 +1569,127 @@ export const PENDING_WORDING: {
     approved: true,
   },
   // CONN-E7 and CONN-E8 were reworded and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 72f2f0ca): the facts and the order of CONN-S2.
+  // "unless an admin ..." in both: approved the same way for BACKLOG-4305 (pm_comments 1a6253f9), which can end the connections.
   switch_email_off_means: {
     id: 'CONN-E7',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned off',
-    text: 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.',
+    text: 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.',
     approved: true,
   },
   switch_email_on_means: {
     id: 'CONN-E8',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned on',
-    text: 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again. An app that was not used for 30 days may have to be connected again.',
+    text: 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin disconnected everyone\'s AI apps while this was off. An app that was not used for 30 days may have to be connected again.',
     approved: true,
   },
   switch_email_unexpected: {
     id: 'CONN-E9',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the last line, both ways',
     text: 'If you did not expect this, ask your other admins, and contact support if none of them made this change.',
+    approved: true,
+  },
+  // BACKLOG-4305: the e-mails after that button. Approved by the lane under the owner's delegation of wording on 2026-12-26 (pm_comments 705225e1)
+  disc_email_subject: {
+    id: 'CONN-X11',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the subject for admins',
+    text: 'All AI apps were disconnected in your brokerage',
+    approved: true,
+  },
+  disc_email_subject_none: {
+    id: 'CONN-X11-NONE',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the subject for admins, nothing was connected',
+    text: 'Someone used "Disconnect everyone\'s AI apps" in your brokerage',
+    approved: true,
+  },
+  disc_email_admin: {
+    id: 'CONN-X12',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the first line for admins',
+    text: 'On {when}, {name} disconnected all AI apps for {brokerage}.',
+    approved: true,
+  },
+  disc_email_admin_none: {
+    id: 'CONN-X12-NONE',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the first line for admins, nothing was connected',
+    text: 'On {when}, {name} used "Disconnect everyone\'s AI apps" for {brokerage}.',
+    approved: true,
+  },
+  disc_email_admin_no_name: {
+    id: 'CONN-X13',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the first line for admins, done by a person whose account no longer exists',
+    text: 'On {when}, all AI apps were disconnected for {brokerage}.',
+    approved: true,
+  },
+  disc_email_admin_none_no_name: {
+    id: 'CONN-X13-NONE',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the first line for admins, nothing was connected, done by a person whose account no longer exists',
+    text: 'On {when}, "Disconnect everyone\'s AI apps" was used for {brokerage}.',
+    approved: true,
+  },
+  disc_email_counts: {
+    id: 'CONN-X14',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for admins: {n} connections of {m} people ended',
+    text: 'This ended {n} connections for {m} people.',
+    one: 'This ended 1 connection for 1 person.',
+    approved: true,
+  },
+  disc_email_counts_one_person: {
+    id: 'CONN-X14-ONE',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for admins: {n} connections, more than one, of one person',
+    text: 'This ended {n} connections for 1 person.',
+    approved: true,
+  },
+  disc_email_nothing: {
+    id: 'CONN-X15',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for admins: there was no connection',
+    text: 'No AI app was connected at that time.',
+    approved: true,
+  },
+  disc_email_own: {
+    id: 'CONN-X16',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for an admin who lost a connection too',
+    text: 'Your own AI apps were disconnected too.',
+    approved: true,
+  },
+  disc_email_again: {
+    id: 'CONN-X17',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for admins: what people have to do, connections on',
+    text: 'To use an AI app again, each person has to connect and approve it again. What the apps already received is not deleted.',
+    approved: true,
+  },
+  disc_email_again_off: {
+    id: 'CONN-X17-OFF',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for admins: what people have to do, connections off',
+    text: 'After AI app connections are turned back on, each person has to connect and approve again. What the apps already received is not deleted.',
+    approved: true,
+  },
+  disc_email_subject_member: {
+    id: 'CONN-X18',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the subject for a person who lost a connection',
+    text: 'Your AI apps were disconnected from Keepr',
+    approved: true,
+  },
+  disc_email_member: {
+    id: 'CONN-X19',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the first line for that person',
+    text: 'On {when}, an admin of {brokerage} disconnected everyone\'s AI apps, including yours.',
+    approved: true,
+  },
+  disc_email_member_again: {
+    id: 'CONN-X20',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for that person: what to do, connections on',
+    text: 'To use an AI app again, connect it and approve it again. What it already received is not deleted.',
+    approved: true,
+  },
+  disc_email_member_again_off: {
+    id: 'CONN-X20-OFF',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; for that person: what to do, connections off',
+    text: 'After your brokerage turns AI app connections back on, you can connect an AI app again. What it already received is not deleted.',
+    approved: true,
+  },
+  disc_email_member_questions: {
+    id: 'CONN-X21',
+    servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the last line for that person',
+    text: 'If you have questions, ask your brokerage admin.',
     approved: true,
   },
 };

@@ -531,6 +531,7 @@ describe('vercel.json', () => {
       { path: '/api/cron/ai-app-notices', schedule: '*/5 * * * *' },
       { path: '/api/cron/cloud-notices', schedule: '*/5 * * * *' },
       { path: '/api/cron/ai-connection-notices', schedule: '*/5 * * * *' },
+      { path: '/api/cron/ai-disconnect-notices', schedule: '*/5 * * * *' },
     ]);
   });
 });

@@ -91,7 +91,7 @@ describe('the settings page reads the switch for an admin (can change) and an IT
     expect(el.props.aiTeamTools ?? null).toBeNull();
     expect(mockRead).not.toHaveBeenCalled();
     render(el);
-    expect(screen.queryByTestId('ai-team-tools-card')).toBeNull();
+    expect(screen.queryByTestId('ai-team-tools-header-row')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
   });
 

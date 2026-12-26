@@ -6,7 +6,9 @@
  *   app/api/cron/ai-app-notices/route.ts -> drainAiAppConnectNotices (lib/aiApps/connectNotices.ts) -> here;
  *   app/api/cron/cloud-notices/route.ts -> drainCloudNotices (lib/aiApps/cloudNotices.ts) -> here;
  *   app/api/cron/ai-connection-notices/route.ts -> drainAiConnectionNotices (lib/aiApps/switchNotices.ts) -> here,
- *   with its own give-up list and acknowledgement (NoticeConfig.gaveUp).
+ *   with its own give-up list and acknowledgement (NoticeConfig.gaveUp);
+ *   app/api/cron/ai-disconnect-notices/route.ts -> drainAiDisconnectNotices (lib/aiApps/disconnectNotices.ts) -> here,
+ *   also with its own pair.
  *   The account configuration (in cloudNotices.ts) has no caller and no template yet.
  *
  * One run, counted from its start:

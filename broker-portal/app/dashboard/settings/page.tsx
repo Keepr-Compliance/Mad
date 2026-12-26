@@ -91,8 +91,9 @@ export default async function SettingsPage() {
     verifiedDomains = [];
   }
 
-  // BACKLOG-4297: for an admin and an IT admin, who both change it (a broker returned above). Read beside the next switch.
-  const aiConnectionsRead = seesOrgPolicy(access.role) ? readAiConnections(access.organizationId) : Promise.resolve(null);
+  // BACKLOG-4297: for an admin and an IT admin, who both change it (a broker returned above).
+  // Anybody else: undefined, no card at all. Null would be the card with the disconnect button. Read beside the next switch.
+  const aiConnectionsRead = seesOrgPolicy(access.role) ? readAiConnections(access.organizationId) : Promise.resolve(undefined);
 
   // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins change it; IT admins see it read-only (q27: the
   // getter admits both from migration 20261229110000; the setter and setAiTeamToolsEnabled still refuse an IT admin).
