@@ -1,0 +1,3119 @@
+{
+ "computer: office: remove, phone, add, Save": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove the first": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "remove the last": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "type a phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "who can be added": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone",
+    "avery@example.test · Agent",
+    "Casey Quinn",
+    "casey@example.test · Admin",
+    "Drew Parker",
+    "drew@example.test · Agent · invited",
+    "Jordan Wells",
+    "jordan@example.test · IT admin",
+    "Riley Hart",
+    "riley@example.test · Agent",
+    "Sam Lowell",
+    "sam@example.test · Agent",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "button Add a person Search by name or email",
+    "combobox Search name or email = \"\"",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited",
+    "Jordan Wells / jordan@example.test · IT admin",
+    "Riley Hart / riley@example.test · Agent",
+    "Sam Lowell / sam@example.test · Agent"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Casey Quinn",
+    "Admin",
+    "casey@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Casey Quinn = \"(202) 555-0170\"",
+    "button Remove Casey Quinn",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test · (202) 555-0144",
+    "Casey Quinn",
+    "Admin",
+    "casey@example.test · (202) 555-0170",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "remove o1",
+    "remove o3",
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}",
+    "save {\"role\":\"office\",\"member_id\":\"m-casey\",\"phone\":\"(202) 555-0170\"}"
+   ]
+  }
+ },
+ "computer: office: remove and add again keeps the saved contact": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "list": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone",
+    "avery@example.test · Agent",
+    "Casey Quinn",
+    "casey@example.test · Admin",
+    "Jordan Wells",
+    "jordan@example.test · IT admin",
+    "Riley Hart",
+    "riley@example.test · Agent",
+    "Sam Lowell",
+    "sam@example.test · Agent",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "combobox Search name or email = \"\"",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Casey Quinn / casey@example.test · Admin",
+    "Jordan Wells / jordan@example.test · IT admin",
+    "Riley Hart / riley@example.test · Agent",
+    "Sam Lowell / sam@example.test · Agent"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add again": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "another phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "input Phone for Avery Stone = \"(202) 555-0155\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test · (202) 555-0155",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"id\":\"o1\",\"role\":\"office\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0155\"}"
+   ]
+  }
+ },
+ "computer: office: Cancel sends nothing": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "Cancel": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test · (202) 555-0131",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": []
+  }
+ },
+ "computer: office: the second change fails, then Save again": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "Save fails": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan: That contact no longer exists. Reload the page. The changes before this one were saved.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Save",
+   "calls": [
+    "remove o1",
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}"
+   ]
+  },
+  "Save again": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test · (202) 555-0144",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}"
+   ]
+  }
+ },
+ "computer: office: while saving": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "Save, no answer yet": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Saving…"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone (off)",
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan (off)",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker (off)",
+    "button Add a person Search by name or email",
+    "button Cancel (off)",
+    "button Saving… (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Saving… (off)",
+   "calls": [
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}"
+   ]
+  }
+ },
+ "computer: office: a wrong phone": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "wrong": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Enter a valid phone number, like (206) 555-0123.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"(202) 555\" (invalid)",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "right": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  }
+ },
+ "computer: office: nobody yet, and no right to phones": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "No one added",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "list": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "No one added",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone",
+    "avery@example.test · Agent",
+    "Blake Morgan",
+    "blake@example.test · Broker",
+    "Casey Quinn",
+    "casey@example.test · Admin",
+    "Drew Parker",
+    "drew@example.test · Agent · invited",
+    "Jordan Wells",
+    "jordan@example.test · IT admin",
+    "Riley Hart",
+    "riley@example.test · Agent",
+    "Sam Lowell",
+    "sam@example.test · Agent",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "button Add a person Search by name or email",
+    "combobox Search name or email = \"\"",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited",
+    "Jordan Wells / jordan@example.test · IT admin",
+    "Riley Hart / riley@example.test · Agent",
+    "Sam Lowell / sam@example.test · Agent"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"role\":\"office\",\"member_id\":\"m-avery\"}"
+   ]
+  }
+ },
+ "computer: IT provider: company, reasons, an agent becomes an IT admin": {
+  "open": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Northwind IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "tab Choose users",
+   "calls": []
+  },
+  "company": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "tab Choose users",
+   "calls": []
+  },
+  "who can be added": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone",
+    "avery@example.test · Agent",
+    "Blake Morgan",
+    "blake@example.test · Broker",
+    "Casey Quinn",
+    "casey@example.test · Admin",
+    "Drew Parker",
+    "drew@example.test · Agent · invited",
+    "Needs a license first",
+    "Riley Hart",
+    "riley@example.test · Agent",
+    "Needs a license first",
+    "Sam Lowell",
+    "sam@example.test · Agent",
+    "Managed by your identity provider.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "combobox Search name or email = \"\"",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited / Needs a license first (off)",
+    "Riley Hart / riley@example.test · Agent / Needs a license first (off)",
+    "Sam Lowell / sam@example.test · Agent / Managed by your identity provider. (off)"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "someone who cannot": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone",
+    "avery@example.test · Agent",
+    "Blake Morgan",
+    "blake@example.test · Broker",
+    "Casey Quinn",
+    "casey@example.test · Admin",
+    "Drew Parker",
+    "drew@example.test · Agent · invited",
+    "Needs a license first",
+    "Riley Hart",
+    "riley@example.test · Agent",
+    "Needs a license first",
+    "Sam Lowell",
+    "sam@example.test · Agent",
+    "Managed by your identity provider.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "combobox Search name or email = \"\"",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited / Needs a license first (off)",
+    "Riley Hart / riley@example.test · Agent / Needs a license first (off)",
+    "Sam Lowell / sam@example.test · Agent / Managed by your identity provider. (off)"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add an agent": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save asks": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone is an Agent now. Saving makes them an IT admin.",
+    "Cancel",
+    "Make IT admin"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Make IT admin",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Make IT admin",
+   "calls": [
+    "save {\"id\":\"p1\",\"role\":\"msp\",\"member_id\":\"m-jordan\",\"company_name\":\"Harbor IT\"}",
+    "save {\"role\":\"msp\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0131\",\"company_name\":\"Harbor IT\"}"
+   ]
+  },
+  "a removal takes the question back": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit IT provider",
+   "calls": []
+  },
+  "list": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone",
+    "avery@example.test · Agent",
+    "Blake Morgan",
+    "blake@example.test · Broker",
+    "Casey Quinn",
+    "casey@example.test · Admin",
+    "Drew Parker",
+    "drew@example.test · Agent · invited",
+    "Needs a license first",
+    "Riley Hart",
+    "riley@example.test · Agent",
+    "Needs a license first",
+    "Sam Lowell",
+    "sam@example.test · Agent",
+    "Managed by your identity provider.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "combobox Search name or email = \"\"",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited / Needs a license first (off)",
+    "Riley Hart / riley@example.test · Agent / Needs a license first (off)",
+    "Sam Lowell / sam@example.test · Agent / Managed by your identity provider. (off)"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add again": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save asks again": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone is an Agent now. Saving makes them an IT admin.",
+    "Cancel",
+    "Make IT admin"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Make IT admin",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Make IT admin",
+   "calls": [
+    "save {\"role\":\"msp\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0131\",\"company_name\":\"Harbor IT\"}"
+   ]
+  },
+  "confirmed": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "No one added",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "Harbor IT",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test · (202) 555-0131",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"role\":\"msp\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0131\",\"company_name\":\"Harbor IT\",\"confirm_role_change\":true}"
+   ]
+  }
+ },
+ "computer: IT provider: the last one removed": {
+  "open": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Northwind IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "tab Choose users",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "No one added",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Northwind IT\"",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit IT provider",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "No one added",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "remove p1"
+   ]
+  }
+ },
+ "phone: office: remove, phone, add, Save": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove the first": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "remove the last": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "type a phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "who can be added": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited",
+    "Jordan Wells / jordan@example.test · IT admin",
+    "Riley Hart / riley@example.test · Agent",
+    "Sam Lowell / sam@example.test · Agent"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Casey Quinn",
+    "Admin",
+    "casey@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Casey Quinn = \"(202) 555-0170\"",
+    "button Remove Casey Quinn",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test · (202) 555-0144",
+    "Casey Quinn",
+    "Admin",
+    "casey@example.test · (202) 555-0170",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "remove o1",
+    "remove o3",
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}",
+    "save {\"role\":\"office\",\"member_id\":\"m-casey\",\"phone\":\"(202) 555-0170\"}"
+   ]
+  }
+ },
+ "phone: office: remove and add again keeps the saved contact": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "list": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Casey Quinn / casey@example.test · Admin",
+    "Jordan Wells / jordan@example.test · IT admin",
+    "Riley Hart / riley@example.test · Agent",
+    "Sam Lowell / sam@example.test · Agent"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add again": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "another phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "input Phone for Avery Stone = \"(202) 555-0155\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test · (202) 555-0155",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"id\":\"o1\",\"role\":\"office\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0155\"}"
+   ]
+  }
+ },
+ "phone: office: Cancel sends nothing": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "Cancel": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test · (202) 555-0131",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": []
+  }
+ },
+ "phone: office: the second change fails, then Save again": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit office contacts",
+   "calls": []
+  },
+  "Save fails": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Blake Morgan: That contact no longer exists. Reload the page. The changes before this one were saved.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Save",
+   "calls": [
+    "remove o1",
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}"
+   ]
+  },
+  "Save again": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test · (202) 555-0144",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}"
+   ]
+  }
+ },
+ "phone: office: while saving": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "phone": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "Save, no answer yet": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Saving…"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone (off)",
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan (off)",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker (off)",
+    "button Add a person Search by name or email",
+    "button Cancel (off)",
+    "button Saving… (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Saving… (off)",
+   "calls": [
+    "save {\"id\":\"o2\",\"role\":\"office\",\"member_id\":\"m-blake\",\"phone\":\"(202) 555-0144\"}"
+   ]
+  }
+ },
+ "phone: office: a wrong phone": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "wrong": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Enter a valid phone number, like (206) 555-0123.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"(202) 555\" (invalid)",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  },
+  "right": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Blake Morgan",
+    "Broker",
+    "blake@example.test",
+    "Drew Parker",
+    "Invited",
+    "drew@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "input Phone for Blake Morgan = \"(202) 555-0144\"",
+    "button Remove Blake Morgan",
+    "input Phone for Drew Parker = \"\"",
+    "button Remove Drew Parker",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "input Phone for Avery Stone = \"(202) 555-0131\"",
+   "calls": []
+  }
+ },
+ "phone: office: nobody yet, and no right to phones": {
+  "open": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "No one added",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "list": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "No one added",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited",
+    "Jordan Wells / jordan@example.test · IT admin",
+    "Riley Hart / riley@example.test · Agent",
+    "Sam Lowell / sam@example.test · Agent"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add": {
+   "texts": [
+    "Edit office contacts",
+    "Pick people who already have a login. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Not listed? Invite them from Users first.",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"role\":\"office\",\"member_id\":\"m-avery\"}"
+   ]
+  }
+ },
+ "phone: IT provider: company, reasons, an agent becomes an IT admin": {
+  "open": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Northwind IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "tab Choose users",
+   "calls": []
+  },
+  "company": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "tab Choose users",
+   "calls": []
+  },
+  "who can be added": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited / Needs a license first (off)",
+    "Riley Hart / riley@example.test · Agent / Needs a license first (off)",
+    "Sam Lowell / sam@example.test · Agent / Managed by your identity provider. (off)"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "someone who cannot": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited / Needs a license first (off)",
+    "Riley Hart / riley@example.test · Agent / Needs a license first (off)",
+    "Sam Lowell / sam@example.test · Agent / Managed by your identity provider. (off)"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add an agent": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save asks": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone is an Agent now. Saving makes them an IT admin.",
+    "Cancel",
+    "Make IT admin"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Make IT admin",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Make IT admin",
+   "calls": [
+    "save {\"id\":\"p1\",\"role\":\"msp\",\"member_id\":\"m-jordan\",\"company_name\":\"Harbor IT\"}",
+    "save {\"role\":\"msp\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0131\",\"company_name\":\"Harbor IT\"}"
+   ]
+  },
+  "a removal takes the question back": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit IT provider",
+   "calls": []
+  },
+  "list": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [
+    "Avery Stone / avery@example.test · Agent",
+    "Blake Morgan / blake@example.test · Broker",
+    "Casey Quinn / casey@example.test · Admin",
+    "Drew Parker / drew@example.test · Agent · invited / Needs a license first (off)",
+    "Riley Hart / riley@example.test · Agent / Needs a license first (off)",
+    "Sam Lowell / sam@example.test · Agent / Managed by your identity provider. (off)"
+   ],
+   "focus": "combobox Search name or email = \"\"",
+   "calls": []
+  },
+  "add again": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Add a person Search by name or email",
+   "calls": []
+  },
+  "Save asks again": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Avery Stone is an Agent now. Saving makes them an IT admin.",
+    "Cancel",
+    "Make IT admin"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Harbor IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "input Phone for Avery Stone = \"(202) 555-0131\"",
+    "button Remove Avery Stone",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Make IT admin",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "button Make IT admin",
+   "calls": [
+    "save {\"role\":\"msp\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0131\",\"company_name\":\"Harbor IT\"}"
+   ]
+  },
+  "confirmed": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "No one added",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "Harbor IT",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Avery Stone",
+    "Agent",
+    "avery@example.test · (202) 555-0131",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "save {\"role\":\"msp\",\"member_id\":\"m-avery\",\"phone\":\"(202) 555-0131\",\"company_name\":\"Harbor IT\",\"confirm_role_change\":true}"
+   ]
+  }
+ },
+ "phone: IT provider: the last one removed": {
+  "open": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "Jordan Wells",
+    "IT admin",
+    "jordan@example.test",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Northwind IT\"",
+    "input Phone for Jordan Wells = \"\"",
+    "button Remove Jordan Wells",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save (off)",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "tab Choose users",
+   "calls": []
+  },
+  "remove": {
+   "texts": [
+    "Edit IT provider",
+    "A company and its people. They become IT admins.",
+    "Choose users",
+    "Invite new person",
+    "IT provider company",
+    "*",
+    "No one added",
+    "Add a person",
+    "Search by name or email",
+    "Cancel",
+    "Save"
+   ],
+   "tabStops": [
+    "tab Choose users",
+    "tab Invite new person",
+    "input IT provider company * = \"Northwind IT\"",
+    "button Add a person Search by name or email",
+    "button Cancel",
+    "button Save",
+    "button Close"
+   ],
+   "offered": [],
+   "focus": "dialog Edit IT provider",
+   "calls": []
+  },
+  "Save": {
+   "texts": [
+    "Billing contact",
+    "Gets the invoices.",
+    "No one added",
+    "Edit",
+    "IT contact",
+    "Optional. Becomes an IT admin.",
+    "No one added",
+    "Edit",
+    "Office contacts",
+    "Optional. Several allowed.",
+    "No one added",
+    "Edit",
+    "IT provider (MSP)",
+    "Optional. A company and its people.",
+    "No one added",
+    "Edit"
+   ],
+   "tabStops": [
+    "button Edit Billing contact",
+    "button Edit IT contact",
+    "button Edit Office contacts",
+    "button Edit IT provider (MSP)"
+   ],
+   "offered": [],
+   "focus": "page",
+   "calls": [
+    "remove p1"
+   ]
+  }
+ }
+}
