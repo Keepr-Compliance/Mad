@@ -235,6 +235,13 @@ const CASES: Array<{
     name: 'backlog_4294_move_keeps_messages',
   },
   {
+    // BACKLOG-4297 switch notices: version 20270109100000 (block 20270109 requested on the tracker)
+    migration: 'supabase/migrations/20270109100000_backlog_4297_ai_connections_notices.sql',
+    apply: 'supabase/tests/backlog-4297-notices/apply-20270109100000.sql',
+    version: '20270109100000',
+    name: 'backlog_4297_ai_connections_notices',
+  },
+  {
     // BACKLOG-4305: version 20270110100000 (claimed on the tracker, pm_comments 9813aca9)
     migration: 'supabase/migrations/20270110100000_backlog_4305_disconnect_org_ai_apps.sql',
     apply: 'supabase/tests/backlog-4305/apply-20270110100000.sql',

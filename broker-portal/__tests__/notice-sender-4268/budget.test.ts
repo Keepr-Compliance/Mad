@@ -24,6 +24,7 @@ jest.mock('@sentry/nextjs', () => {
 
 import { GET as connectGET, maxDuration as connectMax } from '@/app/api/cron/ai-app-notices/route';
 import { maxDuration as cloudMax } from '@/app/api/cron/cloud-notices/route';
+import { maxDuration as switchMax } from '@/app/api/cron/ai-connection-notices/route';
 import {
   NOTICE_ALERT_STEP_MS,
   NOTICE_DB_TIMEOUT_MS,
@@ -82,11 +83,11 @@ const twenty = () => {
 };
 
 describe('C-BUDGET (c): the arithmetic, from the exported constants and the routes', () => {
-  it('budget + longest step + final flush + margin <= maxDuration, for both routes', () => {
+  it('budget + longest step + final flush + margin <= maxDuration, for every route', () => {
     expect(NOTICE_ROW_STEP_MS).toBe(3 * NOTICE_DB_TIMEOUT_MS + NOTICE_GRAPH_TIMEOUT_MS);
     expect(NOTICE_ALERT_STEP_MS).toBe(NOTICE_DB_TIMEOUT_MS + NOTICE_ALERT_CONFIRM_MS + NOTICE_DB_TIMEOUT_MS);
     expect(NOTICE_ALERT_STEP_MS).toBeGreaterThanOrEqual(NOTICE_ROW_STEP_MS - 10_000);
-    for (const max of [connectMax, cloudMax]) {
+    for (const max of [connectMax, cloudMax, switchMax]) {
       expect(NOTICE_RUN_BUDGET_MS + Math.max(NOTICE_ROW_STEP_MS, NOTICE_ALERT_STEP_MS) + NOTICE_FINAL_FLUSH_MS + NOTICE_RUN_MARGIN_MS).toBeLessThanOrEqual(max * 1000);
     }
     expect([NOTICE_RUN_BUDGET_MS, NOTICE_ROW_STEP_MS, NOTICE_FINAL_FLUSH_MS, NOTICE_RUN_MARGIN_MS]).toEqual([23_000, 23_000, 2_000, 10_000]);
@@ -99,9 +100,10 @@ describe('C-BUDGET (c): the arithmetic, from the exported constants and the rout
   });
 
   it('a run ends at least 3 minutes before the lease filter (5-minute lease, 1-minute slack) can hand its rows out again', () => {
-    for (const max of [connectMax, cloudMax]) expect(NOTICE_LEASE_MS - NOTICE_LEASE_SLACK_MS - max * 1000).toBeGreaterThanOrEqual(3 * 60_000);
+    for (const max of [connectMax, cloudMax, switchMax]) expect(NOTICE_LEASE_MS - NOTICE_LEASE_SLACK_MS - max * 1000).toBeGreaterThanOrEqual(3 * 60_000);
     expect(connectMax).toBeLessThanOrEqual(60);
     expect(cloudMax).toBeLessThanOrEqual(60);
+    expect(switchMax).toBeLessThanOrEqual(60);
   });
 
   it('the lease constants are the migration claim text (5 minutes, 1-minute slack)', () => {

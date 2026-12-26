@@ -19,6 +19,9 @@ export default function UsersLoading() {
         <Skeleton className="h-10 w-32" />
       </div>
 
+      {/* Users / Groups switch skeleton (BACKLOG-4293) */}
+      <Skeleton className="h-[54px] w-full md:max-w-xs" />
+
       {/* Search/Filter Bar Skeleton */}
       <div className="bg-white shadow-sm border border-gray-200 rounded-lg p-4">
         <div className="flex flex-wrap gap-4 items-center">

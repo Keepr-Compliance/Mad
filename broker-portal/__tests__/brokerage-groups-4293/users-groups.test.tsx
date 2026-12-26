@@ -35,9 +35,9 @@ const openMenu = (name: string) => user.click(button(`Actions for ${name}`));
 
 async function openUsers(caller: PersonKey = 'drew') {
   world.caller = caller;
-  const view = render(await UsersPage());
+  const view = render(await UsersPage({}));
   mockRefresh.mockImplementation(async () => {
-    const next = await UsersPage();
+    const next = await UsersPage({});
     act(() => view.rerender(next));
   });
 }
@@ -46,6 +46,13 @@ async function openEditGroups(name: string) {
   await user.click(screen.getByRole('menuitem', { name: 'Edit Groups' }));
   return screen.getByRole('dialog', { name: `Edit Groups for ${name}` });
 }
+/** The one button of a group's row: it reads the person's part and opens the menu. */
+const partIn = (group: string) => screen.getByRole('button', { name: new RegExp(`^Role for .+ in ${group}: `) });
+const pickItem = async (group: string, role: 'menuitem' | 'menuitemradio', name: string) => {
+  await user.click(partIn(group));
+  await user.click(within(screen.getByRole('menu')).getByRole(role, { name }));
+};
+const removeFrom = (group: string) => pickItem(group, 'menuitem', 'Remove from group');
 async function addGroup(name: string) {
   await user.click(screen.getByLabelText('Add to a group', { selector: 'button' }));
   await user.click(screen.getByRole('option', { name }));
@@ -186,11 +193,11 @@ describe('Edit Groups', () => {
   it('a broker: changes the part in one group and leaves another', async () => {
     await openUsers();
     const window_ = await openEditGroups('Casey Broker');
-    const north = within(window_).getByRole('combobox', { name: 'Role for Casey Broker in North office' }) as HTMLSelectElement;
-    expect(north.value).toBe('agent');
+    expect(partIn('North office')).toHaveAccessibleName('Role for Casey Broker in North office: Agent');
     expect(within(window_).getByRole('button', { name: 'Save' })).toBeDisabled();
-    await user.selectOptions(north, 'Reviewer');
-    await user.click(within(window_).getByRole('button', { name: 'Remove South office' }));
+    await pickItem('North office', 'menuitemradio', 'Reviewer');
+    await removeFrom('South office');
+    expect(world.calls).toEqual([]);
     await user.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(rosterOf(GROUP.north).casey).toBe('broker');
@@ -198,14 +205,17 @@ describe('Edit Groups', () => {
     expect(cell('Casey Broker')).toHaveTextContent(/^North office \(reviewer\)$/);
   });
 
-  it('an agent in no group: the badge and what it means; adding a group offers no role choice', async () => {
+  it('an agent in no group: the badge and what it means; in an added group they can only be Agent', async () => {
     await openUsers();
     const window_ = await openEditGroups('Jordan Agent');
     expect(within(window_).getByText('No group')).toBeInTheDocument();
     expect(within(window_).getByText("Only admins see this agent's deals.")).toBeInTheDocument();
     expect(within(window_).getByText('Choose a group')).toBeInTheDocument();
     await addGroup('North office');
-    expect(within(window_).queryByRole('combobox')).toBeNull();
+    expect(partIn('North office')).toHaveTextContent('Agent');
+    await user.click(partIn('North office'));
+    expect(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'Reviewer Only a broker or an admin can be a reviewer.' })).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Escape}');
     expect(within(window_).queryByText('No group')).toBeNull();
     await user.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(cell('Jordan Agent')).toHaveTextContent(/^North office$/));
@@ -217,7 +227,7 @@ describe('Edit Groups', () => {
     const window_ = await openEditGroups('Riley Broker');
     expect(within(window_).getByText('This broker sees only their own deals.')).toBeInTheDocument();
     await addGroup('South office');
-    expect((within(window_).getByRole('combobox') as HTMLSelectElement).value).toBe('reviewer');
+    expect(partIn('South office')).toHaveTextContent('Reviewer');
   });
 
   it('another admin adds someone to the group while the window is open: both stay', async () => {
@@ -254,7 +264,7 @@ describe('Edit Groups', () => {
   it('this person was changed by someone else meanwhile: said, not overwritten', async () => {
     await openUsers();
     const window_ = await openEditGroups('Alex Agent');
-    await user.click(within(window_).getByRole('button', { name: 'Remove South office' }));
+    await removeFrom('South office');
     world.groupMembers = world.groupMembers.filter((m) => m.group_id !== GROUP.south);
     world.groupMembers.push(inGroup(GROUP.south, 'alex', 'broker'));
     await user.click(within(window_).getByRole('button', { name: 'Save' }));
@@ -268,8 +278,9 @@ describe('Edit Groups', () => {
     setPhone(true);
     await openUsers();
     const window_ = await openEditGroups('Blake Broker');
-    for (const name of ['Cancel', 'Save', 'Remove North office']) expect(within(window_).getByRole('button', { name }).className).toContain('max-md:h-11');
-    for (const s of within(window_).getAllByRole('combobox')) expect(s.className).toContain('max-md:min-h-11');
+    for (const name of ['Cancel', 'Save', /in North office/]) expect(within(window_).getByRole('button', { name }).className).toContain('max-md:h-11');
+    expect(window_.className).not.toContain('overflow-y-auto');
+    expect(window_.querySelector('[data-slot=group-window-body]')!.className).toContain('max-md:overflow-y-auto');
     await user.click(screen.getByLabelText('Add to a group', { selector: 'button' }));
     expect(screen.getByRole('dialog', { name: 'Add to a group' })).toBeInTheDocument();
   });
