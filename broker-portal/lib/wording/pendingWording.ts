@@ -1067,7 +1067,7 @@ export const PENDING_WORDING: {
   ai_conn_switch_line: {
     id: 'CONN-S2',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title',
-    text: 'When off, no one in your brokerage can use an AI app with Keepr. Nobody has to reconnect when you turn it back on.',
+    text: 'Turning this off pauses every AI app\'s access to Keepr for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s Claude, ChatGPT or other AI app works as before, and nobody has to connect or approve again.',
     approved: true,
   },
   ai_conn_refused_tool: {
