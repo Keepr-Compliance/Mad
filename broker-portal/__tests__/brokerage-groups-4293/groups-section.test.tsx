@@ -1,27 +1,36 @@
 /**
- * BACKLOG-4293 phase 5: the Groups card and its windows on organization
- * settings. The real page, components, actions and reads run; the database is
+ * BACKLOG-4293: the Groups section of the Users page (?tab=groups), its card
+ * and its windows, and who gets it. The real page, components, actions and reads run; the database is
  * helpers/groupScreensWorld.ts. The texts are typed here as the approved
  * design has them.
  */
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
-import { GROUP, MISSING_TABLE, PEOPLE, client, groupRow, inGroup, portalAccess, resetWorld, rosterOf, setRole, withGroups, world, type PersonKey } from '../helpers/groupScreensWorld';
+import { GROUP, MISSING_TABLE, ORG, PEOPLE, client, groupRow, inGroup, portalAccess, resetWorld, rosterOf, setRole, withGroups, world, type PersonKey } from '../helpers/groupScreensWorld';
 
 const mockImpersonation = jest.fn(async (): Promise<unknown> => null);
 const mockRefresh = jest.fn();
 jest.mock('@/lib/supabase/server', () => ({ createClient: async () => client() }));
 jest.mock('@/lib/auth/portalAccess', () => ({ getPortalAccess: () => portalAccess() }));
 jest.mock('@/lib/impersonation', () => ({ getImpersonationSession: () => mockImpersonation() }));
-jest.mock('@/lib/impersonation-guards', () => ({ blockWriteDuringImpersonation: async () => null }));
+jest.mock('@/lib/impersonation-guards', () => ({
+  blockWriteDuringImpersonation: async () => null,
+  getDataClient: async () => ({ client: client(), organizationId: ORG, targetUserId: PEOPLE.drew.id }),
+}));
+jest.mock('@/lib/actions/resendInvite', () => ({ resendInvite: jest.fn() }));
+jest.mock('@/lib/actions/inviteUser', () => ({ inviteUser: jest.fn() }));
 jest.mock('@/lib/feature-gate', () => ({ isFeatureEnabledFailClosed: async () => false }));
 jest.mock('@/lib/domain/claimView', () => ({ loadVerifiedDomains: async () => [] }));
 jest.mock('@/lib/aiApps/teamToolsSwitch', () => ({ readAiTeamToolsState: async () => null }));
 jest.mock('@/lib/aiApps/connectionsSwitch', () => ({ readAiConnectionsState: async () => null }));
 jest.mock('@/lib/actions/scim', () => ({ getConsentStatus: async () => null, getRetentionPolicy: async () => ({ retentionYears: 7 }) }));
 jest.mock('@/components/settings/PeopleCard', () => ({ PeopleCard: () => <div data-testid="people-card" /> }));
-jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mockRefresh }), redirect: jest.fn() }));
+jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mockRefresh, push: jest.fn() }),
+  redirect: (to: string) => {
+    throw new Error(`redirect:${to}`);
+  },
+}));
 
 /** Set to lose the browser's answer to the next createGroup, after the server did all of it. */
 const mockLost = { create: false };
@@ -39,7 +48,8 @@ jest.mock('@/lib/actions/organizationGroups', () => {
 });
 
 import SettingsPage from '@/app/dashboard/settings/page';
-import { CHECK_AGAIN_MS } from '@/components/settings/GroupDialog';
+import UsersPage from '@/app/dashboard/users/page';
+import { CHECK_AGAIN_MS } from '@/components/users/GroupDialog';
 
 const NOTICE =
   'When you save this group, brokers will see only the deals of people in their own groups. A broker in no group sees only their own deals. Agents in no group are seen only by admins.';
@@ -51,14 +61,18 @@ const personRow = (name: string) => screen.getAllByTestId('group-person').find((
 const partOf = (name: string) => within(personRow(name)).queryByRole('combobox') as HTMLSelectElement | null;
 const save = () => user.click(button('Save'));
 
-async function openSettings(caller: PersonKey = 'drew') {
+const usersAt = (tab?: string | string[]) => UsersPage({ searchParams: Promise.resolve(tab === undefined ? {} : { tab }) });
+const groupsCard = () => screen.queryByRole('heading', { name: 'Groups' });
+const userList = () => document.querySelector('table');
+const sections = () => screen.queryByRole('navigation', { name: 'Users and groups' });
+async function openGroups(caller: PersonKey = 'drew') {
   world.caller = caller;
-  const view = render(await SettingsPage());
+  const view = render(await usersAt('groups'));
   mockRefresh.mockImplementation(async () => {
-    const next = await SettingsPage();
+    const next = await usersAt('groups');
     act(() => view.rerender(next));
   });
-  await screen.findByText('Manage your organization settings');
+  await screen.findByText("Manage your organization's team members");
 }
 async function addPerson(name: string) {
   await user.click(screen.getByLabelText('Add a person', { selector: 'button' }));
@@ -80,21 +94,19 @@ afterEach(() => {
 });
 
 describe('the card', () => {
-  it.each(['drew', 'ivy'] as const)('no groups yet (%s): the card, its line, the empty text and Add group, above People', async (who) => {
-    await openSettings(who);
+  it.each(['drew', 'ivy'] as const)('no groups yet (%s): the card, its line, the empty text and Add group', async (who) => {
+    await openGroups(who);
     expect(screen.getByRole('heading', { name: 'Groups' })).toBeInTheDocument();
     expect(screen.getByText('Reviewers see the deals submitted by people in their groups. Admins see all deals.')).toBeInTheDocument();
     expect(screen.getByText('There are no active groups. Brokers see the deals of every agent.')).toBeInTheDocument();
     expect(button('Add group')).toBeEnabled();
-    const card = screen.getByRole('heading', { name: 'Groups' });
-    expect(card.compareDocumentPosition(screen.getByTestId('people-card')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('with groups: agents counted, reviewers named, archived last without a button', async () => {
     withGroups();
     world.groups.push(groupRow(GROUP.east, 'East office'));
     world.groupMembers.push(inGroup(GROUP.east, 'jordan', 'agent'));
-    await openSettings();
+    await openGroups();
     const rows = screen.getAllByTestId('group-row').map((r) => r.textContent);
     expect(rows).toEqual([
       'East office1 agentNo reviewer yetEdit',
@@ -108,20 +120,20 @@ describe('the card', () => {
 
   it('more than three reviewers: three names, then how many more', async () => {
     resetWorld({ groups: [groupRow(GROUP.north, 'North office')], groupMembers: (['drew', 'blake', 'casey', 'riley'] as const).map((k) => inGroup(GROUP.north, k, PEOPLE[k].role)) });
-    await openSettings();
+    await openGroups();
     expect(rowOf('North office')).toHaveTextContent('Reviewers: Blake Broker, Casey Broker, Drew Admin +1 more');
   });
 
   it('only an archived group: the empty text above it', async () => {
     resetWorld({ groups: [groupRow(GROUP.west, 'West office', '2026-12-01T00:00:00Z')] });
-    await openSettings();
+    await openGroups();
     expect(screen.getByText(/There are no active groups/)).toBeInTheDocument();
     expect(rowOf('West office')).toHaveTextContent('Archived');
   });
 
   it('the groups cannot be read: says so and offers nothing', async () => {
     world.fail = { organization_groups: { code: '57014', message: 'timeout' } };
-    await openSettings();
+    await openGroups();
     expect(screen.getByText('Groups could not be loaded.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add group' })).toBeNull();
   });
@@ -129,28 +141,95 @@ describe('the card', () => {
   it.each<[string, () => void]>([
     ['the database has no group tables', () => (world.fail = { organization_groups: MISSING_TABLE('organization_groups') })],
     ['a personal organization', () => (world.personalOwner = PEOPLE.drew.id)],
-  ])('no card: %s', async (_l, arrange) => {
+  ])('no Groups section: %s: the link gives the Users list, without a switch', async (_l, arrange) => {
     arrange();
-    await openSettings();
-    expect(screen.queryByRole('heading', { name: 'Groups' })).toBeNull();
-    expect(screen.getByTestId('people-card')).toBeInTheDocument();
+    for (const tab of ['groups', undefined]) {
+      render(await usersAt(tab));
+      expect([tab, groupsCard(), sections(), userList() !== null]).toEqual([tab, null, null, true]);
+      cleanup();
+    }
+  });
+});
+
+describe('the two sections', () => {
+  beforeEach(() => withGroups());
+  const links = () => within(sections()!).getAllByRole('link').map((l) => [l.textContent, l.getAttribute('href'), l.getAttribute('aria-current')]);
+
+  it.each(['drew', 'ivy'] as const)('?tab=groups (%s): Groups, and only Groups', async (who) => {
+    await openGroups(who);
+    expect(groupsCard()).toBeInTheDocument();
+    expect(userList()).toBeNull();
+    expect(links()).toEqual([
+      ['Users', '/dashboard/users', null],
+      ['Groups', '/dashboard/users?tab=groups', 'page'],
+    ]);
   });
 
-  it('a broker gets the People-only page, a support session no card', async () => {
+  it.each<[string, string | string[] | undefined]>([
+    ['no tab', undefined],
+    ['users', 'users'],
+    ['an unknown one', 'billing'],
+    ['another case', 'Groups'],
+    ['empty', ''],
+    ['the name of an object member', 'constructor'],
+    ['another object member', '__proto__'],
+    ['given twice', ['groups', 'groups']],
+  ])('tab %s: Users, and only Users', async (_l, tab) => {
+    render(await usersAt(tab));
+    expect(userList()).toBeInTheDocument();
+    expect(groupsCard()).toBeNull();
+    expect(links()).toEqual([
+      ['Users', '/dashboard/users', 'page'],
+      ['Groups', '/dashboard/users?tab=groups', null],
+    ]);
+  });
+
+  it('the groups cannot be read: the switch stays, so the card can say so', async () => {
+    world.fail = { organization_groups: { code: '57014', message: 'timeout' } };
+    render(await usersAt());
+    expect(links()).toHaveLength(2);
+    expect(userList()).toBeInTheDocument();
+  });
+
+  it.each(['blake', 'alex'] as const)('%s (no admin): sent to the dashboard, whatever the tab', async (who) => {
+    world.caller = who;
+    for (const tab of ['groups', undefined]) await expect(usersAt(tab)).rejects.toThrow('redirect:/dashboard');
+  });
+
+  it('a support session: the read-only Users list, no switch, whatever the tab', async () => {
+    mockImpersonation.mockResolvedValue({ target_user_id: PEOPLE.drew.id });
+    render(await usersAt('groups'));
+    expect(screen.getByText('Read-only during support session')).toBeInTheDocument();
+    expect(userList()).toBeInTheDocument();
+    expect(groupsCard()).toBeNull();
+    expect(sections()).toBeNull();
+  });
+});
+
+describe('organization settings no longer has the card', () => {
+  beforeEach(() => withGroups());
+
+  it.each(['drew', 'ivy'] as const)('%s: the settings page without Groups', async (who) => {
+    world.caller = who;
+    render(await SettingsPage());
+    expect(await screen.findByText('Manage your organization settings')).toBeInTheDocument();
+    expect(screen.getByTestId('people-card')).toBeInTheDocument();
+    expect(groupsCard()).toBeNull();
+    expect(screen.queryByText('North office')).toBeNull();
+  });
+
+  it('a broker still gets the People-only page', async () => {
     world.caller = 'blake';
     render(await SettingsPage());
     expect(screen.getByTestId('people-card')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Groups' })).toBeNull();
-    cleanup();
-    mockImpersonation.mockResolvedValue({ target_user_id: PEOPLE.drew.id });
-    await openSettings();
-    expect(screen.queryByRole('heading', { name: 'Groups' })).toBeNull();
+    expect(screen.queryByText('Manage your organization settings')).toBeNull();
+    expect(groupsCard()).toBeNull();
   });
 });
 
 describe('adding a group', () => {
   it('the first one: the notice is on screen, and saving stores the group and its people', async () => {
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     expect(dialog()).toHaveTextContent('Pick agents, and the brokers or admins who review their deals.');
     expect(within(dialog()).getByText(NOTICE)).toBeInTheDocument();
@@ -167,7 +246,7 @@ describe('adding a group', () => {
 
   it('a group is already active: no notice', async () => {
     withGroups();
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     expect(dialog()).toHaveTextContent('Group name');
     expect(screen.queryByText(NOTICE)).toBeNull();
@@ -175,13 +254,13 @@ describe('adding a group', () => {
 
   it('only archived groups left: the notice is back', async () => {
     resetWorld({ groups: [groupRow(GROUP.west, 'West office', '2026-12-01T00:00:00Z')] });
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     expect(within(dialog()).getByText(NOTICE)).toBeInTheDocument();
   });
 
   it('who is offered: agents, brokers and admins who accepted; not IT admins, billing-only logins or invitations', async () => {
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     await user.click(screen.getByLabelText('Add a person', { selector: 'button' }));
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
@@ -196,7 +275,7 @@ describe('adding a group', () => {
   });
 
   it('the choice: a broker and an admin start as Reviewer and can be Agent; an agent has no choice', async () => {
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     await addPerson('Blake Broker');
     await addPerson('Drew Admin');
@@ -213,7 +292,7 @@ describe('adding a group', () => {
 
   it('names: empty, and taken, are said under the field and nothing is created', async () => {
     withGroups();
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     await save();
     expect(screen.getByText('Enter a name of 1 to 80 characters.')).toBeInTheDocument();
@@ -226,7 +305,7 @@ describe('adding a group', () => {
 
   it('created but its people not saved: says so, and Save again finishes that group instead of making a second one', async () => {
     world.fail = { set_organization_group_members: { message: 'timeout' } };
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     await user.type(screen.getByLabelText('Group name'), 'North office');
     await addPerson('Alex Agent');
@@ -243,7 +322,7 @@ describe('adding a group', () => {
 
   it('created but not finished, then renamed in the window: still one group, with the new name', async () => {
     world.fail = { set_organization_group_members: { message: 'timeout' } };
-    await openSettings();
+    await openGroups();
     await user.click(button('Add group'));
     await user.type(screen.getByLabelText('Group name'), 'North office');
     await addPerson('Alex Agent');
@@ -268,7 +347,7 @@ describe("a create whose answer never came", () => {
 
   it('the group was made: it is looked up, finished and shown, in one Save', async () => {
     world.loseAnswer = ['create_organization_group'];
-    await openSettings();
+    await openGroups();
     await fillIn();
     await save();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -280,7 +359,7 @@ describe("a create whose answer never came", () => {
 
   it("the browser lost it after the server stored the people too: taken as saved", async () => {
     mockLost.create = true;
-    await openSettings();
+    await openGroups();
     await fillIn();
     await save();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -294,7 +373,7 @@ describe("a create whose answer never came", () => {
   ])('its people fail as well, then %s: still one group', async (_l, more) => {
     world.loseAnswer = ['create_organization_group'];
     world.fail = { set_organization_group_members: { message: 'timeout' } };
-    await openSettings();
+    await openGroups();
     await fillIn();
     await save();
     expect(await within(dialog()).findByRole('alert')).toHaveTextContent('The group was created, but its people were not saved. Try again.');
@@ -311,7 +390,7 @@ describe("a create whose answer never came", () => {
 
   it('nothing was made: says it failed, and Save creates it once', async () => {
     world.fail = { create_organization_group: { message: 'TypeError: fetch failed' } };
-    await openSettings();
+    await openGroups();
     await fillIn();
     await save();
     expect(await within(dialog()).findByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
@@ -323,7 +402,7 @@ describe("a create whose answer never came", () => {
 
   it('it landed only after the look-up, and the next Save has another name: that Save finds it and makes no second group', async () => {
     world.fail = { create_organization_group: { message: 'TypeError: fetch failed' } };
-    await openSettings();
+    await openGroups();
     await fillIn();
     await save();
     await within(dialog()).findByRole('alert');
@@ -338,7 +417,7 @@ describe("a create whose answer never came", () => {
 
   it('it lands between that look-up and the next create: "taken" is then this group, not a refusal', async () => {
     world.fail = { create_organization_group: { message: 'TypeError: fetch failed' } };
-    await openSettings();
+    await openGroups();
     await fillIn();
     await save();
     await within(dialog()).findByRole('alert');
@@ -355,7 +434,7 @@ describe("a create whose answer never came", () => {
 
   it('the groups cannot be read either: says so, Save stays off, no second create; once readable the group is taken over', async () => {
     world.loseAnswer = ['create_organization_group'];
-    await openSettings();
+    await openGroups();
     await fillIn();
     world.fail = { organization_groups: { code: '57014', message: 'timeout' } };
     jest.useFakeTimers();
@@ -389,7 +468,7 @@ describe("a create whose answer never came", () => {
 
   it('the server had stored the people too, and the list is edited before the look-up works: saved, not called a change by someone else', async () => {
     mockLost.create = true;
-    await openSettings();
+    await openGroups();
     await fillIn();
     world.beforeRpc = (name) => {
       if (name === 'set_organization_group_members') world.fail = { organization_groups: { code: '57014', message: 'timeout' } };
@@ -416,7 +495,7 @@ describe("a create whose answer never came", () => {
   });
 
   it('someone else made a group of that name: not taken over, the name is refused', async () => {
-    await openSettings();
+    await openGroups();
     await fillIn();
     world.groups.push(groupRow(GROUP.north, 'North office', null, PEOPLE.ivy.id));
     await save();
@@ -431,7 +510,7 @@ describe('editing a group', () => {
   beforeEach(() => withGroups());
 
   it('shows the people with reviewers first; Save waits for a change', async () => {
-    await openSettings();
+    await openGroups();
     await openEdit('North office');
     expect(dialog()).toHaveTextContent('Edit group');
     expect(screen.getAllByTestId('group-person').map((r) => r.querySelector('span')!.textContent)).toEqual([
@@ -448,7 +527,7 @@ describe('editing a group', () => {
 
   it('a reviewer who became an agent shows as Agent, with no choice, and the next save stores that', async () => {
     setRole('blake', 'agent');
-    await openSettings();
+    await openGroups();
     expect(rowOf('North office')).toHaveTextContent('4 agentsNo reviewer yet');
     await openEdit('North office');
     expect(partOf('Blake Broker')).toBeNull();
@@ -460,14 +539,14 @@ describe('editing a group', () => {
 
   it('an IT admin already in a group is listed, gets no Reviewer choice, and can be removed', async () => {
     world.groupMembers.push(inGroup(GROUP.north, 'ivy', 'agent'));
-    await openSettings();
+    await openGroups();
     await openEdit('North office');
     expect(partOf('Ivy Itadmin')).toBeNull();
     expect(button('Remove Ivy Itadmin')).toBeEnabled();
   });
 
   it('another admin adds someone while the window is open: Save does not drop them', async () => {
-    await openSettings();
+    await openGroups();
     await openEdit('North office');
     world.groupMembers.push(inGroup(GROUP.north, 'jordan', 'agent'));
     await user.click(button('Remove Avery Agent'));
@@ -492,7 +571,7 @@ describe('editing a group', () => {
     ['invalid_members', () => (world.fail = { set_organization_group_members: { ok: false, error: 'invalid_members' } }), 'Something went wrong. Please try again.'],
     ['no answer', () => (world.fail = { set_organization_group_members: { message: 'timeout' } }), 'Something went wrong. Please try again.'],
   ])('refused with %s: the window stays open and says so', async (_code, arrange, text) => {
-    await openSettings();
+    await openGroups();
     await openEdit('North office');
     await user.click(button('Remove Avery Agent'));
     mockRefresh.mockImplementation(() => {});
@@ -502,7 +581,7 @@ describe('editing a group', () => {
   });
 
   it('the name went through and the people did not: says both', async () => {
-    await openSettings();
+    await openGroups();
     await openEdit('North office');
     await user.type(screen.getByLabelText('Group name'), ' 2');
     await user.click(button('Remove Avery Agent'));
@@ -520,7 +599,7 @@ describe('editing a group', () => {
   it('501 people: refused before the database', async () => {
     const extra = Array.from({ length: 496 }, (_, i) => ({ ...inGroup(GROUP.north, 'alex', 'agent'), user_id: `crowd-${i}` }));
     world.groupMembers.push(...extra);
-    await openSettings();
+    await openGroups();
     await openEdit('North office');
     await addPerson('Jordan Agent');
     await save();
@@ -540,7 +619,7 @@ describe('archiving', () => {
 
   it('another group stays active: its own text; Cancel goes back to the window; confirming archives', async () => {
     withGroups();
-    await openSettings();
+    await openGroups();
     let question = await ask();
     expect(question).toHaveTextContent(LINE);
     expect(question).not.toHaveTextContent(LAST);
@@ -557,7 +636,7 @@ describe('archiving', () => {
   it('the last active group (an archived one does not count): the last-group text', async () => {
     withGroups();
     world.groups.find((g) => g.id === GROUP.south)!.archived_at = '2026-12-02T00:00:00Z';
-    await openSettings();
+    await openGroups();
     const question = await ask();
     expect(question).toHaveTextContent(LAST);
     expect(question).not.toHaveTextContent(LINE);
@@ -565,7 +644,7 @@ describe('archiving', () => {
 
   it('refused: back in the window, with the reason', async () => {
     withGroups();
-    await openSettings();
+    await openGroups();
     const question = await ask();
     world.fail = { archive_organization_group: { ok: false, error: 'not_found' } };
     await user.click(within(question).getByRole('button', { name: 'Archive group' }));
@@ -583,7 +662,7 @@ describe('phone layout (classes only: jsdom has no widths)', () => {
   });
 
   it('every new control is at least 44px below md, the fields are 16px, and the window scrolls', async () => {
-    await openSettings();
+    await openGroups();
     for (const name of ['Add group', 'Edit North office']) expect(button(name).className).toContain('max-md:h-11');
     await openEdit('North office');
     for (const name of ['Archive group', 'Cancel', 'Save', 'Remove Alex Agent']) expect(button(name).className).toContain('max-md:h-11');
@@ -597,7 +676,7 @@ describe('phone layout (classes only: jsdom has no widths)', () => {
   });
 
   it('adding a person opens the kit bottom sheet', async () => {
-    await openSettings();
+    await openGroups();
     await openEdit('North office');
     const trigger = screen.getByLabelText('Add a person', { selector: 'button' });
     expect(trigger.closest('[data-slot=dropdown]')!.className).toContain('max-md:[&_button]:min-h-11');

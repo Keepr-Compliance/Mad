@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * Organization settings > Groups (BACKLOG-4293 phase 5). The page passes the
- * groups for an admin or an IT admin only, never in a support session. Rows
- * follow the People card's list, which sits under this one.
+ * Users > Groups (BACKLOG-4293). The page passes the groups for an admin or an
+ * IT admin only, never in a support session. Rows follow the list of the
+ * People card on organization settings.
  */
 
 import { useState } from 'react';

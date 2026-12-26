@@ -9,11 +9,15 @@
  * TASK-1809: Integrated UserListClient
  * TASK-1810: Added organizationId prop for invite modal
  * TASK-2138: Read-only mode during impersonation
+ * BACKLOG-4293: two sections, Users and Groups (?tab=groups). Without group
+ * tables, for a personal organization and in a support session: Users only.
  */
 
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import UserListClient from '@/components/users/UserListClient';
+import { GroupsCard } from '@/components/users/GroupsCard';
+import { UsersSections } from '@/components/users/UsersSections';
 import type { OrganizationMember, Role } from '@/lib/types/users';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getImpersonationSession } from '@/lib/impersonation';
@@ -23,7 +27,7 @@ import { PageHeader } from '@keepr/design-system';
 import { AlertBanner } from '@keepr/ui';
 import { getPortalAccess } from '@/lib/auth/portalAccess';
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
-import { readGroups } from '@/lib/groups/read';
+import { readGroups, readGroupsWithPeople } from '@/lib/groups/read';
 import { loadOrgHasFreeSeat } from '@/lib/users/seatAvailability';
 
 interface AccessCheckResult {
@@ -39,6 +43,9 @@ interface AccessDeniedResult {
 }
 
 type AccessCheck = AccessCheckResult | AccessDeniedResult;
+
+/** Below md the header is hidden, so what follows it takes no top margin. */
+const PAGE_CLASS = 'max-w-7xl mx-auto space-y-6 max-md:space-y-3 max-md:[&>:nth-child(2)]:!mt-0';
 
 async function checkUserAccess(): Promise<AccessCheck> {
   // BACKLOG-3080: the shared portal classifier, so this page reads the same
@@ -215,14 +222,25 @@ async function getImpersonationMembers(
   })) as OrganizationMember[];
 }
 
-/** BACKLOG-3851 PR-2f: the organization's name, for the prefilled "more licenses" support request. */
-async function getOrganizationName(organizationId: string): Promise<string | null> {
+/**
+ * BACKLOG-3851 PR-2f: the organization's name, for the prefilled "more licenses" support request.
+ * BACKLOG-4293: and whether it is a personal one, which cannot have groups.
+ */
+async function getOrganization(organizationId: string): Promise<{ name: string | null; personal: boolean }> {
   const supabase = await createClient();
-  const { data } = await supabase.from('organizations').select('name').eq('id', organizationId).maybeSingle();
-  return data?.name ?? null;
+  const { data } = await supabase
+    .from('organizations')
+    .select('name, personal_owner_user_id')
+    .eq('id', organizationId)
+    .maybeSingle();
+  return { name: data?.name ?? null, personal: Boolean(data?.personal_owner_user_id) };
 }
 
-export default async function UsersPage() {
+interface UsersPageProps {
+  searchParams?: Promise<{ tab?: string | string[] }>;
+}
+
+export default async function UsersPage({ searchParams }: UsersPageProps = {}) {
   const impersonation = await getImpersonationSession();
 
   // During impersonation: render read-only view using scoped client
@@ -268,8 +286,33 @@ export default async function UsersPage() {
     redirect('/dashboard');
   }
 
+  const header = (
+    <PageHeader
+      phoneHideTitle
+      phoneHideSubtitle
+      title={PAGE_TITLES.users}
+      subtitle="Manage your organization's team members"
+      className="max-md:mb-0"
+    />
+  );
+
+  // BACKLOG-4293: any other value is the Users section. 'absent' (no group tables, or a personal
+  // organization) has no Groups section, so it falls through to Users.
+  if ((await searchParams)?.tab === 'groups') {
+    const data = await readGroupsWithPeople(await createClient(), access.organizationId);
+    if (data.status !== 'absent') {
+      return (
+        <div className={PAGE_CLASS}>
+          {header}
+          <UsersSections section="groups" />
+          <GroupsCard data={data} />
+        </div>
+      );
+    }
+  }
+
   const members = await getOrganizationMembers(access.organizationId);
-  const organizationName = await getOrganizationName(access.organizationId);
+  const organization = await getOrganization(access.organizationId);
   // BACKLOG-3851 PR-2g: seat state for the Reactivate dialog, from the member
   // rows already loaded above plus the organization's seat columns.
   const orgHasFreeSeat = await loadOrgHasFreeSeat(await createClient(), access.organizationId, members);
@@ -277,15 +320,9 @@ export default async function UsersPage() {
   const groups = await readGroups(await createClient(), access.organizationId);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 max-md:space-y-3 max-md:[&>:nth-child(2)]:!mt-0">
-      {/* Header */}
-      <PageHeader
-        phoneHideTitle
-        phoneHideSubtitle
-        title={PAGE_TITLES.users}
-        subtitle="Manage your organization's team members"
-        className="max-md:mb-0"
-      />
+    <div className={PAGE_CLASS}>
+      {header}
+      {groups.status !== 'absent' && !organization.personal && <UsersSections section="users" />}
 
       {/* User List */}
       <UserListClient
@@ -293,7 +330,7 @@ export default async function UsersPage() {
         currentUserId={access.userId}
         currentUserRole={access.role}
         organizationId={access.organizationId}
-        organizationName={organizationName}
+        organizationName={organization.name}
         orgHasFreeSeat={orgHasFreeSeat}
         groups={groups.status === 'ok' ? groups.groups : undefined}
         groupsFailed={groups.status === 'failed'}

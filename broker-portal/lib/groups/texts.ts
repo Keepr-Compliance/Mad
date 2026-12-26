@@ -16,6 +16,7 @@ const LOAD_FAILED = PENDING_WORDING.groups_load_failed.text;
 
 export const GROUP_TEXT = {
   title: PENDING_WORDING.groups_title.text,
+  sections: PENDING_WORDING.groups_sections.text,
   line: PENDING_WORDING.groups_line.text,
   empty: PENDING_WORDING.groups_empty.text,
   add: PENDING_WORDING.groups_add.text,
