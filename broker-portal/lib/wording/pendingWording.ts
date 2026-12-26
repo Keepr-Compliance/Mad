@@ -1067,7 +1067,7 @@ export const PENDING_WORDING: {
   ai_conn_switch_line: {
     id: 'CONN-S2',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title ({list} = the PROVIDER_SHORT_NAMES values of lib/email/templates/ai-app-connected.ts, joined with ", ")',
-    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr MCP connection) for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.',
+    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.',
     approved: true,
   },
   ai_conn_refused_tool: {
