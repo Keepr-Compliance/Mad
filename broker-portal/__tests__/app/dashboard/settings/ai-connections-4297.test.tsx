@@ -33,6 +33,7 @@ import OrgSettingsClient from '@/app/dashboard/settings/OrgSettingsClient';
 import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
 import { parseConnectionsAnswer, readAiConnectionsState, writeAiConnections, type AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { SAVED_UNCONFIRMED } from '@/lib/aiApps/teamToolsSwitch';
+import { PROVIDER_SHORT_NAMES } from '@/lib/email/templates/ai-app-connected';
 import type { OrgSettingsFeatureView } from '@/lib/org-settings-access';
 
 const FEATURES: OrgSettingsFeatureView = {
@@ -43,7 +44,7 @@ const FEATURES: OrgSettingsFeatureView = {
 const ON: AiConnectionsState = { enabled: true, planAllows: true, changedBy: 'Casey Can', changedAt: '2026-12-20T14:55:16.976703+00:00' };
 const OFF: AiConnectionsState = { enabled: false, planAllows: true, changedBy: 'Morgan Moved', changedAt: '2026-12-21T09:00:00Z' };
 const TITLE = 'Allow AI app connections';
-const LINE = 'Turning this off pauses every AI app\'s access to Keepr for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s Claude, ChatGPT or other AI app works as before, and nobody has to connect or approve again.';
+const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr MCP connection) for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again.';
 const SAVING = 'Saving…';
 const NOT_SAVED = 'The change was not saved. Try again.';
 
@@ -87,6 +88,17 @@ describe('the card', () => {
     expect(row).toContainElement(theSwitch());
     expect(row).not.toContainElement(screen.getByText(LINE));
     expect(row).not.toContainElement(screen.getByTestId('ai-connections-last-change'));
+  });
+
+  it('the line names the AI apps from the list: a third one appears without editing the sentence', () => {
+    const names = PROVIDER_SHORT_NAMES as Record<string, string>;
+    names.third = 'Third App';
+    try {
+      render(<AiConnectionsCard initial={ON} />);
+      expect(screen.getByText(LINE.replace('(Claude, ChatGPT)', '(Claude, ChatGPT, Third App)'))).toBeInTheDocument();
+    } finally {
+      delete names.third;
+    }
   });
 
   it('nobody changed it yet: no last-change line', () => {

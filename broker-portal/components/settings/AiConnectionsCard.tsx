@@ -23,10 +23,12 @@ import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { SWITCH_TEXT } from '@/lib/aiApps/switchTexts';
 import { SAVED_UNCONFIRMED } from '@/lib/aiApps/teamToolsSwitch';
 import { formatAuditDate } from '@/lib/checklists/audit';
+import { PROVIDER_SHORT_NAMES } from '@/lib/email/templates/ai-app-connected';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const TITLE = PENDING_WORDING.ai_conn_switch_title.text;
-const LINE = PENDING_WORDING.ai_conn_switch_line.text;
+/** {list}: the AI apps Keepr supports, from PROVIDER_SHORT_NAMES. */
+const LINE_TEMPLATE = PENDING_WORDING.ai_conn_switch_line.text;
 const ASK_TITLE = PENDING_WORDING.ai_conn_switch_off_title.text;
 const ASK_LINE = PENDING_WORDING.ai_conn_switch_off_line.text;
 const ASK_CONFIRM = PENDING_WORDING.ai_conn_switch_off_confirm.text;
@@ -43,6 +45,8 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
   if (!initial.planAllows && initial.enabled) return null;
 
   const disabled = saving || (state.enabled && !state.planAllows);
+
+  const line = LINE_TEMPLATE.replace('{list}', Object.values(PROVIDER_SHORT_NAMES).join(', '));
 
   async function change(enabled: boolean) {
     setAsking(false);
@@ -94,7 +98,7 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
             </button>
           </div>
         </div>
-        <p className="mt-1 text-sm text-gray-500">{LINE}</p>
+        <p className="mt-1 text-sm text-gray-500">{line}</p>
       </CardHeader>
       {hasBody && (
         <CardContent>

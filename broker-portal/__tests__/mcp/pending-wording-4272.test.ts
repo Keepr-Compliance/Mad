@@ -440,7 +440,7 @@ describe('the pending-wording registry', () => {
     ['deals_unknown_date', 'Unknown date'],
     ['ai_conn_switch_title', 'Allow AI app connections'],
     // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane
-    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s Claude, ChatGPT or other AI app works as before, and nobody has to connect or approve again.'],
+    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr MCP connection) for everyone in your brokerage. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
