@@ -36,8 +36,8 @@ export function cloudComputerMovedLines(params: CloudComputerMovedParams): strin
   return [
     PENDING_WORDING.move_email_moved.text.replace('{when}', formatConnectedAt(params.movedAt)),
     PENDING_WORDING.move_email_if_you.text,
-    PENDING_WORDING.move_email_nothing_deleted.text,
     PENDING_WORDING.move_email_if_not_you.text,
+    PENDING_WORDING.move_email_nothing_deleted.text,
   ];
 }
 
