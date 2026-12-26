@@ -67,9 +67,11 @@ export async function refreshTokenIn(jar: Jar): Promise<string | null> {
 export const authCookieNames = (jar: Jar) => Object.keys(jar).filter((n) => n.startsWith(KEY)).sort();
 
 /** `jar` after a browser has stored what `res` sent. */
-export function browserAfter(jar: Jar, res: Response): Jar {
+export const browserAfter = (jar: Jar, res: Response): Jar => browserAfterLines(jar, res.headers.getSetCookie());
+
+export function browserAfterLines(jar: Jar, lines: string[]): Jar {
   const next = { ...jar };
-  for (const line of res.headers.getSetCookie()) {
+  for (const line of lines) {
     const [pair, ...attrs] = line.split('; ');
     const eq = pair.indexOf('=');
     const name = pair.slice(0, eq);
@@ -94,6 +96,9 @@ export function renderSees(res: Response): Jar {
 export interface AuthServer {
   /** POST /token: a new session of this size, or a refusal with this status. */
   token: { pad: Size } | { status: number; code: string };
+  /** The callback's exchange: the new account's session size, or a refusal. And answer delays in ms. */
+  signin?: { pad: Size } | { status: number; code: string };
+  delay?: { token: number; pkce: number };
   /** GET /user: the user, or this status and body. */
   user?: { status: number; body: unknown };
 }
@@ -113,7 +118,17 @@ export function serve(userId: string, auth: AuthServer, rest: Rest): string[] {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
     calls.push(url.pathname);
-    if (url.search === '?grant_type=pkce') return json(200, session('signin', userId, 3600, 0));
+    const pkce = url.search === '?grant_type=pkce';
+    if (auth.delay && url.pathname === '/auth/v1/token') {
+      const ms = pkce ? auth.delay.pkce : auth.delay.token;
+      await new Promise((r) => setTimeout(r, ms));
+    }
+    if (pkce) {
+      const answer = auth.signin ?? { pad: 0 };
+      return 'pad' in answer
+        ? json(200, session('signin', userId, 3600, answer.pad))
+        : json(answer.status, { code: answer.code, message: 'refused' });
+    }
     if (url.pathname === '/auth/v1/token') {
       return 'pad' in auth.token
         ? json(200, session('new', userId, 3600, auth.token.pad))

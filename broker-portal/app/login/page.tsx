@@ -13,6 +13,8 @@ import { Alert, Spinner } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
 import { Loader2, XCircle } from 'lucide-react';
 import { BROKERAGE_SUSPENDED_ERROR } from '@/lib/auth/orgSuspension';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn } from '@/lib/auth/failedSignIn';
+import { useStillSignedIn } from '@/lib/auth/useStillSignedIn';
 import { TOUCH_LINK } from '@/components/billing/touch';
 
 // BACKLOG-4141: below lg (phone and 768 tablet) small print reads at 14 px; desktop is unchanged.
@@ -157,6 +159,7 @@ function LoginForm() {
 
   // Get error from URL params (set by auth callback)
   const urlError = searchParams.get('error');
+  const signedIn = useStillSignedIn(isFailedSignIn(urlError));
   const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
 
   const handleOAuthLogin = async (provider: 'google' | 'azure') => {
@@ -197,7 +200,12 @@ function LoginForm() {
             variant="error"
             icon={<XCircle className="h-5 w-5 text-red-400" aria-hidden="true" />}
           >
-            {displayError === 'org_not_setup' ? (
+            {signedIn ? (
+              <>
+                {(error || hashError) && <p>{error || hashError}</p>}
+                <p>{STILL_SIGNED_IN_TEXT}</p>
+              </>
+            ) : displayError === 'org_not_setup' ? (
               <p>
                 Your brokerage hasn&apos;t added you to Keepr yet. Ask your brokerage admin to invite you, or{' '}
                 <a href="/download" className={`font-medium underline hover:text-red-600 ${TOUCH_LINK}`}>sign up for an individual account</a>.
@@ -212,6 +220,15 @@ function LoginForm() {
               <p>{displayError}</p>
             )}
           </Alert>
+          {signedIn && (
+            <a
+              href="/dashboard"
+              className={`mt-3 ${oauthButtonClass} ${TOUCH_LINK}`}
+              style={{ borderColor: '#E7E8F0' }}
+            >
+              {CONTINUE_TEXT}
+            </a>
+          )}
         </div>
       )}
 

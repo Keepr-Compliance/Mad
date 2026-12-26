@@ -11,10 +11,13 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Alert } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn } from '@/lib/auth/failedSignIn';
+import { useStillSignedIn } from '@/lib/auth/useStillSignedIn';
 
 // Error messages for auth failure states
 const ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Authentication failed. Please try again.',
+  no_code: 'Authentication failed. Please try again.',
   not_authorized:
     'Your account does not have admin access. Contact your system administrator.',
 };
@@ -39,6 +42,7 @@ function LoginForm() {
 
   // Get error from URL params (set by auth callback)
   const urlError = searchParams.get('error');
+  const signedIn = useStillSignedIn(isFailedSignIn(urlError));
   const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
 
   const handleOAuthLogin = async (provider: 'google' | 'azure') => {
@@ -129,8 +133,24 @@ function LoginForm() {
                 </svg>
               }
             >
-              {displayError}
+              {signedIn ? (
+                <>
+                  {(error || hashError) && <p>{error || hashError}</p>}
+                  <p>{STILL_SIGNED_IN_TEXT}</p>
+                </>
+              ) : (
+                displayError
+              )}
             </Alert>
+            {signedIn && (
+              <a
+                href="/dashboard"
+                className="mt-3 w-full flex items-center justify-center px-4 py-3 border rounded-xl bg-white text-[15px] font-semibold text-[#14162B] hover:border-[#D4D6E2] hover:bg-[#FCFCFE] hover:shadow-[0_2px_8px_rgba(20,22,43,0.06)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-all"
+                style={{ borderColor: '#E7E8F0' }}
+              >
+                {CONTINUE_TEXT}
+              </a>
+            )}
           </div>
         )}
 

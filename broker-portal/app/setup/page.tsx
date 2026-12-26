@@ -19,6 +19,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { Alert, Spinner } from '@keepr/design-system';
 import { Wordmark } from '@keepr/ui';
 import { Loader2, XCircle } from 'lucide-react';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn } from '@/lib/auth/failedSignIn';
 
 const ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Authentication failed. Please try again.',
@@ -47,21 +48,25 @@ function SetupForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hashError, setHashError] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
   const searchParams = useSearchParams();
   const router = useRouter();
+  const urlError = searchParams.get('error');
+  const failed = isFailedSignIn(urlError);
 
-  // Redirect authenticated users to dashboard
+  // Redirect authenticated users to dashboard, except after a failed sign-in:
+  // the page then shows the error and a way there (BACKLOG-4303).
   useEffect(() => {
     const checkAuth = async () => {
       const { createClient } = await import('@/lib/supabase/client');
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        router.replace('/dashboard');
-      }
+      if (!user) return;
+      if (failed) setSignedIn(true);
+      else router.replace('/dashboard');
     };
     checkAuth();
-  }, [router]);
+  }, [router, failed]);
 
   // Parse error details from URL hash
   useEffect(() => {
@@ -75,7 +80,6 @@ function SetupForm() {
     }
   }, []);
 
-  const urlError = searchParams.get('error');
   const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
   const inviteToken = searchParams.get('token');
 
@@ -139,8 +143,23 @@ function SetupForm() {
             variant="error"
             icon={<XCircle className="h-5 w-5 text-red-400" aria-hidden="true" />}
           >
-            <p>{displayError}</p>
+            {signedIn && failed ? (
+              <>
+                {(error || hashError) && <p>{error || hashError}</p>}
+                <p>{STILL_SIGNED_IN_TEXT}</p>
+              </>
+            ) : (
+              <p>{displayError}</p>
+            )}
           </Alert>
+        )}
+        {signedIn && failed && (
+          <a
+            href="/dashboard"
+            className="w-full flex items-center justify-center px-4 py-3 border border-gray-300 rounded-lg shadow-sm bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors"
+          >
+            {CONTINUE_TEXT}
+          </a>
         )}
 
         <div className="space-y-4">

@@ -12,6 +12,7 @@
 import { createClient, createServiceClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 import { clearAuthCookies, signOutLocal } from '@/lib/auth/signOutLocal';
+import { keepExistingSession } from '@/lib/auth/failedSignIn';
 import { safeNextPath } from '@/lib/auth/safeNextPath';
 import { writeSignInAuditEvent } from '@/lib/auth/signInAudit';
 
@@ -31,6 +32,7 @@ export async function GET(request: Request) {
 
   if (error) {
     console.error('Auth exchange error:', error);
+    await keepExistingSession(supabase);
     return NextResponse.redirect(`${origin}/login?error=auth_failed`);
   }
 

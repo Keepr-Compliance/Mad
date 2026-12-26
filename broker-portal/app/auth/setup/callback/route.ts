@@ -16,6 +16,7 @@ import { createClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 import { extractEmail } from '@/lib/auth/helpers';
 import { PORTAL_MEMBERSHIP_SELECT, memberStatusGrantsAccess, pickBrokerageMembership } from '@/lib/auth/membership';
+import { keepExistingSession } from '@/lib/auth/failedSignIn';
 import { clearAuthCookies, signOutLocal } from '@/lib/auth/signOutLocal';
 import { clearInviteCookie, readInviteToken } from '@/lib/auth/inviteCookie';
 import { setupLanding } from '@/lib/billing/setupState';
@@ -109,6 +110,7 @@ export async function GET(request: Request) {
 
   if (error) {
     console.error('Setup auth exchange error:', error.message);
+    await keepExistingSession(supabase);
     return finish(`${origin}/setup?error=auth_failed`);
   }
 

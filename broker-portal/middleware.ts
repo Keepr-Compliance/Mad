@@ -26,6 +26,7 @@ import { LICENCE_READ_FAILED, readOwnLicenceSuspended } from '@/lib/auth/suspens
 import { billingEnabled } from '@/lib/billing/flag';
 import { ORG_SUSPENSION_READ_FAILED, readOrgBillingSuspended } from '@/lib/auth/orgSuspension';
 import { readBillingContactLogin } from '@/lib/auth/billingContact';
+import { isFailedSignIn } from '@/lib/auth/failedSignIn';
 import { isSafeNextPath, safeNextPath, setNextPathCookie } from '@/lib/auth/safeNextPath';
 
 export async function middleware(request: NextRequest) {
@@ -34,6 +35,13 @@ export async function middleware(request: NextRequest) {
       headers: request.headers,
     },
   });
+
+  // BACKLOG-4303: a sign-in callback writes the new session itself, and its
+  // cookies must be the only ones on the response. Before the client below:
+  // creating it already starts a refresh of a session that is about to expire.
+  if (['/auth/callback', '/auth/setup/callback'].includes(request.nextUrl.pathname)) {
+    return response;
+  }
 
   // The last cookies + headers Supabase asked for. Each write covers every
   // cookie of the session, because getAll sees the names of earlier writes.
@@ -194,8 +202,9 @@ export async function middleware(request: NextRequest) {
       }
     }
 
-    // Redirect authenticated users from login page
-    if (isAuthRoute && user) {
+    // Redirect authenticated users from login page, except after a failed
+    // sign-in: the page then shows the error (BACKLOG-4303).
+    if (isAuthRoute && user && !isFailedSignIn(request.nextUrl.searchParams.get('error'))) {
       // BACKLOG-3705 / 3863 R7: the shared validator, never a local pattern.
       const redirectTo = safeNextPath(request.nextUrl.searchParams.get('redirectTo'));
       return withSession(NextResponse.redirect(new URL(redirectTo, request.url)));
