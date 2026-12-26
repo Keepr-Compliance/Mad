@@ -59,9 +59,12 @@ export async function middleware(request: NextRequest) {
             return [];
           }
         },
-        setAll(...args: Parameters<SetAllCookies>) {
-          written = args;
-          args[0].forEach(({ name, value }) => request.cookies.set(name, value));
+        setAll(cookies: Parameters<SetAllCookies>[0], headers: Parameters<SetAllCookies>[1]) {
+          // BACKLOG-4303: a refresh also asks to remove the sign-in code verifier.
+          // The sign-in callback still needs it, and removes it after using it.
+          const kept = cookies.filter(({ name, value }) => value || !name.endsWith('-code-verifier'));
+          written = [kept, headers];
+          kept.forEach(({ name, value }) => request.cookies.set(name, value));
           // Built after the request cookies change, so the page render sees them.
           response = writeSession(NextResponse.next({ request: { headers: request.headers } }));
         },
