@@ -18,7 +18,7 @@ vi.mock('@/lib/actions/orgContacts', () => ({
   listOrgContactsAction: async () => server.people.view(),
   saveOrgContactAction: (_org: string, input: Record<string, unknown>) => server.people.save(input),
   removeOrgContactAction: (_org: string, id: string) => server.people.remove(id),
-  invitePersonAction: vi.fn(),
+  invitePersonAction: (_org: string, { slot, ...input }: { slot: string }) => server.people.invite(slot, input),
 }));
 
 import { OrgPeopleCard } from '@/app/dashboard/organizations/[id]/components/OrgPeopleCard';

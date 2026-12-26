@@ -18,7 +18,7 @@ jest.mock('@/lib/actions/orgContacts', () => ({
   listOrgContacts: async () => ({ ok: true, view: mockServer.people.view() }),
   saveOrgContact: (_org: string, input: Record<string, unknown>) => mockServer.people.save(input),
   removeOrgContact: (_org: string, id: string) => mockServer.people.remove(id),
-  invitePerson: jest.fn(),
+  invitePerson: (_org: string, { slot, ...input }: { slot: string }) => mockServer.people.invite(slot, input),
 }));
 
 import { PeopleCard } from '@/components/settings/PeopleCard';
