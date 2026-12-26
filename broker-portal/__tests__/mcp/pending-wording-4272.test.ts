@@ -29,6 +29,7 @@ const ENTRIES = Object.entries(PENDING_WORDING) as Array<[string, PendingText]>;
  * keeps the normal length floor and must have a 15+ character fragment found only in the registry.
  */
 const SHORT_LABELS = new Set([
+  'ai_disc_ask_confirm', // CONN-X6, BACKLOG-4305
   'deals_title', 'deals_empty', 'deals_empty_filtered', 'deals_search',
   'deals_back', 'deals_field_closing', 'deals_saved_online', 'deals_status_active',
   'deals_status_pending', 'deals_status_closed', 'deals_key_contacts', 'deals_contacts_empty',
@@ -207,6 +208,20 @@ describe('the pending-wording registry', () => {
       ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
       ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
       ['ai_conn_team_tools_note', 'CONN-S7'], // BACKLOG-4297
+      ['ai_disc_title', 'CONN-X1'], // BACKLOG-4305
+      ['ai_disc_line', 'CONN-X2'], // BACKLOG-4305
+      ['ai_disc_line_off', 'CONN-X2-OFF'], // BACKLOG-4305
+      ['ai_disc_button', 'CONN-X3'], // BACKLOG-4305
+      ['ai_disc_ask_title', 'CONN-X4'], // BACKLOG-4305
+      ['ai_disc_ask_line', 'CONN-X5'], // BACKLOG-4305
+      ['ai_disc_ask_line_off', 'CONN-X5-OFF'], // BACKLOG-4305
+      ['ai_disc_ask_confirm', 'CONN-X6'], // BACKLOG-4305
+      ['ai_disc_done', 'CONN-X7'], // BACKLOG-4305
+      ['ai_disc_done_one_person', 'CONN-X7-ONE'], // BACKLOG-4305
+      ['ai_disc_done_none', 'CONN-X8'], // BACKLOG-4305
+      ['ai_disc_not_done', 'CONN-X9'], // BACKLOG-4305
+      ['ai_disc_rate_limited', 'CONN-X9-HOUR'], // BACKLOG-4305
+      ['ai_disc_unconfirmed', 'CONN-X10'], // BACKLOG-4305
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -251,7 +266,7 @@ describe('the pending-wording registry', () => {
     // So is the card's one-word saving text.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.
     // The groups screens (BACKLOG-4293) register every label and button too, down to the one word "Group".
-    const floor = (k: string) => (SHORT_LABELS.has(k) ? 1 : k.startsWith('groups_') ? 4 : k === 'ai_team_switch_saving' ? 5 : k === 'ai_team_switch_title' ? 10 : 20);
+    const floor = (k: string) => (SHORT_LABELS.has(k) ? 1 : k.startsWith('groups_') ? 4 : k === 'ai_team_switch_saving' ? 5 : k === 'ai_team_switch_title' || k === 'ai_disc_title' ? 10 : 20);
     for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(floor(k));
   });
 
@@ -455,6 +470,21 @@ describe('the pending-wording registry', () => {
     ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
     // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 5d9aa9fe)
     ['ai_conn_team_tools_note', 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.'],
+    // BACKLOG-4305 CONN-X*: approved on 2026-12-26 by the lane, under the owner's delegation of wording (pm_comments 705225e1)
+    ['ai_disc_title', 'AI app connections'],
+    ['ai_disc_line', 'End every AI app connection in your brokerage. Each person has to connect and approve again.'],
+    ['ai_disc_line_off', 'End every AI app connection in your brokerage. After AI app connections are turned back on, each person has to connect and approve again.'],
+    ['ai_disc_button', 'Disconnect everyone\'s AI apps'],
+    ['ai_disc_ask_title', 'Disconnect everyone\'s AI apps?'],
+    ['ai_disc_ask_line', 'Every AI app loses access to Keepr right away for everyone in your brokerage, including for their own deals. To use one again, each person has to connect and approve it again. What the apps already received is not deleted.'],
+    ['ai_disc_ask_line_off', 'Every AI app connection ends for everyone in your brokerage, including for their own deals. After AI app connections are turned back on, each person has to connect and approve again. What the apps already received is not deleted.'],
+    ['ai_disc_ask_confirm', 'Disconnect all'],
+    ['ai_disc_done', 'Disconnected {n} AI apps for {m} people.'],
+    ['ai_disc_done_one_person', 'Disconnected {n} AI apps for 1 person.'],
+    ['ai_disc_done_none', 'No AI apps were connected.'],
+    ['ai_disc_not_done', 'Nothing was disconnected. Try again.'],
+    ['ai_disc_rate_limited', 'This was used too many times in the last hour. Try again later.'],
+    ['ai_disc_unconfirmed', 'Keepr could not confirm this. Reload the page and try again.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
@@ -485,7 +515,14 @@ describe('the pending-wording registry', () => {
     expect(src).not.toMatch(/Saving(…|\.\.\.)/);
   });
 
-  it.each(ENTRIES.filter((e) => !isShortLabel(e) && e[0] !== 'ai_team_switch_saving'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
+  // CONN-X1 is the plain name of the thing: comments and longer texts all over the portal say it. Checked against the card instead.
+  it('ai_disc_title: the card does not inline it', () => {
+    const src = SOURCES.find(([f]) => f === 'components/settings/AiConnectionsCard.tsx')![1];
+    const { text } = PENDING_WORDING.ai_disc_title;
+    for (const copy of [`'${text}'`, `"${text}"`, `>${text}<`]) expect(src).not.toContain(copy);
+  });
+
+  it.each(ENTRIES.filter((e) => !isShortLabel(e) && e[0] !== 'ai_team_switch_saving' && e[0] !== 'ai_disc_title'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
     const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
     // BACKLOG-4295 PR-2: a named short label under 15 characters has no fragment to look for; its one reader is
     // checked below (lib/deals/text.ts) instead.
@@ -638,6 +675,18 @@ describe('the pending-wording registry', () => {
       const says = e.servedAt.startsWith(`${places[0]};`);
       expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
     }
+  });
+
+  it('the BACKLOG-4305 texts (CONN-X*) are approved; each is served from the one file its entry names', () => {
+    const entries = ENTRIES.filter(([k]) => k.startsWith('ai_disc_'));
+    expect(entries).toHaveLength(14);
+    for (const [k, e] of entries) {
+      const place = `components/settings/${k === 'ai_disc_title' ? 'AiConnectionsCard' : 'AiDisconnectPart'}.tsx`;
+      expect([k, e.approved, e.servedAt.startsWith(`${place};`), filesWith(`PENDING_WORDING.${k}.text`)]).toEqual([k, true, true, k === 'ai_disc_done' ? [] : [place]]);
+    }
+    // read whole, for its form for exactly one
+    expect(filesWith('PENDING_WORDING.ai_disc_done;')).toEqual(['components/settings/AiDisconnectPart.tsx']);
+    expect(entries.filter(([, e]) => e.one !== undefined).map(([k, e]) => [k, e.one])).toEqual([['ai_disc_done', 'Disconnected 1 AI app for 1 person.']]);
   });
 
   it('TEAM-N1 (the agents\' notice) is not served anywhere yet: no notice queue or sender exists for it (a later PR)', () => {

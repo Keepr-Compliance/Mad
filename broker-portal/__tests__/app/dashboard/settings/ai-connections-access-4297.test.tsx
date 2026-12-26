@@ -85,7 +85,7 @@ describe('the settings page', () => {
     ['the function is missing', async () => ({ data: null, error: { code: 'PGRST202', message: 'not found' } })],
     ['the call throws', async () => { throw new Error('network'); }],
     ['the getter without plan_allows', async () => ({ data: { ok: true, connections_enabled: true, updated_by: null, updated_at: null }, error: null })],
-  ])('%s: the page renders without the card, and nothing is logged', async (_w, answer) => {
+  ])('%s: the page renders without the switch, and nothing is logged', async (_w, answer) => {
     const logs = (['error', 'warn', 'log'] as const).map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
     mockAccess.mockResolvedValue(as('admin'));
     mockRpc.mockImplementation(async (fn: string) => (fn === 'get_org_ai_connections' ? answer() : { data: null, error: null }));

@@ -40,7 +40,7 @@ import OrgSettingsClient from './OrgSettingsClient';
 
 /**
  * BACKLOG-4297: the brokerage switch for AI app connections. Any failure, refusal or unknown answer, a database without the
- * function included, is no card; it never rejects and never takes Settings down.
+ * function included, is null (the card then has no switch, BACKLOG-4305); it never rejects and never takes Settings down.
  */
 async function readAiConnections(organizationId: string): Promise<AiConnectionsState | null> {
   try {

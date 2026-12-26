@@ -1,11 +1,12 @@
 /**
  * BACKLOG-4297: the brokerage switch card for AI app connections (organization settings).
  *
- *   - the card: the switch, the line, who/when; shown when the plan includes it OR the switch is off; a question before
+ *   - the switch, the line, who/when; shown when the plan includes it OR the switch is off (the card itself is always there,
+ *     with its disconnect part: ai-disconnect-4305.test.tsx); a question before
  *     turning it off, none before turning it on; no optimistic flip (the card shows the action's answer, the database's
  *     read after the write); saving, refused, failed and unconfirmed changes say so; never in a support session
  *   - the parser: only the exact answer of the contract (lib/aiApps/connectionsSwitch.ts) is a state. A missing function,
- *     a refusal and the getter of migration 20270101100000 (no plan_allows) are "no card"
+ *     a refusal and the getter of migration 20270101100000 (no plan_allows) are "not read": the card has no switch
  *
  * The contract's getter does not exist yet; ANSWER below follows the contract, it was not captured from a database.
  */
@@ -26,7 +27,7 @@ jest.mock('@/lib/actions/scim', () => ({
   updateJitStatus: async () => ({ success: true }),
 }));
 const mockSet = jest.fn();
-jest.mock('@/lib/actions/aiConnections', () => ({ setAiConnectionsEnabled: (enabled: boolean) => mockSet(enabled) }));
+jest.mock('@/lib/actions/aiConnections', () => ({ setAiConnectionsEnabled: (enabled: boolean) => mockSet(enabled), disconnectOrgAiApps: jest.fn() }));
 jest.mock('@/lib/actions/aiTeamTools', () => ({ setAiTeamToolsEnabled: jest.fn() }));
 
 import OrgSettingsClient from '@/app/dashboard/settings/OrgSettingsClient';
@@ -110,7 +111,7 @@ describe('the card', () => {
   it('no state from the page: no card, nothing said', async () => {
     render(<OrgSettingsClient features={FEATURES} />);
     await screen.findByText('Manage your organization settings');
-    expect(screen.queryByTestId('ai-connections-card')).toBeNull();
+    expect(screen.queryByTestId('ai-disconnect-part')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -118,7 +119,7 @@ describe('the card', () => {
     mockImpersonating = true;
     render(<OrgSettingsClient features={FEATURES} aiConnections={OFF} />);
     await screen.findByText('Read-only during support session');
-    expect(screen.queryByTestId('ai-connections-card')).toBeNull();
+    expect(screen.queryByTestId('ai-disconnect-part')).toBeNull();
     const { container } = render(<AiConnectionsCard initial={OFF} />);
     expect(container).toBeEmptyDOMElement();
   });
@@ -137,7 +138,7 @@ describe('the note on the AI team tools card', () => {
 
   it.each([
     ['on', ON],
-    ['on, outside the plan (no master card)', { ...ON, planAllows: false }],
+    ['on, outside the plan (no switch)', { ...ON, planAllows: false }],
     ['unknown', null],
   ])('not shown when connections are %s', async (_w, connections) => {
     render(<OrgSettingsClient features={FEATURES} aiConnections={connections} aiTeamTools={TEAM} aiTeamToolsCanChange />);
@@ -188,9 +189,12 @@ describe('the note on the AI team tools card', () => {
 });
 
 describe('the plan', () => {
-  it('not included and on: no card', () => {
-    const { container } = render(<AiConnectionsCard initial={{ ...ON, planAllows: false }} />);
-    expect(container).toBeEmptyDOMElement();
+  it('not included and on: a card without the switch, its line and its history', () => {
+    render(<AiConnectionsCard initial={{ ...ON, planAllows: false }} />);
+    expect(screen.queryByTestId('ai-connections-switch')).toBeNull();
+    expect(screen.queryByText(LINE)).toBeNull();
+    expect(screen.queryByTestId('ai-connections-last-change')).toBeNull();
+    expect(screen.getByRole('heading').textContent).toBe('AI app connections');
   });
 
   it('not included and off: the card is there and turns it back on; it stays, on, and cannot be turned off again', async () => {
@@ -409,7 +413,7 @@ describe('the database answers', () => {
   });
 
   // [what, the data, the error]
-  const NO_CARD: Array<[string, unknown, unknown]> = [
+  const NO_SWITCH: Array<[string, unknown, unknown]> = [
     ['the function is missing', null, { code: 'PGRST202', message: 'Could not find the function' }],
     ['a failure', null, { code: 'XX000', message: 'boom' }],
     ['the getter of migration 20270101100000 (no plan_allows)', PHASE_1, null],
@@ -422,13 +426,13 @@ describe('the database answers', () => {
     ['a person that is not an id', { ...ANSWER, updated_by: 'Casey' }, null],
     ['no answer', null, null],
   ];
-  it.each(NO_CARD)('%s: no state, so no card and no message', async (_w, data, error) => {
+  it.each(NO_SWITCH)('%s: no state, so no switch and no message', async (_w, data, error) => {
     expect(error === null ? parseConnectionsAnswer(data) : null).toBeNull();
     const state = await readAiConnectionsState({ rpc: async () => ({ data, error }) }, 'org-1');
     expect(state).toBeNull();
     render(<OrgSettingsClient features={FEATURES} aiConnections={state} />);
     await screen.findByText('Manage your organization settings');
-    expect(screen.queryByTestId('ai-connections-card')).toBeNull();
+    expect(screen.queryByTestId('ai-connections-switch')).toBeNull();
     expect(screen.queryByRole('switch', { name: TITLE })).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });

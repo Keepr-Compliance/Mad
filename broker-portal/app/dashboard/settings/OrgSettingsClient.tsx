@@ -85,7 +85,10 @@ export interface OrgSettingsClientProps {
   aiTeamTools?: AiTeamToolsState | null;
   /** BACKLOG-4276 q27: true for an admin only (set server-side). Absent or false: the card is read-only. */
   aiTeamToolsCanChange?: boolean;
-  /** BACKLOG-4297: the brokerage switch for AI app connections, read server-side for an admin or IT admin. Absent: no card. */
+  /**
+   * BACKLOG-4297, BACKLOG-4305: the brokerage switch for AI app connections, read server-side for an admin or IT admin. null: it could
+   * not be read; the card then has its disconnect part only. Absent: no card (a support session).
+   */
   aiConnections?: AiConnectionsState | null;
   /** BACKLOG-4293: the brokerage's groups, read server-side for an admin or IT admin. Absent: no card. */
   groups?: GroupsWithPeople;
@@ -97,7 +100,7 @@ export default function OrgSettingsClient({
   verifiedDomains = [],
   aiTeamTools = null,
   aiTeamToolsCanChange = false,
-  aiConnections = null,
+  aiConnections,
   groups = { status: 'absent' },
 }: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
@@ -460,8 +463,8 @@ export default function OrgSettingsClient({
         </Link>
       )}
 
-      {/* AI app connections — BACKLOG-4297. For an admin and an IT admin, who both change it; never in a support session. */}
-      {aiConnections && !isImpersonating && <AiConnectionsCard initial={aiConnections} onEnabledChange={setConnectionsEnabled} />}
+      {/* AI app connections — BACKLOG-4297, BACKLOG-4305. For an admin and an IT admin, in every plan; never in a support session. */}
+      {aiConnections !== undefined && !isImpersonating && <AiConnectionsCard initial={aiConnections} onEnabledChange={setConnectionsEnabled} />}
 
       {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,
           q27); never during a support session (the switch's functions refuse one, and the action blocks writes). */}
