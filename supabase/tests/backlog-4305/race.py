@@ -290,9 +290,20 @@ def problems(files):
             continue
         if GUARD not in t:
             bad.append(f'{path(k)}: may run on another database')
-        calls = re.findall(r'disconnect_org_ai_apps\((\w+)\)(?! IS)', re.sub(r'(?s)\$(m|f)\$.*?\$\1\$', '', t))
-        if any(c != 'v_o' for c in calls if c != 'uuid') or (calls and f"v_o uuid := '{ID['org']}'" not in t) or ('disconnect_org_ai_apps(v_o)' in t and '/*RACE:fixture*/' not in t):
+        # the action for the fixture's brokerage only, however it is spelled; no other fixed id; connections changed by the known statements only
+        own = re.sub(r'(?m)--.*$|/\*(?!RACE).*?\*/', '', re.sub(r'(?s)\$(m|f)\$.*?\$\1\$', "''", t))
+        if 'public.disconnect_org_ai_apps(v_o)' in own and (f"v_o uuid := '{ID['org']}'" not in own or '/*RACE:fixture*/' not in own):
             bad.append(f"{path(k)}: calls the action for something other than the fixture's brokerage")
+        if re.search(r'(?i)disconnect_org_|org_ai_apps', own.replace('public.disconnect_org_ai_apps(v_o)', '').replace(M.SIGS[M.F], '')) or len(re.findall(r'\bv_o\s*:=|\bv_z\s*:=|INTO\s+v_[oz]\b', own)):
+            bad.append(f"{path(k)}: calls the action for something other than the fixture's brokerage")
+        if set(re.findall(r'(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', own)) - set(ID.values()) - {'00000000-0000-0000-0000-000000000000'}:
+            bad.append(f'{path(k)}: names a fixed id that is not of the fixture')
+        left = own
+        for known in [l for st in STEPS.values() for part in st for l in part.split('\n') if l.strip()] + [f'  DELETE FROM {tab} x WHERE {c};' for tab, c, _ in DELETES] + [SECRET_ON.rstrip('\n')]:
+            left = left.replace(known, '')
+        m = re.search(r'(?i)\b(' + ('' if k == 'setup' else 'INSERT\\s+INTO|') + r'UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE|COPY)\s+(TABLE\s+)?(ONLY\s+)?("?public"?\s*\.\s*)?"?mcp_\w+', left)
+        if m:
+            bad.append(f'{path(k)}: changes connections with another statement: {m.group(0)}')
         commits = k in ('setup', 'down', 'a-approve')
         if commits != ('COMMITS' in NAMES[k]) or commits == bool(re.search(r"RAISE EXCEPTION 'RACE-[AB]-ANSWER ", t)):
             bad.append(f'{path(k)}: the name does not say whether it commits')
@@ -309,7 +320,13 @@ def problems(files):
 
 def plants(f):
     sub = lambda k, a, b: {**f, path(k): f[path(k)].replace(a, b)}
-    return [('a two-session file without the guard', sub('b-press', GUARD, ''), 'may run on another database'),
+    late = '  v_t0 := clock_timestamp();\n  BEGIN\n'
+    assert late in f[path('b-press')]
+    return [('a two-session file that calls the action differently', sub('b-press', late, "  PERFORM to_jsonb(public.disconnect_org_ai_apps(o.id)) FROM public.organizations o;\n" + late), "other than the fixture's brokerage"),
+            ('a two-session file that takes the brokerage from the table', sub('f-press', late, '  SELECT o.id INTO v_o FROM public.organizations o LIMIT 1;\n' + late), "other than the fixture's brokerage"),
+            ('a two-session file with another id', sub('f-press', late, "  PERFORM '12345678-1234-1234-1234-123456789012'::uuid;\n" + late), 'a fixed id that is not of the fixture'),   # pii-allow-uuid: a made-up id in a planted fault
+            ('a two-session file that deletes connections', sub('b-press', late, '  DELETE FROM public.mcp_connections;\n' + late), 'changes connections with another statement'),
+            ('a two-session file without the guard', sub('b-press', GUARD, ''), 'may run on another database'),
             ('the action for another brokerage', sub('f-press', 'public.disconnect_org_ai_apps(v_o)', 'public.disconnect_org_ai_apps(v_z)'), "other than the fixture's brokerage"),
             ('the action without the check of the fixture', sub('f-second', '/*RACE:fixture*/', ''), "other than the fixture's brokerage"),
             ('a session file that does not roll back', sub('a-refresh', "RAISE EXCEPTION 'RACE-A-ANSWER %'", "RAISE WARNING 'x %'"), 'whether it commits'),

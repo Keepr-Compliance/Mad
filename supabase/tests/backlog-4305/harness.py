@@ -99,10 +99,17 @@ END $h$;
 -- the events of brokerage o: how many, and the only or the last one (by a count that grew, never by time: one call has one time)
 CREATE FUNCTION pg_temp.events(o text) RETURNS uuid[] LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN RETURN ARRAY(SELECT v.id FROM public.org_ai_disconnect_events v WHERE v.organization_id = pg_temp.f(o) ORDER BY v.id); END $h$;
+-- the length of the list of each of OX's events, oldest first
+CREATE FUNCTION pg_temp.lists() RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE r text;
+BEGIN
+  SELECT string_agg(cardinality(v.affected)::text, ',' ORDER BY v.done_at) INTO r FROM public.org_ai_disconnect_events v WHERE v.organization_id = pg_temp.f('OX');
+  RETURN r;
+END $h$;
 CREATE FUNCTION pg_temp.event_row(e uuid) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE r text;
 BEGIN
-  SELECT coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.organization_id), '?') || ' by ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.done_by), '?') || ' ' || v.connections_ended || ' of '
+  SELECT coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.organization_id), '?') || ' by ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.done_by), '?') || ' ' || v.connections_ended || '/' || v.people_affected || ' of '
          || coalesce((SELECT string_agg(t.k, ',' ORDER BY t.k COLLATE "C") FROM unnest(v.affected) x JOIN pg_temp.t_fx t ON t.v = x), '-') INTO r FROM public.org_ai_disconnect_events v WHERE v.id = e;
   RETURN r;
 END $h$;
@@ -146,7 +153,7 @@ $h$;
 CREATE FUNCTION pg_temp.past(o text, lost text, at timestamptz) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE e uuid;
 BEGIN
-  INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, done_at, connections_ended, affected) VALUES (pg_temp.f(o), pg_temp.f(CASE o WHEN 'OT' THEN 'AD' ELSE 'XA' END), at, 1, ARRAY[pg_temp.f(lost)]) RETURNING id INTO e;
+  INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, done_at, connections_ended, people_affected, affected) VALUES (pg_temp.f(o), pg_temp.f(CASE o WHEN 'OT' THEN 'AD' ELSE 'XA' END), at, 1, 1, ARRAY[pg_temp.f(lost)]) RETURNING id INTO e;
   PERFORM public._org_ai_disconnect_notice_queue(e);
 END $h$;
 -- two brokerages, one claim of the sender's size (20) each: OT with 1, 2, 5 or 6 events of 4 notices (AD, A2, IT and AG), OX with one event of 2 (XA and
@@ -411,13 +418,25 @@ BODY = (
            + ck('C_lock_limits', "t = '2s 1s 3s'", 't'))
     # the notices cannot be written: the disconnect stays, the claim says so, and queues them later from the event row
     + part(f"  ALTER TABLE {T} ADD CONSTRAINT x4305_broken CHECK (false) NOT VALID;\n  b := pg_temp.press('XA', 'OX');\n  e1 := (pg_temp.events('OX'))[1];\n"
-           + ck('C_disconnect_survives_notice_error', f"b = {ans(2, 2)} AND pg_temp.conns() = '{hold(set(HOLD) - {'XA', 'XG'})}' AND pg_temp.event_row(e1) = 'OX by XA 2 of XA,XG' AND pg_temp.told(e1) = ''", 'b::text')
+           + ck('C_disconnect_survives_notice_error', f"b = {ans(2, 2)} AND pg_temp.conns() = '{hold(set(HOLD) - {'XA', 'XG'})}' AND pg_temp.event_row(e1) = 'OX by XA 2/2 of XA,XG' AND pg_temp.told(e1) = ''", 'b::text')
            + "  c := pg_temp.claim(0);\n" + ck('C_gap_reported', """c = '{"notices": [], "backstop_queued": 0, "events_without_notices": 1}'::jsonb""", 'c::text')
            + f"  ALTER TABLE {T} DROP CONSTRAINT x4305_broken;\n  PERFORM pg_temp.member('OX', 'XG', NULL, NULL), pg_temp.member('OX', 'RM', 'it_admin', 'active');\n  c := pg_temp.claim(0); d := pg_temp.claim(0);\n"
            + ck('C_backstop_exact_people', "pg_temp.told(e1) = 'RM:admin,XA:admin+lost,XG:member+lost'", 'pg_temp.told(e1)')
            + ck('C_gap_closed', """c = '{"notices": [], "backstop_queued": 3, "events_without_notices": 0}'::jsonb AND d = '{"notices": [], "backstop_queued": 0, "events_without_notices": 0}'::jsonb""", 'c::text || d::text'))
-    + part(f"  INSERT INTO {EV} (organization_id, done_by, done_at, connections_ended, affected) VALUES (pg_temp.f('OX'), pg_temp.f('XA'), now() - interval '6 days', 0, '{{}}'), (pg_temp.f('OP'), pg_temp.f('PA'), now() - interval '8 days', 0, '{{}}');\n  c := pg_temp.claim(0);\n"
-           + ck('C_backstop_seven_days', "c ->> 'backstop_queued' = '1' AND pg_temp.told((pg_temp.events('OX'))[1]) = 'XA:admin' AND pg_temp.told((pg_temp.events('OP'))[1]) = ''", 'c::text'))
+    # six days old: queued, for the people stored on it (XG) and today's admins; eight days old: not
+    + part(f"  INSERT INTO {EV} (organization_id, done_by, done_at, connections_ended, people_affected, affected) VALUES (pg_temp.f('OX'), pg_temp.f('XA'), now() - interval '6 days', 1, 1, ARRAY[pg_temp.f('XG')]),"
+           " (pg_temp.f('OP'), pg_temp.f('PA'), now() - interval '8 days', 1, 1, ARRAY[pg_temp.f('PA')]);\n  c := pg_temp.claim(0);\n"
+           + ck('C_backstop_seven_days', "c ->> 'backstop_queued' = '2' AND c ->> 'events_without_notices' = '0' AND pg_temp.told((pg_temp.events('OX'))[1]) = 'XA:admin,XG:member+lost' AND pg_temp.told((pg_temp.events('OP'))[1]) = ''", 'c::text'))
+    # the list of people goes after 90 days, the event and its numbers stay. Days old, all set by hand: 91, a minute over 90, a minute under, 89
+    + part(f"  INSERT INTO {EV} (organization_id, done_by, done_at, connections_ended, people_affected, affected)\n"
+           "  SELECT pg_temp.f('OX'), pg_temp.f('XA'), now() - x.age, 3, 2, ARRAY[pg_temp.f('XA'), pg_temp.f('XG')] FROM (VALUES (interval '91 days'), (interval '90 days 1 minute'), (interval '90 days' - interval '1 minute'), (interval '89 days')) x(age);\n"
+           "  c := pg_temp.claim(0); d := pg_temp.claim(0);\n  t := pg_temp.lists();\n"
+           + ck('C_list_gone_after_90_days', "t = '0,0,2,2'", 't')
+           + ck('C_event_and_numbers_stay', f"(SELECT count(*) = 4 AND bool_and(v.connections_ended = 3 AND v.people_affected = 2 AND v.done_by = pg_temp.f('XA')) FROM {EV} v WHERE v.organization_id = pg_temp.f('OX'))", 't')
+           + ck('C_emptied_never_queued', """c = '{"notices": [], "backstop_queued": 0, "events_without_notices": 0}'::jsonb AND d = c AND NOT EXISTS (SELECT 1 FROM public.org_ai_disconnect_notices n JOIN public.org_ai_disconnect_events v ON v.id = n.event_id WHERE v.organization_id = pg_temp.f('OX'))""", 'c::text || d::text')
+           # a notice that is still due when the list is emptied says the right number
+           + f"  PERFORM public.{Q}((SELECT v.id FROM {EV} v WHERE v.organization_id = pg_temp.f('OX') AND v.done_at < now() - interval '90 days 12 hours'));\n  c := pg_temp.claim(20);\n"
+           + ck('C_number_outlives_list', "(SELECT count(*) = 1 AND bool_and(x.v ->> 'people_affected' = '2' AND x.v ->> 'connections_ended' = '3') FROM pg_temp.rows(c) x)", 'c::text'))
     # the press that stays: AD for OT
     + "  a := pg_temp.press('AD', 'OT');\n  t := pg_temp.conns();\n  e1 := (pg_temp.events('OT'))[1];\n"
     + ck('C_answer_exact', f'a = {ans(ENDED, len(LOST))}', 'a::text')
@@ -430,7 +449,7 @@ BODY = (
          " AND (SELECT count(*) = 2 FROM public.mcp_tokens w WHERE w.token_sha256 IN (sha256(pg_temp.dg('C_XG')), sha256(pg_temp.rg('C_XG'))))", "'a token or code is left, or XG lost one'")
     + ck('C_requests_gone', "NOT EXISTS (SELECT 1 FROM public.mcp_authorization_requests rq WHERE rq.claimed_by = pg_temp.f('AG'))", "'a request is left'")
     + ck('C_switch_untouched', "pg_temp.cs('OT') IS NULL AND pg_temp.caudit_n('OT') = 0 AND (SELECT z.enabled FROM public.mcp_settings z WHERE z.id)", "coalesce(pg_temp.cs('OT')::text, '-')")
-    + ck('C_event_row', f"cardinality(pg_temp.events('OT')) = 1 AND pg_temp.event_row(e1) = 'OT by AD {ENDED} of {','.join(LOST)}'", 'pg_temp.event_row(e1)')
+    + ck('C_event_row', f"cardinality(pg_temp.events('OT')) = 1 AND pg_temp.event_row(e1) = 'OT by AD {ENDED}/{len(LOST)} of {','.join(LOST)}'", 'pg_temp.event_row(e1)')
     + ck('C_log_rows', f"pg_temp.logged() = '{LOGGED}'", 'pg_temp.logged()')
     + ck('C_notices_exact', f"pg_temp.told(e1) = '{TOLD}'", 'pg_temp.told(e1)')
     + ck('C_only_admins_told_who', f"(SELECT count(*) FILTER (WHERE n.is_admin AND n.done_by_name = 'Fixture 4305 AD' AND n.done_by_email = pg_temp.addr('AD')) = 3 AND count(*) FILTER (WHERE NOT n.is_admin AND n.done_by_name IS NULL AND n.done_by_email IS NULL) = {len(LOST) - 1}"
@@ -467,7 +486,7 @@ BODY = (
     + ck('C_copy_cleared_acked', f"(SELECT n.done_by_email IS NULL AND n.done_by_name IS NULL FROM {T} n WHERE n.id = i2::uuid)", "'the copy outlives the alert'")
     # a second press by another admin: nothing left to end, and still an event and three e-mails; then the bound
     + f"  t := pg_temp.logged();\n  a := pg_temp.press('A2', 'OT');\n  e2 := (SELECT x FROM unnest(pg_temp.events('OT')) x WHERE x <> e1);\n"
-    + ck('C_zero_press', f"a = {ans(0, 0)} AND pg_temp.event_row(e2) = 'OT by A2 0 of -' AND pg_temp.told(e2) = 'A2:admin,AD:admin,IT:admin' AND pg_temp.logged() = t", 'a::text || pg_temp.told(e2)')
+    + ck('C_zero_press', f"a = {ans(0, 0)} AND pg_temp.event_row(e2) = 'OT by A2 0/0 of -' AND pg_temp.told(e2) = 'A2:admin,AD:admin,IT:admin' AND pg_temp.logged() = t", 'a::text || pg_temp.told(e2)')
     + part("  UPDATE public.mcp_rate_counters SET count = 9 WHERE bucket = 'org_disconnect:' || pg_temp.s('OT');\n  a := pg_temp.press('AD', 'OT'); b := pg_temp.press('A2', 'OT'); c := pg_temp.press('XA', 'OX');\n"
            + ck('C_ten_an_hour', f"a = {ans(0, 0)} AND b = {says('rate_limited')} AND c = {ans(2, 2)} AND cardinality(pg_temp.events('OT')) = 3 AND current_setting('lock_timeout') = '3s'", 'a::text || b::text || c::text'))
     # a recipient's account is deleted before the send
@@ -492,6 +511,8 @@ BODY = (
     + "  t := pg_temp.run_undo(rb);\n" + ck('C_rb_refuses_used', "t LIKE 'ERR P0001 ROLLBACK%the action was used: 2 event(s)%'", 't')
     + ck('C_outside_same', 'pg_temp.outside() = o0', "o0 || ' then ' || pg_temp.outside()")
 )
+OFF_FOR_ALL, NINE = 'UPDATE public.mcp_settings SET enabled = false WHERE id;', "UPDATE public.mcp_rate_counters SET count = 9 WHERE bucket = 'org_disconnect:' || pg_temp.s('OT');"
+assert BODY.count(OFF_FOR_ALL) == BODY.count(NINE) == 1
 CHECKS = re.findall(r"jsonb_build_object\('(C_\w+)', pg_temp\.pass", BODY)
 assert len(CHECKS) == len(set(CHECKS))
 HELPERS += ("-- the n-th admin's notice of an answer\nCREATE FUNCTION pg_temp.first_admin(a jsonb, n int) RETURNS text LANGUAGE sql VOLATILE AS $h$\n"
@@ -540,8 +561,8 @@ MUT = {
     'M_queue_granted': (f'GRANT EXECUTE ON FUNCTION {M.SIGS[Q]} TO service_role;\n', ['C_tables_closed']),
     'M_claim_granted': (f'GRANT EXECUTE ON FUNCTION {M.SIGS[C]} TO authenticated;\n', ['C_job_closed']),
     # what is written down
-    'M_wrong_person': (e(F, 'VALUES (p_org, v_uid, v_ended, v_lost)', "VALUES (p_org, coalesce((SELECT m.user_id FROM public.organization_members m WHERE m.organization_id = p_org AND m.role = 'it_admin' AND m.license_status = 'active'), v_uid), v_ended, v_lost)"), ['C_event_row']),
-    'M_event_without_people': (e(F, 'VALUES (p_org, v_uid, v_ended, v_lost)', "VALUES (p_org, v_uid, 0, ARRAY[]::uuid[])"), ['C_event_row', 'C_notices_exact']),
+    'M_wrong_person': (e(F, 'VALUES (p_org, v_uid, v_ended, cardinality(v_lost), v_lost)', "VALUES (p_org, coalesce((SELECT m.user_id FROM public.organization_members m WHERE m.organization_id = p_org AND m.role = 'it_admin' AND m.license_status = 'active'), v_uid), v_ended, cardinality(v_lost), v_lost)"), ['C_event_row']),
+    'M_event_without_people': (e(F, 'VALUES (p_org, v_uid, v_ended, cardinality(v_lost), v_lost)', "VALUES (p_org, v_uid, 0, 0, ARRAY[]::uuid[])"), ['C_event_row', 'C_notices_exact']),
     'M_counts_pending': (e(F, "SELECT count(*) FILTER (WHERE g.status = 'active'),", 'SELECT count(*),'), ['C_answer_exact', 'C_event_row']),
     'M_logged_as_personal': (e(F, f"g.user_id, '{M.NEW_EVENT}', 'ok'", "g.user_id, 'disconnect_all', 'ok'"), ['C_log_rows']),
     'M_not_logged': (e(F, 'count(*) FROM gone g GROUP BY g.user_id)', 'count(*) FROM gone g WHERE false GROUP BY g.user_id)'), ['C_log_rows']),
@@ -569,6 +590,13 @@ MUT = {
     'M_backstop_reads_connections': (e(Q, 'SELECT x.user_id, false, true FROM unnest(v.affected) x(user_id)', f'SELECT x.user_id, false, true FROM {M.CONN} x JOIN public.organization_members y ON y.user_id = x.user_id WHERE y.organization_id = v.organization_id'), ['C_backstop_exact_people', 'C_notices_exact']),
     'M_gap_hidden': (e(C, '   /*GAP:missing*/', '\n').replace('  SELECT count(*) INTO v_missing', '  SELECT 0 INTO v_missing'), ['C_gap_reported']),
     'M_backstop_one_hour': (FN[C].replace("interval '7 days'", "interval '1 hour'"), ['C_backstop_seven_days']),
+    # what is kept, and for how long
+    'M_list_kept_for_good': (e(C, M.FORGET, ''), ['C_list_gone_after_90_days']),
+    'M_list_gone_after_89_days': (e(C, "y.done_at < now() - interval '90 days'", "y.done_at <= now() - interval '89 days'"), ['C_list_gone_after_90_days']),
+    'M_numbers_go_with_the_list': (e(C, '     SET affected = ARRAY[]::uuid[]\n', '     SET affected = ARRAY[]::uuid[], connections_ended = 0, people_affected = 0\n'), ['C_event_and_numbers_stay', 'C_number_outlives_list']),
+    'M_event_goes_with_the_list': (e(C, f'  UPDATE {EV} v\n     SET affected = ARRAY[]::uuid[]\n', f'  DELETE FROM {EV} v\n'), ['C_event_and_numbers_stay']),
+    'M_people_read_from_the_list': (e(C, "'people_affected', v.people_affected,", "'people_affected', cardinality(v.affected),"), ['C_number_outlives_list']),
+    'M_backstop_any_age': (FN[C].replace(M.WINDOW, 'true'), ['C_backstop_seven_days', 'C_emptied_never_queued']),
     # the e-mail job
     'M_claim_any_caller': (_noauth(C, 'claim'), ['C_job_checks_caller']),
     'M_done_any_caller': (_noauth(D, 'done'), ['C_job_checks_caller']),
@@ -685,6 +713,42 @@ LARGE = ("CREATE FUNCTION pg_temp.large(mig text[], rb text[]) RETURNS jsonb LAN
          + ck('C_large_answer', f'a = {ans(ENDED + 2 * PEOPLE_L, len(LOST) + PEOPLE_L)}', 'a::text')
          + ck('C_large_notices', f"(SELECT count(*) = {10 + PEOPLE_L} FROM {T} n WHERE n.event_id = e1) AND pg_temp.n_rows(c) = 20 AND pg_temp.exact(c)", 'left(c::text, 200)')
          + ck('C_large_in_time', "pg_temp.ms(t0, t1) < 3000", 'pg_temp.ms(t0, t1)') + ck('C_outside_same', 'pg_temp.outside() = o0', "o0 || ' then ' || pg_temp.outside()") + "  RETURN res;\nEND $h$;\n")
+
+
+# the only texts that may call the action or write a table of the AI app connections, by md5: read them again before changing a pin
+_text_of = lambda t, name, q: (lambda m: m.group(0) if m else '')(re.search(r'(?s)CREATE FUNCTION pg_temp\.' + name + r'\(.*?\$' + q + r'\$.*?\$' + q + r'\$;\n', t))
+PINNED = {'press': ('h', '9671d8e82a416f4ca683468ea4ac25c8'), 'clone': ('h', '6bb2c0679a57386676eb917b8603e1e8'), 'tool': ('h', '523aea05448d1038b20195af15b16fad'), 'fixture': ('fx', '63c5568ca9aca1f60cf5d75b498e36d4')}
+
+
+def reach(t):
+    """what a generated call could do to a brokerage or a connection that it did not invent; [] when nothing"""
+    own, bad = H1.harness_own(t), []
+    for name, (q, want) in PINNED.items():
+        got = _text_of(own, name, q)
+        if md5(got) != want:
+            bad.append(f'pg_temp.{name} is not the pinned text ({md5(got)})')
+        own = own.replace(got, '', 1) if got else own
+    if re.search(r"(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.sub(r"'00000000-0000-0000-0000-000000000000'", "''", own)):
+        bad.append('a fixed id that is not of this call')
+    # each allowed text once, or as often as the unit has it; then the name may not be left in any spelling
+    body = '-large' not in t.split('\n', 1)[0] and 'CREATE FUNCTION pg_temp.unit(' in own
+    for allowed, n in ((_PRESS, BODY.count(_PRESS) if body else 0), (OFF_FOR_ALL, int(body)), (NINE, int(body))):
+        if own.count(allowed) != n:
+            bad.append(f'{allowed[:60]!r} is there {own.count(allowed)} times, not {n}')
+        own = own.replace(allowed, '')
+    own = own.replace(', '.join(lit(f) for f in FN), '')
+    own = re.sub(r'(?m)--.*$|/\*.*?\*/', '', own)
+    if re.search(r'(?i)disconnect_org|org_ai_apps', own):
+        bad.append('the action is named outside pg_temp.press')
+    m = re.search(r'(?i)\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE|COPY|ALTER\s+TABLE|DROP\s+TABLE)\s+(TABLE\s+)?(IF\s+EXISTS\s+)?(ONLY\s+)?("?public"?\s*\.\s*)?"?mcp_\w+', own)
+    if m:
+        bad.append(f'writes a table of the AI app connections outside the listed helpers: {re.sub(chr(10), " ", m.group(0))}')
+    # which id a key stands for is decided in the fixture only; chains and copies put connections
+    if re.search(r"(?i)pg_temp\.put\s*\(\s*'", own) or re.search(r'(?i)\b(INTO|UPDATE)\s+(pg_temp\.)?t_fx\b', own.replace(_text_of(own, 'put', 'h'), '')):
+        bad.append('puts a key outside the fixture')
+    if re.search(r'(?i)\bpg_temp\.(press|clone|tool|fixture)\s*\([^;]*?\)\s*RETURNS', own):
+        bad.append('a listed helper is written a second time')
+    return bad
 
 
 def call_file(call):

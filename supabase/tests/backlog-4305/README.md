@@ -4,7 +4,7 @@
 calls, mutations), `side_reds.py` (what else a mutation turns red, and why) and `race.py` (two sessions). Do not hand-edit them.
 
 **Nothing here has run on the hosted test database.** Everything has run on a local PostgreSQL 18 replayed from the migrations through
-20270109100000, with stubs for the tables and helpers no migration creates: all 35 calls (the 80 mutations red on the checks that name them, the clean unit
+20270109100000, with stubs for the tables and helpers no migration creates: all 37 calls (the 86 mutations red on the checks that name them, the clean unit
 green in every call and 12 times in a row) and both two-session sittings. The hosted database runs PostgreSQL 17.
 
 ## What it adds
@@ -12,7 +12,7 @@ green in every call and 12 times in a row) and both two-session sittings. The ho
 | Object | |
 |---|---|
 | `disconnect_org_ai_apps(uuid)` | the action: `authenticated` only, the caller checked inside with the switch's own text |
-| table `org_ai_disconnect_events` | one row per use, kept: who, when, how many active connections ended, whose (ids) |
+| table `org_ai_disconnect_events` | one row per use: who, when, how many active connections ended and of how many people; for 90 days also whose (ids) |
 | table `org_ai_disconnect_notices` | one row per use and person, with its sending state |
 | `_org_ai_disconnect_notice_queue(uuid)` | writes the notices of an event; no API role |
 | `org_ai_disconnect_notice_claim`, `_done`, `_gave_up_list`, `_gave_up_ack` | the e-mail job, `service_role` only, each checks its caller |
@@ -33,6 +33,16 @@ No existing function is changed. The migration is applied after 20270109100000 a
 - **Who is told:** every active admin and IT admin, and everybody who lost an active connection. One e-mail per person and use. Only the admins' rows name who did it;
   the table refuses a member's row that does. The copy of name and address is cleared when a notice ends: sent, skipped, or given up and acknowledged.
 - **A use that ends nothing** still writes its event and tells the admins.
+- **What is kept, and for how long:**
+
+  | What | How long |
+  |---|---|
+  | the event: who did it (id), when, connections ended, people affected | for good, as the switch's history; it goes with the brokerage |
+  | whose connections ended (`affected`, ids) | 90 days. Then the e-mail job empties the list (at most 500 events per claim); the event and both numbers stay. The backstop needs it for 7 days |
+  | a finished notice (sent, skipped) | 30 days; a given-up one 90 days, and only once its alert was acknowledged |
+  | the copy of who did it, in the admins' notices | until the notice is finished |
+  | one row per person in `mcp_call_log` (`org_disconnect`) | as every row of that table; it goes with the person's account |
+
 - **The order of the claim:** brokerages take turns; within a brokerage its admins first, then the older event, then the notice id.
 
 ## Rolled-back calls
@@ -41,8 +51,9 @@ Hosted test database only (each file refuses elsewhere), with 20270109100000 app
 `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means something was committed: stop. Limits: statement 25 s, transaction 30 s, lock
 wait 3 s; no unit starts after 20 s.
 
-**Real accounts are not touched.** The brokerages and people are invented inside the call. The action is called through a helper that refuses any brokerage this
-call did not invent, and the mutation that reaches too far reaches only the call's own brokerages. Every unit, clean or mutated, counts the connections, tokens, codes and
+**Real accounts are not touched.** The brokerages and people are invented inside the call. The action is called through one helper, `pg_temp.press`, which refuses any brokerage this
+call did not invent. `check` pins that helper, the fixture and the two other helpers that write connections by md5, and refuses in every file: the action named anywhere else in any
+spelling, a fixed id that is not the call's, a key given another id, and any other write to an `mcp_` table. It reads text: a name put together from pieces would pass. The mutation that reaches too far reaches only the call's own brokerages. Every unit, clean or mutated, counts the connections, tokens, codes and
 claimed requests of all other accounts before and after (`C_outside_same`); the judge refuses an answer where they differ or were not counted.
 
 1. `gen.py check`, then `gen.py sends`: the md5 of every file, by sitting. **A sitting starts with the pre-check** and has at most 20 sends with it.
@@ -51,6 +62,16 @@ claimed requests of all other accounts before and after (`C_outside_same`); the 
 3. Send one file at a time, append its answer to one file for the whole kit, and judge it before the next: `gen.py judge answers.txt <call>`. Anything but OK is a stop. The
    last line before OK names the next file and says **send** or **STOP**.
 4. At the end `gen.py judge answers.txt` must exit 0.
+
+**`C_outside_same` red: a stop, and perhaps nobody's fault.** The check counts the connections, tokens, codes and claimed requests of all other accounts at the start and at the end of
+a unit. A real refresh, connect or disconnect on that database in between changes the numbers. Then:
+
+1. Stop. Send nothing more of the sitting.
+2. Read the two sets of numbers in the answer (`connections/tokens/codes/requests`, before then after). Read the time of the call, and `mcp_connections` (`consented_at`, `activated_at`) and
+   `mcp_tokens` (`issued_at`) for that time, as counts only: was there a real refresh (two tokens more), a connect (a connection, a code, two tokens) or a disconnect?
+3. Report both. The same file may be sent again **only after a new line to the coordinator**, and only when a real event explains the numbers. Unexplained: it stays a stop.
+
+**When:** in a quiet window, **not while the owner or anybody else is testing AI apps on that database** (see the locks below).
 
 **Time rule.** A file must fit in 25 s. The next one is sent only when its units, each as slow as the slowest unit OF ITS KIND that has answered, need at most
 18000 ms. Kinds: clean, light mutation, repeated run, heavy mutation (the order: 24 cases), slow unit (it sleeps up to 7.8 s on purpose), large. A kind that has not answered counts
@@ -63,7 +84,7 @@ with a first guess, below, and never with less than a kind it resembles. Four un
 | repeated run | 153 | 2900 |
 | heavy mutation | 115 | 4000 |
 | slow unit | 7876 | 8900 |
-| large | 482, of it 45 for the action | 12000 |
+| large | 482, of it 11 to 45 for the action | 12000 |
 
 | Sitting | Order | Call | File | Units | Needs, with the first guesses |
 |---|---|---|---|---|---|
@@ -85,23 +106,25 @@ with a first guess, below, and never with less than a kind it resembles. Four un
 | 1 | 16 | c15 | `harness-4305-controls-15.sql` | clean, M_limit_not_put_back, M_no_second_try, M_tries_without_end | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
 | 1 | 17 | c16 | `harness-4305-controls-16.sql` | clean, M_deadlock_not_caught, M_undone_try_counts, M_no_bound | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
 | 1 | 18 | c17 | `harness-4305-controls-17.sql` | clean, M_no_backstop, M_backstop_reads_connections, M_gap_hidden | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 1 | 19 | c18 | `harness-4305-controls-18.sql` | clean, M_backstop_one_hour, M_claim_any_caller, M_done_any_caller | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 2 | 20 | c19 | `harness-4305-controls-19.sql` | clean, M_list_any_caller, M_ack_any_caller, M_old_attempt_accepted | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 2 | 21 | c20 | `harness-4305-controls-20.sql` | clean, M_no_lease, M_sent_again, M_one_more_key | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 2 | 22 | c21 | `harness-4305-controls-21.sql` | clean, M_says_always_on, M_deleted_handed_out, M_ack_any_status | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 2 | 23 | c22 | `harness-4305-controls-22.sql` | clean, M_copy_outlives_send, M_copy_cleared_on_retry, M_copy_outlives_ack | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 2 | 24 | c23 | `harness-4305-controls-23.sql` | clean, M_copy_outlives_skip, M_events_readable, M_events_writable | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 2 | 25 | c24 | `harness-4305-controls-24.sql` | clean, M_notices_truncate, M_notices_not_required, M_rb_after_use | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
-| 2 | 26 | r1 | `harness-4305-repeat-1.sql` | the clean unit 6 times, a new fixture each time | 6 repeated run x 2900 = 17400 ms |
-| 2 | 27 | r2 | `harness-4305-repeat-2.sql` | the clean unit 6 times, a new fixture each time | 6 repeated run x 2900 = 17400 ms |
-| 2 | 28 | h1 | `harness-4305-heavy-1.sql` | clean, M_members_first | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
-| 2 | 29 | h2 | `harness-4305-heavy-2.sql` | clean, M_no_admins_first | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
-| 2 | 30 | h3 | `harness-4305-heavy-3.sql` | clean, M_admins_across_brokerages | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
-| 2 | 31 | h4 | `harness-4305-heavy-4.sql` | clean, M_oldest_first | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
-| 2 | 32 | h5 | `harness-4305-heavy-5.sql` | clean, M_answer_not_in_turn | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
-| 2 | 33 | h6 | `harness-4305-heavy-6.sql` | clean, M_order_by_random_id | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
-| 2 | 34 | h7 | `harness-4305-heavy-7.sql` | slow clean, M_no_time_limit_on_tries | 2 slow unit x 8900 = 17800 ms |
-| 2 | 35 | L1 | `harness-4305-large.sql` | large | 1 large x 12000 = 12000 ms |
+| 1 | 19 | c18 | `harness-4305-controls-18.sql` | clean, M_backstop_one_hour, M_list_kept_for_good, M_list_gone_after_89_days | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 20 | c19 | `harness-4305-controls-19.sql` | clean, M_numbers_go_with_the_list, M_event_goes_with_the_list, M_people_read_from_the_list | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 21 | c20 | `harness-4305-controls-20.sql` | clean, M_backstop_any_age, M_claim_any_caller, M_done_any_caller | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 22 | c21 | `harness-4305-controls-21.sql` | clean, M_list_any_caller, M_ack_any_caller, M_old_attempt_accepted | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 23 | c22 | `harness-4305-controls-22.sql` | clean, M_no_lease, M_sent_again, M_one_more_key | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 24 | c23 | `harness-4305-controls-23.sql` | clean, M_says_always_on, M_deleted_handed_out, M_ack_any_status | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 25 | c24 | `harness-4305-controls-24.sql` | clean, M_copy_outlives_send, M_copy_cleared_on_retry, M_copy_outlives_ack | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 26 | c25 | `harness-4305-controls-25.sql` | clean, M_copy_outlives_skip, M_events_readable, M_events_writable | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 27 | c26 | `harness-4305-controls-26.sql` | clean, M_notices_truncate, M_notices_not_required, M_rb_after_use | 1 clean x 4000 + 3 light mutation x 4000 = 16000 ms |
+| 2 | 28 | r1 | `harness-4305-repeat-1.sql` | the clean unit 6 times, a new fixture each time | 6 repeated run x 2900 = 17400 ms |
+| 2 | 29 | r2 | `harness-4305-repeat-2.sql` | the clean unit 6 times, a new fixture each time | 6 repeated run x 2900 = 17400 ms |
+| 2 | 30 | h1 | `harness-4305-heavy-1.sql` | clean, M_members_first | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
+| 2 | 31 | h2 | `harness-4305-heavy-2.sql` | clean, M_no_admins_first | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
+| 2 | 32 | h3 | `harness-4305-heavy-3.sql` | clean, M_admins_across_brokerages | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
+| 2 | 33 | h4 | `harness-4305-heavy-4.sql` | clean, M_oldest_first | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
+| 2 | 34 | h5 | `harness-4305-heavy-5.sql` | clean, M_answer_not_in_turn | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
+| 2 | 35 | h6 | `harness-4305-heavy-6.sql` | clean, M_order_by_random_id | 1 clean x 4000 + 1 heavy mutation x 4000 = 8000 ms |
+| 2 | 36 | h7 | `harness-4305-heavy-7.sql` | slow clean, M_no_time_limit_on_tries | 2 slow unit x 8900 = 17800 ms |
+| 2 | 37 | L1 | `harness-4305-large.sql` | large | 1 large x 12000 = 12000 ms |
 
 ### What each mutation shows
 
@@ -145,12 +168,12 @@ CHECK, the text of migration and rollback) with exactly what the unit must have.
 | `M_logged_as_personal` | C_log_rows | - | - |
 | `M_not_logged` | C_log_rows | - | - |
 | `M_event_not_accepted` | C_answer_exact, C_every_status_ended | C_admins_first, C_backstop_exact_people, C_busy_after_three, C_claim_keys, C_claim_says, C_code_refused, C_codes_tokens_gone, C_copy_cleared_acked, C_copy_cleared_sent, C_copy_cleared_skipped, C_copy_kept, C_copy_kept_unacked, C_deadlock_tries_again, C_deleted_skipped, C_disconnect_survives_notice_error, C_done_answers, C_event_row, C_failed_retried, C_gap_closed, C_gap_reported, C_gave_up_acked, C_gave_up_listed, C_late_done_ignored, C_lock_limits, C_log_rows, C_next_call_not_connected, C_no_plan_needed, C_notices_exact, C_only_admins_told_who, C_open_request_refused, C_pending_ended, C_presser_ended, C_rb_refuses_used, C_refresh_refused, C_requests_gone, C_says_switch_off, C_sent_never_again, C_ten_an_hour, C_tries_again, C_undone_try_is_free, C_works_while_ai_apps_off, C_works_while_off, C_zero_press | every press for a brokerage with a connection fails on the CHECK of the log and is undone whole: every check that needs a press is red |
-| `M_members_not_told` | C_notices_exact | C_backstop_exact_people, C_claim_keys, C_claim_says, C_gap_closed, C_only_admins_told_who, C_says_switch_off | only the three admins are told, so the checks that count ten notices, and the backstop's three, are red |
-| `M_admins_not_told` | C_notices_exact, C_zero_press | C_admins_first, C_backstop_exact_people, C_backstop_seven_days, C_claim_keys, C_claim_says, C_copy_cleared_acked, C_copy_cleared_sent, C_copy_cleared_skipped, C_copy_kept, C_copy_kept_unacked, C_deleted_skipped, C_done_answers, C_failed_retried, C_gap_closed, C_gave_up_acked, C_gave_up_listed, C_late_done_ignored, C_only_admins_told_who, C_says_switch_off, C_sent_never_again | no notice for an admin: the job checks work on the admins' notices of the first press, and a press that ends nothing tells nobody |
-| `M_presser_left_out` | C_notices_exact | C_admins_first, C_backstop_exact_people, C_backstop_seven_days, C_deleted_skipped, C_only_admins_told_who, C_says_switch_off, C_zero_press | AD gets a member's notice instead of an admin's (AD lost a connection), and none after A2's press for A2; XA likewise in OX |
+| `M_members_not_told` | C_notices_exact | C_backstop_exact_people, C_backstop_seven_days, C_claim_keys, C_claim_says, C_gap_closed, C_only_admins_told_who, C_says_switch_off | only the three admins are told, so the checks that count ten notices, and those of the backstop, are red |
+| `M_admins_not_told` | C_notices_exact, C_zero_press | C_admins_first, C_backstop_exact_people, C_backstop_seven_days, C_claim_keys, C_claim_says, C_copy_cleared_acked, C_copy_cleared_sent, C_copy_cleared_skipped, C_copy_kept, C_copy_kept_unacked, C_deleted_skipped, C_done_answers, C_failed_retried, C_gap_closed, C_gave_up_acked, C_gave_up_listed, C_late_done_ignored, C_number_outlives_list, C_only_admins_told_who, C_says_switch_off, C_sent_never_again | no notice for an admin: the job checks work on the admins' notices of the first press, and a press that ends nothing tells nobody. The old event is queued for its admin only, so for nobody |
+| `M_presser_left_out` | C_notices_exact | C_admins_first, C_backstop_exact_people, C_backstop_seven_days, C_deleted_skipped, C_number_outlives_list, C_only_admins_told_who, C_says_switch_off, C_zero_press | AD gets a member's notice instead of an admin's (AD lost a connection), and none after A2's press for A2; XA likewise in OX, also for the old events |
 | `M_suspended_not_told` | C_notices_exact | C_backstop_exact_people, C_claim_keys, C_claim_says, C_gap_closed, C_only_admins_told_who, C_says_switch_off | people who lost a connection and are not active members are not told; in the backstop's case XG has just left |
 | `M_suspended_admin_told` | C_notices_exact | C_claim_keys, C_claim_says, C_deleted_skipped, C_only_admins_told_who, C_says_switch_off, C_zero_press | SA becomes an admin's notice and SI gets one: other counts after both presses |
-| `M_members_told_who` | C_notices_exact, C_only_admins_told_who | C_admins_first, C_backstop_exact_people, C_claim_keys, C_claim_says, C_copy_cleared_acked, C_copy_cleared_sent, C_copy_kept, C_copy_kept_unacked, C_done_answers, C_failed_retried, C_gap_closed, C_gave_up_acked, C_gave_up_listed, C_late_done_ignored, C_lock_limits, C_says_switch_off, C_sent_never_again | the table refuses a member's row that names the admin, so no notice of a press with a member is written at all; the backstop fails the same way |
+| `M_members_told_who` | C_notices_exact, C_only_admins_told_who | C_admins_first, C_backstop_exact_people, C_backstop_seven_days, C_claim_keys, C_claim_says, C_copy_cleared_acked, C_copy_cleared_sent, C_copy_kept, C_copy_kept_unacked, C_done_answers, C_failed_retried, C_gap_closed, C_gave_up_acked, C_gave_up_listed, C_late_done_ignored, C_lock_limits, C_says_switch_off, C_sent_never_again | the table refuses a member's row that names the admin, so no notice of a press with a member is written at all; the backstop fails the same way |
 | `M_notice_error_undoes` | C_disconnect_survives_notice_error | C_backstop_exact_people, C_gap_closed, C_gap_reported | that press is undone, so there is no event whose notices are missing |
 | `M_no_lock_limit` | C_lock_limits | - | - |
 | `M_no_notice_lock_limit` | C_lock_limits | - | - |
@@ -162,9 +185,15 @@ CHECK, the text of migration and rollback) with exactly what the unit must have.
 | `M_no_bound` | C_ten_an_hour | - | - |
 | `M_no_time_limit_on_tries` | C_no_try_after_5s | - | - |
 | `M_no_backstop` | C_backstop_exact_people, C_gap_closed, C_backstop_seven_days | - | - |
-| `M_backstop_reads_connections` | C_backstop_exact_people, C_notices_exact | C_backstop_seven_days, C_claim_keys, C_claim_says, C_gap_closed, C_only_admins_told_who, C_says_switch_off | the connections are gone when the notices are queued, at once and later: only admins are told; a press that ended nothing finds the people who still have one |
-| `M_gap_hidden` | C_gap_reported | C_gap_closed | the answer of a claim no longer says 0 but nothing |
+| `M_backstop_reads_connections` | C_backstop_exact_people, C_notices_exact | C_backstop_seven_days, C_claim_keys, C_claim_says, C_gap_closed, C_number_outlives_list, C_only_admins_told_who, C_says_switch_off | the connections are gone when the notices are queued, at once and later: only admins are told; a press that ended nothing, and an old event, find the people who still have one |
+| `M_gap_hidden` | C_gap_reported | C_backstop_seven_days, C_emptied_never_queued, C_gap_closed | the answer of a claim no longer says 0 but nothing, in every check that reads that number |
 | `M_backstop_one_hour` | C_backstop_seven_days | - | - |
+| `M_list_kept_for_good` | C_list_gone_after_90_days | C_number_outlives_list | the old event is queued for the people still on its list as well, so there are two notices where one is wanted |
+| `M_list_gone_after_89_days` | C_list_gone_after_90_days | - | - |
+| `M_numbers_go_with_the_list` | C_event_and_numbers_stay, C_number_outlives_list | - | - |
+| `M_event_goes_with_the_list` | C_event_and_numbers_stay | C_list_gone_after_90_days, C_number_outlives_list | the two old events are gone, so their lists are not there to be read and there is nothing to queue |
+| `M_people_read_from_the_list` | C_number_outlives_list | - | - |
+| `M_backstop_any_age` | C_backstop_seven_days, C_emptied_never_queued | C_number_outlives_list | all four old events were queued before, so the check of the number finds more than one notice |
 | `M_claim_any_caller` | C_job_checks_caller | - | - |
 | `M_done_any_caller` | C_job_checks_caller | - | - |
 | `M_list_any_caller` | C_job_checks_caller | - | - |
@@ -196,9 +225,16 @@ CHECK, the text of migration and rollback) with exactly what the unit must have.
 
 Everything in the calls is rolled back.
 
-- **Table locks, per unit, until it is undone:** SHARE ROW EXCLUSIVE on `organizations` (a foreign key) and ACCESS EXCLUSIVE on `mcp_call_log` (the CHECK). **AI app calls on that
-  database wait for the unit**, and so do writes to organizations. The committed apply takes the same two once, `mcp_call_log` last.
-- Row locks for the whole call: the `mcp_settings` row, and the `mcp_rate_counters` row of app registrations.
+For the before-note, in plain words:
+
+- **`mcp_call_log` is fully locked while a unit runs** (ACCESS EXCLUSIVE, for the CHECK), until the unit is undone. Every AI app call on that database writes there, so **every AI app call waits for
+  the unit**; so does anything that reads the log.
+- **Writes to `organizations` wait too** (SHARE ROW EXCLUSIVE, for a foreign key): creating or changing a brokerage. Reading goes on.
+- Between two units of a file both are free for a moment. A unit took about 0.06 s (a mutation) to 0.13 s (the clean unit) on the local database; the hosted one is not measured. **h7 is the long
+  one: two units of about 5.3 and 7.9 s**, because they sleep on purpose. L1 took 0.5 s, of it only the part after its fixture under the locks.
+- **Held to the end of the whole call:** the one `mcp_settings` row (changing the AI apps settings waits; reading does not), the `mcp_rate_counters` row of app registrations (another registration
+  waits), and the invented rows in the account and member tables, which nobody else sees.
+- The committed apply takes the two table locks once, `mcp_call_log` last.
 - Written by the calls: `auth.users`, `users`, `organizations`, `organization_plans`, `organization_members`, `mcp_settings`, `mcp_rate_counters`, `impersonation_sessions`,
   `mcp_authorization_requests`, `mcp_connections`, `mcp_authorization_codes`, `mcp_tokens`, and the two new tables.
 - Through product functions: `mcp_oauth_clients`, `mcp_call_log`, `member_addons`, `cloud_autosave_settings`, `ai_app_connect_notices`, `org_ai_connection_settings` and its history.

@@ -217,10 +217,17 @@ END $h$;
 -- the events of brokerage o: how many, and the only or the last one (by a count that grew, never by time: one call has one time)
 CREATE FUNCTION pg_temp.events(o text) RETURNS uuid[] LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN RETURN ARRAY(SELECT v.id FROM public.org_ai_disconnect_events v WHERE v.organization_id = pg_temp.f(o) ORDER BY v.id); END $h$;
+-- the length of the list of each of OX's events, oldest first
+CREATE FUNCTION pg_temp.lists() RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE r text;
+BEGIN
+  SELECT string_agg(cardinality(v.affected)::text, ',' ORDER BY v.done_at) INTO r FROM public.org_ai_disconnect_events v WHERE v.organization_id = pg_temp.f('OX');
+  RETURN r;
+END $h$;
 CREATE FUNCTION pg_temp.event_row(e uuid) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE r text;
 BEGIN
-  SELECT coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.organization_id), '?') || ' by ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.done_by), '?') || ' ' || v.connections_ended || ' of '
+  SELECT coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.organization_id), '?') || ' by ' || coalesce((SELECT t.k FROM pg_temp.t_fx t WHERE t.v = v.done_by), '?') || ' ' || v.connections_ended || '/' || v.people_affected || ' of '
          || coalesce((SELECT string_agg(t.k, ',' ORDER BY t.k COLLATE "C") FROM unnest(v.affected) x JOIN pg_temp.t_fx t ON t.v = x), '-') INTO r FROM public.org_ai_disconnect_events v WHERE v.id = e;
   RETURN r;
 END $h$;
@@ -264,7 +271,7 @@ $h$;
 CREATE FUNCTION pg_temp.past(o text, lost text, at timestamptz) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE e uuid;
 BEGIN
-  INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, done_at, connections_ended, affected) VALUES (pg_temp.f(o), pg_temp.f(CASE o WHEN 'OT' THEN 'AD' ELSE 'XA' END), at, 1, ARRAY[pg_temp.f(lost)]) RETURNING id INTO e;
+  INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, done_at, connections_ended, people_affected, affected) VALUES (pg_temp.f(o), pg_temp.f(CASE o WHEN 'OT' THEN 'AD' ELSE 'XA' END), at, 1, 1, ARRAY[pg_temp.f(lost)]) RETURNING id INTO e;
   PERFORM public._org_ai_disconnect_notice_queue(e);
 END $h$;
 -- two brokerages, one claim of the sender's size (20) each: OT with 1, 2, 5 or 6 events of 4 notices (AD, A2, IT and AG), OX with one event of 2 (XA and
@@ -421,8 +428,10 @@ $pre4305$;$m$, $m$CREATE TABLE public.org_ai_disconnect_events (
   done_by           uuid NOT NULL,
   done_at           timestamptz NOT NULL DEFAULT now(),
   connections_ended integer NOT NULL CHECK (connections_ended >= 0),
+  people_affected   integer NOT NULL CHECK (people_affected >= 0),
   affected          uuid[] NOT NULL,
-  CONSTRAINT org_ai_disconnect_events_counts CHECK (cardinality(affected) <= connections_ended AND (cardinality(affected) = 0) = (connections_ended = 0))
+  CONSTRAINT org_ai_disconnect_events_counts CHECK (people_affected <= connections_ended AND (people_affected = 0) = (connections_ended = 0)),
+  CONSTRAINT org_ai_disconnect_events_list CHECK (cardinality(affected) IN (people_affected, 0))
 );$m$, $m$CREATE INDEX org_ai_disconnect_events_org_idx ON public.org_ai_disconnect_events (organization_id, done_at);$m$, $m$ALTER TABLE public.org_ai_disconnect_events ENABLE ROW LEVEL SECURITY;$m$, $m$REVOKE ALL ON TABLE public.org_ai_disconnect_events FROM PUBLIC, anon, authenticated, service_role;$m$, $m$REVOKE TRUNCATE ON TABLE public.org_ai_disconnect_events FROM anon, authenticated;$m$, $m$CREATE TABLE public.org_ai_disconnect_notices (
   id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id         uuid NOT NULL REFERENCES public.org_ai_disconnect_events (id) ON DELETE CASCADE,
@@ -538,8 +547,8 @@ BEGIN
              coalesce(array_agg(DISTINCT g.user_id ORDER BY g.user_id) FILTER (WHERE g.status = 'active'), ARRAY[]::uuid[])
         INTO v_ended, v_lost
         FROM gone g;   /*END:count*/
-      INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, connections_ended, affected)
-      VALUES (p_org, v_uid, v_ended, v_lost)   /*END:event*/
+      INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, connections_ended, people_affected, affected)
+      VALUES (p_org, v_uid, v_ended, cardinality(v_lost), v_lost)   /*END:event*/
       RETURNING id INTO v_event;
       EXIT;
     EXCEPTION WHEN lock_not_available OR deadlock_detected THEN   /*RETRY:codes*/
@@ -618,6 +627,12 @@ BEGIN
                    WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.done_at < now() - interval '30 days')   /*KEEP:finished*/
                       OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.done_at < now() - interval '90 days')   /*KEEP:failed*/
                    ORDER BY x.id LIMIT 500 FOR UPDATE SKIP LOCKED);
+  -- after 90 days an event forgets whose connections ended; who did it, when and the two numbers stay
+  UPDATE public.org_ai_disconnect_events v
+     SET affected = ARRAY[]::uuid[]
+   WHERE v.id IN (SELECT y.id FROM public.org_ai_disconnect_events y
+                   WHERE y.done_at < now() - interval '90 days' AND cardinality(y.affected) > 0   /*KEEP:people*/
+                   ORDER BY y.id LIMIT 500 FOR UPDATE SKIP LOCKED);
   -- brokerages take turns; within a brokerage its admins first, then the older event
   WITH r AS (
     SELECT x.id, row_number() OVER (PARTITION BY v.organization_id ORDER BY x.is_admin DESC, x.done_at, x.id) AS turn   /*FAIR:turn*/
@@ -647,7 +662,7 @@ BEGIN
     RETURNING n.id, n.user_id, n.event_id, n.is_admin, n.lost_apps, n.done_at, n.done_by_email, n.done_by_name, n.attempts, c.turn)
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'done_at', u.done_at, 'attempts', u.attempts,
                                                'is_admin', u.is_admin, 'lost_apps', u.lost_apps,
-                                               'connections_ended', v.connections_ended, 'people_affected', cardinality(v.affected),
+                                               'connections_ended', v.connections_ended, 'people_affected', v.people_affected,
                                                'connections_on', coalesce(s.connections_enabled, true),   /*SAYS:switch*/
                                                'organization_name', o.name,
                                                'done_by', CASE WHEN u.done_by_email IS NULL AND u.done_by_name IS NULL THEN NULL ELSE
@@ -732,10 +747,10 @@ BEGIN
     ('_org_ai_disconnect_notice_queue body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)')) IS NOT DISTINCT FROM 'ca11d4a872a45f34a953275b888a31b8'),
     ('_org_ai_disconnect_notice_queue owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)')) IS TRUE),
     ('_org_ai_disconnect_notice_queue exact grants', pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public._org_ai_disconnect_notice_queue(uuid)') AND a.grantee <> o.proowner) g) = ARRAY[]::text[]),
-    ('disconnect_org_ai_apps body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)')) IS NOT DISTINCT FROM '1f877cdd8f4741e557ba29dc7ed9eba8'),
+    ('disconnect_org_ai_apps body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)')) IS NOT DISTINCT FROM 'a04d688692f4916fba6565b3cbed21e4'),
     ('disconnect_org_ai_apps owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)')) IS TRUE),
     ('disconnect_org_ai_apps exact grants', pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.disconnect_org_ai_apps(uuid)') AND a.grantee <> o.proowner) g) = ARRAY['authenticated:EXECUTE']::text[]),
-    ('org_ai_disconnect_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)')) IS NOT DISTINCT FROM '0480156fd463fb2b454cc7240e3382e7'),
+    ('org_ai_disconnect_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)')) IS NOT DISTINCT FROM '586becb51910e7113c07da6ffa80b4a1'),
     ('org_ai_disconnect_notice_claim owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)')) IS TRUE),
     ('org_ai_disconnect_notice_claim exact grants', pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_claim(integer)') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
     ('org_ai_disconnect_notice_done body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_disconnect_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM 'd2243e201280111d0cd63940235637f8'),
@@ -778,8 +793,8 @@ DECLARE bad text[] := '{}'; v text; r record; v_events bigint; v_logged bigint;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._org_ai_disconnect_notice_queue(uuid)', 'ca11d4a872a45f34a953275b888a31b8'),
-      ('public.disconnect_org_ai_apps(uuid)', '1f877cdd8f4741e557ba29dc7ed9eba8'),
-      ('public.org_ai_disconnect_notice_claim(integer)', '0480156fd463fb2b454cc7240e3382e7'),
+      ('public.disconnect_org_ai_apps(uuid)', 'a04d688692f4916fba6565b3cbed21e4'),
+      ('public.org_ai_disconnect_notice_claim(integer)', '586becb51910e7113c07da6ffa80b4a1'),
       ('public.org_ai_disconnect_notice_done(uuid,integer,text,text)', 'd2243e201280111d0cd63940235637f8'),
       ('public.org_ai_disconnect_notice_gave_up_list()', '439674cb269535912fe2e52f750bc570'),
       ('public.org_ai_disconnect_notice_gave_up_ack(uuid[])', '40cea20eb1275e628b95632f484ec4c4')) x(fn, want) LOOP
@@ -1009,7 +1024,7 @@ BEGIN
   ALTER TABLE public.org_ai_disconnect_notices ADD CONSTRAINT x4305_broken CHECK (false) NOT VALID;
   b := pg_temp.press('XA', 'OX');
   e1 := (pg_temp.events('OX'))[1];
-  res := res || jsonb_build_object('C_disconnect_survives_notice_error', pg_temp.pass(b = '{"ok": true, "disconnected": 2, "people": 2}'::jsonb AND pg_temp.conns() = 'AD:1,AG:3,BK:1,EX:1,NL:1,PA:1,PE:1,PP:1,RM:1,SA:1,UN:1' AND pg_temp.event_row(e1) = 'OX by XA 2 of XA,XG' AND pg_temp.told(e1) = '', (b::text)::text));
+  res := res || jsonb_build_object('C_disconnect_survives_notice_error', pg_temp.pass(b = '{"ok": true, "disconnected": 2, "people": 2}'::jsonb AND pg_temp.conns() = 'AD:1,AG:3,BK:1,EX:1,NL:1,PA:1,PE:1,PP:1,RM:1,SA:1,UN:1' AND pg_temp.event_row(e1) = 'OX by XA 2/2 of XA,XG' AND pg_temp.told(e1) = '', (b::text)::text));
   c := pg_temp.claim(0);
   res := res || jsonb_build_object('C_gap_reported', pg_temp.pass(c = '{"notices": [], "backstop_queued": 0, "events_without_notices": 1}'::jsonb, (c::text)::text));
   ALTER TABLE public.org_ai_disconnect_notices DROP CONSTRAINT x4305_broken;
@@ -1022,12 +1037,27 @@ BEGIN
     IF SQLERRM <> 'undo-part' THEN res := jsonb_build_object('C_disconnect_survives_notice_error', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200), 'C_gap_reported', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200), 'C_backstop_exact_people', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200), 'C_gap_closed', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200)) || res; END IF;
   END;
   BEGIN
-  INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, done_at, connections_ended, affected) VALUES (pg_temp.f('OX'), pg_temp.f('XA'), now() - interval '6 days', 0, '{}'), (pg_temp.f('OP'), pg_temp.f('PA'), now() - interval '8 days', 0, '{}');
+  INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, done_at, connections_ended, people_affected, affected) VALUES (pg_temp.f('OX'), pg_temp.f('XA'), now() - interval '6 days', 1, 1, ARRAY[pg_temp.f('XG')]), (pg_temp.f('OP'), pg_temp.f('PA'), now() - interval '8 days', 1, 1, ARRAY[pg_temp.f('PA')]);
   c := pg_temp.claim(0);
-  res := res || jsonb_build_object('C_backstop_seven_days', pg_temp.pass(c ->> 'backstop_queued' = '1' AND pg_temp.told((pg_temp.events('OX'))[1]) = 'XA:admin' AND pg_temp.told((pg_temp.events('OP'))[1]) = '', (c::text)::text));
+  res := res || jsonb_build_object('C_backstop_seven_days', pg_temp.pass(c ->> 'backstop_queued' = '2' AND c ->> 'events_without_notices' = '0' AND pg_temp.told((pg_temp.events('OX'))[1]) = 'XA:admin,XG:member+lost' AND pg_temp.told((pg_temp.events('OP'))[1]) = '', (c::text)::text));
   RAISE EXCEPTION 'undo-part';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-part' THEN res := jsonb_build_object('C_backstop_seven_days', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200)) || res; END IF;
+  END;
+  BEGIN
+  INSERT INTO public.org_ai_disconnect_events (organization_id, done_by, done_at, connections_ended, people_affected, affected)
+  SELECT pg_temp.f('OX'), pg_temp.f('XA'), now() - x.age, 3, 2, ARRAY[pg_temp.f('XA'), pg_temp.f('XG')] FROM (VALUES (interval '91 days'), (interval '90 days 1 minute'), (interval '90 days' - interval '1 minute'), (interval '89 days')) x(age);
+  c := pg_temp.claim(0); d := pg_temp.claim(0);
+  t := pg_temp.lists();
+  res := res || jsonb_build_object('C_list_gone_after_90_days', pg_temp.pass(t = '0,0,2,2', (t)::text));
+  res := res || jsonb_build_object('C_event_and_numbers_stay', pg_temp.pass((SELECT count(*) = 4 AND bool_and(v.connections_ended = 3 AND v.people_affected = 2 AND v.done_by = pg_temp.f('XA')) FROM public.org_ai_disconnect_events v WHERE v.organization_id = pg_temp.f('OX')), (t)::text));
+  res := res || jsonb_build_object('C_emptied_never_queued', pg_temp.pass(c = '{"notices": [], "backstop_queued": 0, "events_without_notices": 0}'::jsonb AND d = c AND NOT EXISTS (SELECT 1 FROM public.org_ai_disconnect_notices n JOIN public.org_ai_disconnect_events v ON v.id = n.event_id WHERE v.organization_id = pg_temp.f('OX')), (c::text || d::text)::text));
+  PERFORM public._org_ai_disconnect_notice_queue((SELECT v.id FROM public.org_ai_disconnect_events v WHERE v.organization_id = pg_temp.f('OX') AND v.done_at < now() - interval '90 days 12 hours'));
+  c := pg_temp.claim(20);
+  res := res || jsonb_build_object('C_number_outlives_list', pg_temp.pass((SELECT count(*) = 1 AND bool_and(x.v ->> 'people_affected' = '2' AND x.v ->> 'connections_ended' = '3') FROM pg_temp.rows(c) x), (c::text)::text));
+  RAISE EXCEPTION 'undo-part';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-part' THEN res := jsonb_build_object('C_list_gone_after_90_days', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200), 'C_event_and_numbers_stay', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200), 'C_emptied_never_queued', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200), 'C_number_outlives_list', 'FAIL: ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200)) || res; END IF;
   END;
   a := pg_temp.press('AD', 'OT');
   t := pg_temp.conns();
@@ -1040,7 +1070,7 @@ BEGIN
   res := res || jsonb_build_object('C_codes_tokens_gone', pg_temp.pass(NOT EXISTS (SELECT 1 FROM public.mcp_tokens w WHERE w.token_sha256 IN (sha256(pg_temp.dg('K1')), sha256(pg_temp.rg('K1')), sha256(pg_temp.dg('C_SA')), sha256(pg_temp.rg('C_SA')))) AND NOT EXISTS (SELECT 1 FROM public.mcp_authorization_codes w WHERE w.code_sha256 IN (sha256(pg_temp.code('K1')), sha256(pg_temp.code('K2')), sha256(pg_temp.code('C_PP')))) AND (SELECT count(*) = 2 FROM public.mcp_tokens w WHERE w.token_sha256 IN (sha256(pg_temp.dg('C_XG')), sha256(pg_temp.rg('C_XG')))), ('a token or code is left, or XG lost one')::text));
   res := res || jsonb_build_object('C_requests_gone', pg_temp.pass(NOT EXISTS (SELECT 1 FROM public.mcp_authorization_requests rq WHERE rq.claimed_by = pg_temp.f('AG')), ('a request is left')::text));
   res := res || jsonb_build_object('C_switch_untouched', pg_temp.pass(pg_temp.cs('OT') IS NULL AND pg_temp.caudit_n('OT') = 0 AND (SELECT z.enabled FROM public.mcp_settings z WHERE z.id), (coalesce(pg_temp.cs('OT')::text, '-'))::text));
-  res := res || jsonb_build_object('C_event_row', pg_temp.pass(cardinality(pg_temp.events('OT')) = 1 AND pg_temp.event_row(e1) = 'OT by AD 9 of AD,AG,BK,EX,NL,PE,SA,UN', (pg_temp.event_row(e1))::text));
+  res := res || jsonb_build_object('C_event_row', pg_temp.pass(cardinality(pg_temp.events('OT')) = 1 AND pg_temp.event_row(e1) = 'OT by AD 9/8 of AD,AG,BK,EX,NL,PE,SA,UN', (pg_temp.event_row(e1))::text));
   res := res || jsonb_build_object('C_log_rows', pg_temp.pass(pg_temp.logged() = 'AD org_disconnect 1,AG org_disconnect 3,BK org_disconnect 1,EX org_disconnect 1,NL org_disconnect 1,PE org_disconnect 1,PP org_disconnect 1,SA org_disconnect 1,UN org_disconnect 1', (pg_temp.logged())::text));
   res := res || jsonb_build_object('C_notices_exact', pg_temp.pass(pg_temp.told(e1) = 'A2:admin,AD:admin+lost,AG:member+lost,BK:member+lost,EX:member+lost,IT:admin,NL:member+lost,PE:member+lost,SA:member+lost,UN:member+lost', (pg_temp.told(e1))::text));
   res := res || jsonb_build_object('C_only_admins_told_who', pg_temp.pass((SELECT count(*) FILTER (WHERE n.is_admin AND n.done_by_name = 'Fixture 4305 AD' AND n.done_by_email = pg_temp.addr('AD')) = 3 AND count(*) FILTER (WHERE NOT n.is_admin AND n.done_by_name IS NULL AND n.done_by_email IS NULL) = 7 FROM public.org_ai_disconnect_notices n WHERE n.event_id = e1), ('the copies are wrong')::text));
@@ -1087,7 +1117,7 @@ BEGIN
   t := pg_temp.logged();
   a := pg_temp.press('A2', 'OT');
   e2 := (SELECT x FROM unnest(pg_temp.events('OT')) x WHERE x <> e1);
-  res := res || jsonb_build_object('C_zero_press', pg_temp.pass(a = '{"ok": true, "disconnected": 0, "people": 0}'::jsonb AND pg_temp.event_row(e2) = 'OT by A2 0 of -' AND pg_temp.told(e2) = 'A2:admin,AD:admin,IT:admin' AND pg_temp.logged() = t, (a::text || pg_temp.told(e2))::text));
+  res := res || jsonb_build_object('C_zero_press', pg_temp.pass(a = '{"ok": true, "disconnected": 0, "people": 0}'::jsonb AND pg_temp.event_row(e2) = 'OT by A2 0/0 of -' AND pg_temp.told(e2) = 'A2:admin,AD:admin,IT:admin' AND pg_temp.logged() = t, (a::text || pg_temp.told(e2))::text));
   BEGIN
   UPDATE public.mcp_rate_counters SET count = 9 WHERE bucket = 'org_disconnect:' || pg_temp.s('OT');
   a := pg_temp.press('AD', 'OT'); b := pg_temp.press('A2', 'OT'); c := pg_temp.press('XA', 'OX');
@@ -1141,7 +1171,7 @@ END $h$;
 DO $unitsr2$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'r2', 'migration_md5', '798d0d48dffa798f675f5c16565fae50', 'rollback_md5', '8efa016f1606615ec78162f138675163');
+  meta := jsonb_build_object('call', 'r2', 'migration_md5', '099599d2d50a91033337ed736be782d5', 'rollback_md5', 'f22b616c05cefb131e273c7f7f6cd595');
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);

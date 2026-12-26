@@ -123,9 +123,8 @@ def static_problems(files):
             bad.append(f'{p}: the time limits are not 25 s, 3 s, 60 s, 30 s')
         if re.search(r'\bCOMMIT\b', own.replace('ON COMMIT DROP', '')) or not own.rstrip().endswith('$;') or own.count(f"RAISE EXCEPTION '{H.MARK} ") != 1:
             bad.append(f'{p}: may commit, or does not end in the answer')
-        # the action is called through pg_temp.press, which refuses a brokerage this call did not invent, and by nobody signed in or without the right
-        if len(re.findall(r'SELECT public\.disconnect_org_ai_apps\(', own)) != (1 if '-large' in p else 1 + H.BODY.count(H._PRESS)) or 'REFUSED: % is not a brokerage of this call' not in own:
-            bad.append(f'{p}: calls the action past the guard')
+        # a real brokerage or a real connection is out of reach: the action only through pg_temp.press, writes only through the pinned helpers
+        bad += [f'{p}: past the guard: {x}' for x in H.reach(t)]
         for m in re.finditer(r'(?s)CREATE FUNCTION pg_temp\.(\w+)\([^)]*\)[^$]*?LANGUAGE sql[^$]*?\$h\$(.*?)\$h\$', own):
             for call, name in set(re.findall(r'pg_temp\.(?:(\w+)\(|(t_\w+))', m.group(2))):
                 if (f'CREATE FUNCTION pg_temp.{call}(' if call else f'CREATE TEMP TABLE {name} ') not in own[:m.start()]:
@@ -244,6 +243,7 @@ def plants():
     f = all_files()
     sub = lambda p, a, b: {**f, p: M.edit(f[p], a, b, 'plant')}
     c0 = f"{REL}/{H.FNAME['s0']}"
+    FIRST = '  o0 := pg_temp.outside();\n'
     done = M.FN[M.D]
     return [('the action granted to anon', sub(MIG, f'GRANT EXECUTE ON FUNCTION {M.SIGS[M.F]} TO authenticated;', f'GRANT EXECUTE ON FUNCTION {M.SIGS[M.F]} TO anon;'), 'grants are'),
             ('done without its caller check', sub(MIG, done, done.replace("auth.role() IS DISTINCT FROM 'service_role'", 'false')), 'does not check its caller'),
@@ -261,7 +261,16 @@ def plants():
             ('a pre-check without the rows of the log', sub(PRE_P, "'mcp_call_log_rows', ", "'x', "), 'does not report'),
             ('a post-check that only answers', sub(POST_P, '::integer::text END AS answer', '::text END AS answer'), 'does not raise'),
             ('a call that commits', {**f, c0: f[c0] + 'COMMIT;\n'}, 'may commit'), ('a longer limit', sub(c0, "transaction_timeout = '30s'", "transaction_timeout = '90s'"), 'time limits'),
-            ('the action called for any brokerage', sub(c0, "  o0 := pg_temp.outside();\n  res :=", "  o0 := pg_temp.outside();\n  PERFORM pg_temp.as_user('AD', 'SELECT public.disconnect_org_ai_apps(gen_random_uuid())');\n  res :="), 'past the guard'),
+            ('the action called for any brokerage', sub(c0, FIRST, FIRST + "  PERFORM pg_temp.as_user('AD', 'SELECT public.disconnect_org_ai_apps(gen_random_uuid())');\n"), 'is named outside'),
+            ('the review: the call spelled differently', sub(c0, FIRST, FIRST + "  PERFORM to_jsonb(public.disconnect_org_ai_apps(o.id)) FROM public.organizations o;\n"), 'is named outside'),
+            ('the same with quotes, capitals and a line break', sub(c0, FIRST, FIRST + '  PERFORM PUBLIC."disconnect_org_ai_apps"\n (o.id) FROM public.organizations o;\n'), 'is named outside'),
+            ('the review: a loosened guard in press()', sub(c0, " AND z.slug LIKE '%-' || left(pg_temp.s('RUN'), 12)", ''), 'press is not the pinned text'),
+            ('press() written a second time', {**f, c0: f[c0].replace('CREATE TEMP TABLE t_sql', "CREATE OR REPLACE FUNCTION pg_temp.press(u text, o text) RETURNS jsonb LANGUAGE sql AS $h$ SELECT '{}'::jsonb $h$;\nCREATE TEMP TABLE t_sql", 1)}, 'a second time'),
+            ("the review: a real brokerage in place of the fixture's", sub(c0, FIRST, FIRST + "  PERFORM pg_temp.put('OT', '12345678-1234-1234-1234-123456789012');\n"), 'a fixed id that is not of this call'),   # pii-allow-uuid: a made-up id in a planted fault
+            ("the same read from the table", sub(c0, FIRST, FIRST + "  PERFORM pg_temp.put('OT', (SELECT o.id FROM public.organizations o LIMIT 1));\n"), 'puts a key'),
+            ("another brokerage inside the fixture", sub(c0, "SELECT pg_temp.f(o), 'Fixture 4305 ' || o", "SELECT gen_random_uuid(), 'Fixture 4305 ' || o"), 'fixture is not the pinned text'),
+            ('the review: a delete before the first count', sub(c0, FIRST, '  DELETE FROM public.mcp_connections;\n' + FIRST), 'outside the listed helpers'),
+            ('the same with another spelling', sub(c0, FIRST, '  delete\n from only mcp_tokens;\n' + FIRST), 'outside the listed helpers'),
             ('a list built without an order', sub(c0, 'array_agg(z.nid ORDER BY z.i)', 'array_agg(z.nid)'), 'without ORDER BY'),
             ('a variable that is also a table alias', sub(c0, 'e2 uuid; n0 bigint;', 'e2 uuid; n bigint; n0 bigint;'), 'alias'),
             ('a helper that is not there', sub(c0, 'CREATE FUNCTION pg_temp.gone(', 'CREATE FUNCTION pg_temp.went('), 'pg_temp.gone')] + R.plants(f)
@@ -307,7 +316,7 @@ def selftest(green_ok):
     order = list(H.UNITS)
     for what, last, change, want in (
             ('ordinary times after s0', 's0', {}, False), ('a light mutation of 5 s: four units of 5 s would not fit', 's0', {'light mutation': 5900}, True), ('a clean unit of 5 s and light ones of 4 s fit', 's0', {'clean': 5000, 'light mutation': 4000}, False),
-            ('a light mutation of 9 s in the last controls file: r1 has none of its kind', 'c24', {'light mutation': 9000}, False), ('clean runs of 3.1 s in r1: r2 does not fit', 'r1', {'repeated run': 3100}, True),
+            ('a light mutation of 9 s in the last controls file: r1 has none of its kind', [c for c in order if c[0] == 'c'][-1], {'light mutation': 9000}, False), ('clean runs of 3.1 s in r1: r2 does not fit', 'r1', {'repeated run': 3100}, True),
             ('of 2.9 s: it does', 'r1', {'repeated run': 2900}, False), ('a slow heavy mutation of 17.5 s: the next does not fit', 'h1', {'heavy mutation': 17500}, True), ('ordinary times after the last heavy file', 'h7', {}, False)):
         text = ''.join(wrap({c: good[c]}, unit_ms={u: {**ms, **(change if c == last else {})}[H.kind(u)] for u in H.UNITS[c]}) for c in order[:order.index(last) + 1])
         got, said = judge(text, last)

@@ -79,8 +79,10 @@ TABLES = f"""CREATE TABLE {EV} (
   done_by           uuid NOT NULL,
   done_at           timestamptz NOT NULL DEFAULT now(),
   connections_ended integer NOT NULL CHECK (connections_ended >= 0),
+  people_affected   integer NOT NULL CHECK (people_affected >= 0),
   affected          uuid[] NOT NULL,
-  CONSTRAINT org_ai_disconnect_events_counts CHECK (cardinality(affected) <= connections_ended AND (cardinality(affected) = 0) = (connections_ended = 0))
+  CONSTRAINT org_ai_disconnect_events_counts CHECK (people_affected <= connections_ended AND (people_affected = 0) = (connections_ended = 0)),
+  CONSTRAINT org_ai_disconnect_events_list CHECK (cardinality(affected) IN (people_affected, 0))
 );
 CREATE INDEX org_ai_disconnect_events_org_idx ON {EV} (organization_id, done_at);
 ALTER TABLE {EV} ENABLE ROW LEVEL SECURITY;
@@ -184,8 +186,8 @@ S_END = f"""      WITH gone AS (
         INTO v_ended, v_lost
         FROM gone g;   /*END:count*/
 """
-S_EVT = f"""      INSERT INTO {EV} (organization_id, done_by, connections_ended, affected)
-      VALUES (p_org, v_uid, v_ended, v_lost)   /*END:event*/
+S_EVT = f"""      INSERT INTO {EV} (organization_id, done_by, connections_ended, people_affected, affected)
+      VALUES (p_org, v_uid, v_ended, cardinality(v_lost), v_lost)   /*END:event*/
       RETURNING id INTO v_event;
 """
 S_BUMP = f"""      v_bump := public._mcp_bump('org_disconnect:' || p_org::text, interval '1 hour', {PER_HOUR});   /*BOUND:hour*/
@@ -259,6 +261,14 @@ DELETED = f"""  -- the recipient's account was deleted since: nobody to write to
                      AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
                    ORDER BY x.id LIMIT 500 FOR UPDATE SKIP LOCKED);
 """
+# the ids are for the backstop (7 days) and for looking into a use; the event row and its numbers stay
+FORGET = f"""  -- after 90 days an event forgets whose connections ended; who did it, when and the two numbers stay
+  UPDATE {EV} v
+     SET affected = ARRAY[]::uuid[]
+   WHERE v.id IN (SELECT y.id FROM {EV} y
+                   WHERE y.done_at < now() - interval '90 days' AND cardinality(y.affected) > 0   /*KEEP:people*/
+                   ORDER BY y.id LIMIT 500 FOR UPDATE SKIP LOCKED);
+"""
 DUE = lambda k: f"""WHERE x.status = 'due'
        AND {LEASE(k)}
        AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:{k}*/
@@ -315,7 +325,7 @@ BEGIN
                    WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.done_at < now() - interval '30 days')   /*KEEP:finished*/
                       OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.done_at < now() - interval '90 days')   /*KEEP:failed*/
                    ORDER BY x.id LIMIT 500 FOR UPDATE SKIP LOCKED);
-  -- brokerages take turns; within a brokerage its admins first, then the older event
+{FORGET}  -- brokerages take turns; within a brokerage its admins first, then the older event
   WITH r AS (
     SELECT x.id, row_number() OVER ({TURN}) AS turn   /*FAIR:turn*/
       FROM {T} x
@@ -338,7 +348,7 @@ BEGIN
     RETURNING n.id, n.user_id, n.event_id, n.is_admin, n.lost_apps, n.done_at, n.done_by_email, n.done_by_name, n.attempts, c.turn)
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'done_at', u.done_at, 'attempts', u.attempts,
                                                'is_admin', u.is_admin, 'lost_apps', u.lost_apps,
-                                               'connections_ended', v.connections_ended, 'people_affected', cardinality(v.affected),
+                                               'connections_ended', v.connections_ended, 'people_affected', v.people_affected,
                                                'connections_on', coalesce(s.connections_enabled, true),   /*SAYS:switch*/
                                                'organization_name', o.name,
                                                'done_by', CASE WHEN u.done_by_email IS NULL AND u.done_by_name IS NULL THEN NULL ELSE
@@ -496,7 +506,8 @@ MIGRATION = f"""-- =============================================================
 --   connections (pending ones too). People connect and approve again. Connections are per account, so a person's use for their own deals ends as well.
 -- All or nothing: the four deletes, one mcp_call_log row per person (new event '{NEW_EVENT}') and the event row. A row another call holds for longer
 --   than {LOCK_MS // 1000} seconds, or a deadlock, undoes the try; at most {TRIES} tries, none started after {STOP_S} seconds; then 'busy' and nothing changed. At most {PER_HOUR} uses an hour per brokerage.
--- New table org_ai_disconnect_events, kept: who, when, how many active connections ended, and whose (ids only).
+-- New table org_ai_disconnect_events. Kept: who, when, how many active connections ended and of how many people. For 90 days also whose (ids only); then
+--   the claim empties that list.
 -- New table org_ai_disconnect_notices: one row per event and person, with its sending state: every active admin and IT admin, and everybody who
 --   lost an active connection. Queued last; an error there is a WARNING and the disconnect stays. The next claim queues what is missing from the event
 --   row (events of the last 7 days). Who did it (account e-mail and name) is copied into the admins' rows only, and cleared when the notice is finished.

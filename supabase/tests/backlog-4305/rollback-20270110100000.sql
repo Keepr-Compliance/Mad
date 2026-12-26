@@ -11,8 +11,8 @@ DECLARE bad text[] := '{}'; v text; r record; v_events bigint; v_logged bigint;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._org_ai_disconnect_notice_queue(uuid)', 'ca11d4a872a45f34a953275b888a31b8'),
-      ('public.disconnect_org_ai_apps(uuid)', '1f877cdd8f4741e557ba29dc7ed9eba8'),
-      ('public.org_ai_disconnect_notice_claim(integer)', '0480156fd463fb2b454cc7240e3382e7'),
+      ('public.disconnect_org_ai_apps(uuid)', 'a04d688692f4916fba6565b3cbed21e4'),
+      ('public.org_ai_disconnect_notice_claim(integer)', '586becb51910e7113c07da6ffa80b4a1'),
       ('public.org_ai_disconnect_notice_done(uuid,integer,text,text)', 'd2243e201280111d0cd63940235637f8'),
       ('public.org_ai_disconnect_notice_gave_up_list()', '439674cb269535912fe2e52f750bc570'),
       ('public.org_ai_disconnect_notice_gave_up_ack(uuid[])', '40cea20eb1275e628b95632f484ec4c4')) x(fn, want) LOOP
