@@ -20,7 +20,7 @@ Offline, `gen.py selftest` runs the recipients statement and the claim's choice 
 mutations. The other 23, and everything about the trigger, the grants, the leases and the rollback, are decided only on the database.
 
 **A ledger that ends later than the one of sitting 4.** 20270108100000 replaces `_mcp_r_list_deal_messages`, `_mcp_r_get_message` and `cloud_blob_erase_scrub`, and
-makes no table, column, trigger or grant. Neither this migration nor a call of the kit names, calls or reads any of the three, directly or through
+makes no table, column or trigger; its grants are on those three only. Neither this migration nor a call of the kit names, calls or reads any of the three, directly or through
 `set_org_ai_connections`, and the kit asks the ledger only for 20270101100000, 20270105100000 and "nothing from 20270109100000 on". So nothing a unit answers can differ on
 a ledger ending 20270108100000; by reading, not run. (20270106100000 was in the ledger of sitting 4.) The pre-check reports the last version; that value differs.
 
@@ -330,8 +330,8 @@ The trigger queues a notice for every real change from the apply on. Everything 
 changes of the last 7 days, retries, giving up, deleting old rows.
 
 - The sender is the cron route `/api/cron/ai-connection-notices`. A preview deployment has the route, but Vercel does not call it there: "Cron jobs run
-  only on production deployments" (vercel.com/docs/schedules/cron-jobs/manage-cron-jobs, Troubleshooting, read 2026-12-26). The production deployment uses the
-  production database. So nothing visits the test database by itself.
+  only on production deployments" (vercel.com/docs/schedules/cron-jobs/manage-cron-jobs, Troubleshooting, read 2026-12-26). So nothing visits the test database by itself,
+  as long as the production deployment is set to the production database (its settings were not read for this).
 - Somebody who calls the route of a preview by hand with its `CRON_SECRET` does start a run: it claims, and it sends real e-mails if that deployment can send
   mail. Without `CRON_SECRET` the route refuses every call.
 - Notices then stay `due` for good, with 0 attempts. They are never given up and raise no alert: giving up needs a first claim 24 hours ago and 8 claims, and the
