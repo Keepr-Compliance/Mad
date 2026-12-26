@@ -71,7 +71,7 @@ describe.each(RECORD ? WORLDS.slice(0, 1) : WORLDS)('Users with %s', (_w, next) 
   it.each(VIEWS)('%s: the same page as before', async (view, caller, phone, act) => {
     resetWorld({ ...next, caller });
     setPhone(phone);
-    render(await UsersPage());
+    render(await UsersPage({}));
     await waitFor(() => expect(document.querySelectorAll('tbody tr').length > 0).toBe(!phone));
     act();
     const switches = document.querySelectorAll('[data-slot=users-sections]');

@@ -240,7 +240,7 @@ interface UsersPageProps {
   searchParams?: Promise<{ tab?: string | string[] }>;
 }
 
-export default async function UsersPage({ searchParams }: UsersPageProps = {}) {
+export default async function UsersPage({ searchParams }: UsersPageProps) {
   const impersonation = await getImpersonationSession();
 
   // During impersonation: render read-only view using scoped client
