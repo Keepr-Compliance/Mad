@@ -1,11 +1,12 @@
 /**
  * BACKLOG-4297: the brokerage switch card for AI app connections (organization settings).
  *
- *   - the card: the switch, the line, who/when; shown when the plan includes it OR the switch is off; a question before
+ *   - the switch, the line, who/when; shown when the plan includes it OR the switch is off (the card itself is always there,
+ *     with its disconnect part: ai-disconnect-4305.test.tsx); a question before
  *     turning it off, none before turning it on; no optimistic flip (the card shows the action's answer, the database's
  *     read after the write); saving, refused, failed and unconfirmed changes say so; never in a support session
  *   - the parser: only the exact answer of the contract (lib/aiApps/connectionsSwitch.ts) is a state. A missing function,
- *     a refusal and the getter of migration 20270101100000 (no plan_allows) are "no card"
+ *     a refusal and the getter of migration 20270101100000 (no plan_allows) are "not read": the card has no switch
  *
  * The contract's getter does not exist yet; ANSWER below follows the contract, it was not captured from a database.
  */
@@ -26,13 +27,14 @@ jest.mock('@/lib/actions/scim', () => ({
   updateJitStatus: async () => ({ success: true }),
 }));
 const mockSet = jest.fn();
-jest.mock('@/lib/actions/aiConnections', () => ({ setAiConnectionsEnabled: (enabled: boolean) => mockSet(enabled) }));
+jest.mock('@/lib/actions/aiConnections', () => ({ setAiConnectionsEnabled: (enabled: boolean) => mockSet(enabled), disconnectOrgAiApps: jest.fn() }));
 jest.mock('@/lib/actions/aiTeamTools', () => ({ setAiTeamToolsEnabled: jest.fn() }));
 
 import OrgSettingsClient from '@/app/dashboard/settings/OrgSettingsClient';
 import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
 import { parseConnectionsAnswer, readAiConnectionsState, writeAiConnections, type AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { SAVED_UNCONFIRMED } from '@/lib/aiApps/teamToolsSwitch';
+import { PROVIDER_SHORT_NAMES } from '@/lib/mcp/account/messages';
 import type { OrgSettingsFeatureView } from '@/lib/org-settings-access';
 
 const FEATURES: OrgSettingsFeatureView = {
@@ -43,7 +45,7 @@ const FEATURES: OrgSettingsFeatureView = {
 const ON: AiConnectionsState = { enabled: true, planAllows: true, changedBy: 'Casey Can', changedAt: '2026-12-20T14:55:16.976703+00:00' };
 const OFF: AiConnectionsState = { enabled: false, planAllows: true, changedBy: 'Morgan Moved', changedAt: '2026-12-21T09:00:00Z' };
 const TITLE = 'Allow AI app connections';
-const LINE = 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.';
+const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.';
 const SAVING = 'Saving…';
 const NOT_SAVED = 'The change was not saved. Try again.';
 
@@ -80,6 +82,26 @@ describe('the card', () => {
     expect(screen.getByTestId('ai-connections-last-change').textContent).toBe('Last changed by Casey Can on Dec 20, 2026.');
   });
 
+  it('the switch is in the header row with the title; the line and who changed it are below that row', () => {
+    render(<AiConnectionsCard initial={ON} />);
+    const row = screen.getByTestId('ai-connections-header-row');
+    expect(row).toContainElement(screen.getByRole('heading', { name: TITLE }));
+    expect(row).toContainElement(theSwitch());
+    expect(row).not.toContainElement(screen.getByText(LINE));
+    expect(row).not.toContainElement(screen.getByTestId('ai-connections-last-change'));
+  });
+
+  it('the line names the AI apps from the list: a third one appears without editing the sentence', () => {
+    const names = PROVIDER_SHORT_NAMES as Record<string, string>;
+    names.third = 'Third App';
+    try {
+      render(<AiConnectionsCard initial={ON} />);
+      expect(screen.getByText(LINE.replace('(Claude, ChatGPT)', '(Claude, ChatGPT, Third App)'))).toBeInTheDocument();
+    } finally {
+      delete names.third;
+    }
+  });
+
   it('nobody changed it yet: no last-change line', () => {
     render(<AiConnectionsCard initial={{ ...ON, changedBy: null, changedAt: null }} />);
     expect(theSwitch()).toBeEnabled();
@@ -89,7 +111,7 @@ describe('the card', () => {
   it('no state from the page: no card, nothing said', async () => {
     render(<OrgSettingsClient features={FEATURES} />);
     await screen.findByText('Manage your organization settings');
-    expect(screen.queryByTestId('ai-connections-card')).toBeNull();
+    expect(screen.queryByTestId('ai-disconnect-part')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -97,16 +119,82 @@ describe('the card', () => {
     mockImpersonating = true;
     render(<OrgSettingsClient features={FEATURES} aiConnections={OFF} />);
     await screen.findByText('Read-only during support session');
-    expect(screen.queryByTestId('ai-connections-card')).toBeNull();
+    expect(screen.queryByTestId('ai-disconnect-part')).toBeNull();
     const { container } = render(<AiConnectionsCard initial={OFF} />);
     expect(container).toBeEmptyDOMElement();
   });
 });
 
+describe('the note on the AI team tools card', () => {
+  const NOTE = 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.';
+  const TEAM = { enabled: true, planAllows: true, changedBy: null, changedAt: null };
+  const teamSwitch = () => screen.getByTestId('ai-team-tools-switch');
+
+  it('shown while connections are off; the team switch stays changeable', async () => {
+    render(<OrgSettingsClient features={FEATURES} aiConnections={OFF} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    expect(teamSwitch()).toBeEnabled();
+  });
+
+  it.each([
+    ['on', ON],
+    ['on, outside the plan (no switch)', { ...ON, planAllows: false }],
+    ['unknown', null],
+  ])('not shown when connections are %s', async (_w, connections) => {
+    render(<OrgSettingsClient features={FEATURES} aiConnections={connections} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    expect(await screen.findByTestId('ai-team-tools-switch')).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  /** Turns the master switch off on the page, with the team card next to it, and waits for the answer's message. */
+  async function turnOffOnThePage(answer: unknown, connections: AiConnectionsState = ON) {
+    mockSet.mockResolvedValue(answer);
+    render(<OrgSettingsClient features={FEATURES} aiConnections={connections} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    await screen.findByTestId('ai-team-tools-switch');
+    await userEvent.click(theSwitch());
+    await userEvent.click(confirmButton());
+    return screen.findByRole('alert');
+  }
+
+  it.each([
+    ['not saved', { ok: false, error: 'failed' }],
+    ['refused for the plan, the switch read back as on', { ok: false, error: 'not_in_plan', state: { ...ON, planAllows: false } }],
+  ])('a turn-off that was %s: no note', async (_w, answer) => {
+    await turnOffOnThePage(answer);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('refused for the plan but the switch read back as already off: the note appears', async () => {
+    await turnOffOnThePage({ ok: false, error: 'not_in_plan', state: { ...OFF, planAllows: false } });
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('a brokerage that never changed the switch still sees that the change was not saved', async () => {
+    const alert = await turnOffOnThePage({ ok: false, error: 'failed' }, { ...ON, changedBy: null, changedAt: null });
+    expect(alert).toHaveTextContent(NOT_SAVED);
+  });
+
+  it('appears when connections are turned off on the page, and goes when they are turned back on', async () => {
+    mockSet.mockResolvedValueOnce({ ok: true, state: OFF }).mockResolvedValueOnce({ ok: true, state: ON });
+    render(<OrgSettingsClient features={FEATURES} aiConnections={ON} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    await screen.findByTestId('ai-team-tools-switch');
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await userEvent.click(theSwitch());
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await userEvent.click(confirmButton());
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    await userEvent.click(theSwitch());
+    await waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
+  });
+});
+
 describe('the plan', () => {
-  it('not included and on: no card', () => {
-    const { container } = render(<AiConnectionsCard initial={{ ...ON, planAllows: false }} />);
-    expect(container).toBeEmptyDOMElement();
+  it('not included and on: a card without the switch, its line and its history', () => {
+    render(<AiConnectionsCard initial={{ ...ON, planAllows: false }} />);
+    expect(screen.queryByTestId('ai-connections-switch')).toBeNull();
+    expect(screen.queryByText(LINE)).toBeNull();
+    expect(screen.queryByTestId('ai-connections-last-change')).toBeNull();
+    expect(screen.getByRole('heading').textContent).toBe('AI app connections');
   });
 
   it('not included and off: the card is there and turns it back on; it stays, on, and cannot be turned off again', async () => {
@@ -124,15 +212,21 @@ describe('the plan', () => {
 });
 
 describe('the question before turning it off', () => {
+  it('the question shows the same sentence as the card', async () => {
+    render(<AiConnectionsCard initial={ON} />);
+    const onCard = screen.getByTestId('ai-connections-header-row').nextElementSibling!.textContent!;
+    expect(onCard).toBe(LINE);
+    await userEvent.click(theSwitch());
+    expect(within(question()!).getByText(onCard)).toBeInTheDocument();
+  });
+
   it('asks first: nothing is sent and the switch stays on until it is confirmed', async () => {
     mockSet.mockResolvedValue({ ok: true, state: OFF });
     render(<AiConnectionsCard initial={ON} />);
     expect(question()).toBeNull();
     await userEvent.click(theSwitch());
     expect(within(question()!).getByText('Turn off AI app connections?')).toBeInTheDocument();
-    expect(question()).toHaveTextContent(
-      'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.',
-    );
+    expect(within(question()!).getByText(LINE)).toBeInTheDocument();
     expect(mockSet).not.toHaveBeenCalled();
     expect(theSwitch()).toHaveAttribute('aria-checked', 'true');
     await userEvent.click(confirmButton());
@@ -319,7 +413,7 @@ describe('the database answers', () => {
   });
 
   // [what, the data, the error]
-  const NO_CARD: Array<[string, unknown, unknown]> = [
+  const NO_SWITCH: Array<[string, unknown, unknown]> = [
     ['the function is missing', null, { code: 'PGRST202', message: 'Could not find the function' }],
     ['a failure', null, { code: 'XX000', message: 'boom' }],
     ['the getter of migration 20270101100000 (no plan_allows)', PHASE_1, null],
@@ -332,13 +426,13 @@ describe('the database answers', () => {
     ['a person that is not an id', { ...ANSWER, updated_by: 'Casey' }, null],
     ['no answer', null, null],
   ];
-  it.each(NO_CARD)('%s: no state, so no card and no message', async (_w, data, error) => {
+  it.each(NO_SWITCH)('%s: no state, so no switch and no message', async (_w, data, error) => {
     expect(error === null ? parseConnectionsAnswer(data) : null).toBeNull();
     const state = await readAiConnectionsState({ rpc: async () => ({ data, error }) }, 'org-1');
     expect(state).toBeNull();
     render(<OrgSettingsClient features={FEATURES} aiConnections={state} />);
     await screen.findByText('Manage your organization settings');
-    expect(screen.queryByTestId('ai-connections-card')).toBeNull();
+    expect(screen.queryByTestId('ai-connections-switch')).toBeNull();
     expect(screen.queryByRole('switch', { name: TITLE })).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });

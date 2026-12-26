@@ -8,11 +8,15 @@
  * The entries BOTH-*, APPS-* and REFUSED-* (BACKLOG-4276, one connection with personal and team access) were
  * approved by the owner on 2026-12-24 (pm_comments 9691adf8).
  * The BACKLOG-4293 phase 5 entries (G-*: the groups screens): all approved on 2026-12-25.
- * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and five BACKLOG-4297 entries (CONN-S1, CONN-S2, CONN-R1,
- * CONN-R2, CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
- * 3eea3b15). CONN-P1 (pm_comments 76adb553) and CONN-S3, CONN-S4, CONN-S5 (pm_comments fa0131a1) were approved by the
- * lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276). So was CONN-S6 (pm_comments
- * 6eec0ea9).
+ * The BACKLOG-4295 entries (DEALS-*: the My deals pages) and four BACKLOG-4297 entries (CONN-S1, CONN-R1, CONN-R2,
+ * CONN-D1: the brokerage switch for AI app connections) were approved by the owner on 2026-12-25 (pm_comments
+ * 3eea3b15). CONN-P1 (pm_comments 76adb553), CONN-S3 and CONN-S5 (pm_comments fa0131a1) and CONN-S6 (pm_comments
+ * 6eec0ea9) were approved by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+ * CONN-S2 and TEAM-S1 were reworded and approved under the owner's wording delegation on 2026-12-26 (pm_comments
+ * 0e195738), and so was CONN-S7 (pm_comments 5d9aa9fe). CONN-S2's last sentence came from the SR review (pm_comments
+ * 50d3a3ff). CONN-S4 is retired.
+ * The BACKLOG-4305 entries (CONN-X*: ending every AI app connection of the brokerage) were approved by the lane under the same
+ * delegation on 2026-12-26 (pm_comments 705225e1).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -171,11 +175,12 @@ export const PENDING_WORDING: {
   readonly deals_messages_hidden: PendingText;
   readonly deals_unknown_sender: PendingText;
   readonly deals_unknown_date: PendingText;
-  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, S2, R1, R2, D1 approved by the
-  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553), CONN-S3, S4, S5 (pm_comments fa0131a1) and CONN-S6
-  // (pm_comments 6eec0ea9) by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
+  // BACKLOG-4297: the brokerage switch for AI app connections (master switch). CONN-S1, R1, R2, D1 approved by the
+  // owner (pm_comments 3eea3b15); CONN-P1 (pm_comments 76adb553), CONN-S3, S5 (pm_comments fa0131a1) and CONN-S6
+  // (pm_comments 6eec0ea9) by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276);
+  // CONN-S2 (pm_comments 0e195738) and CONN-S7 (pm_comments 5d9aa9fe) under that delegation on 2026-12-26.
   // Served today: CONN-R1 to the AI app, CONN-R2 on the approval page, CONN-D1 and CONN-P1 on the AI apps page and the
-  // My Account card, CONN-S1 to CONN-S6 on the organization settings card.
+  // My Account card, CONN-S1 to CONN-S3 and CONN-S5 to CONN-S7 on the organization settings card.
   readonly ai_conn_switch_title: PendingText;
   readonly ai_conn_switch_line: PendingText;
   readonly ai_conn_refused_tool: PendingText;
@@ -183,10 +188,26 @@ export const PENDING_WORDING: {
   readonly ai_conn_desktop_off: PendingText;
   readonly ai_conn_apps_empty_off: PendingText;
   readonly ai_conn_switch_off_title: PendingText;
-  readonly ai_conn_switch_off_line: PendingText;
   readonly ai_conn_switch_off_confirm: PendingText;
   readonly ai_conn_switch_not_in_plan: PendingText;
-  // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
+  readonly ai_conn_team_tools_note: PendingText;
+  // BACKLOG-4305: ending every AI app connection of the brokerage, the last part of the same card. Approved by the lane
+  // under the owner's delegation of wording on 2026-12-26 (pm_comments 705225e1)
+  readonly ai_disc_title: PendingText;
+  readonly ai_disc_line: PendingText;
+  readonly ai_disc_line_off: PendingText;
+  readonly ai_disc_button: PendingText;
+  readonly ai_disc_ask_title: PendingText;
+  readonly ai_disc_ask_line: PendingText;
+  readonly ai_disc_ask_line_off: PendingText;
+  readonly ai_disc_ask_confirm: PendingText;
+  readonly ai_disc_done: PendingText;
+  readonly ai_disc_done_one_person: PendingText;
+  readonly ai_disc_done_none: PendingText;
+  readonly ai_disc_not_done: PendingText;
+  readonly ai_disc_rate_limited: PendingText;
+  readonly ai_disc_unconfirmed: PendingText;
+  // BACKLOG-4293 phase 5: the groups screens (Users). Approved by the owner on 2026-12-25
   readonly groups_title: PendingText;
   readonly groups_line: PendingText;
   readonly groups_empty: PendingText;
@@ -226,6 +247,19 @@ export const PENDING_WORDING: {
   readonly groups_filter_label: PendingText;
   readonly groups_part_label: PendingText;
   readonly groups_err_changed: PendingText;
+  readonly groups_sections: PendingText;
+  readonly groups_remove: PendingText;
+  readonly groups_reviewer_reason: PendingText;
+  // BACKLOG-4297: the e-mail about a change of the AI app connections switch, approved on 2026-12-25 (pm_comments b4b63fdd); CONN-E7 and CONN-E8 on 2026-12-26 (pm_comments 72f2f0ca)
+  readonly switch_email_subject_off: PendingText;
+  readonly switch_email_subject_on: PendingText;
+  readonly switch_email_off: PendingText;
+  readonly switch_email_on: PendingText;
+  readonly switch_email_off_no_name: PendingText;
+  readonly switch_email_on_no_name: PendingText;
+  readonly switch_email_off_means: PendingText;
+  readonly switch_email_on_means: PendingText;
+  readonly switch_email_unexpected: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -511,10 +545,11 @@ export const PENDING_WORDING: {
     text: 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.',
     approved: true,
   },
+  // The title was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738).
   ai_team_switch_title: {
     id: 'TEAM-S1',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (the card title and the switch label; organization settings, admins only)',
-    text: 'AI Tools connected',
+    text: 'AI tools for brokers and admins',
     approved: true,
   },
   ai_team_switch_line: {
@@ -1054,18 +1089,20 @@ export const PENDING_WORDING: {
     text: 'Unknown date',
     approved: true,
   },
-  // BACKLOG-4297: CONN-S1, S2, R1, R2, D1 were approved by the owner on 2026-12-25 (pm_comments 3eea3b15); CONN-P1,
-  // S3, S4 and S5 have their own lines. Each is served where `servedAt` says.
+  // BACKLOG-4297: CONN-S1, R1, R2, D1 were approved by the owner on 2026-12-25 (pm_comments 3eea3b15); CONN-S2, P1,
+  // S3, S5, S6 and S7 have their own lines. Each is served where `servedAt` says.
   ai_conn_switch_title: {
     id: 'CONN-S1',
     servedAt: 'components/settings/AiConnectionsCard.tsx; organization settings, admins and IT admins: the card title and the switch label',
     text: 'Allow AI app connections',
     approved: true,
   },
+  // CONN-S2 was reworded and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738).
+  // Last sentence: owner's wording delegation, 2026-12-26; fact from SR review (pm_comments 50d3a3ff).
   ai_conn_switch_line: {
     id: 'CONN-S2',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title',
-    text: 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title and the body of the question before turning the switch off ({list} = the PROVIDER_SHORT_NAMES values of lib/mcp/account/messages.ts, joined with ", ")',
+    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.',
     approved: true,
   },
   ai_conn_refused_tool: {
@@ -1101,12 +1138,7 @@ export const PENDING_WORDING: {
     text: 'Turn off AI app connections?',
     approved: true,
   },
-  ai_conn_switch_off_line: {
-    id: 'CONN-S4',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the question before turning the switch off',
-    text: 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.',
-    approved: true,
-  },
+  // CONN-S4 (the body of that question) is retired: the question shows CONN-S2, one text for both places.
   ai_conn_switch_off_confirm: {
     id: 'CONN-S5',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the confirm button of that question',
@@ -1120,29 +1152,122 @@ export const PENDING_WORDING: {
     text: 'Your plan does not include turning AI app connections off.',
     approved: true,
   },
+  // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 5d9aa9fe)
+  ai_conn_team_tools_note: {
+    id: 'CONN-S7',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx; the note under the line while the AI app connections switch is off',
+    text: 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.',
+    approved: true,
+  },
+  // BACKLOG-4305: CONN-X1 to X10 approved by the lane under the owner's delegation of wording, 2026-12-26 (pm_comments 705225e1)
+  ai_disc_title: {
+    id: 'CONN-X1',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the card title when the card has no switch (outside the plan, or not read)',
+    text: 'AI app connections',
+    approved: true,
+  },
+  ai_disc_line: {
+    id: 'CONN-X2',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the text above the button, the switch on',
+    text: 'End every AI app connection in your brokerage. Each person has to connect and approve again.',
+    approved: true,
+  },
+  ai_disc_line_off: {
+    id: 'CONN-X2-OFF',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the text above the button, the switch off or not read',
+    text: 'End every AI app connection in your brokerage. After AI app connections are turned back on, each person has to connect and approve again.',
+    approved: true,
+  },
+  ai_disc_button: {
+    id: 'CONN-X3',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the button',
+    text: 'Disconnect everyone\'s AI apps',
+    approved: true,
+  },
+  ai_disc_ask_title: {
+    id: 'CONN-X4',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; title of the question before it',
+    text: 'Disconnect everyone\'s AI apps?',
+    approved: true,
+  },
+  ai_disc_ask_line: {
+    id: 'CONN-X5',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the question, the switch on',
+    text: 'Every AI app loses access to Keepr right away for everyone in your brokerage, including for their own deals. To use one again, each person has to connect and approve it again. What the apps already received is not deleted.',
+    approved: true,
+  },
+  ai_disc_ask_line_off: {
+    id: 'CONN-X5-OFF',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the question, the switch off or not read',
+    text: 'Every AI app connection ends for everyone in your brokerage, including for their own deals. After AI app connections are turned back on, each person has to connect and approve again. What the apps already received is not deleted.',
+    approved: true,
+  },
+  ai_disc_ask_confirm: {
+    id: 'CONN-X6',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the confirm button of that question',
+    text: 'Disconnect all',
+    approved: true,
+  },
+  ai_disc_done: {
+    id: 'CONN-X7',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the answer: {n} connections of {m} people ended',
+    text: 'Disconnected {n} AI apps for {m} people.',
+    one: 'Disconnected 1 AI app for 1 person.',
+    approved: true,
+  },
+  ai_disc_done_one_person: {
+    id: 'CONN-X7-ONE',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the answer: {n} connections, more than one, of one person',
+    text: 'Disconnected {n} AI apps for 1 person.',
+    approved: true,
+  },
+  ai_disc_done_none: {
+    id: 'CONN-X8',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; the answer: there was no connection',
+    text: 'No AI apps were connected.',
+    approved: true,
+  },
+  ai_disc_not_done: {
+    id: 'CONN-X9',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; refused, or the database was busy: nothing was ended',
+    text: 'Nothing was disconnected. Try again.',
+    approved: true,
+  },
+  ai_disc_rate_limited: {
+    id: 'CONN-X9-HOUR',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; more than ten uses in an hour: nothing was ended',
+    text: 'This was used too many times in the last hour. Try again later.',
+    approved: true,
+  },
+  ai_disc_unconfirmed: {
+    id: 'CONN-X10',
+    servedAt: 'components/settings/AiDisconnectPart.tsx; any other answer, or none',
+    text: 'Keepr could not confirm this. Reload the page and try again.',
+    approved: true,
+  },
   // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
   // Read through lib/groups/texts.ts. Seen by a brokerage's admins and IT admins only.
   groups_title: {
     id: 'G-1',
-    servedAt: 'lib/groups/texts.ts; Settings: title of the new card, always there',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: title of the card, and the name of the section',
     text: 'Groups',
     approved: true,
   },
   groups_line: {
     id: 'G-2',
-    servedAt: 'lib/groups/texts.ts; Settings: line under the card title',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: line under the card title',
     text: 'Reviewers see the deals submitted by people in their groups. Admins see all deals.',
     approved: true,
   },
   groups_empty: {
     id: 'G-3',
-    servedAt: 'lib/groups/texts.ts; Settings: when the brokerage has no active group, above any archived ones',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: when the brokerage has no active group, above any archived ones',
     text: 'There are no active groups. Brokers see the deals of every agent.',
     approved: true,
   },
   groups_add: {
     id: 'G-4',
-    servedAt: 'lib/groups/texts.ts; Settings: button on the card, and the title of the window it opens',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: button on the card, and the title of the window it opens',
     text: 'Add group',
     approved: true,
   },
@@ -1184,21 +1309,21 @@ export const PENDING_WORDING: {
   },
   groups_agent_count: {
     id: 'G-11',
-    servedAt: 'lib/groups/texts.ts; Settings: under each group name. For one: "1 agent"',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: under each group name. For one: "1 agent"',
     text: '{n} agents',
     one: '1 agent',
     approved: true,
   },
   groups_reviewers: {
     id: 'G-12',
-    servedAt: 'lib/groups/texts.ts; Settings: beside each group. For one: "Reviewer: {name}". Three names, then "+2 more"',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: beside each group. For one: "Reviewer: {name}". Three names, then "+2 more"',
     text: 'Reviewers: {names}',
     one: 'Reviewer: {name}',
     approved: true,
   },
   groups_no_reviewer: {
     id: 'G-13',
-    servedAt: 'lib/groups/texts.ts; Settings: beside a group that has no reviewer',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: beside a group that has no reviewer',
     text: 'No reviewer yet',
     approved: true,
   },
@@ -1337,7 +1462,7 @@ export const PENDING_WORDING: {
   },
   groups_load_failed: {
     id: 'G-36',
-    servedAt: 'lib/groups/texts.ts; Settings: inside the card. Users: above the list, and the Group column stays away',
+    servedAt: 'lib/groups/texts.ts; Users, Groups section: inside the card. Users section: above the list, and the Group column stays away',
     text: 'Groups could not be loaded.',
     approved: true,
   },
@@ -1358,6 +1483,82 @@ export const PENDING_WORDING: {
     id: 'G-39',
     servedAt: 'lib/groups/texts.ts; group windows: someone else changed the group while the window was open (nothing is overwritten)',
     text: 'Someone changed this group while you were editing. Close this window and open it again.',
+    approved: true,
+  },
+  // G-40: approved by the lane on 2026-12-26 (tracker row a3f00152).
+  groups_sections: {
+    id: 'G-40',
+    servedAt: 'lib/groups/texts.ts; Users: name of the Users / Groups switch (screen reader only)',
+    text: 'Users and groups',
+    approved: true,
+  },
+  // G-41 and G-42: approved by the lane on 2026-12-26 (tracker row a3f00152).
+  groups_remove: {
+    id: 'G-41',
+    servedAt: 'lib/groups/texts.ts; group windows: last item of the menu on a row',
+    text: 'Remove from group',
+    approved: true,
+  },
+  groups_reviewer_reason: {
+    id: 'G-42',
+    servedAt: 'lib/groups/texts.ts; group windows: under the greyed-out Reviewer in the menu of someone who is no broker or admin',
+    text: 'Only a broker or an admin can be a reviewer.',
+    approved: true,
+  },
+  // BACKLOG-4297: the e-mail to a brokerage's admins and IT admins when the AI app connections switch changes. Approved on 2026-12-25 by the lane under the owner's delegation (pm_comments b4b63fdd), except CONN-E7 and CONN-E8, see their line.
+  switch_email_subject_off: {
+    id: 'CONN-E1',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the subject, connections turned off',
+    text: 'AI app connections were turned off for your brokerage',
+    approved: true,
+  },
+  switch_email_subject_on: {
+    id: 'CONN-E2',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the subject, connections turned on',
+    text: 'AI app connections were turned on for your brokerage',
+    approved: true,
+  },
+  switch_email_off: {
+    id: 'CONN-E3',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned off',
+    text: 'On {when}, {name} turned off AI app connections for {brokerage}.',
+    approved: true,
+  },
+  switch_email_on: {
+    id: 'CONN-E4',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned on',
+    text: 'On {when}, {name} turned on AI app connections for {brokerage}.',
+    approved: true,
+  },
+  switch_email_off_no_name: {
+    id: 'CONN-E5',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned off by a person whose account no longer exists',
+    text: 'On {when}, AI app connections were turned off for {brokerage}.',
+    approved: true,
+  },
+  switch_email_on_no_name: {
+    id: 'CONN-E6',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the first line, turned on by a person whose account no longer exists',
+    text: 'On {when}, AI app connections were turned on for {brokerage}.',
+    approved: true,
+  },
+  // CONN-E7 and CONN-E8 were reworded and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 72f2f0ca): the facts and the order of CONN-S2.
+  switch_email_off_means: {
+    id: 'CONN-E7',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned off',
+    text: 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.',
+    approved: true,
+  },
+  switch_email_on_means: {
+    id: 'CONN-E8',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned on',
+    text: 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again. An app that was not used for 30 days may have to be connected again.',
+    approved: true,
+  },
+  switch_email_unexpected: {
+    id: 'CONN-E9',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the last line, both ways',
+    text: 'If you did not expect this, ask your other admins, and contact support if none of them made this change.',
     approved: true,
   },
 };

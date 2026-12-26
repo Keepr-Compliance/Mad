@@ -111,11 +111,13 @@ LIST_READER = 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timest
 GET_READER = 'public._mcp_r_get_message(uuid,integer,boolean)'
 assert DEP_PINS[LIST_READER] == '36065e57b3f93b6ec34372cc09ebf766', DEP_PINS[LIST_READER]
 assert DEP_PINS[GET_READER] == '1e8c464d936c49fd88cdeba720f87aa2', DEP_PINS[GET_READER]
-# no migration at or after V writes a dependency or a web_ function (another lane would have to re-pin)
+# no migration at or after V writes a dependency or a web_ function (another lane would have to re-pin), except the two
+# message readers in BACKLOG-4294 phase 2: same signature, owner and answer keys, and this kit is valid only before it
+LATER = {('20270108100000', '_mcp_r_list_deal_messages'), ('20270108100000', '_mcp_r_get_message')}
 for _f in sorted(os.listdir(MIGDIR)):
     if _f.endswith('.sql') and _f[:14] > V:
         for _fn in list(DEPS.values()) + ['web_list_deals', 'web_get_deal', 'web_list_deal_messages', 'web_get_message']:
-            assert f'FUNCTION public.{_fn}(' not in open(os.path.join(MIGDIR, _f), encoding='utf-8').read(), (_f, _fn)
+            assert (_f[:14], _fn) in LATER or f'FUNCTION public.{_fn}(' not in open(os.path.join(MIGDIR, _f), encoding='utf-8').read(), (_f, _fn)
 
 # ------------------------------------------------------------------------------------------------ the four wrappers
 UUID_RE = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"

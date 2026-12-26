@@ -403,7 +403,7 @@ const REFUSED_PAGES: Record<string, PageEntry> = {
     refused: { redirect: '/dashboard' },
   },
   'app/dashboard/users/page.tsx': {
-    invoke: async () => (await import('@/app/dashboard/users/page')).default(),
+    invoke: async () => (await import('@/app/dashboard/users/page')).default({}),
     refused: { redirect: '/dashboard' },
   },
   'app/dashboard/users/[id]/page.tsx': {
@@ -715,6 +715,7 @@ const REFUSED_ACTIONS: Record<string, ActionEntry> = {
   'lib/actions/domainCapture.ts#cancelCapture': act(() => import('@/lib/actions/domainCapture'), 'cancelCapture', '00000000-0000-4000-8000-000000003962'), // pii-allow-uuid: invented fixture id
   // BACKLOG-4276 PR-4: the brokerage switch for AI team tools; admin of the brokerage only, refused before any rpc.
   'lib/actions/aiConnections.ts#setAiConnectionsEnabled': act(() => import('@/lib/actions/aiConnections'), 'setAiConnectionsEnabled', true),
+  'lib/actions/aiConnections.ts#disconnectOrgAiApps': act(() => import('@/lib/actions/aiConnections'), 'disconnectOrgAiApps'),
   'lib/actions/aiTeamTools.ts#setAiTeamToolsEnabled': act(() => import('@/lib/actions/aiTeamTools'), 'setAiTeamToolsEnabled', true),
   // BACKLOG-4293 phase 5: the groups screens; admin and IT admin only, organization from the server
   'lib/actions/organizationGroups.ts#createGroup': act(organizationGroups, 'createGroup', 'Audit group', [{ userId: FIXTURE_USER_ID, part: 'agent' }]),
@@ -859,6 +860,8 @@ const REFUSALS: Record<string, Outcome | Record<Persona, Outcome>> = {
   'lib/actions/scim.ts#updateJitStatus': NOT_AUTHORIZED_THROW,
   'lib/actions/scim.ts#listScimSyncLogs': NOT_AUTHORIZED_THROW,
   'lib/actions/aiConnections.ts#setAiConnectionsEnabled': { returned: { ok: false, error: 'not_allowed' } },
+  // answers every refusal alike, without saying which
+  'lib/actions/aiConnections.ts#disconnectOrgAiApps': { returned: { ok: false, error: 'not_done' } },
   'lib/actions/aiTeamTools.ts#setAiTeamToolsEnabled': { returned: { ok: false, error: 'not_allowed' } },
   'lib/actions/organizationGroups.ts#createGroup': { returned: { ok: false, error: 'not_allowed' } },
   'lib/actions/organizationGroups.ts#findCreatedGroup': { returned: { ok: false, error: 'not_allowed' } },
@@ -1027,6 +1030,9 @@ const KNOWN_ROUTE_HANDLERS = [
   // BACKLOG-4263 K9: GET only, CRON_SECRET bearer (isAuthorizedCronRequest); no session, no
   // request-supplied ids. Notices come from cloud_computer_move_notice_claim; the answer is counts only.
   'app/api/cron/cloud-notices/route.ts',
+  // BACKLOG-4297: GET only, CRON_SECRET bearer (isAuthorizedCronRequest); no session, no
+  // request-supplied ids. Notices come from org_ai_connection_notice_claim; the answer is counts only.
+  'app/api/cron/ai-connection-notices/route.ts',
   // BACKLOG-4237: POST only; MCP_ENABLED, Origin and a Bearer token with a client_id
   // claim are checked first; one tool that reads no user data.
   'app/api/mcp/route.ts',
@@ -1280,7 +1286,7 @@ describe('discovery can see what it claims to see', () => {
     ).toEqual(['app/api/download/route.ts', 'app/auth/callback/route.tsx']);
     const handlers = discoverRouteHandlers();
     expect(handlers).toContain('app/setup/consent/callback/route.ts');
-    expect(handlers.length).toBe(39); // base 28; BACKLOG-4274: + desktop/revoke-other-sessions; BACKLOG-4238: + oauth/authorize, oauth/token; + oauth/metadata, oauth/register; BACKLOG-4237: + mcp, mcp/resource-metadata; BACKLOG-3962: + cron/domain-recheck, cron/domain-capture-switch; BACKLOG-3851 PR-2c: + email/seat-limit-reached; BACKLOG-4027: + email/last-admin-kept; BACKLOG-3863: + billing/plan-summary; BACKLOG-3676: + billing/agent-prices, payments/subscription-session; BACKLOG-4263: + cron/ai-app-notices; BACKLOG-4263 K9: + cron/cloud-notices
+    expect(handlers.length).toBe(40); // base 28; BACKLOG-4274: + desktop/revoke-other-sessions; BACKLOG-4238: + oauth/authorize, oauth/token; + oauth/metadata, oauth/register; BACKLOG-4237: + mcp, mcp/resource-metadata; BACKLOG-3962: + cron/domain-recheck, cron/domain-capture-switch; BACKLOG-3851 PR-2c: + email/seat-limit-reached; BACKLOG-4027: + email/last-admin-kept; BACKLOG-3863: + billing/plan-summary; BACKLOG-3676: + billing/agent-prices, payments/subscription-session; BACKLOG-4263: + cron/ai-app-notices; BACKLOG-4263 K9: + cron/cloud-notices; BACKLOG-4297: + cron/ai-connection-notices
   });
 
   it('recognises both directive quote styles, every export form, and function-level directives', () => {
@@ -1300,7 +1306,7 @@ describe('discovery can see what it claims to see', () => {
     const actions = discoverServerActions();
     expect(actions).toContain('lib/actions/bulkUpdateRole.ts#bulkUpdateRole');
     expect(actions).toContain('lib/actions/scim.ts#listScimSyncLogs');
-    expect(actions.length).toBe(78); // base 58; BACKLOG-4297: + setAiConnectionsEnabled; BACKLOG-4293 phase 5: + createGroup, findCreatedGroup, saveGroup, archiveGroup, savePersonGroups; BACKLOG-4276 PR-4: + setAiTeamToolsEnabled; BACKLOG-4238: + approveAiApp, denyAiApp, disconnectAiApp, disconnectAllAiApps; BACKLOG-3962 PR4a: + setBlockSoloSignups, desktopJitJoin; BACKLOG-3962 join now: + joinNowSelf; BACKLOG-3962 PR3a: + startCapture, cancelCapture, optOutSelf; BACKLOG-3962: + createDomainClaim, checkDomainClaim, withdrawDomainClaim; BACKLOG-3854: + addSeats, openBrokerageBillingPortal; BACKLOG-4019: + setAutoRenew; BACKLOG-4007 People v2: + invitePerson, getMyPhone, setMyPhone, - setOrgBillingLogin; BACKLOG-4007 PR-4: + 4 People actions; BACKLOG-4007 PR-3: + completeBillingSetup, askAboutPrice; BACKLOG-3991: + setMemberName, syncDesktopIdpNames; BACKLOG-3851: + setMemberLicense; BACKLOG-3607: + removeChecklistAtReview, restoreChecklistAtReview; BACKLOG-3847: + 4 Agent plan actions; BACKLOG-3848: + endAgentPlanNow, startCardUpdate, confirmCardUpdate, updateBillingContact
+    expect(actions.length).toBe(79); // base 58; BACKLOG-4305: + disconnectOrgAiApps; BACKLOG-4297: + setAiConnectionsEnabled; BACKLOG-4293 phase 5: + createGroup, findCreatedGroup, saveGroup, archiveGroup, savePersonGroups; BACKLOG-4276 PR-4: + setAiTeamToolsEnabled; BACKLOG-4238: + approveAiApp, denyAiApp, disconnectAiApp, disconnectAllAiApps; BACKLOG-3962 PR4a: + setBlockSoloSignups, desktopJitJoin; BACKLOG-3962 join now: + joinNowSelf; BACKLOG-3962 PR3a: + startCapture, cancelCapture, optOutSelf; BACKLOG-3962: + createDomainClaim, checkDomainClaim, withdrawDomainClaim; BACKLOG-3854: + addSeats, openBrokerageBillingPortal; BACKLOG-4019: + setAutoRenew; BACKLOG-4007 People v2: + invitePerson, getMyPhone, setMyPhone, - setOrgBillingLogin; BACKLOG-4007 PR-4: + 4 People actions; BACKLOG-4007 PR-3: + completeBillingSetup, askAboutPrice; BACKLOG-3991: + setMemberName, syncDesktopIdpNames; BACKLOG-3851: + setMemberLicense; BACKLOG-3607: + removeChecklistAtReview, restoreChecklistAtReview; BACKLOG-3847: + 4 Agent plan actions; BACKLOG-3848: + endAgentPlanNow, startCardUpdate, confirmCardUpdate, updateBillingContact
   });
 });
 

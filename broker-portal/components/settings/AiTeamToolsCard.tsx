@@ -17,7 +17,7 @@
  */
 
 import { useState } from 'react';
-import { Card, CardContent, CardHeader } from '@keepr/design-system';
+import { Alert, Card, CardContent, CardHeader } from '@keepr/design-system';
 import { useImpersonation } from '@/components/providers/ImpersonationProvider';
 import { setAiTeamToolsEnabled } from '@/lib/actions/aiTeamTools';
 import { SWITCH_TEXT } from '@/lib/aiApps/switchTexts';
@@ -26,6 +26,7 @@ import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const TITLE = PENDING_WORDING.ai_team_switch_title.text;
 const LINE = PENDING_WORDING.ai_team_switch_line.text;
+const CONNECTIONS_OFF_NOTE = PENDING_WORDING.ai_conn_team_tools_note.text;
 const { lastChange: LAST_CHANGE, unconfirmed: UNCONFIRMED, failed: FAILED, saving: SAVING } = SWITCH_TEXT;
 
 /** Date only, in UTC, so the server render and the browser render match. */
@@ -33,7 +34,16 @@ function formatDay(at: string): string {
   return new Date(at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-export function AiTeamToolsCard({ initial, canChange = false }: { initial: AiTeamToolsState; canChange?: boolean }) {
+export function AiTeamToolsCard({
+  initial,
+  canChange = false,
+  connectionsOff = false,
+}: {
+  initial: AiTeamToolsState;
+  canChange?: boolean;
+  /** True only when the AI app connections switch is known to be off. Shows a note; changes nothing else. */
+  connectionsOff?: boolean;
+}) {
   const { isImpersonating } = useImpersonation();
   const [state, setState] = useState<AiTeamToolsState>(initial);
   const [saving, setSaving] = useState(false);
@@ -60,27 +70,16 @@ export function AiTeamToolsCard({ initial, canChange = false }: { initial: AiTea
     }
   }
 
+  const hasBody = Boolean((state.changedBy && state.changedAt) || failed);
+
   return (
     <Card padding="none" data-testid="ai-team-tools-card">
-      <CardHeader>
-        <h2 className="text-lg font-semibold text-gray-900">{TITLE}</h2>
-        <p className="mt-1 text-sm text-gray-500">{LINE}</p>
-      </CardHeader>
-      <CardContent>
-        <div className="flex items-center justify-between gap-4">
-          <div className="space-y-1">
-            {state.changedBy && state.changedAt && (
-              <p className="text-sm text-gray-700" data-testid="ai-team-tools-last-change">
-                {LAST_CHANGE.replace('{who}', state.changedBy).replace('{when}', formatDay(state.changedAt))}
-              </p>
-            )}
-            {failed && (
-              <p className="text-sm text-red-600" role="alert">
-                {failed === 'unconfirmed' ? UNCONFIRMED : FAILED}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
+      {/* w-full: the header row spans the card whatever the length of the line under it. With nothing under the
+          header there is no body, and no divider. */}
+      <CardHeader className={hasBody ? '[&>div]:w-full' : 'border-b-0 [&>div]:w-full'}>
+        <div className="flex items-center justify-between gap-4" data-testid="ai-team-tools-header-row">
+          <h2 className="min-w-0 text-lg font-semibold text-gray-900">{TITLE}</h2>
+          <div className="flex flex-shrink-0 items-center gap-2">
             {/* Always mounted, so screen readers announce the text when it appears. */}
             <span className="text-sm text-gray-500" aria-live="polite" data-testid="ai-team-tools-saving">
               {saving ? SAVING : ''}
@@ -107,7 +106,29 @@ export function AiTeamToolsCard({ initial, canChange = false }: { initial: AiTea
             </button>
           </div>
         </div>
-      </CardContent>
+        <p className="mt-1 text-sm text-gray-500">{LINE}</p>
+        {connectionsOff && (
+          <Alert variant="info" className="mt-3">
+            {CONNECTIONS_OFF_NOTE}
+          </Alert>
+        )}
+      </CardHeader>
+      {hasBody && (
+        <CardContent>
+          <div className="space-y-1">
+            {state.changedBy && state.changedAt && (
+              <p className="text-sm text-gray-700" data-testid="ai-team-tools-last-change">
+                {LAST_CHANGE.replace('{who}', state.changedBy).replace('{when}', formatDay(state.changedAt))}
+              </p>
+            )}
+            {failed && (
+              <p className="text-sm text-red-600" role="alert">
+                {failed === 'unconfirmed' ? UNCONFIRMED : FAILED}
+              </p>
+            )}
+          </div>
+        </CardContent>
+      )}
     </Card>
   );
 }

@@ -83,7 +83,7 @@ beforeEach(() => {
 describe('a solo user (personal organization only, role agent)', () => {
   it('is sent to /dashboard from /dashboard/users', async () => {
     setup([personalMembership()]);
-    await expect(outcome(() => UsersPage())).resolves.toBe(`${REDIRECT}/dashboard`);
+    await expect(outcome(() => UsersPage({}))).resolves.toBe(`${REDIRECT}/dashboard`);
   });
 
   it('is sent to /dashboard from /dashboard/users/[id]', async () => {
@@ -97,7 +97,7 @@ describe('a solo user (personal organization only, role agent)', () => {
 describe('positive control: a brokerage admin passes the same gates', () => {
   it('renders /dashboard/users', async () => {
     setup([brokerageMembership('admin')]);
-    await expect(outcome(() => UsersPage())).resolves.toBe('rendered');
+    await expect(outcome(() => UsersPage({}))).resolves.toBe('rendered');
   });
 
   it('gets past the /dashboard/users/[id] gate (404 for a member that does not exist)', async () => {

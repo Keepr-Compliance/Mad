@@ -3,11 +3,10 @@
 /**
  * Add group / Edit group (BACKLOG-4293 phase 5).
  *
- * Composed from the parts of the People card's "Edit office contacts" window
- * (@keepr/ui OrgPeoplePanel, which does not export it): kit Dialog, a bordered
- * list with a remove button per person, and one Dropdown to add a person (a
- * bottom sheet on a phone). A broker or an admin also gets an Agent / Reviewer
- * choice; an agent does not.
+ * The people are the kit's AccessList, as in the Share dialog: one button per
+ * person whose menu holds Agent, Reviewer and the removal. For an agent
+ * Reviewer is greyed out with the reason. AccessListAdd adds a person (a bottom
+ * sheet on a phone). Menu and list change only this window; Save sends it.
  *
  * The window keeps the group as it was when it opened and sends that with a
  * save, so the server can tell when someone else changed the group meanwhile.
@@ -21,9 +20,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X } from 'lucide-react';
-import { Alert, Badge, FieldError, Input, Label, Select, type BadgeHue } from '@keepr/design-system';
+import { Alert, Badge, FieldError, Input, Label, type BadgeHue } from '@keepr/design-system';
 import {
+  AccessList,
+  AccessListAdd,
+  AccessMenuLayer,
   Button,
   ConfirmationDialog,
   Dialog,
@@ -32,15 +33,16 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Dropdown,
+  useAccessMenuHost,
 } from '@keepr/ui';
+import { groupPartChoices } from './groupPartChoices';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { archiveGroup, createGroup, findCreatedGroup, saveGroup, type GroupChoice, type GroupResult, type GroupSnapshot } from '@/lib/actions/organizationGroups';
 import { MAX_GROUP_PEOPLE, canBeReviewer, canJoinGroup, partOf, type BrokerageGroup, type GroupPart, type GroupPerson } from '@/lib/groups/model';
 import { EARLIER_SAVED, GROUP_TEXT, archiveTitleText, groupErrorText, nameErrorText, partLabelText } from '@/lib/groups/texts';
 import { ROLE_LABELS, type Role } from '@/lib/types/users';
 
-/** The People card's hues, on the same page. */
+/** The People card's hues. */
 const ROLE_HUES: Record<Role, BadgeHue> = { admin: 'purple', it_admin: 'blue', agent: 'green', broker: 'amber' };
 
 export interface GroupDialogProps {
@@ -68,6 +70,7 @@ const storedAs = (members: GroupSnapshot['members'], sent: GroupChoice[]) =>
 export function GroupDialog({ group, people: peopleNow, liveCount, groupIds, onClose }: GroupDialogProps) {
   const router = useRouter();
   const narrow = useMediaQuery('(max-width: 767px)');
+  const menuHost = useAccessMenuHost();
   /** As the window opened: a refresh that fails must not empty the list under it. */
   const [people] = useState(peopleNow);
   const personOf = (id: string) => people.find((p) => p.userId === id);
@@ -262,103 +265,84 @@ export function GroupDialog({ group, people: peopleNow, liveCount, groupIds, onC
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-w-[520px] bg-white max-md:max-h-[90vh] max-md:overflow-y-auto">
-        <DialogHeader className="pr-8">
-          <DialogTitle className="text-gray-900">{group ? GROUP_TEXT.edit : GROUP_TEXT.add}</DialogTitle>
-          <DialogDescription className="text-gray-500">{GROUP_TEXT.windowLine}</DialogDescription>
-        </DialogHeader>
-        {error ? <Alert variant="error">{error}</Alert> : null}
-        <div>
-          <Label htmlFor="group-name" className="text-gray-900">
-            {GROUP_TEXT.nameLabel}
-          </Label>
-          <Input
-            id="group-name"
-            className="max-md:min-h-11 !text-base md:!text-sm"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            aria-invalid={nameError !== null}
-            aria-describedby={nameError ? 'group-name-error' : undefined}
-          />
-          {nameError ? (
-            <div id="group-name-error" role="alert">
-              <FieldError>{nameError}</FieldError>
-            </div>
-          ) : null}
-        </div>
-        {rows.length > 0 ? (
-          <ul className="max-h-64 divide-y divide-gray-200 overflow-y-auto rounded-lg border border-gray-200" aria-label="People">
-            {rows.map((row) => {
+      {/* The box itself does not scroll: the row menu opens in it, over the body that does. */}
+      <DialogContent ref={menuHost.boxRef} className="max-w-[520px] bg-white max-md:flex max-md:max-h-[90vh] max-md:flex-col">
+        <div className="grid auto-rows-max gap-4 max-md:-m-1 max-md:min-h-0 max-md:overflow-y-auto max-md:p-1" data-slot="group-window-body">
+          <DialogHeader className="pr-8">
+            <DialogTitle className="text-gray-900">{group ? GROUP_TEXT.edit : GROUP_TEXT.add}</DialogTitle>
+            <DialogDescription className="text-gray-500">{GROUP_TEXT.windowLine}</DialogDescription>
+          </DialogHeader>
+          {error ? <Alert variant="error">{error}</Alert> : null}
+          <div>
+            <Label htmlFor="group-name" className="text-gray-900">
+              {GROUP_TEXT.nameLabel}
+            </Label>
+            <Input
+              id="group-name"
+              className="max-md:min-h-11 !text-base md:!text-sm"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              aria-invalid={nameError !== null}
+              aria-describedby={nameError ? 'group-name-error' : undefined}
+            />
+            {nameError ? (
+              <div id="group-name-error" role="alert">
+                <FieldError>{nameError}</FieldError>
+              </div>
+            ) : null}
+          </div>
+          <AccessList<GroupPart>
+            ariaLabel="People"
+            variant="boxed"
+            menuHost={menuHost}
+            fallbackFocusId="group-add-person"
+            layoutKey={`${error !== null}|${nameError !== null}`}
+            disabled={busy}
+            empty={<p className="text-sm italic text-gray-500">No one added</p>}
+            rows={rows.map((row) => {
               const p = personOf(row.userId);
-              const who = p?.name ?? 'Unknown User';
-              return (
-                <li key={row.userId} className="flex items-center gap-3 px-4 py-3 max-md:flex-wrap" data-testid="group-person">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-gray-900">{who}</span>
-                      {p ? <Badge hue={ROLE_HUES[p.role]}>{ROLE_LABELS[p.role]}</Badge> : null}
-                    </div>
-                    <p className="break-all text-xs text-gray-500">{p?.email}</p>
-                  </div>
-                  {canBeReviewer(p?.role) ? (
-                    <div className="w-36 shrink-0 max-md:order-last max-md:w-full">
-                      <Select
-                        className="max-md:min-h-11 !text-base md:!text-sm"
-                        aria-label={partLabelText(who, trimmed)}
-                        value={row.part}
-                        disabled={busy}
-                        onChange={(e) => setPart(row.userId, e.target.value as GroupPart)}
-                      >
-                        <option value="agent">{ROLE_LABELS.agent}</option>
-                        <option value="reviewer">{GROUP_TEXT.reviewer}</option>
-                      </Select>
-                    </div>
-                  ) : null}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${who}`}
-                    disabled={busy}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 max-md:h-11 max-md:w-11"
-                    onClick={() => setRows(rows.filter((r) => r.userId !== row.userId))}
-                  >
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </li>
-              );
+              return {
+                key: row.userId,
+                kind: 'person',
+                name: p?.name ?? 'Unknown User',
+                badge: p ? <Badge hue={ROLE_HUES[p.role]}>{ROLE_LABELS[p.role]}</Badge> : null,
+                detail: p?.email,
+                choices: groupPartChoices(p?.role),
+                value: row.part,
+              };
             })}
-          </ul>
-        ) : (
-          <p className="text-sm italic text-gray-500">No one added</p>
-        )}
-        <div>
-          <Dropdown
-            label="Add a person"
+            menuLabel={(row) => partLabelText(row.name, trimmed)}
+            onChoose={setPart}
+            onRemove={(userId) => setRows(rows.filter((r) => r.userId !== userId))}
+            removeLabel={GROUP_TEXT.remove}
+          />
+          <AccessListAdd
             id="group-add-person"
-            className="max-md:[&_button]:min-h-11"
+            label="Add a person"
             options={options}
-            value={null}
             disabled={busy}
             presentation={narrow ? 'sheet' : 'popover'}
             placeholder="Search by name or email"
             searchPlaceholder="Search name or email"
-            onChange={(userId) => setRows([...rows, { userId, part: canBeReviewer(personOf(userId)?.role) ? 'reviewer' : 'agent' }])}
+            onAdd={(userId) => setRows([...rows, { userId, part: canBeReviewer(personOf(userId)?.role) ? 'reviewer' : 'agent' }])}
+            hint={GROUP_TEXT.notListed}
           />
-          <p className="mt-1 text-xs text-gray-500">{GROUP_TEXT.notListed}</p>
-        </div>
-        {saved === null && liveCount === 0 ? <Alert variant="warning">{GROUP_TEXT.firstNotice}</Alert> : null}
-        <DialogFooter className="sm:items-center">
-          {group ? (
-            <Button variant="secondary" className="max-md:h-11 sm:mr-auto" disabled={busy} onClick={() => setAsking(true)}>
-              {GROUP_TEXT.archive}
+          {saved === null && liveCount === 0 ? <Alert variant="warning">{GROUP_TEXT.firstNotice}</Alert> : null}
+          <DialogFooter className="sm:items-center">
+            {group ? (
+              <Button variant="secondary" className="max-md:h-11 sm:mr-auto" disabled={busy} onClick={() => setAsking(true)}>
+                {GROUP_TEXT.archive}
+              </Button>
+            ) : null}
+            <Button variant="secondary" className="max-md:h-11" disabled={busy} onClick={close}>
+              Cancel
             </Button>
-          ) : null}
-          <Button variant="secondary" className="max-md:h-11" disabled={busy} onClick={close}>
-            Cancel
-          </Button>
-          <Button className="max-md:h-11" disabled={busy || unchanged || unknown} onClick={() => void save()}>
-            {busy ? 'Saving…' : 'Save'}
-          </Button>
-        </DialogFooter>
+            <Button className="max-md:h-11" disabled={busy || unchanged || unknown} onClick={() => void save()}>
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </DialogFooter>
+        </div>
+        <AccessMenuLayer host={menuHost} />
       </DialogContent>
     </Dialog>
   );

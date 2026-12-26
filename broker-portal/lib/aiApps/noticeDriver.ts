@@ -4,7 +4,9 @@
  *
  * Reachability: broker-portal/vercel.json crons (every 5 minutes, production only) ->
  *   app/api/cron/ai-app-notices/route.ts -> drainAiAppConnectNotices (lib/aiApps/connectNotices.ts) -> here;
- *   app/api/cron/cloud-notices/route.ts -> drainCloudNotices (lib/aiApps/cloudNotices.ts) -> here.
+ *   app/api/cron/cloud-notices/route.ts -> drainCloudNotices (lib/aiApps/cloudNotices.ts) -> here;
+ *   app/api/cron/ai-connection-notices/route.ts -> drainAiConnectionNotices (lib/aiApps/switchNotices.ts) -> here,
+ *   with its own give-up list and acknowledgement (NoticeConfig.gaveUp).
  *   The account configuration (in cloudNotices.ts) has no caller and no template yet.
  *
  * One run, counted from its start:
@@ -13,6 +15,7 @@
  *      only. The answer of the list also tells the database's age: PGRST202/42883 (function missing) = a database
  *      without migration 20261210100000, and only then does the run use today's behaviour (the "old" mode below).
  *   2. Claim (one call; the database sets each row's next try at claim).
+ *      A copy whose claim reports gaps (NoticeConfig.gaps) logs them here; events without a notice raise one signal.
  *   3. Rows, one at a time, while the run is younger than NOTICE_RUN_BUDGET_MS. One e-mail per claimed row: rows
  *      are never merged or skipped for sharing a person. The run stops starting rows on the first 429/5xx from the
  *      mail provider. Rows not tried get NO call: their lease expires and their next try was set at claim.
@@ -79,6 +82,9 @@ export const GAVE_UP_ACK_FN = 'security_notice_gave_up_ack';
 export const ACK_CHUNK = 500;
 
 export interface DrainSummary {
+  /** Only from a copy whose claim reports gaps (NoticeConfig.gaps). */
+  backstopQueued?: number;
+  changesWithoutNotices?: number;
   claimed: number;
   sent: number;
   queued: number;
@@ -113,6 +119,8 @@ export const RUN_CODES = {
   listInvalid: 'list_answer_invalid',
   ackError: 'ack_error',
   ackTimeout: 'ack_timeout',
+  backstopQueued: 'backstop_queued',
+  changesWithoutNotices: 'changes_without_notices',
 } as const;
 
 export interface NoticeRow {
@@ -135,7 +143,14 @@ export interface NoticeConfig<R extends NoticeRow> {
   /** email_delivery_log metadata.kind. */
   logKind: string;
   claimLimit: number;
+  /** The copy's own give-up list and acknowledgement. Absent: the shared pair of migration 20261210100000. */
+  gaveUp?: { listFn: string; ackFn: string; parse(_data: unknown): GiveUpGroup[] | null };
   parse(_data: unknown): R[] | null;
+  /**
+   * What the claim's answer says about events that had no notice: how many notices the claim itself had to queue, and
+   * how many events still have none. Called only after `parse` accepted the answer.
+   */
+  gaps?(_data: unknown): { backstopQueued: number; changesWithoutNotices: number };
   eventTime(_row: R): string;
 }
 
@@ -235,9 +250,10 @@ function signalOnce<R extends NoticeRow>(run: Run<R>, type: 'first_failure' | 'c
 /** Step 1. Answers the mode: 'old' only when the list function is missing. */
 async function alertStep<R extends NoticeRow>(run: Run<R>): Promise<Mode> {
   const kind = run.config.kind;
+  const own = run.config.gaveUp ?? { listFn: GAVE_UP_LIST_FN, ackFn: GAVE_UP_ACK_FN, parse: parseGaveUpList };
   let res: { data: unknown; error: { code?: string } | null } | typeof TIMED_OUT;
   try {
-    res = await within(() => run.service.rpc(GAVE_UP_LIST_FN), NOTICE_DB_TIMEOUT_MS);
+    res = await within(() => run.service.rpc(own.listFn), NOTICE_DB_TIMEOUT_MS);
   } catch {
     noticeLog('error', code(run, RUN_CODES.listThrew));
     signalOnce(run, 'claim', kind, RUN_CODES.listThrew);
@@ -257,7 +273,7 @@ async function alertStep<R extends NoticeRow>(run: Run<R>): Promise<Mode> {
     signalOnce(run, 'claim', kind, RUN_CODES.listError);
     return 'new';
   }
-  const groups = parseGaveUpList(res.data);
+  const groups = own.parse(res.data);
   if (!groups) {
     noticeLog('error', code(run, RUN_CODES.listInvalid));
     signalOnce(run, 'claim', kind, RUN_CODES.listInvalid);
@@ -272,7 +288,7 @@ async function alertStep<R extends NoticeRow>(run: Run<R>): Promise<Mode> {
   for (let i = 0; i < ids.length; i += ACK_CHUNK) chunks.push(ids.slice(i, i + ACK_CHUNK));
   try {
     const acks = await within(
-      () => Promise.all(chunks.map((p_ids) => run.service.rpc(GAVE_UP_ACK_FN, { p_ids }))),
+      () => Promise.all(chunks.map((p_ids) => run.service.rpc(own.ackFn, { p_ids }))),
       NOTICE_DB_TIMEOUT_MS
     );
     if (acks === TIMED_OUT) {
@@ -492,6 +508,16 @@ export async function runNoticeJob<R extends NoticeRow>(config: NoticeSenderConf
     return summary;
   }
   summary.claimed = rows.length;
+  if (config.gaps) {
+    const g = config.gaps(data);
+    summary.backstopQueued = g.backstopQueued;
+    summary.changesWithoutNotices = g.changesWithoutNotices;
+    if (g.backstopQueued > 0) noticeLog('warn', code(run, RUN_CODES.backstopQueued), g.backstopQueued);
+    if (g.changesWithoutNotices > 0) {
+      noticeLog('error', code(run, RUN_CODES.changesWithoutNotices), g.changesWithoutNotices);
+      signalOnce(run, 'claim', config.kind, RUN_CODES.changesWithoutNotices);
+    }
+  }
 
   const origin = portalOrigin();
   let stopped: string | null = null;
