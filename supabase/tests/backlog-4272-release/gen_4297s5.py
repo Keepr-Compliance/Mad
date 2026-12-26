@@ -676,7 +676,7 @@ def write(with_list=False):
 def red_on_test():
     """the pre-read sent alone to the hosted test database once all six are applied there: the terms that must be red"""
     gone = {k for k, e in preread_terms() if re.match(r'ledger (ends|has)', k) or 'is the text this migration starts from' in k or k.startswith('not: ') and ('already present' in k or 'later version' in k)
-            or k.endswith(' absent') or 'nothing at or above' in k or k.startswith('no ') and k.endswith(' yet') or 'nine events' in k or 'no trigger on the history table' in k}
+            or k.endswith(' absent') or 'nothing at or above' in k or re.fullmatch(r'no .* yet(?: \(c\d\d\))?', k) or 'nine events' in k or 'no trigger on the history table' in k}
     return sorted(gone)
 
 
