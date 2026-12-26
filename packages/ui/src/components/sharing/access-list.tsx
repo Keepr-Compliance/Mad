@@ -71,23 +71,17 @@ export function accessMenuPosition(
   };
 }
 
-/** What `useAccessMenuHost` returns. Only `boxRef` is for the caller; the rest is between the list and the layer. */
-export interface AccessMenuHost {
-  /** Goes on the positioned box the menu opens in, e.g. DialogContent. That box must not scroll itself. */
-  boxRef: React.RefObject<HTMLDivElement | null>;
-  at: MenuAt | null;
-  setAt: (at: MenuAt | null) => void;
-  layer: HTMLDivElement | null;
-  setLayer: (layer: HTMLDivElement | null) => void;
-}
-
 /** One per window: put `boxRef` on its box, render `<AccessMenuLayer host={host} />` as a direct child, pass it as `menuHost`. */
-export function useAccessMenuHost(): AccessMenuHost {
+export function useAccessMenuHost() {
+  /** Goes on the positioned box the menu opens in, e.g. DialogContent. That box must not scroll itself. */
   const boxRef = React.useRef<HTMLDivElement>(null);
   const [at, setAt] = React.useState<MenuAt | null>(null);
   const [layer, setLayer] = React.useState<HTMLDivElement | null>(null);
   return { boxRef, at, setAt, layer, setLayer };
 }
+
+/** Only `boxRef` is for the caller. Inferred, so the ref has the type of the app's own React version (18 and 19 differ). */
+export type AccessMenuHost = ReturnType<typeof useAccessMenuHost>;
 
 /** The layer an open menu is shown in. Renders nothing while no menu is open. */
 export function AccessMenuLayer({ host }: { host: AccessMenuHost }) {
