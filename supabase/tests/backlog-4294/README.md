@@ -13,7 +13,8 @@ after any change of a text measures again, and c2 is split if it is over. Not ru
 | `payloads.json` | what the desktop's real projection sends; written with `UPDATE_4294_PAYLOADS=1` and checked by `electron/services/cloudSync/__tests__/cloudSyncDealParts-4294.test.ts` |
 | `../../contracts/cloud-deal-parts-v1.json` | which stored fields change together (a part) |
 | `harness-4294-*.sql` | the seven rolled-back calls |
-| `race-4294-*.sql` | the two-session files (not part of the sitting) |
+| `race-4294-*.sql`, `race.py` | the two-session files with their committed fixture (not part of the sitting), and what writes and judges them |
+| `race-answers-sample.txt` | the ten answers of a local PostgreSQL 18 |
 | `apply-`, `postcheck-`, `rollback-20270106100000.sql` | apply, read-only check after it, undo |
 | `scope.py` | the collision scan that `check` runs |
 | `variant.py` | makes the change for a "no" to question 3 |
@@ -192,7 +193,8 @@ post-checks written into the migration and the rollback.
 
 ## Locks and tables written
 
-Everything below is rolled back.
+Everything below is rolled back. The two-session files are listed on their own, under "Two sessions"; of the tables named there only
+`mcp_call_log` is not in this list.
 
 - **Table locks, per unit:** the migration's ALTER TABLEs take ACCESS EXCLUSIVE on `cloud_release_switches`, `cloud_deals` and
   `cloud_deal_parties` until the unit is undone. During that time every Keepr Cloud save and every AI-app or web read of deals on
@@ -223,13 +225,81 @@ call: it holds no BEGIN or COMMIT, so only one call makes it one transaction. Th
 
 ## Two sessions
 
-`race-4294-a-people.sql` and `race-4294-b-todo.sql` show that saving a person and sending a todo change for the same deal do not
-deadlock. **They must run before the switch is turned on.** They need:
-- the migration applied (committed) on the test database;
-- a committed live deal with a live person, both saved at least once, of an entitled account with Keepr Cloud on, whose active
-  computer is the one that saved the deal. Without one both files answer `no committed deal with a person on an active computer`
-  and prove nothing; on 2026-12-26 the test database held no cloud deal;
-- two sessions, B two seconds after A, and their own before-note.
+These files show that saving a person and sending a todo change for the same deal do not deadlock. **They must run before the switch
+is turned on.** They need the migration applied, a committed deal, two sessions and their own before-note. The database holds no deal
+of its own, so the setup brings one and the teardown takes it away.
+
+**What each pair shows.** `a` with `b`: two saves of a person around a waiting todo change; `b` waits and goes on. That pair alone
+cannot show a wrong lock order, whatever the note in its header says: a people function that takes the todo head after the deal takes
+it in `a`'s first save already, `b` then waits holding nothing, and both answer as if all were well (seen on a local PostgreSQL 18).
+`2a` with `b` can: it holds only the deal, as the people functions do first, until `b` holds the head and waits; then it saves.
+`3a` with `b` is the proof: the same steps with a people function that takes the head after the deal must end in a deadlock.
+
+### Send list
+
+Session A and session B are two connections. One call per file. A waits for its own answer before its next file.
+
+| Step | Session | File | Must answer |
+|---|---|---|---|
+| 1 | A | `race-4294-state-read.sql` | HTTP 400 `RACE-STATE-ANSWER`: `clean` true, `rows` {}, `deal_history` false, `other_kit` false. Keep `counts` |
+| 2 | A, minute 0 to 10 | `race-4294-0-setup-COMMITS.sql` | HTTP 200, `race: setup done`: nine tables one row more than in step 1 |
+| 3 | A | `race-4294-a-people.sql` | HTTP 400 `RACE-A-ANSWER`: `t` ok, `first` and `second` applied, `history_rows` 2 |
+| 4 | B, 2 s after 3 was sent | `race-4294-b-todo.sql` | HTTP 400 `RACE-B-ANSWER`: `t` ok, `status` not_found, `waited_s` about 4 |
+| 5 | A, after 3 and 4 answered | `race-4294-2a-people-waited-for.sql` | HTTP 400 `RACE-2A-ANSWER`: `t` ok, `saved` applied, `someone_waited` true |
+| 6 | B, 2 s after 5 was sent | `race-4294-b-todo.sql` | as step 4 |
+| 7 | A, after 5 and 6 answered | `race-4294-3a-wrong-order.sql` | HTTP 400 `RACE-3A-ANSWER`: `t` **40P01**, `someone_waited` true |
+| 8 | B, 2 s after 7 was sent | `race-4294-b-todo.sql` | `t` ok, not_found, `waited_s` about 5. Or `t` 40P01 here and ok in 7: which side is stopped is PostgreSQL's choice |
+| 9 | A, always, before minute 18 | `race-4294-9-teardown-COMMITS.sql` | HTTP 200, `race: teardown done`: the `counts` of step 1 |
+| 10 | A | `race-4294-state-read.sql` | as step 1, with the same `counts` |
+
+Then `gen.py race <answers>` with the ten answers in one file, in this order. `race-answers-sample.txt` is what a local PostgreSQL 18
+answered; the selftest plants every fault in it.
+
+**What a deadlock looks like:** SQLSTATE `40P01` as the value of `t` in one of the two answers, about 1 s after `2a` or `3a` starts its
+save. In steps 3 to 6 it means the real lock order is wrong: teardown, state read, report; the switch stays off. In steps 7 and 8 exactly
+one is required: none means the pair is blind. `someone_waited` false: `b` came too late; send both files of that pair again.
+
+**Stop rules.** The setup refuses after minute 10 and in the hour of 04:13 UTC; `2a` and `3a` refuse after minute 16; the teardown never
+refuses for the time. After any stop once step 2 was sent: the teardown, the state read, nothing else. Lost answer of 2 or 9: the state
+read, never the same file again. A teardown that refuses changes nothing: report what it names, delete nothing by hand. One sitting at a
+time: the setup refuses while the person of the trim kit's two-session files (`../backlog-4275-trim/`) is there.
+
+### What the setup writes
+
+Counted before and after in a full copy of the schema: these nine tables, one row each, and no other.
+
+| Table | Written by | Removed by |
+|---|---|---|
+| `auth.users`, `organizations`, `organization_plans`, `organization_members` | the setup, with triggers off | the teardown, by fixed id and by address, slug or owner |
+| `member_addons` | `assign_member_addon` (the licence) | the teardown |
+| `cloud_autosave_settings` | `set_my_cloud_autosave` and `cloud_claim_install` (Keepr Cloud on, the active computer) | the teardown, after the turn-off |
+| `cloud_todo_feed_head`, `cloud_deals` | `cloud_upsert_deal` | the turn-off |
+| `cloud_deal_parties` | `cloud_upsert_parties` | the turn-off, with its deal |
+
+The teardown writes one row in `cloud_deal_history`, so that the turn-off has a history to erase, and checks that it is gone. The turn-off
+itself writes one row in `mcp_call_log` (`cloud_off`), which the teardown removes. Before it deletes anything it counts the five fixed ids in
+every uuid column of `public` and in `auth.users` and `auth.identities`, foreign keys included, and refuses on any row it does not expect;
+each delete must hit exactly one row. The person, organization, membership, plan row and computer have fixed ids; the deal, the person on
+it and the add-on get theirs from the product's functions and are found by their owner. Sequences stay advanced.
+
+### Locks
+
+| File | Locks |
+|---|---|
+| state read | none beyond reading; reads every table of `public` that has a uuid column |
+| setup, teardown | the rows they write; the same reading |
+| `a`, `2a`, `3a` | for about 6 s the one row of `cloud_release_switches` (reading goes on, changing a switch waits) and the fixture's deal. `3a` also the catalog row of `cloud_upsert_parties`; its function is never committed |
+| `b` | the fixture's todo head |
+
+No table-level exclusive lock in any of them.
+
+### Scheduled jobs while the fixture is there
+
+- **Attachment erase, minute 23** (practice mode; 20270103100000:296): counts messages, files and blobs, of which the fixture has none, and
+  lists people with messages from another computer (:457-462), so not this one. Nothing is written about the person, live or in practice.
+- **History purge, 04:13 UTC** (20270106100000:237, :244, :251): deletes history rows older than 30 days; the fixture never has a committed
+  one. The setup refuses in that hour all the same.
+- **Todo purge, 04:37 UTC** (20261118110000:1261): works on removed or old rows only.
 
 ## Rollback
 

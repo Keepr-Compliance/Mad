@@ -14,6 +14,7 @@ by default), its apply file, rollback, read-only post-check, the rolled-back con
   python3 -I gen.py footprint               the tables a call file writes
   python3 -I gen.py model                   the offline model: every mutation, and which named checks it can decide
   python3 -I gen.py judge <answers> [s0]    verdict on the saved answers (all calls, or s0 alone)
+  python3 -I gen.py race <answers>          verdict on the ten answers of the two-session sitting, in send order
   python3 -I gen.py selftest [--control-green-ok]   planted answers, static plants, every mutation proven to apply and, where
                                                     the model can decide it, proven to turn its checks red
                                                     (--control-green-ok: the negative control, exits 1)
@@ -39,13 +40,15 @@ H = _load('harness_4294', os.path.join(HERE, 'harness.py'))
 M, H1 = H.M, H.H1
 S = _load('scope_4294', os.path.join(HERE, 'scope.py'))
 G97 = _load('gen_4297_for_4294', os.path.join(HERE, '..', 'backlog-4297', 'gen.py'))   # pg_temp_problems, unwrap
+RC = _load('race_4294', os.path.join(HERE, 'race.py'))
+R = RC.Race(M, H)
 V, REL, MARK = M.V, M.REL, H.MARK
 README = f'{REL}/README.md'
 SECTION = '## Locks and tables written'
 
 
 def all_files():
-    return {**M.FILES, **H.harness_files(), **H.race_files()}
+    return {**M.FILES, **H.harness_files(), **H.race_files(), **R.files()}
 
 
 # ------------------------------------------------------------------------------------------------ the offline model
@@ -489,7 +492,7 @@ def static_problems(files, readme=None):
     # the calls
     committed = f"('mig', {H.arr(M.statements(M.MIGRATION), '$m$')})"
     for p, t in files.items():
-        if '/harness-4294-' in p or '/race-4294-' in p:
+        if ('/harness-4294-' in p or '/race-4294-' in p) and 'COMMITS' not in p:
             if t.count(f"SET LOCAL statement_timeout = '{H.TIMEOUT_S}s';") != 1 or H.GUARD not in t or 'COMMIT' in re.sub(r'ON COMMIT DROP|COMMITTED', '', H1.harness_own(t)):
                 bad.append(f'{p}: no {H.TIMEOUT_S} s limit, no test-database guard, or a COMMIT')
             if not t.rstrip().endswith('$;') or 'ANSWER %' not in t:
@@ -501,6 +504,22 @@ def static_problems(files, readme=None):
             for m in re.finditer(r'(?s)CREATE FUNCTION (pg_temp\.\w+)\([^)]*\)[^$]*?LANGUAGE sql[^$]*?\$h\$(.*?)\$h\$', H1.harness_own(t)):
                 if re.search(r'cloud_deal_history|deal_history|[^\']part_meta', m.group(2)):
                     bad.append(f'{p}: LANGUAGE sql helper {m.group(1)} names an object the migration adds')
+    # the committed fixture: its two files end in one SELECT, hold every refusal once per place, and no transaction statement
+    marks = {'setup': ['minute', 'hour', 'ledger', 'switch', 'deals', 'other', 'exists'] + ['call'] * 5 + ['made', 'pick'],
+             'down': ['found', 'off', 'left_by_off'] + ['one'] * len(RC.DELETES) + ['empty'], 'a2': ['fixture', 'late'], 'a3': ['fixture', 'late'], 'state': []}
+    for k, f in RC.FILES.items():
+        t = files[f'{REL}/{f}']
+        if re.findall(r'/\*RACE:(\w+)\*/', t) != marks[k]:
+            bad.append(f'{f}: its refusals are not {marks[k]}')
+        code = re.sub(r"'(?:[^']|'')*'|--[^\n]*", '', t)
+        if H.GUARD not in t or re.search(r'(?im)^\s*(BEGIN|COMMIT|ROLLBACK|END)\s*;', re.sub(r'(?s)\$(\w*)\$.*?\$\1\$', '', t)) or re.search(r'\bnow\(\)\s*[-<>]|\bORDER BY (gen_random|\w+\.id\b)', code.replace(M.NEW['cloud_upsert_parties'], '').replace('ORDER BY d.id, p.id LIMIT 1', '')) and k != 'a3':
+            bad.append(f'{f}: no test-database guard, a transaction statement, or a check that rests on now() moving or on the order of random ids')
+        if k in ('setup', 'down') and not re.search(r"\$race\$;\nSELECT jsonb_build_object\('race', '\w+ done'.*\) AS answer;\n$", t):
+            bad.append(f'{f}: does not end in its one answer row')
+    if M.md5(files[f'{REL}/race-4294-a-people.sql']) != '713f09c1aa12cf149a5eee19bf8b0b49' or M.md5(files[f'{REL}/race-4294-b-todo.sql']) != 'ba74fd6ff3491ac0a0ef38b266979583':
+        bad.append('the reviewed files race a and b moved')
+    if M.MIG_MD5 != '5e61c14004f18e3808b4b19a33ed813f':
+        bad.append('the migration moved: it is applied and frozen')
     names = H.check_names()
     if len(set(names)) != len(names):
         bad.append('duplicate check names')
@@ -593,6 +612,9 @@ def static_plants():
             ('the withheld list used twice only', sub(M.MIG, f"    IF v_hide AND r.part = ANY ({M.IDENTITY_SQL})", "    IF v_hide AND r.part = 'name'"), None, 'not used three times'),
             ('a README without the rule for deal_edits', base, M.rd(README).replace('must require `deal_history`', 'x'), 'two written rules'),
             ('a purge DELETE without its order', sub(M.MIG, "AND x.received_at < v_cut       /*PURGE:copy*/\n     " + M.PURGE_ORDER, "AND x.received_at < v_cut       /*PURGE:copy*/);"), None, 'in id order with SKIP LOCKED'),
+            ('the setup without its check for the other kit', {**base, f"{REL}/{RC.FILES['setup']}": base[f"{REL}/{RC.FILES['setup']}"].replace('/*RACE:other*/', '')}, None, 'its refusals are not'),
+            ('the teardown with one count less', {**base, f"{REL}/{RC.FILES['down']}": base[f"{REL}/{RC.FILES['down']}"].replace('/*RACE:one*/', '', 1)}, None, 'its refusals are not'),
+            ('a race file with a COMMIT', {**base, f"{REL}/{RC.FILES['setup']}": base[f"{REL}/{RC.FILES['setup']}"] + 'COMMIT;\n'}, None, 'transaction statement'),
             ('a README that leaves out a table', base, M.rd(README).replace('cloud_removed_installs', 'x').replace('cloud_deal_parties', 'x'), 'does not name')]
 
 
@@ -643,6 +665,21 @@ def selftest(green_ok=False):
     for what, files, readme, words in static_plants():
         got = static_problems(files, readme)
         say(any(words in g for g in got), f'static: {what}: {got[:1]}'[:190])
+    # the two-session sitting: the ten answers a local PostgreSQL 18 gave (race-answers-sample.txt), then each fault planted in them
+    sample = M.rd(f'{REL}/race-answers-sample.txt')
+    say(not R.judge(sample), 'race judge: the sample passes')
+    a = R.answers(sample)
+    join = lambda xs: '\n'.join(('' if ' ' in n else f'RACE-{n}-ANSWER ') + json.dumps(x) for n, x in xs)
+    put = lambda i, **k: join([(n, {**x, **k} if j == i else x) for j, (n, x) in enumerate(a)])
+    more = lambda i, t, d: put(i, counts={**a[i][1]['counts'], t: a[i][1]['counts'][t] + d})
+    for what, t in [('first state read not clean', put(0, clean=False)), ('last state read not clean', put(9, clean=False, rows={'public.users.id': 1})), ('the switch left on', put(9, deal_history=True)),
+                    ('a row too many after the teardown', more(9, 'auth.users', 1)), ('the setup added two rows somewhere', more(1, 'public.cloud_deals', 1)), ('a deadlocked', put(2, t='40P01')),
+                    ('a kept no history', put(2, history_rows=0)), ('b did not wait', put(3, waited_s=0.0)), ('2a deadlocked: the real order is wrong', put(4, t='40P01', saved=None)),
+                    ('2a: nobody waited', put(4, someone_waited=False)), ('2a ran on another body', put(4, body='0' * 32)), ('3a: no deadlock, the pair is blind', put(6, t='ok', saved='applied')),
+                    ('3a: the wrong order not in effect', put(6, body=M.NEW_MD5['cloud_upsert_parties'])), ('3a: both sides stopped', put(7, t='40P01')), ('an answer missing', join(a[:8])),
+                    ('the teardown before the last pair', join(a[:6] + [a[8]] + a[6:8] + [a[9]]))]:
+        say(bool(R.judge(t)), f'MUTATION APPLIED J_race: {what}: refused')
+    say(not R.judge(join([*a[:6], ('3A', {**a[6][1], 't': 'ok', 'saved': 'applied'}), ('B', {**a[7][1], 't': '40P01', 'status': None}), *a[8:]])), 'race judge: PostgreSQL stopping b instead of 3a passes')
     for what, p, subs, words in collision_plants():
         t = files0 = all_files()[p]
         for old, new in subs:
@@ -683,7 +720,7 @@ def main(argv):
         print(f'migration file {M.MIG_MD5}; rollback {M.md5(M.ROLLBACK)}')
         return 0
     if cmd == 'sends':
-        for p in [f'{REL}/{f}' for _, f in H.CALLS.values()] + list(H.race_files()) + [f'{REL}/apply-{V}.sql', f'{REL}/postcheck-{V}.sql', f'{REL}/rollback-{V}.sql']:
+        for p in [f'{REL}/{f}' for _, f in H.CALLS.values()] + list(H.race_files()) + list(R.files()) + [f'{REL}/apply-{V}.sql', f'{REL}/postcheck-{V}.sql', f'{REL}/rollback-{V}.sql']:
             print(f'{M.md5(files[p])}  {len(files[p].encode()):7}  {p}')
         return 0
     if cmd == 'footprint':
@@ -700,6 +737,10 @@ def main(argv):
             print(f"{c}: total_s {a['meta'].get('total_s')}; unit_ms {json.dumps(a['meta'].get('unit_ms'))}")
         bad = judge(text, only)
         print('\n'.join([f"{only or 'BACKLOG-4294 phase 1 controls'}: RED, {len(bad)} problem(s)"] + bad) if bad else 's0: structure OK' if only == 's0' else 'BACKLOG-4294 phase 1 controls: OK')
+        return 1 if bad else 0
+    if cmd == 'race' and len(argv) == 3:
+        bad = R.judge(G97.unwrap(open(argv[2], encoding='utf-8').read()))
+        print('\n'.join(['BACKLOG-4294 two sessions: RED'] + bad) if bad else 'BACKLOG-4294 two sessions: OK')
         return 1 if bad else 0
     if cmd == 'selftest':
         return selftest('--control-green-ok' in argv)
