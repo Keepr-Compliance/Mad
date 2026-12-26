@@ -20,6 +20,7 @@ const TRANSPORT_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '3s';";
 
 /**
  * lockTimeout: the transport lock_timeout the apply file sets first (only for a migration that sets none).
+ * statementTimeout: a limit for each statement that the apply file sets first; the migration text sets none (BACKLOG-4305).
  * appliedWithout: a migration that sets none and whose apply file was sent as it is (the reason; recorded exemption).
  * headerAsSent: an apply file sent before the header rule, kept byte for byte (recorded exemption, BACKLOG-4272 K6b-4).
  *   It relaxes ONLY the header test, and only two of its assertions: the blank line between the header and the migration
@@ -34,6 +35,7 @@ const CASES: Array<{
   version: string;
   name: string;
   lockTimeout?: string;
+  statementTimeout?: string;
   appliedWithout?: string;
   headerAsSent?: { reason: string; md5: string };
 }> = [
@@ -241,10 +243,19 @@ const CASES: Array<{
     version: '20270109100000',
     name: 'backlog_4297_ai_connections_notices',
   },
+  {
+    // BACKLOG-4305: version 20270110100000 (claimed on the tracker, pm_comments 9813aca9)
+    migration: 'supabase/migrations/20270110100000_backlog_4305_disconnect_org_ai_apps.sql',
+    apply: 'supabase/tests/backlog-4305/apply-20270110100000.sql',
+    version: '20270110100000',
+    name: 'backlog_4305_disconnect_org_ai_apps',
+    statementTimeout: "SET LOCAL statement_timeout = '10s';",
+  },
 ];
 
-describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {
+describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, statementTimeout, appliedWithout, headerAsSent }) => {
   const MIG = read(migration);
+  const FIRST = [statementTimeout, lockTimeout].filter((l): l is string => l !== undefined);
   const APPLY = read(apply);
 
   it('names the migration whose version and name it writes', () => {
@@ -255,19 +266,20 @@ describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lo
     expect(APPLY.split(MIG)).toHaveLength(2);
   });
 
-  it('sets a lock_timeout before anything else exactly when the migration sets none of its own', () => {
+  it('sets a lock_timeout before anything else (its own statement limit excepted) exactly when the migration sets none of its own', () => {
     // a top-level SET of lock_timeout, not a comment that mentions it
     const own = MIG.split('\n').some((l) => /^\s*SET\s+(LOCAL\s+)?lock_timeout\s*=/i.test(l));
     expect(`${apply}: migration sets its own ${own}, transport ${lockTimeout ?? 'none'}`).toBe(
       `${apply}: migration sets its own ${own}, transport ${own || appliedWithout ? 'none' : TRANSPORT_LOCK_TIMEOUT}`,
     );
     const code = APPLY.slice(0, APPLY.indexOf(MIG)).split('\n').filter((l) => l.trim() !== '' && !l.startsWith('-- '));
-    expect(code).toEqual(lockTimeout ? [lockTimeout] : []);
+    expect(code).toEqual(FIRST);
+    if (statementTimeout) expect(APPLY.split('statement_timeout')).toHaveLength(2);
     if (appliedWithout) expect(own).toBe(false);
   });
 
   it('has only comment lines before the migration text (and the transport lock_timeout), naming the migration and its md5', () => {
-    const prefix = lockTimeout ? `\n${lockTimeout}\n\n` : '\n';
+    const prefix = FIRST.length > 0 ? `\n${FIRST.join('\n')}\n\n` : '\n';
     const head = APPLY.slice(0, APPLY.indexOf(MIG));
     if (headerAsSent) {
       // recorded exemption (see CASES): no blank line and no "-- Migration: … file md5" line; everything else holds
