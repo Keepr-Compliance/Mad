@@ -143,7 +143,8 @@ export interface AccessListProps<V extends string = string> {
   empty?: React.ReactNode;
   /**
    * 'plain' (default): rows on the window, long text cut off (the Share dialog). 'boxed': a bordered
-   * list that scrolls by itself, long text wraps, and below md rows wrap with 44px targets.
+   * list that scrolls by itself, long text wraps, and below md rows wrap with 44px targets; below
+   * 420px it leaves the avatar out.
    */
   variant?: 'plain' | 'boxed';
   /** Names a row's menu, and with its value the row's button. Default "Access for <name>". */
@@ -167,6 +168,17 @@ export interface AccessListProps<V extends string = string> {
 
 function menuIdFor(key: string): string {
   return `sharing-menu-${key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+}
+
+/** A long address may wrap after its @ and its dots, before it breaks inside a word. */
+function withBreaks(text: string): React.ReactNode {
+  const parts = text.match(/[^@.]+[@.]*|[@.]+/g) ?? [];
+  return parts.map((part, i) => (
+    <React.Fragment key={i}>
+      {i > 0 ? <wbr /> : null}
+      {part}
+    </React.Fragment>
+  ));
 }
 
 const NO_FOCUS = Symbol('no focus asked for');
@@ -364,7 +376,8 @@ export function AccessList<V extends string = string>({
     return (
       <div ref={menuOpen ? openRowRef : undefined} aria-busy={row.pendingLabel ? true : undefined}>
         <div className={cn('flex items-center gap-3', boxed ? 'px-4 py-3 max-md:flex-wrap' : 'py-2')}>
-          <SharingAvatar kind={row.kind} name={row.name} />
+          {/* On a narrow phone its room goes to the name and the second line. */}
+          <SharingAvatar kind={row.kind} name={row.name} className={boxed ? 'max-[419px]:hidden' : undefined} />
           <span className="flex min-w-0 flex-1 flex-col">
             {row.badge ? (
               <span className="flex min-w-0 flex-wrap items-center gap-2">
@@ -374,7 +387,11 @@ export function AccessList<V extends string = string>({
             ) : (
               name
             )}
-            {row.detail ? <span className={cn(boxed ? 'break-all' : 'truncate', 'text-xs text-gray-500')}>{row.detail}</span> : null}
+            {row.detail ? (
+              <span className={cn(boxed ? 'break-words' : 'truncate', 'text-xs text-gray-500')}>
+                {boxed ? withBreaks(row.detail) : row.detail}
+              </span>
+            ) : null}
           </span>
           {row.control !== undefined ? (
             <div className={cn('flex-shrink-0', boxed && 'max-md:order-last max-md:w-full')}>{row.control}</div>

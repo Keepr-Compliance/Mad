@@ -310,6 +310,17 @@ describe('rows', () => {
     expect(group.querySelector('[data-slot="sharing-avatar"] svg')).not.toBeNull();
   });
 
+  it('boxed: a long address wraps after its @ and dots, reads as one piece, and the avatar leaves on a narrow phone; plain: cut off, one piece', () => {
+    const detail = 'blake.morgan@north.example.test';
+    const { unmount } = render(<Window start={[{ ...ROWS[0], detail }]} />);
+    expect(screen.getByText(detail).innerHTML).toBe('blake.<wbr>morgan@<wbr>north.<wbr>example.<wbr>test');
+    expect(document.querySelector('[data-slot="sharing-avatar"]')).toHaveClass('max-[419px]:hidden');
+    unmount();
+    render(<Window start={[{ ...ROWS[0], detail }]} over={{ variant: 'plain' }} />);
+    expect(screen.getByText(detail).innerHTML).toBe(detail);
+    expect(document.querySelector('[data-slot="sharing-avatar"]')).not.toHaveClass('max-[419px]:hidden');
+  });
+
   it('a control keeps its focus while the caller re-renders on every key', () => {
     function Typing() {
       const [text, setText] = React.useState('');
@@ -336,7 +347,7 @@ describe('rows', () => {
   it('boxed: scrolls by itself, wraps long text, and below md wraps rows with 44px targets; plain: none of that', () => {
     const { unmount } = render(<Window start={[ROWS[0], PLAIN_ROWS[1]]} />);
     expect(list()).toHaveClass('max-h-64', 'overflow-y-auto');
-    expect(screen.getByText('Main office')).toHaveClass('break-all');
+    expect(screen.getByText('Main office')).toHaveClass('break-words');
     expect(roleOf('Blake Broker')).toHaveClass('max-md:h-11');
     expect(screen.getByRole('button', { name: 'Remove Alex Agent' })).toHaveClass('max-md:h-11', 'max-md:w-11');
     fireEvent.click(roleOf('Blake Broker'));
