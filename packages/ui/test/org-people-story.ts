@@ -71,6 +71,12 @@ export class FakePeople {
       else this.contacts.push({ id: `c-${input.member_id}`, role: String(input.role), member_id: String(input.member_id), ...stored });
     });
   };
+  /** org_people_invite: answers whether the e-mail went out. */
+  invite = async (slot: string, input: Json) => {
+    this.calls.push(`invite ${slot} ${JSON.stringify(input)}`);
+    const r = await this.answer(() => undefined);
+    return r.ok ? { ok: true as const, emailSent: true, inviteLink: null } : r;
+  };
   remove = (id: string): Promise<Answer> => {
     this.calls.push(`remove ${id}`);
     return this.answer(() => (this.contacts = this.contacts.filter((c) => c.id !== id)));
@@ -84,6 +90,7 @@ export const OFFICE = () => [
   contact('o2', 'office', 'blake'),
   contact('o3', 'office', 'drew'),
 ];
+export const ONE_EACH = () => [contact('b1', 'billing', 'casey', { phone: '+12025550170' }), contact('i1', 'it', 'jordan')];
 export const MSP = () => [contact('p1', 'msp', 'jordan', { company_name: 'Northwind IT' })];
 
 /** The testing library of the portal that plays the story (each has its own React). */
@@ -100,10 +107,12 @@ function nameOf(e: Element): string {
   const label = e.id ? document.querySelector(`label[for="${e.id}"]`)?.textContent : null;
   return (e.getAttribute('aria-label') ?? label ?? e.textContent ?? '').trim();
 }
+/** Off by itself, or because the fieldset it is in is off. */
+const isOff = (e: Element) => (e as HTMLButtonElement).disabled === true || e.closest('fieldset[disabled]') !== null;
 const say = (e: Element | null) => {
   if (!e || e === document.body) return 'page';
   const value = e instanceof HTMLInputElement ? ` = "${e.value}"` : '';
-  return `${e.getAttribute('role') ?? e.tagName.toLowerCase()} ${nameOf(e)}${value}${(e as HTMLButtonElement).disabled ? ' (off)' : ''}${e.getAttribute('aria-invalid') === 'true' ? ' (invalid)' : ''}`;
+  return `${e.getAttribute('role') ?? e.tagName.toLowerCase()} ${nameOf(e)}${value}${isOff(e) ? ' (off)' : ''}${e.getAttribute('aria-invalid') === 'true' ? ' (invalid)' : ''}`;
 };
 const texts = (root: Element) =>
   Array.from(root.querySelectorAll('*'))
@@ -196,6 +205,48 @@ export const STORIES: Stories = {
       ['add again', pick(t, 'Avery Stone')],
       ['Save asks again', () => { s.answers = [{ ok: false, error: 'role_change_needs_confirm', role: 'agent' }]; press(t, 'Save'); }],
       ['confirmed', () => press(t, 'Make IT admin')],
+    ],
+  },
+  'IT provider: while saving': {
+    people: () => new FakePeople(MSP()),
+    steps: (s, t) => [
+      ['open', edit(t, 'IT provider (MSP)')],
+      ['company', () => type(t, 'IT provider company *', 'Harbor IT')],
+      ['Save, no answer yet', () => { s.answers = ['wait']; press(t, 'Save'); }],
+    ],
+  },
+  'billing contact: while saving': {
+    people: () => new FakePeople(ONE_EACH()),
+    steps: (s, t) => [
+      ['open', edit(t, 'Billing contact')],
+      ['Save, no answer yet', () => { s.answers = ['wait']; press(t, 'Save'); }],
+    ],
+  },
+  'IT contact: while saving': {
+    people: () => new FakePeople(ONE_EACH()),
+    steps: (s, t) => [
+      ['open', edit(t, 'IT contact')],
+      ['Save, no answer yet', () => { s.answers = ['wait']; press(t, 'Save'); }],
+    ],
+  },
+  'invite: while sending': {
+    people: () => new FakePeople(MSP()),
+    steps: (s, t) => [
+      ['open', edit(t, 'IT provider (MSP)')],
+      ['invite', () => press(t, 'Invite new person')],
+      ['e-mail', () => type(t, 'Work email *', 'new@example.test')],
+      ['Send, no answer yet', () => { s.answers = ['wait']; press(t, 'Send invite'); }],
+    ],
+  },
+  'invite: refused, then sent': {
+    people: () => new FakePeople(ONE_EACH()),
+    steps: (s, t) => [
+      ['open', edit(t, 'Billing contact')],
+      ['invite', () => press(t, 'Invite new person')],
+      ['e-mail', () => type(t, 'Work email *', 'new@example.test')],
+      ['phone', () => type(t, 'Phone *', '2025550166')],
+      ['refused', () => { s.answers = [{ ok: false, error: 'already_member' }]; press(t, 'Send invite'); }],
+      ['sent', () => press(t, 'Send invite')],
     ],
   },
   'IT provider: the last one removed': {

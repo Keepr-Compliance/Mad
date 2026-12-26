@@ -14,9 +14,9 @@
  *   or "Invite new person" (actions.invite, org_people_invite, role preset by slot). Remove sits
  *   in the footer for the IT contact; the billing contact can be changed, not removed.
  * - Office / MSP: the kit's AccessList with an inline phone and a remove button per person, and
- *   its "Add a person" field. All are off while saving: what is added or typed then would be
- *   lost. Save applies the changes one RPC at a time. Office is existing members only; MSP adds
- *   the company name and an invite tab.
+ *   its "Add a person" field. Save applies the changes one RPC at a time. Office is existing
+ *   members only; MSP adds the company name and an invite tab.
+ * - While a save runs, a window takes no input (one fieldset around everything but the footer).
  * - An agent or broker picked as the IT contact / MSP becomes an IT admin after a confirm.
  * - Phone: shown and editable only for callers who may write phones (can_edit_phone).
  * - userHref: the portal's link to a person's user page (null = plain text).
@@ -626,7 +626,6 @@ export function OrgPeoplePanel({
           onChange={(e) => onChange(phone.format(e.target.value))}
           onBlur={() => setTouched((t) => ({ ...t, [id]: true }))}
           aria-invalid={showErr}
-          disabled={busy}
         />
         {showErr && !opts.compact ? (
           <p role="alert" className="mt-1 text-sm text-red-600">
@@ -722,6 +721,7 @@ export function OrgPeoplePanel({
         id="op-user"
         options={optionsFor(s.role, s.memberId)}
         value={s.memberId || null}
+        disabled={busy}
         presentation={pickerPresentation}
         placeholder="Choose a user"
         searchPlaceholder="Search name or email"
@@ -742,7 +742,6 @@ export function OrgPeoplePanel({
         ariaLabel="People"
         variant="boxed"
         fallbackFocusId="op-add"
-        disabled={busy}
         empty={<p className="text-sm italic text-gray-500">No one added</p>}
         rows={s.rows.map((row) => {
           const m = memberById(row.memberId);
@@ -833,21 +832,33 @@ export function OrgPeoplePanel({
       onPrimary = () => void saveSingle(s, !!s.confirm);
       body = singleBody(s, phoneRequired);
     }
+    // On a phone these are never taller than the screen: the body scrolls. Not the window with the user
+    // picker: it is short, and its open list (a popover in the admin portal) would be cut at the edge.
+    const scrolls = multi || inviting;
     const canRemove = !inviting && !multi && s.role !== 'billing' && !!s.contactId;
 
     return (
       <DialogContent
-        className={cn('bg-white max-md:flex max-md:max-h-[90vh] max-md:flex-col', multi ? 'max-w-[520px]' : 'max-w-[480px]')}
+        className={cn(
+          'bg-white',
+          multi ? 'max-w-[520px]' : 'max-w-[480px]',
+          scrolls && 'max-md:flex max-md:max-h-[90vh] max-md:flex-col'
+        )}
       >
-        {/* On a phone the window is never taller than the screen: this body scrolls. */}
-        <div className="grid auto-rows-max gap-4 max-md:-m-1 max-md:min-h-0 max-md:overflow-y-auto max-md:p-1">
+        <div
+          className={cn('grid auto-rows-max gap-4', scrolls && 'max-md:-m-1 max-md:min-h-0 max-md:overflow-y-auto max-md:p-1')}
+        >
           <DialogHeader className="pr-8">
             <DialogTitle className="text-gray-900">{DIALOG[s.role].title}</DialogTitle>
             <DialogDescription className="text-gray-500">{DIALOG[s.role].sub}</DialogDescription>
           </DialogHeader>
-          {tabs(s)}
-          {error ? <Alert variant="error">{error}</Alert> : null}
-          {body}
+          {/* Off while saving: the window then closes, or goes back to what it held at Save, so input
+              in between would be lost. The role keeps screen readers from announcing a group. */}
+          <fieldset disabled={busy} role="presentation" className="grid min-w-0 gap-4">
+            {tabs(s)}
+            {error ? <Alert variant="error">{error}</Alert> : null}
+            {body}
+          </fieldset>
           <DialogFooter className="sm:items-center">
             {canRemove ? (
               <button
