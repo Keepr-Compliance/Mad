@@ -122,3 +122,15 @@ it('phone layout (classes only: jsdom has no widths): the phone field fills its 
   expect(window_.firstElementChild).toHaveClass('max-md:overflow-y-auto', 'max-md:min-h-0');
   expect(window_.firstElementChild).toContainElement(screen.getByRole('button', { name: 'Save' }));
 });
+
+it.each(['Billing contact', 'IT contact'])('%s: no scrolling body on a phone, it would cut off the open user list; the invite has one', async (name) => {
+  setPhone(true);
+  mockServer.people = STORIES['office: nobody yet, and no right to phones'].people();
+  render(<PeopleCard organizationId="org-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: `Edit ${name}` }));
+  const scrolling = () => screen.getByRole('dialog').querySelectorAll('[class*="overflow-y-auto"], [class*="overflow-hidden"]').length;
+  expect(screen.getByRole('button', { name: /^User/ })).toBeInTheDocument();
+  expect(scrolling()).toBe(0);
+  fireEvent.click(screen.getByRole('tab', { name: 'Invite new person' }));
+  expect(scrolling()).toBe(1);
+});

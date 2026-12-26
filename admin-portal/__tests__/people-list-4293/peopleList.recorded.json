@@ -3303,9 +3303,9 @@
     "Saving…"
    ],
    "tabStops": [
-    "tab Choose users",
-    "tab Invite new person",
-    "input IT provider company * = \"Harbor IT\"",
+    "tab Choose users (off)",
+    "tab Invite new person (off)",
+    "input IT provider company * = \"Harbor IT\" (off)",
     "input Phone for Jordan Wells = \"\" (off)",
     "button Remove Jordan Wells (off)",
     "button Add a person Search by name or email (off)",
@@ -3361,9 +3361,9 @@
     "Saving…"
    ],
    "tabStops": [
-    "tab Choose a user",
-    "tab Invite new person",
-    "button User Casey Quinn",
+    "tab Choose a user (off)",
+    "tab Invite new person (off)",
+    "button User Casey Quinn (off)",
     "input Phone (optional) = \"(202) 555-0170\" (off)",
     "button Cancel (off)",
     "button Saving… (off)",
@@ -3414,7 +3414,7 @@
     "Saving…"
    ],
    "tabStops": [
-    "button User Jordan Wells",
+    "button User Jordan Wells (off)",
     "input Phone (optional) = \"\" (off)",
     "button Remove (off)",
     "button Cancel (off)",
@@ -3550,12 +3550,12 @@
     "Saving…"
    ],
    "tabStops": [
-    "tab Choose users",
-    "tab Invite new person",
-    "input IT provider company * = \"Northwind IT\"",
-    "input Work email * = \"new@example.test\"",
-    "input First name = \"\"",
-    "input Last name = \"\"",
+    "tab Choose users (off)",
+    "tab Invite new person (off)",
+    "input IT provider company * = \"Northwind IT\" (off)",
+    "input Work email * = \"new@example.test\" (off)",
+    "input First name = \"\" (off)",
+    "input Last name = \"\" (off)",
     "input Phone (optional) = \"\" (off)",
     "button Cancel (off)",
     "button Saving… (off)",
@@ -3845,9 +3845,9 @@
     "Saving…"
    ],
    "tabStops": [
-    "tab Choose users",
-    "tab Invite new person",
-    "input IT provider company * = \"Harbor IT\"",
+    "tab Choose users (off)",
+    "tab Invite new person (off)",
+    "input IT provider company * = \"Harbor IT\" (off)",
     "input Phone for Jordan Wells = \"\" (off)",
     "button Remove Jordan Wells (off)",
     "button Add a person Search by name or email (off)",
@@ -3903,9 +3903,9 @@
     "Saving…"
    ],
    "tabStops": [
-    "tab Choose a user",
-    "tab Invite new person",
-    "button User Casey Quinn",
+    "tab Choose a user (off)",
+    "tab Invite new person (off)",
+    "button User Casey Quinn (off)",
     "input Phone (optional) = \"(202) 555-0170\" (off)",
     "button Cancel (off)",
     "button Saving… (off)",
@@ -3956,7 +3956,7 @@
     "Saving…"
    ],
    "tabStops": [
-    "button User Jordan Wells",
+    "button User Jordan Wells (off)",
     "input Phone (optional) = \"\" (off)",
     "button Remove (off)",
     "button Cancel (off)",
@@ -4092,12 +4092,12 @@
     "Saving…"
    ],
    "tabStops": [
-    "tab Choose users",
-    "tab Invite new person",
-    "input IT provider company * = \"Northwind IT\"",
-    "input Work email * = \"new@example.test\"",
-    "input First name = \"\"",
-    "input Last name = \"\"",
+    "tab Choose users (off)",
+    "tab Invite new person (off)",
+    "input IT provider company * = \"Northwind IT\" (off)",
+    "input Work email * = \"new@example.test\" (off)",
+    "input First name = \"\" (off)",
+    "input Last name = \"\" (off)",
     "input Phone (optional) = \"\" (off)",
     "button Cancel (off)",
     "button Saving… (off)",
