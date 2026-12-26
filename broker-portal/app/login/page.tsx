@@ -11,7 +11,6 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Alert, Spinner } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
-import { VersionLabel } from '@/components/VersionLabel';
 import { Loader2, XCircle } from 'lucide-react';
 import { BROKERAGE_SUSPENDED_ERROR } from '@/lib/auth/orgSuspension';
 import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
@@ -67,7 +66,7 @@ const CARD_SHADOW =
 function AuthCard({ children }: { children: React.ReactNode }) {
   return (
     <div
-      className="relative min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8"
+      className="min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8"
       style={{ background: CANVAS_BG }}
     >
       <div
@@ -76,7 +75,6 @@ function AuthCard({ children }: { children: React.ReactNode }) {
       >
         {children}
       </div>
-      <VersionLabel />
     </div>
   );
 }
