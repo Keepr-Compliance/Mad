@@ -247,8 +247,9 @@ def recipients_sweep(stmt):
 
 def earlier_changes(stmt):
     """the stand-ins for the database's real brokerages, through the recipients statement: FA is told of FO's two changes, nobody of FN's"""
-    ch = [('off', 'FO', 'FC', 1, 0, 1), ('on', 'FO', 'FC', 0, 1, 90000), ('same', 'FO', 'FC', 1, 1, 170000), ('none', 'FN', 'FC', None, 0, 90001)]
-    return queue(stmt, ch, H.MEMBERS + [('FO', 'FA', 'admin', 'active')]) == {'off': ['FA'], 'on': ['FA'], 'same': [], 'none': []}
+    # FO's third call changed nothing: the claim's own filter never asks the statement about it (seen in sitting 3: M_every_call stayed green)
+    ch = [('off', 'FO', 'FC', 1, 0, 1), ('on', 'FO', 'FC', 0, 1, 90000), ('none', 'FN', 'FC', None, 0, 90001)]
+    return queue(stmt, ch, H.MEMBERS + [('FO', 'FA', 'admin', 'active')]) == {'off': ['FA'], 'on': ['FA'], 'none': []}
 
 
 def foreign_gap(stmt, foreign, absolute=False):
@@ -275,3 +276,22 @@ def foreign_due(stmt, foreign, aside):
     rows = [(f'k{g:03}', 'OT', -7000 + g // 3) for g in range(201)] + [('ox', 'OX', 0)] + ([] if aside else [(f'f{n}', f'F{n}', -90000) for n in range(foreign)])
     got = answer_order(stmt, rows, 20)
     return len([i for i in got if i[0] != 'f']) == 20 and 'ox' in got[:2]
+
+
+def exact_as_checked(stmt):
+    """C_order_exact as the kit makes it: 201 due notices of OT, one newer of OX, one claim of 20; the rows that came out, in turn, time, id"""
+    rnd = random.Random(7)
+    new = lambda: f'{rnd.getrandbits(64):016x}'
+    rows = [(new(), 'OT', -7200 + g // 3) for g in range(201)] + [(new(), 'OX', 0)]
+    by = {r[0]: r for r in rows}
+    out = [by[i] for i in answer_order(stmt, rows, 20)]
+    turn = {r[0]: 1 + sum(1 for q in out if q[1] == r[1] and (q[2], q[0]) < (r[2], r[0])) for r in out}
+    return bool(out) and out == sorted(out, key=lambda r: (turn[r[0]], r[2], r[0]))
+
+
+def something_to_hand_out(stmt):
+    """the changes of a unit up to C_order_exact, through the recipients statement: is anything of the 67 older changes or of XI's queued? now is 1000000"""
+    ch = [('off', 'OT', 'AD', None, 0, 1000000), ('same', 'OT', 'IT', 0, 0, 1000000), ('on', 'OT', 'IT', 0, 1, 1000000), ('xon', 'OX', 'XA', None, 1, 1000000), ('xoff', 'OX', None, 1, 0, 1000000)]
+    ch += [(f'g{g:02}', 'OT', 'AD', 1, 0, 992800 + g) for g in range(1, 68)] + [('xi', 'OX', 'XI', 0, 1, 1000000)]
+    got = queue(stmt, ch)
+    return any(us for a, us in got.items() if a[0] == 'g') or 'XI' in got['xi']

@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call c7 (send order s0, c1, c2, c3, c4, c5, c6, c7, c8, r1, r2, c9; stop unless s0 is OK). Units: clean, M_claim_any_caller, M_done_any_caller, M_list_any_caller, M_ack_any_caller, M_claim_granted, M_queue_granted.
+-- BACKLOG-4297 switch notices, call u04 (README: sending order, time rule). Units: clean, M_one_more_key.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -567,7 +567,7 @@ BEGIN
   END IF;
 END
 $post4297nrb$;$m$]::text[]),
-('M_claim_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
+('M_one_more_key', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_rows jsonb;
@@ -577,7 +577,7 @@ DECLARE
   v_late integer := 0;
   v_missing integer;
 BEGIN
-  IF false THEN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
     RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
@@ -656,7 +656,7 @@ BEGIN
      WHERE n.id = c.id
     RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
-                                               'enabled', a.enabled_after, 'organization_name', o.name,
+                                               'enabled', a.enabled_after, 'organization_id', o.id, 'organization_name', o.name,
                                                'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
                                                  jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
                             ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
@@ -666,76 +666,7 @@ BEGIN
     JOIN public.organizations o ON o.id = a.organization_id;
   RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
-('M_done_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_done(p_id uuid, p_attempts integer, p_status text, p_error text)
-RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
-DECLARE
-  v_n integer;
-BEGIN
-  IF false THEN
-    RAISE EXCEPTION 'Unauthorized';
-  END IF;
-  IF (p_status IN ('due', 'sent', 'queued', 'failed', 'skipped')) IS NOT TRUE THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'org_ai_connection_notice_done: unknown status';
-  END IF;
-  UPDATE public.org_ai_connection_notices n
-     SET status = p_status,
-         last_error = left(p_error, 40),
-         lease_until = NULL,
-         changed_by_email = CASE WHEN p_status IN ('sent', 'queued', 'skipped') THEN NULL ELSE n.changed_by_email END,   /*COPY:done*/
-         changed_by_name = CASE WHEN p_status IN ('sent', 'queued', 'skipped') THEN NULL ELSE n.changed_by_name END,   /*COPY:done*/
-         sent_at = CASE WHEN p_status IN ('sent', 'queued') THEN now() ELSE n.sent_at END
-   WHERE n.id = p_id
-     AND n.attempts = p_attempts
-     AND n.status = 'due';
-  GET DIAGNOSTICS v_n = ROW_COUNT;
-  RETURN v_n = 1;
-END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) TO service_role;$m$]::text[]),
-('M_list_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_gave_up_list()
-RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
-DECLARE
-  v_rows jsonb;
-BEGIN
-  IF false THEN
-    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
-  END IF;
-  WITH u AS (
-    UPDATE public.org_ai_connection_notices n
-       SET gave_up_at = coalesce(n.gave_up_at, now()),   /*GAVEUP:write*/
-           alert_tried_at = now()   /*TRIED:write*/
-     WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                     WHERE x.status = 'failed' AND x.alerted_at IS NULL
-                       AND (x.alert_tried_at IS NULL OR x.alert_tried_at <= now() - CASE WHEN now() - x.gave_up_at < interval '24 hours'
-                                                                          THEN interval '1 hour' ELSE interval '24 hours' END)   /*OFFER:inner*/
-                     ORDER BY x.id LIMIT 500 FOR UPDATE SKIP LOCKED)   /*OFFER:skip*/
-       AND n.status = 'failed' AND n.alerted_at IS NULL
-                       AND (n.alert_tried_at IS NULL OR n.alert_tried_at <= now() - CASE WHEN now() - n.gave_up_at < interval '24 hours'
-                                                                          THEN interval '1 hour' ELSE interval '24 hours' END)   /*OFFER:outer*/
-    RETURNING n.id, coalesce(n.last_error, 'attempts') AS code)
-  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'code', u.code) ORDER BY u.id), '[]'::jsonb) INTO v_rows FROM u;
-  RETURN v_rows;
-END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_gave_up_list() FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_gave_up_list() TO service_role;$m$]::text[]),
-('M_ack_any_caller', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_gave_up_ack(p_ids uuid[])
-RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
-DECLARE
-  v_n integer;
-BEGIN
-  IF false THEN
-    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
-  END IF;
-  IF p_ids IS NULL OR cardinality(p_ids) > 500 THEN   /*ACK:cap*/
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'org_ai_connection_notice_gave_up_ack: between 0 and 500 ids';
-  END IF;
-  UPDATE public.org_ai_connection_notices n SET alerted_at = now(), changed_by_email = NULL, changed_by_name = NULL   /*COPY:acked*/
-   WHERE n.id = ANY (p_ids) AND n.status = 'failed' AND n.alerted_at IS NULL;   /*ACK:scope*/
-  GET DIAGNOSTICS v_n = ROW_COUNT;
-  RETURN v_n;
-END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]) TO service_role;$m$]::text[]),
-('M_claim_granted', ARRAY[$m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO authenticated;$m$]::text[]),
-('M_queue_granted', ARRAY[$m$GRANT EXECUTE ON FUNCTION public._org_ai_connection_notice_queue(uuid) TO service_role;$m$]::text[]);
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]);
 CREATE FUNCTION pg_temp.fixture() RETURNS void LANGUAGE plpgsql VOLATILE AS $fx$
 BEGIN
   PERFORM pg_temp.put('RUN', gen_random_uuid());
@@ -916,10 +847,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND a ->> 'ok' = 'true', t || a::text));
   RETURN res;
 END $h$;
-DO $unitsc7$
+DO $unitsu04$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c7', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
+  meta := jsonb_build_object('call', 'u04', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
@@ -939,86 +870,16 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_claim_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_one_more_key'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_claim_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_claim_any_caller', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_done_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_done_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_done_any_caller', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_list_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_list_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_list_any_caller', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_ack_any_caller'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_ack_any_caller', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_ack_any_caller', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_claim_granted'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_claim_granted', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_claim_granted', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_queue_granted'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_queue_granted', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_queue_granted', r);
+  um := um || jsonb_build_object('M_one_more_key', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_one_more_key', r);
   meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));
   RAISE EXCEPTION 'CONTROLS-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
 END
-$unitsc7$;
+$unitsu04$;

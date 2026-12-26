@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call c9 (send order s0, c1, c2, c3, c4, c5, c6, c7, c8, r1, r2, c9; stop unless s0 is OK). Units: clean, M_to_any_brokerage.
+-- BACKLOG-4297 switch notices, call u22 (README: sending order, time rule). Units: clean, M_queue_granted.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -567,23 +567,7 @@ BEGIN
   END IF;
 END
 $post4297nrb$;$m$]::text[]),
-('M_to_any_brokerage', ARRAY[$m$CREATE OR REPLACE FUNCTION public._org_ai_connection_notice_queue(p_audit uuid)
-RETURNS void LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
-  INSERT INTO public.org_ai_connection_notices (audit_id, user_id, changed_at, changed_by_email, changed_by_name)
-  SELECT a.id, m.user_id, a.changed_at,
-         acc.email,   /*BY:address*/
-         left(coalesce(nullif(btrim(p.display_name), ''), nullif(btrim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), '')), 200)   /*BY:name*/
-    FROM public.org_ai_connection_settings_audit a
-    JOIN public.organization_members m ON true   /*TO:brokerage*/
-    LEFT JOIN auth.users acc ON acc.id = a.changed_by
-    LEFT JOIN public.users p ON p.id = a.changed_by
-   WHERE a.id = p_audit   /*TO:change*/
-     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*TO:changed*/
-     AND m.user_id IS NOT NULL   /*TO:person*/
-     AND m.role IN ('admin', 'it_admin')   /*TO:role*/
-     AND public.member_status_grants_access(m.license_status)   /*TO:active*/
-  ON CONFLICT (audit_id, user_id) DO NOTHING   /*TO:once*/
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._org_ai_connection_notice_queue(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
+('M_queue_granted', ARRAY[$m$GRANT EXECUTE ON FUNCTION public._org_ai_connection_notice_queue(uuid) TO service_role;$m$]::text[]);
 CREATE FUNCTION pg_temp.fixture() RETURNS void LANGUAGE plpgsql VOLATILE AS $fx$
 BEGIN
   PERFORM pg_temp.put('RUN', gen_random_uuid());
@@ -764,10 +748,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND a ->> 'ok' = 'true', t || a::text));
   RETURN res;
 END $h$;
-DO $unitsc9$
+DO $unitsu22$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c9', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
+  meta := jsonb_build_object('call', 'u22', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
@@ -787,16 +771,16 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_to_any_brokerage'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_queue_granted'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_to_any_brokerage', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_to_any_brokerage', r);
+  um := um || jsonb_build_object('M_queue_granted', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_queue_granted', r);
   meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));
   RAISE EXCEPTION 'CONTROLS-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
 END
-$unitsc9$;
+$unitsu22$;

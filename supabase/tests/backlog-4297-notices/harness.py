@@ -462,13 +462,13 @@ ALSO = {
     'M_to_every_role': _sets, 'M_to_brokers_too': _sets, 'M_to_any_status': _sets + _gone, 'M_to_not_deactivated': _sets + _gone,
     'M_to_admins_only': _sets + _ox + ['C_copy_cleared_skipped', 'C_fair_sweep'],      # IT and XI get none
     'M_not_the_changer': _sets + _ox + ['C_copy_cleared_skipped'],      # AD, IT, XA and XI make the changes
-    'M_to_any_brokerage': _sets + _ox + _gone + _first + ['C_leased', 'C_retry_waits', 'C_fair_sweep', 'C_earlier_changes_told'],      # also every admin of the test database, in id order
+    'M_to_any_brokerage': _sets + _ox + _gone + ['C_fair_sweep', 'C_earlier_changes_told'],      # also every admin of the test database, in id order
     # more or fewer changes count
-    'M_every_call': ['C_earlier_changes_told', 'C_identity_at_change', 'C_fixed_at_change', 'C_two_changes_two_sets', 'C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],
+    'M_every_call': ['C_identity_at_change', 'C_fixed_at_change', 'C_two_changes_two_sets', 'C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],
     'M_never_set_is_unknown': ['C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],      # XA's first "on" already queued OX's three
     'M_first_change_missed': _first + ['C_changer_included', 'C_same_value_none', 'C_two_changes_two_sets', 'C_gap_reported', 'C_gap_closed'],      # nothing at the first change
     'M_off_only': ['C_earlier_changes_told', 'C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'],      # the gap count still counts "on"; XI's change is an "on"
-    'M_one_hour_window': _gone + ['C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none', 'C_fair_sweep'],      # the same person's next notices
+    'M_one_hour_window': _gone + ['C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none', 'C_fair_sweep', 'C_order_exact'],
     'M_error_stops_change': ['C_gap_reported', 'C_error_queued_later', 'C_gap_closed', 'C_changer_gone_null', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'],      # OX never went off, so XI's "on" is no change
     'M_no_backstop': ['C_earlier_changes_told', 'C_gap_closed', 'C_changer_gone_null'],
     # the claim hands out other rows
@@ -476,10 +476,40 @@ ALSO = {
     'M_sent_again': ['C_failed_retried'],
     'M_rest_skipped': ['C_changer_gone_null'],
     'M_order_by_random_id': ['C_fair_sent_early'],
-    'M_one_per_brokerage': _first + _gone + ['C_leased', 'C_retry_waits', 'C_on_says', 'C_changer_gone_null', 'C_fair_drops_none', 'C_fair_sweep'],
+    'M_one_per_brokerage': _gone + ['C_fixed_at_change', 'C_done_answers', 'C_copy_kept', 'C_failed_retried', 'C_late_done_ignored', 'C_gave_up_listed', 'C_copy_kept_unacked', 'C_gave_up_acked', 'C_copy_cleared_acked', 'C_leased', 'C_retry_waits', 'C_on_says', 'C_changer_gone_null', 'C_fair_drops_none', 'C_fair_sweep'],
     'M_name_read_later': ['C_on_says', 'C_deleted_changer_named'], 'M_address_from_profile': ['C_deleted_changer_named'],
     'M_gap_every_call': ['C_gap_reported'],      # counts OT's same-value call too
     'M_deleted_handed_out': ['C_copy_cleared_skipped'],
+}
+
+
+# why, per mutation with other reds (each is CAUGHT by the checks MUT lists for it, never by these)
+WHY = {
+    'M_no_trigger': 'nothing is queued with the change; the claim queues it later, for the admins of that moment and without the changer; the rollback finds no trigger to drop',
+    'M_to_every_role': "agents and brokers get OT's notices too, so the counts of OT's recipients differ",
+    'M_to_brokers_too': "brokers get OT's notices too, so the counts of OT's recipients differ",
+    'M_to_any_status': "suspended, expired, unassigned and pending admins get OT's notices too; more rows than one claim of 50 can be due, so IT's last change may wait",
+    'M_to_not_deactivated': "unassigned and pending admins get OT's notices too; IT's last change may wait",
+    'M_to_admins_only': 'IT and XI get no notice at all; the order checks look for XI',
+    'M_not_the_changer': "AD, IT, XA and XI make changes, so each misses the own one, and a change whose maker the history has forgotten is told to nobody (OX's in the error case); the order checks look for XI",
+    'M_to_any_brokerage': "every admin of the database gets every notice: other counts, other people among a claim's 20, and more rows due than the claims of the unit take, so IT's last change waits; "
+                          "FA is told of FN's change too",
+    'M_every_call': "calls that set the value in force queue too: OT's second call names IT, XA's first call queues OX's three before the error case",
+    'M_never_set_is_unknown': "XA's first call, on where nothing was set, queues OX's three before the error case",
+    'M_first_change_missed': 'nothing is ever queued for the first change: no first notice to claim, send, retry or give up, and the gap count goes on reporting that change',
+    'M_off_only': "turning on queues nothing: XI's change is an \"on\", so the order checks find no notice of OX; the gap count goes on reporting every \"on\"; FA is told of one change, not two",
+    'M_one_hour_window': "nobody who has a notice gets another whose change is less than an hour older OR ANY TIME OLDER THAN IT IS NOW: the window has no upper end. The fixture's 67 changes "
+                         "are two hours old and A2, AD and IT already have notices of now, XI as well: nothing is queued, the claim hands out nothing, and an empty list has no order. The gap count reports OT's \"on\"",
+    'M_error_stops_change': "the error undoes OX's \"off\", so OX never went off and XI's later \"on\" is no change: no notice of OX",
+    'M_no_backstop': 'what the error case missed is never queued; nor are the earlier changes of other brokerages',
+    'M_no_lease': 'notices come out again in the next claim, with more attempts than the check expects, and take places',
+    'M_sent_again': 'the sent notice comes out beside the failed one',
+    'M_rest_skipped': 'every claim ends by skipping what it did not hand out',
+    'M_order_by_random_id': "OX's notice stands anywhere among the 20",
+    'M_one_per_brokerage': 'a claim hands out one notice of OT, so the checks that need two or three do not find them, and the next claim still has some',
+    'M_name_read_later': 'every name in the answer is the renamed one', 'M_address_from_profile': 'every address in the answer is that of the profile',
+    'M_gap_every_call': "calls that set the value in force count as missed: OT's second call, OX's first",
+    'M_deleted_handed_out': 'the notice of the deleted account is not skipped, so its copy is not cleared',
 }
 
 
@@ -509,7 +539,7 @@ def changes(u):
     return {f'body {m.group(1)}': md5(M.prosrc(what))} if m else _other[u]
 
 
-assert set(ALSO) <= set(MUT) and all(c in CHECKS for u in MUT for c in may_be_red(u))
+assert set(ALSO) == set(WHY) and set(ALSO) <= set(MUT) and all(c in CHECKS for u in MUT for c in may_be_red(u))
 for _u in MUT:
     assert changes(_u) and all(CLEAN_LIVE[k] != v for k, v in changes(_u).items()), _u
 EXPECT = {'clean': CLEAN_LIVE, **{u: {**CLEAN_LIVE, **changes(u)} for u in MUT}}
@@ -520,38 +550,83 @@ SWEPT = {'M_oldest_first', 'M_fair_but_sent_last', 'M_order_by_random_id', 'M_on
          'M_no_trigger', 'M_to_admins_only', 'M_to_any_brokerage', 'M_one_hour_window'}      # others that turn them red
 CALLS = {'s0': ['M_no_trigger'],
          'c1': ['M_to_every_role', 'M_to_admins_only', 'M_to_brokers_too', 'M_to_any_status', 'M_to_not_deactivated', 'M_not_the_changer'],
-         'c2': ['M_every_call', 'M_never_set_is_unknown', 'M_first_change_missed', 'M_off_only', 'M_one_hour_window', 'M_error_stops_change'],
-         'c3': ['M_no_lock_limit', 'M_no_backstop', 'M_no_lease', 'M_sent_again', 'M_old_attempt_accepted', 'M_one_more_key'],
-         'c4': ['M_ack_any_status', 'M_oldest_first', 'M_fair_but_sent_last', 'M_order_by_random_id', 'M_one_per_brokerage', 'M_rest_skipped'],
-         'c5': ['M_name_read_later', 'M_address_from_profile', 'M_gap_hidden', 'M_gap_every_call', 'M_gap_late_uncounted', 'M_enforcement_not_required'],
-         'c6': ['M_deleted_handed_out', 'M_deleted_alerted', 'M_copy_outlives_send', 'M_copy_cleared_on_retry', 'M_copy_outlives_ack', 'M_copy_outlives_skip'],
-         'c7': ['M_claim_any_caller', 'M_done_any_caller', 'M_list_any_caller', 'M_ack_any_caller', 'M_claim_granted', 'M_queue_granted'],
-         'c8': ['M_table_writable', 'M_table_readable', 'M_table_truncate', 'M_rb_unsent_ignored', 'M_rb_any_count'],
-         # alone and last: it queues for every admin of the test database, so its time depends on that database
-         'c9': ['M_to_any_brokerage']}
+         'c2': ['M_every_call', 'M_never_set_is_unknown', 'M_first_change_missed', 'M_off_only', 'M_error_stops_change'],
+         'w1': ['M_one_hour_window']}      # measured and slow: alone
+# ------------------------------------------------------------------------------------------------ times, from the saved answers (ms)
+# sitting 1 (25 Dec, 48268d5ca): units WITHOUT the 30 cases, without settling other brokerages, without C_order_exact and C_earlier_changes_told
+SAT1 = {'M_no_trigger': 263.6, 'M_to_any_status': 772.2, 'M_to_every_role': 324.4, 'M_to_admins_only': 210.6, 'M_to_brokers_too': 307.4, 'M_not_the_changer': 221.7, 'M_to_any_brokerage': 638.0,
+        'M_to_not_deactivated': 381.6, 'M_off_only': 252.0, 'M_every_call': 248.1, 'M_no_backstop': 245.6, 'M_no_lock_limit': 249.7, 'M_one_hour_window': 591.9, 'M_error_stops_change': 240.0,
+        'M_first_change_missed': 257.3, 'M_never_set_is_unknown': 247.1, 'M_no_lease': 329.3, 'M_sent_again': 199.2, 'M_one_more_key': 272.6, 'M_ack_any_status': 273.1, 'M_old_attempt_accepted': 238.5,
+        'M_oldest_first': 236.4, 'M_rest_skipped': 220.2, 'M_name_read_later': 260.6, 'M_one_per_brokerage': 217.1, 'M_fair_but_sent_last': 249.6, 'M_address_from_profile': 257.3, 'M_rb_any_count': 256.3,
+        'M_claim_granted': 250.6, 'M_queue_granted': 256.2, 'M_ack_any_caller': 240.9, 'M_table_readable': 244.5, 'M_table_truncate': 249.2, 'M_table_writable': 244.7, 'M_done_any_caller': 243.9,
+        'M_list_any_caller': 239.9, 'M_claim_any_caller': 243.1, 'M_rb_unsent_ignored': 260.9, 'M_gap_hidden': 238.8, 'M_gap_every_call': 245.4, 'M_deleted_alerted': 247.2, 'M_copy_outlives_ack': 241.8,
+        'M_copy_outlives_send': 251.1, 'M_copy_outlives_skip': 245.1, 'M_deleted_handed_out': 241.8, 'M_gap_late_uncounted': 250.9, 'M_copy_cleared_on_retry': 241.9, 'M_enforcement_not_required': 264.4}
+CLEAN1 = [441.5, 266.7, 264.2, 264.9, 276.6, 261.6, 266.2]
+# sitting 2 (26 Dec, 0a143f9ce): with the 30 cases and C_order_exact, without settling: s0 only
+SAT2 = {'clean': 1566.0, 'M_no_trigger': 1086.0}
+# sitting 3 (26 Dec, 591c29232): the units as they are now (UNIT_PIN holds the text to that)
+SAT3 = {'M_no_trigger': 1040.2, 'M_to_any_status': 811.0, 'M_to_every_role': 344.4, 'M_to_admins_only': 888.5, 'M_to_brokers_too': 397.6, 'M_not_the_changer': 246.1, 'M_to_not_deactivated': 417.4,
+        'M_off_only': 300.3, 'M_every_call': 269.6, 'M_one_hour_window': 3951.2, 'M_error_stops_change': 269.5, 'M_first_change_missed': 274.8, 'M_never_set_is_unknown': 271.4}
+CLEAN3 = [1432.4, 1044.0, 1039.1]
+OUTSIDE_MS = 528.4      # the most a call spent outside its units: helpers and one fixture (sitting 3, s0)
+_grew = lambda with_cases: max(SAT3[u] - SAT1[u] for u in SAT3 if (u in SWEPT) == with_cases)
+kind = lambda u: 'clean' if u == 'clean' or u in RUNS else 'mutation with the 30 cases' if u in SWEPT else 'mutation without them'
+# the slowest of each kind as it is now; stands in while no unit of that kind has answered in the sitting
+SLOWEST = {'clean': max(CLEAN3), 'mutation with the 30 cases': max(v for u, v in SAT3.items() if u in SWEPT and u != 'M_one_hour_window'),
+           'mutation without them': max(v for u, v in SAT3.items() if u not in SWEPT)}
+
+
+def bound_ms(u):
+    """measured as it is now: that time. Not measured as it is now: twice (its time in sitting 1 plus the most any measured mutation of its kind grew
+    since); twice, because the same clean unit varied by a factor of 1.7 within one sitting"""
+    if u in RUNS:
+        return round(max(CLEAN3 + [SAT2['clean']]) + OUTSIDE_MS)
+    if u == 'clean':
+        return max(CLEAN3)
+    return SAT3[u] if u in SAT3 else round(2 * (SAT1.get(u, SAT1['M_fair_but_sent_last']) + _grew(u in SWEPT)))
+
+
+# every mutation not measured as it is now: alone with the clean unit (the judge compares with it), after everything measured
+_alone = sorted((u for u in MUT if u not in SAT3), key=lambda u: (u == 'M_to_any_brokerage', u in SWEPT))
+CALLS.update({f'u{n:02}': [u] for n, u in enumerate(_alone, 1)})
 # the clean unit, 12 times in two calls, each time with a fixture built anew (new ids of people, brokerages, changes and notices)
 RUNS = [f'run{i:02}' for i in range(1, 13)]
 REPEATS = {'r1': RUNS[:6], 'r2': RUNS[6:]}
 ORDERED = ['C_fair', 'C_fair_sent_early', 'C_order_exact', 'C_fair_sweep', 'C_fair_drops_none', 'C_failed_retried', 'C_sent_never_again', 'C_leased', 'C_retry_waits']
-UNITS = {**{c: ['clean'] + us for c, us in CALLS.items() if c != 'c9'}, **REPEATS, 'c9': ['clean'] + CALLS['c9']}      # in sending order
+UNITS = {'s0': ['clean'] + CALLS['s0'], 'c1': ['clean'] + CALLS['c1'], 'c2': ['clean'] + CALLS['c2'], **REPEATS, 'w1': ['clean'] + CALLS['w1'],
+         **{c: ['clean'] + us for c, us in CALLS.items() if c[0] == 'u'}}      # in sending order
 swept = lambda u: u == 'clean' or u in RUNS or u in SWEPT
 checks_of = lambda u: [c for c in CHECKS if c != 'C_fair_sweep' or swept(u)]
-# seconds assumed per unit: with the 30 cases (measured 1.57 for the first unit of a call), without them, and for every admin of the test database
-SECONDS = {True: 1.6, False: 0.8, 'M_to_any_brokerage': 3.6}
-expected = lambda c: sum(SECONDS.get(u, SECONDS[swept(u)]) for u in UNITS[c])
-STOP_S = 18
-_order = list(UNITS)
+STOP_MS = 18000      # a call must fit in 25 s (its statement limit); no unit starts after 20 s
 
 
-def limit_ms(c):
-    """the slowest unit of call c may take this long for the next call to be sent: the next call's units, each that slow, within STOP_S"""
-    k = _order.index(c) + 1
-    return None if k == len(_order) else STOP_S * 1000 // len(UNITS[_order[k]]) // 50 * 50
+def needs(c, seen=None):
+    """what call c needs, in ms: every unit as slow as the slowest of ITS KIND that has answered (seen), or as SLOWEST while none has; a repeated run
+    also builds its fixture; a mutation alone in its call takes at least its bound. (parts to print, total)"""
+    top = {**SLOWEST, **(seen or {})}
+    parts, us = [], UNITS[c]
+    for k in SLOWEST:
+        of = [u for u in us if kind(u) == k]
+        if of:
+            each = top[k] + (OUTSIDE_MS if of[0] in RUNS else 0)
+            if c[0] in 'uw' and k != 'clean':
+                each = max(each, bound_ms(of[0]))
+            parts.append((len(of), 'repeated run' if of[0] in RUNS else k, each))
+    return parts, sum(n * each for n, _, each in parts)
 
 
-assert all(len(us) * 1.6 <= 12 for c, us in UNITS.items()) and all(expected(c) <= 12 for c in UNITS)
+say_needs = lambda c, seen=None: ' + '.join(f'{n} {k} x {each:.0f}' for n, k, each in needs(c, seen)[0]) + f' = {needs(c, seen)[1]:.0f} ms'
+assert all(needs(c)[1] <= 12600 for c in UNITS) and all(len(us) == 2 for c, us in UNITS.items() if c[0] in 'uw')
 assert sorted(u for us in CALLS.values() for u in us) == sorted(MUT) and all(u in SWEPT for u in MUT if 'C_fair_sweep' in may_be_red(u))
-FNAME = {'s0': 'harness-4297n-s0-structure.sql', **{c: f'harness-4297n-controls-{c[1]}.sql' for c in CALLS if c != 's0'}, 'r1': 'harness-4297n-repeat-1.sql', 'r2': 'harness-4297n-repeat-2.sql'}
+FNAME = {'s0': 'harness-4297n-s0-structure.sql', 'c1': 'harness-4297n-controls-1.sql', 'c2': 'harness-4297n-controls-2.sql', 'r1': 'harness-4297n-repeat-1.sql', 'r2': 'harness-4297n-repeat-2.sql',
+         'w1': 'harness-4297n-window.sql', **{c: f'harness-4297n-one-{c[1:]}.sql' for c in CALLS if c[0] == 'u'}}
+
+
+UNIT = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
+        "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; others jsonb; gap0 integer; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
+# what a unit runs, as it ran in sitting 3. Another value: the times of SAT3 are no longer times of these units
+UNIT_TEXT = md5(HELPERS + FIXTURES + UNIT + ''.join(u + (w if isinstance(w, str) else next(iter(w.values()))) for u, (w, _) in sorted(MUT.items()) if u in SAT3))
+UNIT_PIN = '51fae0492c140c5c742bb20e035c61db'
 
 
 def call_file(call):
@@ -562,8 +637,6 @@ def call_file(call):
         rows.append(f"('{u}', {stmts(what if isinstance(what, str) else next(iter(what.values())))})")
         keys[u] = ('mig', u, 'rb') if isinstance(what, str) else (u, None, 'rb') if 'mig' in what else ('mig', None, u)
     q = lambda k: 'NULL' if k is None else f"(SELECT x.v FROM pg_temp.t_sql x WHERE x.k = '{k}')"
-    unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
-            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; others jsonb; gap0 integer; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
     main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;", "BEGIN",
             f"  meta := jsonb_build_object('call', '{call}', 'migration_md5', '{M.MIG_MD5}', 'rollback_md5', '{md5(M.ROLLBACK)}');"]
     for u in keys:
@@ -575,9 +648,9 @@ def call_file(call):
                  f"  um := um || jsonb_build_object('{u}', pg_temp.ms(t0, clock_timestamp()));", f"  res := res || jsonb_build_object('{u}', r);"]
     main += ["  meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));",
              f"  RAISE EXCEPTION '{MARK} %', jsonb_build_object('meta', meta, 'units', res)::text;", f"END\n$units{call}$;\n"]
-    return (HEAD + f"-- BACKLOG-4297 switch notices, call {call} (send order {', '.join(UNITS)}; stop unless s0 is OK). Units: {', '.join(keys)}.\n"
+    return (HEAD + f"-- BACKLOG-4297 switch notices, call {call} (README: sending order, time rule). Units: {', '.join(keys)}.\n"
             f"-- Read the answer with: python3 -I {REL}/gen.py judge <saved answers> [s0]\n" + HELPERS
-            + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\nINSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n" + FIXTURES + ('' if call in REPEATS else FIXTURE_ONCE) + unit + '\n'.join(main))
+            + "CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\nINSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n" + FIXTURES + ('' if call in REPEATS else FIXTURE_ONCE) + UNIT + '\n'.join(main))
 
 
 def files():

@@ -41,24 +41,57 @@ No existing function is replaced. The sender is `broker-portal/lib/aiApps/switch
 
 ## Calls
 
-Send in this order. `gen.py plan` prints the units and the expected seconds from the files. Assumed: 1.6 s for a unit with the 30 boundary cases
-(measured 1.57 s for the first unit of s0 on 26 December), 0.8 s for one without (the slowest measured without them: 0.77 s), 3.6 s for
-`M_to_any_brokerage`, which queues for every admin of the test database (estimated).
+Send in this order. The tables below are written by `gen.py tables`; `gen.py check` fails when they differ from the kit.
 
-| Order | Call | File `harness-4297n-` | Units | Expected |
-|---|---|---|---|---|
-| 1 | s0 | `s0-structure.sql` | clean, 1 mutation | 3.2 s |
-| 2 | c1 | `controls-1.sql` | clean, 6 mutations (who gets one) | 7.2 s |
-| 3 | c2 | `controls-2.sql` | clean, 6 mutations (which changes, an error) | 7.2 s |
-| 4 | c3 | `controls-3.sql` | clean, 6 mutations (the lock limit, the backstop, lease, attempts, keys) | 8.0 s |
-| 5 | c4 | `controls-4.sql` | clean, 6 mutations (the order and the choice of rows) | 10.4 s |
-| 6 | c5 | `controls-5.sql` | clean, 6 mutations (who made the change, gaps, the ledger rule) | 6.4 s |
-| 7 | c6 | `controls-6.sql` | clean, 6 mutations (deleted accounts, the copy) | 7.2 s |
-| 8 | c7 | `controls-7.sql` | clean, 6 mutations (callers, grants) | 6.4 s |
-| 9 | c8 | `controls-8.sql` | clean, 5 mutations (table grants, rollback) | 5.6 s |
-| 10 | r1 | `repeat-1.sql` | the clean unit 6 times, each with a fixture built anew | 9.6 s |
-| 11 | r2 | `repeat-2.sql` | the same, 6 more | 9.6 s |
-| 12 | c9 | `controls-9.sql` | clean, `M_to_any_brokerage` | 5.2 s |
+- s0, c1, c2 and w1 hold every mutation that is measured as it is now; w1 is the slow one, alone.
+- r1 and r2 run the clean unit 12 times.
+- **Every mutation that is not measured as it is now has a file of its own, u01 to u36, after everything else**, with the clean unit the judge compares it
+  with. A surprise there stops nothing measured. The one that queues for every admin of the test database is the very last.
+
+| Order | Call | File | Units | Clean | Runs | Mutations | Needs, with the times known today |
+|---|---|---|---|---|---|---|---|
+| 1 | s0 | `harness-4297n-s0-structure.sql` | 2 | 1 | - | M_no_trigger | 1 clean x 1432 + 1 mutation with the 30 cases x 1040 = 2473 ms |
+| 2 | c1 | `harness-4297n-controls-1.sql` | 7 | 1 | - | M_to_every_role, M_to_admins_only, M_to_brokers_too, M_to_any_status, M_to_not_deactivated, M_not_the_changer | 1 clean x 1432 + 1 mutation with the 30 cases x 1040 + 5 mutation without them x 811 = 6528 ms |
+| 3 | c2 | `harness-4297n-controls-2.sql` | 6 | 1 | - | M_every_call, M_never_set_is_unknown, M_first_change_missed, M_off_only, M_error_stops_change | 1 clean x 1432 + 5 mutation without them x 811 = 5487 ms |
+| 4 | r1 | `harness-4297n-repeat-1.sql` | 6 | - | 6 | - | 6 repeated run x 1961 = 11765 ms |
+| 5 | r2 | `harness-4297n-repeat-2.sql` | 6 | - | 6 | - | 6 repeated run x 1961 = 11765 ms |
+| 6 | w1 | `harness-4297n-window.sql` | 2 | 1 | - | M_one_hour_window | 1 clean x 1432 + 1 mutation with the 30 cases x 3951 = 5384 ms |
+| 7 | u01 | `harness-4297n-one-01.sql` | 2 | 1 | - | M_no_lock_limit | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 8 | u02 | `harness-4297n-one-02.sql` | 2 | 1 | - | M_no_backstop | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 9 | u03 | `harness-4297n-one-03.sql` | 2 | 1 | - | M_old_attempt_accepted | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 10 | u04 | `harness-4297n-one-04.sql` | 2 | 1 | - | M_one_more_key | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 11 | u05 | `harness-4297n-one-05.sql` | 2 | 1 | - | M_ack_any_status | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 12 | u06 | `harness-4297n-one-06.sql` | 2 | 1 | - | M_name_read_later | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 13 | u07 | `harness-4297n-one-07.sql` | 2 | 1 | - | M_address_from_profile | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 14 | u08 | `harness-4297n-one-08.sql` | 2 | 1 | - | M_gap_hidden | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 15 | u09 | `harness-4297n-one-09.sql` | 2 | 1 | - | M_gap_every_call | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 16 | u10 | `harness-4297n-one-10.sql` | 2 | 1 | - | M_gap_late_uncounted | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 17 | u11 | `harness-4297n-one-11.sql` | 2 | 1 | - | M_deleted_alerted | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 18 | u12 | `harness-4297n-one-12.sql` | 2 | 1 | - | M_copy_outlives_send | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 19 | u13 | `harness-4297n-one-13.sql` | 2 | 1 | - | M_copy_cleared_on_retry | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 20 | u14 | `harness-4297n-one-14.sql` | 2 | 1 | - | M_copy_outlives_ack | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 21 | u15 | `harness-4297n-one-15.sql` | 2 | 1 | - | M_copy_outlives_skip | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 22 | u16 | `harness-4297n-one-16.sql` | 2 | 1 | - | M_enforcement_not_required | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 23 | u17 | `harness-4297n-one-17.sql` | 2 | 1 | - | M_claim_any_caller | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 24 | u18 | `harness-4297n-one-18.sql` | 2 | 1 | - | M_done_any_caller | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 25 | u19 | `harness-4297n-one-19.sql` | 2 | 1 | - | M_list_any_caller | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 26 | u20 | `harness-4297n-one-20.sql` | 2 | 1 | - | M_ack_any_caller | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 27 | u21 | `harness-4297n-one-21.sql` | 2 | 1 | - | M_claim_granted | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 28 | u22 | `harness-4297n-one-22.sql` | 2 | 1 | - | M_queue_granted | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 29 | u23 | `harness-4297n-one-23.sql` | 2 | 1 | - | M_table_writable | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 30 | u24 | `harness-4297n-one-24.sql` | 2 | 1 | - | M_table_readable | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 31 | u25 | `harness-4297n-one-25.sql` | 2 | 1 | - | M_table_truncate | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 32 | u26 | `harness-4297n-one-26.sql` | 2 | 1 | - | M_rb_unsent_ignored | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 33 | u27 | `harness-4297n-one-27.sql` | 2 | 1 | - | M_rb_any_count | 1 clean x 1432 + 1 mutation without them x 811 = 2243 ms |
+| 34 | u28 | `harness-4297n-one-28.sql` | 2 | 1 | - | M_no_lease | 1 clean x 1432 + 1 mutation with the 30 cases x 7377 = 8809 ms |
+| 35 | u29 | `harness-4297n-one-29.sql` | 2 | 1 | - | M_sent_again | 1 clean x 1432 + 1 mutation with the 30 cases x 7117 = 8549 ms |
+| 36 | u30 | `harness-4297n-one-30.sql` | 2 | 1 | - | M_oldest_first | 1 clean x 1432 + 1 mutation with the 30 cases x 7191 = 8623 ms |
+| 37 | u31 | `harness-4297n-one-31.sql` | 2 | 1 | - | M_fair_but_sent_last | 1 clean x 1432 + 1 mutation with the 30 cases x 7218 = 8650 ms |
+| 38 | u32 | `harness-4297n-one-32.sql` | 2 | 1 | - | M_order_by_random_id | 1 clean x 1432 + 1 mutation with the 30 cases x 7218 = 8650 ms |
+| 39 | u33 | `harness-4297n-one-33.sql` | 2 | 1 | - | M_one_per_brokerage | 1 clean x 1432 + 1 mutation with the 30 cases x 7153 = 8585 ms |
+| 40 | u34 | `harness-4297n-one-34.sql` | 2 | 1 | - | M_rest_skipped | 1 clean x 1432 + 1 mutation with the 30 cases x 7159 = 8591 ms |
+| 41 | u35 | `harness-4297n-one-35.sql` | 2 | 1 | - | M_deleted_handed_out | 1 clean x 1432 + 1 mutation with the 30 cases x 7202 = 8634 ms |
+| 42 | u36 | `harness-4297n-one-36.sql` | 2 | 1 | - | M_to_any_brokerage | 1 clean x 1432 + 1 mutation with the 30 cases x 7995 = 9427 ms |
 
 Hosted test database only, with 20270101100000 and 20270105100000 applied and nothing at or above 20270109100000. Each is one call that ends in
 `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means something was committed: stop. Limits: statement 25 s,
@@ -70,19 +103,80 @@ transaction 30 s, lock wait 3 s; no unit starts after 20 s.
    stop. The judge also applies the time rule below and names the next call.
 4. At the end `gen.py judge answers.txt` must exit 0: it also wants all 12 repeated runs together, on 12 different fixtures.
 
-**Time rule** (the next call's units, each as slow as the slowest seen, within 18 s; the statement limit is 25 s):
+**Time rule.** A call must fit in 25 s (its statement limit), so the next call is sent only when what it needs is at most 18000 ms: each of its units as
+slow as the slowest unit OF ITS KIND that has answered in this sitting. Kinds: the clean unit, a mutation with the 30 cases, a mutation without them. A
+repeated run also counts the building of its fixture (528 ms at most so far); a mutation alone in its file counts at least its bound below. The judge
+computes this from the answers and prints the line for the next call with "send" or "STOP". A slow mutation therefore stops the next file only when that
+file holds enough units of the same kind not to fit.
 
-- after `s0`: stop if its slowest unit is over **2550 ms** (next: `c1`, 7 units)
-- after `c1`: stop if its slowest unit is over **2550 ms** (next: `c2`, 7 units)
-- after `c2`: stop if its slowest unit is over **2550 ms** (next: `c3`, 7 units)
-- after `c3`: stop if its slowest unit is over **2550 ms** (next: `c4`, 7 units)
-- after `c4`: stop if its slowest unit is over **2550 ms** (next: `c5`, 7 units)
-- after `c5`: stop if its slowest unit is over **2550 ms** (next: `c6`, 7 units)
-- after `c6`: stop if its slowest unit is over **2550 ms** (next: `c7`, 7 units)
-- after `c7`: stop if its slowest unit is over **3000 ms** (next: `c8`, 6 units)
-- after `c8`: stop if its slowest unit is over **3000 ms** (next: `r1`, 6 units)
-- after `r1`: stop if its slowest unit is over **3000 ms** (next: `r2`, 6 units)
-- after `r2`: stop if its slowest unit is over **9000 ms** (next: `c9`, 2 units)
+### The time of every unit
+
+Milliseconds. **Sitting 1** (25 December, 48268d5ca) ran units without the 30 cases, without settling other brokerages and without two checks: not the
+units of today. **Sitting 2** (0a143f9ce) had the 30 cases, not the settling: s0 only. **Sitting 3** (591c29232) ran s0, c1 and c2 with the units exactly
+as they are now; a pinned md5 of what a unit runs keeps it so (`UNIT_PIN`).
+
+"Unmeasured" means: not measured as it is now. Its bound is twice (its time in sitting 1 plus the most that any measured mutation of its kind grew from
+sitting 1 to sitting 3: 90 ms without the 30 cases, 3359 ms with them). Twice, because the clean unit varied by a factor of 1.7 within sitting 1. The 3359 ms
+are those of `M_one_hour_window`, the worst that is known. `M_order_by_random_id` never ran; it takes the time of `M_fair_but_sent_last`, from which it
+differs in one ORDER BY.
+
+**Why `M_one_hour_window` takes 4 s:** 67 changes of the fixture never get a notice in it, so every claim tries them again, one by one, up to 100 per claim, and
+the 30 cases make 30 claims. That is about 3000 attempts in place of 500 in sitting 1. The answer has no times inside a unit, so this is reckoned, not
+measured; the time of each claim, taken in the unit, would show it.
+
+| Unit | Sitting 1 | Sitting 2 | Sitting 3 | As it is now | Counted with |
+|---|---|---|---|---|---|
+| clean | 262 to 442 | 1566 | 1039 to 1432 | measured | 1432 |
+| a repeated run | - | - | - | unmeasured: the clean unit plus a fixture of its own | at most 2094 |
+| `M_error_stops_change` | 240 | - | 270 | measured | 270 |
+| `M_every_call` | 248 | - | 270 | measured | 270 |
+| `M_first_change_missed` | 257 | - | 275 | measured | 275 |
+| `M_never_set_is_unknown` | 247 | - | 271 | measured | 271 |
+| `M_no_trigger` (30 cases) | 264 | 1086 | 1040 | measured | 1040 |
+| `M_not_the_changer` | 222 | - | 246 | measured | 246 |
+| `M_off_only` | 252 | - | 300 | measured | 300 |
+| `M_one_hour_window` (30 cases) | 592 | - | 3951 | measured | 3951 |
+| `M_to_admins_only` (30 cases) | 211 | - | 888 | measured | 888 |
+| `M_to_any_status` | 772 | - | 811 | measured | 811 |
+| `M_to_brokers_too` | 307 | - | 398 | measured | 398 |
+| `M_to_every_role` | 324 | - | 344 | measured | 344 |
+| `M_to_not_deactivated` | 382 | - | 417 | measured | 417 |
+| `M_ack_any_caller` | 241 | - | - | unmeasured | at most 662 |
+| `M_ack_any_status` | 273 | - | - | unmeasured | at most 727 |
+| `M_address_from_profile` | 257 | - | - | unmeasured | at most 695 |
+| `M_claim_any_caller` | 243 | - | - | unmeasured | at most 667 |
+| `M_claim_granted` | 251 | - | - | unmeasured | at most 682 |
+| `M_copy_cleared_on_retry` | 242 | - | - | unmeasured | at most 664 |
+| `M_copy_outlives_ack` | 242 | - | - | unmeasured | at most 664 |
+| `M_copy_outlives_send` | 251 | - | - | unmeasured | at most 683 |
+| `M_copy_outlives_skip` | 245 | - | - | unmeasured | at most 671 |
+| `M_deleted_alerted` | 247 | - | - | unmeasured | at most 675 |
+| `M_deleted_handed_out` (30 cases) | 242 | - | - | unmeasured | at most 7202 |
+| `M_done_any_caller` | 244 | - | - | unmeasured | at most 668 |
+| `M_enforcement_not_required` | 264 | - | - | unmeasured | at most 709 |
+| `M_fair_but_sent_last` (30 cases) | 250 | - | - | unmeasured | at most 7218 |
+| `M_gap_every_call` | 245 | - | - | unmeasured | at most 671 |
+| `M_gap_hidden` | 239 | - | - | unmeasured | at most 658 |
+| `M_gap_late_uncounted` | 251 | - | - | unmeasured | at most 682 |
+| `M_list_any_caller` | 240 | - | - | unmeasured | at most 660 |
+| `M_name_read_later` | 261 | - | - | unmeasured | at most 702 |
+| `M_no_backstop` | 246 | - | - | unmeasured | at most 672 |
+| `M_no_lease` (30 cases) | 329 | - | - | unmeasured | at most 7377 |
+| `M_no_lock_limit` | 250 | - | - | unmeasured | at most 680 |
+| `M_old_attempt_accepted` | 238 | - | - | unmeasured | at most 657 |
+| `M_oldest_first` (30 cases) | 236 | - | - | unmeasured | at most 7191 |
+| `M_one_more_key` | 273 | - | - | unmeasured | at most 726 |
+| `M_one_per_brokerage` (30 cases) | 217 | - | - | unmeasured | at most 7153 |
+| `M_order_by_random_id` (30 cases) | never ran | - | - | unmeasured | at most 7218 |
+| `M_queue_granted` | 256 | - | - | unmeasured | at most 693 |
+| `M_rb_any_count` | 256 | - | - | unmeasured | at most 693 |
+| `M_rb_unsent_ignored` | 261 | - | - | unmeasured | at most 702 |
+| `M_rest_skipped` (30 cases) | 220 | - | - | unmeasured | at most 7159 |
+| `M_sent_again` (30 cases) | 199 | - | - | unmeasured | at most 7117 |
+| `M_table_readable` | 244 | - | - | unmeasured | at most 669 |
+| `M_table_truncate` | 249 | - | - | unmeasured | at most 679 |
+| `M_table_writable` | 245 | - | - | unmeasured | at most 670 |
+| `M_to_any_brokerage` (30 cases) | 638 | - | - | unmeasured | at most 7995 |
 
 ### Other brokerages in the same database
 
@@ -130,7 +224,36 @@ such rows being apart: times that must differ are written by hand, as offsets fr
 
 ### Other checks that go red with a mutation
 
-`ALSO` in `harness.py` lists, per mutation, which other checks may be red and why. The judge prints them ("also red") and reports any other red as a problem.
+Each mutation is caught by the checks in the second column: the judge fails when one of them stays green. The third column is what else may be red as a
+consequence; it proves nothing and is not required. The judge prints it ("also red") and reports any other red as a problem. A changed function body also
+makes `C_rb_runs` red: the rollback refuses a body the migration did not write. Mutations not listed have no other red.
+
+| Mutation | Caught by | May also be red | Why |
+|---|---|---|---|
+| `M_to_every_role` | C_off_one_each, C_nobody_else | C_deleted_skipped, C_fair_drops_none, C_fixed_at_change, C_on_says, C_same_value_none, C_two_changes_two_sets | agents and brokers get OT's notices too, so the counts of OT's recipients differ |
+| `M_to_admins_only` | C_off_one_each | C_changer_gone_null, C_copy_cleared_skipped, C_deleted_skipped, C_error_queued_later, C_fair, C_fair_drops_none, C_fair_sent_early, C_fair_sweep, C_fixed_at_change, C_gap_closed, C_on_says, C_same_value_none, C_two_changes_two_sets | IT and XI get no notice at all; the order checks look for XI |
+| `M_to_brokers_too` | C_off_one_each, C_nobody_else | C_deleted_skipped, C_fair_drops_none, C_fixed_at_change, C_on_says, C_same_value_none, C_two_changes_two_sets | brokers get OT's notices too, so the counts of OT's recipients differ |
+| `M_to_any_status` | C_off_one_each, C_nobody_else | C_copy_cleared_skipped, C_deleted_changer_named, C_deleted_skipped, C_fair_drops_none, C_fixed_at_change, C_on_says, C_same_value_none, C_two_changes_two_sets | suspended, expired, unassigned and pending admins get OT's notices too; more rows than one claim of 50 can be due, so IT's last change may wait |
+| `M_to_not_deactivated` | C_off_one_each, C_nobody_else | C_copy_cleared_skipped, C_deleted_changer_named, C_deleted_skipped, C_fair_drops_none, C_fixed_at_change, C_on_says, C_same_value_none, C_two_changes_two_sets | unassigned and pending admins get OT's notices too; IT's last change may wait |
+| `M_to_any_brokerage` | C_off_one_each, C_nobody_else | C_changer_gone_null, C_copy_cleared_skipped, C_deleted_changer_named, C_deleted_skipped, C_earlier_changes_told, C_error_queued_later, C_fair, C_fair_drops_none, C_fair_sent_early, C_fair_sweep, C_fixed_at_change, C_gap_closed, C_on_says, C_same_value_none, C_two_changes_two_sets | every admin of the database gets every notice: other counts, other people among a claim's 20, and more rows due than the claims of the unit take, so IT's last change waits; FA is told of FN's change too |
+| `M_not_the_changer` | C_off_one_each, C_changer_included | C_changer_gone_null, C_copy_cleared_skipped, C_deleted_skipped, C_error_queued_later, C_fair, C_fair_drops_none, C_fair_sent_early, C_fixed_at_change, C_gap_closed, C_on_says, C_same_value_none, C_two_changes_two_sets | AD, IT, XA and XI make changes, so each misses the own one, and a change whose maker the history has forgotten is told to nobody (OX's in the error case); the order checks look for XI |
+| `M_every_call` | C_same_value_none, C_first_on_none | C_changer_gone_null, C_error_keeps_change, C_error_queued_later, C_fixed_at_change, C_identity_at_change, C_two_changes_two_sets | calls that set the value in force queue too: OT's second call names IT, XA's first call queues OX's three before the error case |
+| `M_never_set_is_unknown` | C_first_on_none | C_changer_gone_null, C_error_keeps_change, C_error_queued_later | XA's first call, on where nothing was set, queues OX's three before the error case |
+| `M_first_change_missed` | C_off_one_each | C_changer_included, C_claim_keys, C_claim_says, C_copy_cleared_acked, C_copy_cleared_sent, C_copy_kept, C_copy_kept_unacked, C_done_answers, C_failed_retried, C_fixed_at_change, C_gap_closed, C_gap_reported, C_gave_up_acked, C_gave_up_listed, C_identity_at_change, C_late_done_ignored, C_same_value_none, C_sent_never_again, C_two_changes_two_sets | nothing is ever queued for the first change: no first notice to claim, send, retry or give up, and the gap count goes on reporting that change |
+| `M_off_only` | C_two_changes_two_sets | C_earlier_changes_told, C_fair, C_fair_drops_none, C_fair_sent_early, C_gap_closed, C_gap_reported, C_on_says | turning on queues nothing: XI's change is an "on", so the order checks find no notice of OX; the gap count goes on reporting every "on"; FA is told of one change, not two |
+| `M_one_hour_window` | C_two_changes_two_sets | C_copy_cleared_skipped, C_deleted_changer_named, C_deleted_skipped, C_fair, C_fair_drops_none, C_fair_sent_early, C_fair_sweep, C_gap_closed, C_gap_reported, C_on_says, C_order_exact | nobody who has a notice gets another whose change is less than an hour older OR ANY TIME OLDER THAN IT IS NOW: the window has no upper end. The fixture's 67 changes are two hours old and A2, AD and IT already have notices of now, XI as well: nothing is queued, the claim hands out nothing, and an empty list has no order. The gap count reports OT's "on" |
+| `M_no_trigger` | C_off_one_each | C_changer_included, C_claim_keys, C_copy_kept, C_deleted_changer_named, C_fair_drops_none, C_fair_sent_early, C_fair_sweep, C_fixed_at_change, C_identity_at_change, C_rb_runs, C_same_value_none, C_two_changes_two_sets | nothing is queued with the change; the claim queues it later, for the admins of that moment and without the changer; the rollback finds no trigger to drop |
+| `M_error_stops_change` | C_error_keeps_change | C_changer_gone_null, C_error_queued_later, C_fair, C_fair_drops_none, C_fair_sent_early, C_gap_closed, C_gap_reported | the error undoes OX's "off", so OX never went off and XI's later "on" is no change: no notice of OX |
+| `M_no_backstop` | C_error_queued_later | C_changer_gone_null, C_earlier_changes_told, C_gap_closed | what the error case missed is never queued; nor are the earlier changes of other brokerages |
+| `M_no_lease` | C_leased | C_copy_cleared_sent, C_copy_cleared_skipped, C_deleted_changer_named, C_deleted_skipped, C_done_answers, C_failed_retried, C_fair, C_fair_drops_none, C_fair_sent_early, C_late_done_ignored, C_retry_waits, C_sent_never_again | notices come out again in the next claim, with more attempts than the check expects, and take places |
+| `M_sent_again` | C_sent_never_again | C_failed_retried | the sent notice comes out beside the failed one |
+| `M_order_by_random_id` | C_order_exact, C_fair_sweep | C_fair_sent_early | OX's notice stands anywhere among the 20 |
+| `M_one_per_brokerage` | C_fair | C_changer_gone_null, C_copy_cleared_acked, C_copy_cleared_skipped, C_copy_kept, C_copy_kept_unacked, C_deleted_changer_named, C_deleted_skipped, C_done_answers, C_failed_retried, C_fair_drops_none, C_fair_sweep, C_fixed_at_change, C_gave_up_acked, C_gave_up_listed, C_late_done_ignored, C_leased, C_on_says, C_retry_waits | a claim hands out one notice of OT, so the checks that need two or three do not find them, and the next claim still has some |
+| `M_rest_skipped` | C_fair_drops_none | C_changer_gone_null | every claim ends by skipping what it did not hand out |
+| `M_name_read_later` | C_identity_at_change | C_deleted_changer_named, C_on_says | every name in the answer is the renamed one |
+| `M_address_from_profile` | C_identity_at_change | C_deleted_changer_named | every address in the answer is that of the profile |
+| `M_gap_every_call` | C_gap_closed | C_gap_reported | calls that set the value in force count as missed: OT's second call, OX's first |
+| `M_deleted_handed_out` | C_deleted_skipped | C_copy_cleared_skipped | the notice of the deleted account is not skipped, so its copy is not cleared |
 
 ### How to see that a mutation was in place
 

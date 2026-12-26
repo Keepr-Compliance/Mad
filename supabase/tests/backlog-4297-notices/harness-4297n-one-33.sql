@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call c3 (send order s0, c1, c2, c3, c4, c5, c6, c7, c8, r1, r2, c9; stop unless s0 is OK). Units: clean, M_no_lock_limit, M_no_backstop, M_no_lease, M_sent_again, M_old_attempt_accepted, M_one_more_key.
+-- BACKLOG-4297 switch notices, call u33 (README: sending order, time rule). Units: clean, M_one_per_brokerage.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -567,108 +567,7 @@ BEGIN
   END IF;
 END
 $post4297nrb$;$m$]::text[]),
-('M_no_lock_limit', ARRAY[$m$ALTER FUNCTION public._org_ai_connection_notice_on_change() RESET lock_timeout;$m$]::text[]),
-('M_no_backstop', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
-RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
-DECLARE
-  v_rows jsonb;
-  v_after interval;
-  v_min integer;
-  v_audit uuid;
-  v_late integer := 0;
-  v_missing integer;
-BEGIN
-  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
-    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
-  END IF;
-  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
-  -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
-  FOR v_audit IN SELECT q.id
-                   FROM (SELECT a.id, a.changed_at, row_number() OVER (PARTITION BY a.organization_id ORDER BY a.changed_at, a.id) AS turn
-                           FROM public.org_ai_connection_settings_audit a
-                          WHERE a.changed_at > now() - interval '7 days'   /*BACKSTOP:window*/
-                            AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after
-                            AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)) q
-                  ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
-    BEGIN
-      NULL;
-      v_late := v_late + (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.audit_id = v_audit);   /*GAP:late*/
-    EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
-    END;
-  END LOOP;
-  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
-  SELECT count(*) INTO v_missing
-    FROM public.org_ai_connection_settings_audit a
-   WHERE a.changed_at > now() - interval '7 days'
-     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*GAP:changed*/
-     AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)
-     AND EXISTS (SELECT 1 FROM public.organization_members m
-                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
-                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
-  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
-  UPDATE public.org_ai_connection_notices n
-     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE x.status = 'due'
-                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
-                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
-  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
-  UPDATE public.org_ai_connection_notices n
-     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE x.status = 'due'
-                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
-                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
-                     AND x.attempts >= v_min   /*GIVEUP:count*/
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
-  DELETE FROM public.org_ai_connection_notices n
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.changed_at < now() - interval '30 days')   /*KEEP:finished*/
-                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.changed_at < now() - interval '90 days')   /*KEEP:failed*/
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  WITH r AS (
-    SELECT x.id, row_number() OVER (PARTITION BY a.organization_id ORDER BY x.changed_at, x.id) AS turn
-      FROM public.org_ai_connection_notices x
-      JOIN public.org_ai_connection_settings_audit a ON a.id = x.audit_id
-     WHERE x.status = 'due'
-       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:ranked*/
-       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:ranked*/
-  ),
-  c AS (
-    SELECT x.id, r.turn
-      FROM public.org_ai_connection_notices x
-      JOIN r ON r.id = x.id
-     WHERE x.status = 'due'
-       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
-       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
-     ORDER BY r.turn, x.changed_at, x.id   /*FAIR:claim*/
-     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
-     FOR UPDATE OF x SKIP LOCKED),
-  u AS (
-    UPDATE public.org_ai_connection_notices n
-       SET attempts = n.attempts + 1, lease_until = now() + interval '5 minutes',
-           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
-           next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)   /*NEXT:claim*/
-      FROM c
-     WHERE n.id = c.id
-    RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
-  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
-                                               'enabled', a.enabled_after, 'organization_name', o.name,
-                                               'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
-                                                 jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
-                            ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
-    INTO v_rows
-    FROM u
-    JOIN public.org_ai_connection_settings_audit a ON a.id = u.audit_id
-    JOIN public.organizations o ON o.id = a.organization_id;
-  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
-END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
-('M_no_lease', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
+('M_one_per_brokerage', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_rows jsonb;
@@ -741,231 +640,7 @@ BEGIN
   c AS (
     SELECT x.id, r.turn
       FROM public.org_ai_connection_notices x
-      JOIN r ON r.id = x.id
-     WHERE x.status = 'due'
-       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
-       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
-     ORDER BY r.turn, x.changed_at, x.id   /*FAIR:claim*/
-     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
-     FOR UPDATE OF x SKIP LOCKED),
-  u AS (
-    UPDATE public.org_ai_connection_notices n
-       SET attempts = n.attempts + 1, lease_until = NULL,
-           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
-           next_attempt_at = now()   /*NEXT:claim*/
-      FROM c
-     WHERE n.id = c.id
-    RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
-  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
-                                               'enabled', a.enabled_after, 'organization_name', o.name,
-                                               'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
-                                                 jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
-                            ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
-    INTO v_rows
-    FROM u
-    JOIN public.org_ai_connection_settings_audit a ON a.id = u.audit_id
-    JOIN public.organizations o ON o.id = a.organization_id;
-  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
-END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
-('M_sent_again', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
-RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
-DECLARE
-  v_rows jsonb;
-  v_after interval;
-  v_min integer;
-  v_audit uuid;
-  v_late integer := 0;
-  v_missing integer;
-BEGIN
-  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
-    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
-  END IF;
-  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
-  -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
-  FOR v_audit IN SELECT q.id
-                   FROM (SELECT a.id, a.changed_at, row_number() OVER (PARTITION BY a.organization_id ORDER BY a.changed_at, a.id) AS turn
-                           FROM public.org_ai_connection_settings_audit a
-                          WHERE a.changed_at > now() - interval '7 days'   /*BACKSTOP:window*/
-                            AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after
-                            AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)) q
-                  ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
-    BEGIN
-      PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/
-      v_late := v_late + (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.audit_id = v_audit);   /*GAP:late*/
-    EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
-    END;
-  END LOOP;
-  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
-  SELECT count(*) INTO v_missing
-    FROM public.org_ai_connection_settings_audit a
-   WHERE a.changed_at > now() - interval '7 days'
-     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*GAP:changed*/
-     AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)
-     AND EXISTS (SELECT 1 FROM public.organization_members m
-                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
-                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
-  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
-  UPDATE public.org_ai_connection_notices n
-     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE x.status = 'due'
-                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
-                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
-  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
-  UPDATE public.org_ai_connection_notices n
-     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE x.status = 'due'
-                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
-                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
-                     AND x.attempts >= v_min   /*GIVEUP:count*/
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
-  DELETE FROM public.org_ai_connection_notices n
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.changed_at < now() - interval '30 days')   /*KEEP:finished*/
-                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.changed_at < now() - interval '90 days')   /*KEEP:failed*/
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  WITH r AS (
-    SELECT x.id, row_number() OVER (PARTITION BY a.organization_id ORDER BY x.changed_at, x.id) AS turn
-      FROM public.org_ai_connection_notices x
-      JOIN public.org_ai_connection_settings_audit a ON a.id = x.audit_id
-     WHERE x.status IN ('due', 'sent')
-       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:ranked*/
-       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:ranked*/
-  ),
-  c AS (
-    SELECT x.id, r.turn
-      FROM public.org_ai_connection_notices x
-      JOIN r ON r.id = x.id
-     WHERE x.status IN ('due', 'sent')
-       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
-       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
-     ORDER BY r.turn, x.changed_at, x.id   /*FAIR:claim*/
-     LIMIT least(greatest(coalesce(p_limit, 0), 0), 50)   /*CAP:limit*/
-     FOR UPDATE OF x SKIP LOCKED),
-  u AS (
-    UPDATE public.org_ai_connection_notices n
-       SET attempts = n.attempts + 1, lease_until = now() + interval '5 minutes',
-           first_attempt_at = coalesce(n.first_attempt_at, now()),   /*FIRST:keep*/
-           next_attempt_at = now() + public._security_notice_backoff(n.attempts + 1)   /*NEXT:claim*/
-      FROM c
-     WHERE n.id = c.id
-    RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
-  SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
-                                               'enabled', a.enabled_after, 'organization_name', o.name,
-                                               'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
-                                                 jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
-                            ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
-    INTO v_rows
-    FROM u
-    JOIN public.org_ai_connection_settings_audit a ON a.id = u.audit_id
-    JOIN public.organizations o ON o.id = a.organization_id;
-  RETURN jsonb_build_object('notices', v_rows, 'backstop_queued', v_late, 'changes_without_notices', v_missing);   /*KEYS:answer*/
-END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_claim(integer) TO service_role;$m$]::text[]),
-('M_old_attempt_accepted', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_done(p_id uuid, p_attempts integer, p_status text, p_error text)
-RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
-DECLARE
-  v_n integer;
-BEGIN
-  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:done*/
-    RAISE EXCEPTION 'Unauthorized';
-  END IF;
-  IF (p_status IN ('due', 'sent', 'queued', 'failed', 'skipped')) IS NOT TRUE THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'org_ai_connection_notice_done: unknown status';
-  END IF;
-  UPDATE public.org_ai_connection_notices n
-     SET status = p_status,
-         last_error = left(p_error, 40),
-         lease_until = NULL,
-         changed_by_email = CASE WHEN p_status IN ('sent', 'queued', 'skipped') THEN NULL ELSE n.changed_by_email END,   /*COPY:done*/
-         changed_by_name = CASE WHEN p_status IN ('sent', 'queued', 'skipped') THEN NULL ELSE n.changed_by_name END,   /*COPY:done*/
-         sent_at = CASE WHEN p_status IN ('sent', 'queued') THEN now() ELSE n.sent_at END
-   WHERE n.id = p_id
-     AND n.status = 'due';
-  GET DIAGNOSTICS v_n = ROW_COUNT;
-  RETURN v_n = 1;
-END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) TO service_role;$m$]::text[]),
-('M_one_more_key', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_claim(p_limit integer)
-RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
-DECLARE
-  v_rows jsonb;
-  v_after interval;
-  v_min integer;
-  v_audit uuid;
-  v_late integer := 0;
-  v_missing integer;
-BEGIN
-  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:claim*/
-    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
-  END IF;
-  -- a change whose notices could not be written with it: queue them now. One change per block, so one failure never stops the rest
-  -- (each brokerage's oldest first, then each one's second: no brokerage holds back another)
-  FOR v_audit IN SELECT q.id
-                   FROM (SELECT a.id, a.changed_at, row_number() OVER (PARTITION BY a.organization_id ORDER BY a.changed_at, a.id) AS turn
-                           FROM public.org_ai_connection_settings_audit a
-                          WHERE a.changed_at > now() - interval '7 days'   /*BACKSTOP:window*/
-                            AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after
-                            AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)) q
-                  ORDER BY q.turn, q.changed_at, q.id LIMIT 100 LOOP   /*FAIR:backstop*/
-    BEGIN
-      PERFORM public._org_ai_connection_notice_queue(v_audit);   /*BACKSTOP:queue*/
-      v_late := v_late + (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.audit_id = v_audit);   /*GAP:late*/
-    EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'org_ai_connection_notices: still not queued (% %)', SQLSTATE, left(SQLERRM, 200);
-    END;
-  END LOOP;
-  -- changes that still have no notice although their brokerage has somebody to tell: the sender reports a number above 0
-  SELECT count(*) INTO v_missing
-    FROM public.org_ai_connection_settings_audit a
-   WHERE a.changed_at > now() - interval '7 days'
-     AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after   /*GAP:changed*/
-     AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices n WHERE n.audit_id = a.id)
-     AND EXISTS (SELECT 1 FROM public.organization_members m
-                  WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
-                    AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
-  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
-  UPDATE public.org_ai_connection_notices n
-     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE x.status = 'due'
-                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
-                     AND NOT EXISTS (SELECT 1 FROM auth.users acc WHERE acc.id = x.user_id)
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  SELECT g.give_up_after, g.give_up_min_claims INTO v_after, v_min FROM public._security_notice_giveup() g;
-  -- give up: due, lease free, first claimed at least v_after ago AND claimed at least v_min times
-  UPDATE public.org_ai_connection_notices n
-     SET status = 'failed', last_error = coalesce(n.last_error, 'attempts'), lease_until = NULL
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE x.status = 'due'
-                     AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:giveup*/
-                     AND x.first_attempt_at <= now() - v_after   /*GIVEUP:time*/
-                     AND x.attempts >= v_min   /*GIVEUP:count*/
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  -- retention: finished rows after 30 days; a given-up row only once its alert is acknowledged, after 90 days
-  DELETE FROM public.org_ai_connection_notices n
-   WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
-                   WHERE (x.status IN ('sent', 'queued', 'skipped') AND x.changed_at < now() - interval '30 days')   /*KEEP:finished*/
-                      OR (x.status = 'failed' AND x.alerted_at IS NOT NULL AND x.changed_at < now() - interval '90 days')   /*KEEP:failed*/
-                   LIMIT 500 FOR UPDATE SKIP LOCKED);
-  WITH r AS (
-    SELECT x.id, row_number() OVER (PARTITION BY a.organization_id ORDER BY x.changed_at, x.id) AS turn
-      FROM public.org_ai_connection_notices x
-      JOIN public.org_ai_connection_settings_audit a ON a.id = x.audit_id
-     WHERE x.status = 'due'
-       AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:ranked*/
-       AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:ranked*/
-  ),
-  c AS (
-    SELECT x.id, r.turn
-      FROM public.org_ai_connection_notices x
-      JOIN r ON r.id = x.id
+      JOIN r ON r.id = x.id AND r.turn = 1
      WHERE x.status = 'due'
        AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:free*/
        AND (x.next_attempt_at IS NULL OR x.next_attempt_at <= now() + interval '1 minute')   /*DUE:next*/
@@ -981,7 +656,7 @@ BEGIN
      WHERE n.id = c.id
     RETURNING n.id, n.user_id, n.audit_id, n.changed_at, n.changed_by_email, n.changed_by_name, n.attempts, c.turn)
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'user_id', u.user_id, 'changed_at', u.changed_at, 'attempts', u.attempts,
-                                               'enabled', a.enabled_after, 'organization_id', o.id, 'organization_name', o.name,
+                                               'enabled', a.enabled_after, 'organization_name', o.name,
                                                'changed_by', CASE WHEN u.changed_by_email IS NULL AND u.changed_by_name IS NULL THEN NULL ELSE
                                                  jsonb_build_object('email', u.changed_by_email, 'name', u.changed_by_name) END)
                             ORDER BY u.turn, u.changed_at, u.id), '[]'::jsonb)   /*KEYS:claim*/
@@ -1172,10 +847,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND a ->> 'ok' = 'true', t || a::text));
   RETURN res;
 END $h$;
-DO $unitsc3$
+DO $unitsu33$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c3', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
+  meta := jsonb_build_object('call', 'u33', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
@@ -1195,86 +870,16 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_no_lock_limit'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_one_per_brokerage'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_no_lock_limit', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_no_lock_limit', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_no_backstop'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_no_backstop', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_no_backstop', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_no_lease'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_no_lease', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_no_lease', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_sent_again'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), true);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_sent_again', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_sent_again', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_old_attempt_accepted'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_old_attempt_accepted', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_old_attempt_accepted', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_one_more_key'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_one_more_key', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_one_more_key', r);
+  um := um || jsonb_build_object('M_one_per_brokerage', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_one_per_brokerage', r);
   meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));
   RAISE EXCEPTION 'CONTROLS-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
 END
-$unitsc3$;
+$unitsu33$;

@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 SET LOCAL transaction_timeout = '30s';
--- BACKLOG-4297 switch notices, call c8 (send order s0, c1, c2, c3, c4, c5, c6, c7, c8, r1, r2, c9; stop unless s0 is OK). Units: clean, M_table_writable, M_table_readable, M_table_truncate, M_rb_unsent_ignored, M_rb_any_count.
+-- BACKLOG-4297 switch notices, call u12 (README: sending order, time rule). Units: clean, M_copy_outlives_send.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
@@ -567,93 +567,29 @@ BEGIN
   END IF;
 END
 $post4297nrb$;$m$]::text[]),
-('M_table_writable', ARRAY[$m$GRANT INSERT ON TABLE public.org_ai_connection_notices TO service_role;$m$]::text[]),
-('M_table_readable', ARRAY[$m$GRANT SELECT ON TABLE public.org_ai_connection_notices TO authenticated;$m$]::text[]),
-('M_table_truncate', ARRAY[$m$GRANT TRUNCATE ON TABLE public.org_ai_connection_notices TO anon;$m$]::text[]),
-('M_rb_unsent_ignored', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$LOCK TABLE public.org_ai_connection_settings_audit, public.org_ai_connection_notices IN ACCESS EXCLUSIVE MODE;$m$, $m$DO $pre4297nrb$
-DECLARE bad text[] := '{}'; v text; r record; v_due bigint; v_ack text;
+('M_copy_outlives_send', ARRAY[$m$CREATE OR REPLACE FUNCTION public.org_ai_connection_notice_done(p_id uuid, p_attempts integer, p_status text, p_error text)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  v_n integer;
 BEGIN
-  FOR r IN SELECT * FROM (VALUES
-      ('public._org_ai_connection_notice_queue(uuid)', '31f366c2136c6c94fac028f0ecc1b1bd'),
-      ('public._org_ai_connection_notice_on_change()', 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
-      ('public.org_ai_connection_notice_claim(integer)', '25544c38bed7cad9e1635e429016bad8'),
-      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', 'cbeb30cc8a095c0217988720a0dcb40e'),
-      ('public.org_ai_connection_notice_gave_up_list()', '904e7a6bebaa53cde88ac0073a0d4876'),
-      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', 'd534b729cce3f64144f7e34e191b6f43')) x(fn, want) LOOP
-    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
-    IF v IS DISTINCT FROM r.want THEN
-      bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
-    END IF;
-  END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20270109100000') THEN
-    bad := bad || 'a later version is in the ledger: roll it back first'::text;
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:done*/
+    RAISE EXCEPTION 'Unauthorized';
   END IF;
-  v_due := (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.status = 'due');
-  v_ack := nullif(pg_catalog.current_setting('keepr.rollback_4297n_ack_due_count', true), '');
-  IF false THEN
-    bad := bad || format('%s notice(s) not sent yet, none acknowledged: they would never be sent; keepr.rollback_4297n_ack_due_count not set', v_due);
-  ELSIF v_ack IS NOT NULL AND v_ack IS DISTINCT FROM v_due::text THEN   /*RB:ack_compare*/
-    bad := bad || format('acknowledged %s notice(s) not sent, found %s', v_ack, v_due);
+  IF (p_status IN ('due', 'sent', 'queued', 'failed', 'skipped')) IS NOT TRUE THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'org_ai_connection_notice_done: unknown status';
   END IF;
-  IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20270109100000 REFUSED, nothing changed: %', bad;
-  END IF;
+  UPDATE public.org_ai_connection_notices n
+     SET status = p_status,
+         last_error = left(p_error, 40),
+         lease_until = NULL,
+         sent_at = CASE WHEN p_status IN ('sent', 'queued') THEN now() ELSE n.sent_at END
+   WHERE n.id = p_id
+     AND n.attempts = p_attempts
+     AND n.status = 'due';
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  RETURN v_n = 1;
 END
-$pre4297nrb$;$m$, $m$DROP TRIGGER org_ai_connection_notice_on_change ON public.org_ai_connection_settings_audit;$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_list();$m$, $m$DROP FUNCTION public.org_ai_connection_notice_done(uuid,integer,text,text);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_claim(integer);$m$, $m$DROP FUNCTION public._org_ai_connection_notice_on_change();$m$, $m$DROP FUNCTION public._org_ai_connection_notice_queue(uuid);$m$, $m$DROP TABLE public.org_ai_connection_notices;$m$, $m$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270109100000';$m$, $m$DO $post4297nrb$
-DECLARE bad text[];
-BEGIN
-  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('the trigger, the table and the functions are gone', pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND NOT t.tgisinternal) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('_org_ai_connection_notice_queue', '_org_ai_connection_notice_on_change', 'org_ai_connection_notice_claim', 'org_ai_connection_notice_done', 'org_ai_connection_notice_gave_up_list', 'org_ai_connection_notice_gave_up_ack'))),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270109100000'))
-  ) c(k, ok)
-   WHERE c.ok IS NOT TRUE;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20270109100000 FAILED: %', bad;
-  END IF;
-END
-$post4297nrb$;$m$]::text[]),
-('M_rb_any_count', ARRAY[$m$SET LOCAL lock_timeout = '3s';$m$, $m$LOCK TABLE public.org_ai_connection_settings_audit, public.org_ai_connection_notices IN ACCESS EXCLUSIVE MODE;$m$, $m$DO $pre4297nrb$
-DECLARE bad text[] := '{}'; v text; r record; v_due bigint; v_ack text;
-BEGIN
-  FOR r IN SELECT * FROM (VALUES
-      ('public._org_ai_connection_notice_queue(uuid)', '31f366c2136c6c94fac028f0ecc1b1bd'),
-      ('public._org_ai_connection_notice_on_change()', 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
-      ('public.org_ai_connection_notice_claim(integer)', '25544c38bed7cad9e1635e429016bad8'),
-      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', 'cbeb30cc8a095c0217988720a0dcb40e'),
-      ('public.org_ai_connection_notice_gave_up_list()', '904e7a6bebaa53cde88ac0073a0d4876'),
-      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', 'd534b729cce3f64144f7e34e191b6f43')) x(fn, want) LOOP
-    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
-    IF v IS DISTINCT FROM r.want THEN
-      bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
-    END IF;
-  END LOOP;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20270109100000') THEN
-    bad := bad || 'a later version is in the ledger: roll it back first'::text;
-  END IF;
-  v_due := (SELECT count(*) FROM public.org_ai_connection_notices n WHERE n.status = 'due');
-  v_ack := nullif(pg_catalog.current_setting('keepr.rollback_4297n_ack_due_count', true), '');
-  IF v_due > 0 AND v_ack IS NULL THEN   /*RB:ack_missing*/
-    bad := bad || format('%s notice(s) not sent yet, none acknowledged: they would never be sent; keepr.rollback_4297n_ack_due_count not set', v_due);
-  ELSIF false THEN
-    bad := bad || format('acknowledged %s notice(s) not sent, found %s', v_ack, v_due);
-  END IF;
-  IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20270109100000 REFUSED, nothing changed: %', bad;
-  END IF;
-END
-$pre4297nrb$;$m$, $m$DROP TRIGGER org_ai_connection_notice_on_change ON public.org_ai_connection_settings_audit;$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_ack(uuid[]);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_gave_up_list();$m$, $m$DROP FUNCTION public.org_ai_connection_notice_done(uuid,integer,text,text);$m$, $m$DROP FUNCTION public.org_ai_connection_notice_claim(integer);$m$, $m$DROP FUNCTION public._org_ai_connection_notice_on_change();$m$, $m$DROP FUNCTION public._org_ai_connection_notice_queue(uuid);$m$, $m$DROP TABLE public.org_ai_connection_notices;$m$, $m$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270109100000';$m$, $m$DO $post4297nrb$
-DECLARE bad text[];
-BEGIN
-  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('the trigger, the table and the functions are gone', pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND NOT t.tgisinternal) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('_org_ai_connection_notice_queue', '_org_ai_connection_notice_on_change', 'org_ai_connection_notice_claim', 'org_ai_connection_notice_done', 'org_ai_connection_notice_gave_up_list', 'org_ai_connection_notice_gave_up_ack'))),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270109100000'))
-  ) c(k, ok)
-   WHERE c.ok IS NOT TRUE;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20270109100000 FAILED: %', bad;
-  END IF;
-END
-$post4297nrb$;$m$]::text[]);
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.org_ai_connection_notice_done(uuid, integer, text, text) TO service_role;$m$]::text[]);
 CREATE FUNCTION pg_temp.fixture() RETURNS void LANGUAGE plpgsql VOLATILE AS $fx$
 BEGIN
   PERFORM pg_temp.put('RUN', gen_random_uuid());
@@ -834,10 +770,10 @@ BEGIN
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok' AND pg_catalog.to_regclass('public.org_ai_connection_notices') IS NULL AND a ->> 'ok' = 'true', t || a::text));
   RETURN res;
 END $h$;
-DO $unitsc8$
+DO $unitsu12$
 DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c8', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
+  meta := jsonb_build_object('call', 'u12', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
@@ -857,72 +793,16 @@ BEGIN
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_table_writable'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
+    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_copy_outlives_send'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
     r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   END IF;
-  um := um || jsonb_build_object('M_table_writable', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_table_writable', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_table_readable'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_table_readable', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_table_readable', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_table_truncate'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_table_truncate', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_table_truncate', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_rb_unsent_ignored'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_rb_unsent_ignored', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_rb_unsent_ignored', r);
-  r := NULL;
-  t0 := clock_timestamp();
-  IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
-  ELSE
-  BEGIN
-    r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_rb_any_count'), false);
-    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
-  END;
-  END IF;
-  um := um || jsonb_build_object('M_rb_any_count', pg_temp.ms(t0, clock_timestamp()));
-  res := res || jsonb_build_object('M_rb_any_count', r);
+  um := um || jsonb_build_object('M_copy_outlives_send', pg_temp.ms(t0, clock_timestamp()));
+  res := res || jsonb_build_object('M_copy_outlives_send', r);
   meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));
   RAISE EXCEPTION 'CONTROLS-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
 END
-$unitsc8$;
+$unitsu12$;
