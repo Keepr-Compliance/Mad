@@ -11,7 +11,7 @@
  *
  * Fail closed: everything else is 'unconfirmed', never a success and never "nothing happened": a database error, a statement
  * cancelled half way, no answer, an answer of another shape. A database without the function answers the same single call
- * with an error (PGRST202), so it needs no question of its own beforehand.
+ * with an error (PGRST202, 42883): 'unavailable', nothing was ended and no e-mail follows.
  *
  * Reachability: app/dashboard/settings/page.tsx -> OrgSettingsClient -> components/settings/AiConnectionsCard.tsx ->
  * components/settings/AiDisconnectPart.tsx -> lib/actions/aiConnections.ts disconnectOrgAiApps -> endOrgAiConnections.
@@ -24,11 +24,16 @@ export const DISCONNECT_FN = 'disconnect_org_ai_apps';
 /** The function's refusals. The page is told only that nothing was done, not which of them it was. */
 const REFUSALS: readonly string[] = ['not_signed_in', 'impersonating', 'invalid_input', 'not_allowed', 'busy'];
 
+/** PostgREST's code for a function it cannot find, and the database's own. */
+const MISSING_FUNCTION: readonly string[] = ['PGRST202', '42883'];
+
 export type DisconnectError =
   /** Refused, or a row was busy: nothing was ended. */
   | 'not_done'
   /** Too many uses in the last hour: nothing was ended. */
   | 'rate_limited'
+  /** The database does not have the function yet: nothing was ended. */
+  | 'unavailable'
   /** Not known whether anything was ended. */
   | 'unconfirmed';
 export type DisconnectResult = { ok: true; disconnected: number; people: number } | { ok: false; error: DisconnectError };
@@ -58,7 +63,8 @@ export function parseDisconnectAnswer(v: unknown): DisconnectResult {
 export async function endOrgAiConnections(supabase: SwitchClient, organizationId: string): Promise<DisconnectResult> {
   try {
     const { data, error } = await supabase.rpc(DISCONNECT_FN, { p_org: organizationId });
-    return error ? { ok: false, error: 'unconfirmed' } : parseDisconnectAnswer(data);
+    if (error) return { ok: false, error: MISSING_FUNCTION.includes((error as { code?: string }).code ?? '') ? 'unavailable' : 'unconfirmed' };
+    return parseDisconnectAnswer(data);
   } catch {
     return { ok: false, error: 'unconfirmed' };
   }

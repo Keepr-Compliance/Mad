@@ -32,8 +32,15 @@ const DONE_NONE = PENDING_WORDING.ai_disc_done_none.text;
 const FAILED = {
   not_done: PENDING_WORDING.ai_disc_not_done.text,
   rate_limited: PENDING_WORDING.ai_disc_rate_limited.text,
-  unconfirmed: PENDING_WORDING.ai_disc_unconfirmed.text,
+  unavailable: PENDING_WORDING.ai_disc_unconfirmed.text,
+  unconfirmed: PENDING_WORDING.ai_disc_unconfirmed_mail.text,
 } as const;
+
+/**
+ * On a phone the button can be exactly where "Disconnect all" appears (measured at 375 px), so the second half of a double
+ * click or double tap would confirm a question nobody read. Presses this soon after the question opens are ignored; it stays open.
+ */
+export const DOUBLE_PRESS_MS = 500;
 
 function doneText(disconnected: number, people: number): string {
   if (disconnected === 0) return DONE_NONE;
@@ -57,9 +64,16 @@ export function AiDisconnectPart({
   const [answer, setAnswer] = useState<DisconnectResult | null>(null);
   // state is a render behind: a second click in the same moment must not send a second call
   const sent = useRef(false);
+  const askedAt = useRef(0);
+
+  function ask() {
+    askedAt.current = Date.now();
+    setAsking(true);
+  }
 
   async function confirm() {
-    if (sent.current) return;
+    const open = Date.now() - askedAt.current;
+    if (sent.current || (open >= 0 && open < DOUBLE_PRESS_MS)) return;
     sent.current = true;
     setAsking(false);
     setAnswer(null);
@@ -81,7 +95,7 @@ export function AiDisconnectPart({
     <div className="border-t border-gray-200 px-6 py-4" data-testid="ai-disconnect-part">
       <p className="text-sm text-gray-500">{switchOn ? TEXT_ON : TEXT_OFF}</p>
       <div className="mt-3 sm:flex sm:items-center">
-        <Button variant="dangerOutline" className="w-full sm:w-auto" onClick={() => setAsking(true)} disabled={busy || blocked} aria-busy={busy}>
+        <Button variant="dangerOutline" className="w-full sm:w-auto" onClick={ask} disabled={busy || blocked} aria-busy={busy}>
           {BUTTON}
         </Button>
         {/* Always mounted, so screen readers announce the text when it appears; takes no room while it is empty. */}

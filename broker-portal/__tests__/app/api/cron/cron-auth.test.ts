@@ -7,6 +7,9 @@
  * configured, and otherwise accept only `Bearer <CRON_SECRET>`.
  */
 
+import { existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+
 const mockDrain = jest.fn();
 const mockLimit = jest.fn();
 const mockRpc = jest.fn();
@@ -58,9 +61,12 @@ import { GET as domainCaptureSwitch } from '../../../../app/api/cron/domain-capt
 import { GET as aiAppNotices } from '../../../../app/api/cron/ai-app-notices/route';
 import { GET as cloudNotices } from '../../../../app/api/cron/cloud-notices/route';
 import { GET as aiConnectionNotices } from '../../../../app/api/cron/ai-connection-notices/route';
+import { GET as aiDisconnectNotices } from '../../../../app/api/cron/ai-disconnect-notices/route';
 import { isAuthorizedCronRequest } from '../../../../lib/auth/cronAuth';
 
 const ORIGINAL = process.env.CRON_SECRET;
+const CRON_DIR = path.resolve(__dirname, '../../../../app/api/cron');
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
 function req(auth?: string): Request {
   return new Request('https://x/api/cron/test', {
@@ -93,6 +99,8 @@ const routes: Array<[string, (r: Request) => Promise<Response>, () => jest.Mock,
   ['cloud-notices', cloudNotices, () => mockRpc, 2],
   // BACKLOG-4297: the org_ai_connection_notice_claim rpc, after the org_ai_connection_notice_gave_up_list rpc.
   ['ai-connection-notices', aiConnectionNotices, () => mockRpc, 2],
+  // BACKLOG-4305: the org_ai_disconnect_notice_claim rpc, after the org_ai_disconnect_notice_gave_up_list rpc.
+  ['ai-disconnect-notices', aiDisconnectNotices, () => mockRpc, 2],
 ];
 
 describe.each(routes)('GET /api/cron/%s authorization', (_name, GET, work, calls) => {
@@ -145,6 +153,17 @@ describe.each(routes)('GET /api/cron/%s authorization', (_name, GET, work, calls
       expect(work()).toHaveBeenCalledTimes(calls);
     });
   });
+});
+
+it('every cron route exports GET and no other method', () => {
+  const names = readdirSync(CRON_DIR).filter((name) => existsSync(path.join(CRON_DIR, name, 'route.ts')));
+  const exported = Object.fromEntries(
+    names.map((name) => {
+      const route = jest.requireActual<Record<string, unknown>>(path.join(CRON_DIR, name, 'route.ts'));
+      return [name, HTTP_METHODS.filter((method) => method in route)];
+    })
+  );
+  expect(exported).toEqual(Object.fromEntries(routes.map(([name]) => [name, ['GET']])));
 });
 
 describe('isAuthorizedCronRequest', () => {

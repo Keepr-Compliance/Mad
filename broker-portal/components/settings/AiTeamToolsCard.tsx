@@ -73,7 +73,7 @@ export function AiTeamToolsCard({
   const hasBody = Boolean((state.changedBy && state.changedAt) || failed);
 
   return (
-    <Card padding="none" data-testid="ai-team-tools-card">
+    <Card padding="none">
       {/* w-full: the header row spans the card whatever the length of the line under it. With nothing under the
           header there is no body, and no divider. */}
       <CardHeader className={hasBody ? '[&>div]:w-full' : 'border-b-0 [&>div]:w-full'}>
