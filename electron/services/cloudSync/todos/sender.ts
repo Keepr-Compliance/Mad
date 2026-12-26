@@ -26,6 +26,34 @@ import { compareForSend, encodeOp, normOpId, type WireOp } from "./wire";
 export const MAX_OPS_PER_CALL = 200;
 export const MAX_BYTES_PER_CALL = 900 * 1024;
 
+/**
+ * BACKLOG-4304: how far an edit time may read later than the send time and still be sent as the send time.
+ *
+ * Both are this computer's wall time, read through two clocks: the capture triggers stamp edits with the database's,
+ * the send time is `Date`. On Windows both follow the system timer tick (about 15.6 ms), but `Date` keeps one tick
+ * reading for up to a minute and adds elapsed time to it, so it can run a tick behind the database. 100 ms covers one
+ * tick plus the drift inside that minute.
+ */
+export const CLOCK_READ_TOLERANCE_MS = 100;
+
+/**
+ * The rule: an op not marked clock_stepped is sent with the send time when its edit time reads later than the send
+ * time by at most CLOCK_READ_TOLERANCE_MS and not later than the database clock read at the send.
+ *
+ * Everything else is sent as it is; an edit time later than the send time then has an age below 0, which the server
+ * treats as unknown (contract `effective_time`). That covers:
+ * - an edit time later than the database clock: the clock was set back after the edit. A set-back of any size is seen
+ *   this way, except where the edit time falls inside the difference between the two clocks at the send (about a tick);
+ * - an edit time more than the tolerance later. After a FORWARD clock change `Date` can stay behind the database by
+ *   more than the tolerance for up to a minute; an edit sent in that time still goes out with an unknown time.
+ */
+export function withEditTimeAtSend(op: WireOp, sentAt: string, databaseAt: string): WireOp {
+  if (op.clock_stepped === true || typeof op.edited_at !== "string") return op;
+  const edited = Date.parse(op.edited_at);
+  const later = edited - Date.parse(sentAt);
+  return later > 0 && later <= CLOCK_READ_TOLERANCE_MS && edited <= Date.parse(databaseAt) ? { ...op, edited_at: sentAt } : op;
+}
+
 export type TodoSendOutcome = "idle" | "done" | "failed" | "install_removed";
 
 export interface TodoSendDeps {
@@ -109,7 +137,8 @@ export async function sendTodos(deps: TodoSendDeps): Promise<TodoSendSummary> {
     }
     if (encoded.length === 0) continue;
     const sentAt = deps.now().toISOString();
-    const res = await deps.client.todoPush(userId, deps.installId, sentAt, encoded.map((e) => e.op as JsonValue));
+    const databaseAt = todos.databaseNow(db);
+    const res = await deps.client.todoPush(userId, deps.installId, sentAt, encoded.map((e) => withEditTimeAtSend(e.op, sentAt, databaseAt) as JsonValue));
     summary.calls++;
     deps.stopOn(res);
     if (res.kind === "refused" && res.code === "install_removed") {

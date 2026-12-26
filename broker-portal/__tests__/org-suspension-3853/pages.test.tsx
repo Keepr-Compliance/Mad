@@ -184,7 +184,7 @@ describe('page gates (belt for a failed middleware read)', () => {
 
   it('Users page: suspended brokerage admin -> /dashboard', async () => {
     given([brokerageMembership('admin')], ACTIVE);
-    expect(await run(() => UsersPage())).toEqual({ redirect: '/dashboard' });
+    expect(await run(() => UsersPage({}))).toEqual({ redirect: '/dashboard' });
   });
 
   it.each(['broker', 'agent'])('Checklists page: %s in a suspended brokerage -> 404', async (role) => {

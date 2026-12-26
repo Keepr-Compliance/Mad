@@ -394,6 +394,7 @@ describe('refusals with message access', () => {
     switch (code) {
       case 'not_connected':
       case 'disabled':
+      case 'org_off': // BACKLOG-4297
       case 'rate_limited':
         return TOOL_MESSAGES[code];
       case 'not_entitled':

@@ -87,6 +87,8 @@ export const KEEPR_CLOUD_COPY = {
   disconnectConfirm: (n: string) => n + " will no longer be able to read your deals. You can connect it again any time.",
   disconnectButton: "Disconnect",
   aiOff: "AI apps are not available yet.",
+  // BACKLOG-4297 (CONN-D1): approved by the owner on 2026-12-25 (pm_comments 3eea3b15 on BACKLOG-4295).
+  aiBrokerageOff: "Your brokerage has turned off AI app connections.",
   aiNeedsCloud: "Turn on Keepr Cloud to connect an AI app.",
   aiCloudNotReady: "Keepr Cloud needs attention above before you can connect an AI app.",
   aiUnreachable: "Could not check your AI apps. Try again later.",
@@ -146,7 +148,8 @@ export const KEEPR_CLOUD_COPY = {
 
   // ---- BACKLOG-4263 P2: one computer per account. PLACEHOLDER wording for the founder (plan §5, P8); each says
   // what the app does today, truthfully.
-  otherComputer: "Keepr Cloud is saving from another computer. Deals on this computer are not saved online.",
+  // BACKLOG-4294: otherComputer and moveConfirm are approved wording (pm_comments 098b5947).
+  otherComputer: "Keepr Cloud is saving from another computer. Changes on this computer are not saved online.",
   // Plan §12.3 (lost computer) and P2 acceptance condition 4 (a reset or moved profile reads as a second computer).
   otherComputerHelp:
     "If that computer is lost, or this one was reset or moved, use this computer instead. To turn Keepr Cloud off, use this computer first.",
@@ -154,13 +157,28 @@ export const KEEPR_CLOUD_COPY = {
   otherComputerTurnOn: 'To turn Keepr Cloud on here, click "Use this computer instead".',
   useThisComputer: "Use this computer instead",
   moveConfirmTitle: "Use this computer for Keepr Cloud?",
-  // Coordinator condition C: says the move removes the other computer's emails, texts and files online and that its
-  // deals stay online and stop updating.
+  // BACKLOG-4294 (pm_comments 098b5947): a move deletes nothing online; it changes which computer saves.
   moveConfirm:
     "Keepr Cloud will save this computer's deals instead, and your other computer stops saving. " +
-    "The emails, texts and files saved from your other computer are removed from Keepr Cloud: AI apps stop reading them at once, and an hourly cleanup erases them. " +
-    "Deals saved from your other computer stay online and stop updating.",
+    "Nothing is deleted: deals saved from your other computer stay online and stop updating.",
   moveConfirmButton: "Use this computer",
   moveBusy: "Keepr Cloud moved a moment ago. Try again in a minute.",
   turnOffDropped: "Keepr Cloud moved to another computer before this computer could turn it off. Nothing was deleted online.",
+
+  // ---- BACKLOG-4274: the "Sync now" button and the "last synced" label.
+  syncNow: "Sync now",
+  syncing: "Syncing…",
+  synced: (ago: string) => `Synced ${ago}`,
+  notSyncedYet: "Not synced yet",
+  syncFailed: "Sync did not finish. Keepr will try again soon.",
+  cannotSync: {
+    needs_confirmation: 'Click "Save this computer\'s deals" first.',
+    signed_out: "Sign in to sync.",
+    offline: "No internet connection.",
+    other_computer: "Keepr Cloud is saving from another computer.",
+    install_removed: 'Click "Save this computer\'s deals again" first.',
+    other_project: "This profile saves to a different Keepr Cloud.",
+    update_needed: "Update Keepr to sync.",
+    paused: "Keepr Cloud is paused.",
+  },
 } as const;

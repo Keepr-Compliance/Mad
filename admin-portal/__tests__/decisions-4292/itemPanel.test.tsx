@@ -8,6 +8,7 @@
  */
 import React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
+import { NO_ACCESS_TEXT } from '@/lib/pm-decisions/load-failure';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fail, ok, resetRpc, rpcState, stubClient } from './rpcStub';
 import { FX, id } from './fixtures';
@@ -66,6 +67,6 @@ describe('DecisionsPanel (BACKLOG-4292)', () => {
     cleanup();
     resetRpc({ pm_list_item_decisions: fail(FX.err_stranger_list) });
     render(<DecisionsPanel itemId={id(2)} />);
-    expect(await screen.findByText('Access denied: internal role required')).toBeTruthy();
+    expect(await screen.findByText(NO_ACCESS_TEXT)).toBeTruthy();
   });
 });

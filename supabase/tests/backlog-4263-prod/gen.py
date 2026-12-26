@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,8 +53,10 @@ C = lambda xs: sorted(xs, key=lambda x: x.encode('utf-8'))  # COLLATE "C" order
 # BACKLOG-4293: and every later migration that names a brokerage-group object or an object the groups migrations replaced
 # or altered (20261230110000 replaces five functions and alters three policies whose names say nothing about groups). The
 # jest tripwire holds the same pattern (it compares the two) and checks it against every object of those migrations.
+# BACKLOG-4297: and every later migration that names an object of the AI connections switch (20270109100000 names no other).
+# And the objects of 20270110100000 (org_ai_disconnect_*, disconnect_org_ai_apps), whose names say nothing about the switch.
 LANE_OBJECT = re.compile(r'\b_?(mcp|cloud)_\w+|\bai_app_\w+'
-                         r'|organization_group|\b_org_group_\w+'
+                         r'|organization_group|\b_org_group_\w+|\w*ai_connection\w*|\b_?org_ai_disconnect_\w+|\bdisconnect_org_ai_apps\b'
                          r'|\b(can_review_submission_of|my_fully_reviewed_organizations|my_reviewable_submitters|group_review_scope_for)\b'
                          r'|\b(guard_status_history_append_only|set_submission_checklist_reviewer_check|(add|remove|restore)_submission_checklist_at_review)\b'
                          r'|\bPOLICY\s+("[^"]+"|\S+)\s+ON\s+(public\.)?(transaction_submissions|submission_attempts)\b')
@@ -425,15 +428,22 @@ def pre_lane_function_grants(name, sig):
     pat = re.compile(r'^\s*(?:(GRANT|REVOKE) (?:ALL|EXECUTE)(?: PRIVILEGES)? ON FUNCTION public\.' + re.escape(name) + r'\s*\(([^)]*)\)\s+(?:TO|FROM) ([\w, ]+)'
                      r'|(DROP) FUNCTION (?:IF EXISTS )?public\.' + re.escape(name) + r'\s*\(([^)]*)\))\s*;', re.M | re.I)
     for f in PRE_LANE:
-        for m in pat.finditer(no_comments(open(os.path.join(MIGDIR, f), encoding='utf-8').read())):
+        text, read = no_comments(open(os.path.join(MIGDIR, f), encoding='utf-8').read()), set()
+        for m in pat.finditer(text):
             if sig_of(name, [ctype(x) for x in commas(m.group(2) if m.group(1) else m.group(5))]) != sig:
                 continue
             seen += 1
             if m.group(4):
                 ex = set(FN_DEFAULT)
                 continue
+            read.add(m.start(1))
             roles = {r.strip() for r in m.group(3).split(',')}
             ex = ex | roles if m.group(1).upper() == 'GRANT' else ex - roles
+        # a grant statement that names the function and was not read as one on this signature (no argument list, argument
+        # names, quoted names, several functions, another overload) would be a wrong grant in the model
+        unread = [ws(m.group(0)) for m in re.finditer(r'\b(?:GRANT|REVOKE)\b[^;]*;', text, re.I)
+                  if re.search(r'\b' + re.escape(name) + r'\b', m.group(0)) and m.start() not in read]
+        assert not unread, ('a grant statement before the lane names a replayed function and was not read', f, sig, unread)
     assert seen, ('a function created before the lane with no grant statement before it: its grants are not known', sig)
     return ex
 
@@ -633,7 +643,26 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20270101100000': ('$pre4297p1$', '$post4297p1$'),
            # 20261230100000 (BACKLOG-4293 P1): pre-check, post-check; 20261230110000 (P2): the same; 20270102100000 (P2b): the same
            '20261230100000': ('$pre4293p1$', '$post4293p1$'), '20261230110000': ('$pre4293p2$', '$post4293p2$'),
-           '20270102100000': ('$pre4293p2b$', '$post4293p2b$')}
+           '20270102100000': ('$pre4293p2b$', '$post4293p2b$'),
+           # 20270103100000 (BACKLOG-4275 quota trim): pre-check (20261221115000 in the ledger, no version from this one on, the
+           # claim and the four functions the new ones call at their pinned bodies, objects absent), post-check
+           '20270103100000': ('$pre4275trim$', '$post4275trim$'),
+           # 20270105100000 (BACKLOG-4297 phase 2): pre-check (20270101100000 in the ledger, no later version, no brokerage off,
+           # the six replaced bodies and four helpers at their pinned bodies, the new objects absent), post-check
+           '20270105100000': ('$pre4297p2$', '$post4297p2$'),
+           # 20270106100000 (BACKLOG-4294 phase 1): pre-check (no version from this one on, the three replaced bodies, objects and
+           # job absent), the purge job, post-check
+           '20270106100000': ('$pre4294$', '$cron4294$', '$post4294$'),
+           # 20270108100000 (BACKLOG-4294 phase 2): pre-check (20270102100000 in the ledger, no version from this one on, the three
+           # replaced bodies, no erase run that scrubbed rows), post-check
+           '20270108100000': ('$pre4294p2$', '$post4294p2$'),
+           # 20270109100000 (BACKLOG-4297 switch notices, :27-50 and :294-332): pre-check (20270101100000 and 20270105100000 in the
+           # ledger, no version from this one on, the columns it reads, three pinned bodies, none of its objects), post-check
+           '20270109100000': ('$pre4297n$', '$post4297n$'),
+           # 20270110100000 (BACKLOG-4305 disconnect everyone, :35-66 and :440-488): pre-check (20270105100000 and 20270109100000 in the
+           # ledger, no version from this one on, the columns it reads, five pinned bodies, the log's nine events, none of its
+           # objects), post-check
+           '20270110100000': ('$pre4305$', '$post4305$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -647,13 +676,30 @@ DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4276 PR-3: approval page version 4, the team wording (claims 007dc7dc, 3b820590)
             '20261220170000': [('mcp_settings.notice_version', '4')],
             # BACKLOG-4276 T1: the plan key ai_team_tools exists, default 'false', with no plan row (off everywhere)
-            '20261220150000': [('feature ai_team_tools default and plan rows', 'false/false')]}
+            '20261220150000': [('feature ai_team_tools default and plan rows', 'false/false')],
+            # BACKLOG-4297 phase 2: the plan key ai_connections_switch exists: off by default, from tier team. Which plans
+            # include it is a setting: no plan row is read
+            '20270105100000': [('feature ai_connections_switch default and tier', 'false/team')],
+            # BACKLOG-4294 phase 2: the message readers run as mcp_reader; row security binds that role (20261112170000:32, the
+            # kit's C_reader_bound) and it may not create in public (the kit's post-check); cloud_deals has row security on
+            '20270108100000': [('role mcp_reader', 'skips row security false, superuser false, creates in public false'),
+                               ('row level security on cloud_deals', 'true')],
+            # BACKLOG-4305: an event written without a kind is one of 'everyone' (20270110100000:72)
+            '20270110100000': [('default of org_ai_disconnect_events.kind', "'everyone'::text")]}
 _PROVIDER_CHECK = lambda t: (f"(SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) "
                              f"FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.{t}'::regclass AND k.contype = 'c' "
                              f"AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[])")
 DATA_EXPR = {'mcp_settings.notice_version': '(SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id)',
              'feature ai_team_tools default and plan rows': ("(SELECT f.default_value || '/' || (EXISTS (SELECT 1 FROM public.plan_features pf "
                                                             "WHERE pf.feature_id = f.id))::text FROM public.feature_definitions f WHERE f.key = 'ai_team_tools')"),
+             'feature ai_connections_switch default and tier': ("coalesce((SELECT f.default_value || '/' || f.min_tier FROM public.feature_definitions f "
+                                                                "WHERE f.key = 'ai_connections_switch'), '(no such feature, or no tier)')"),
+             'role mcp_reader': ("coalesce((SELECT 'skips row security ' || r.rolbypassrls::text || ', superuser ' || r.rolsuper::text || ', creates in public ' "
+                                 "|| has_schema_privilege(r.oid, 'public', 'CREATE')::text FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader'), '(no such role)')"),
+             'default of org_ai_disconnect_events.kind': ("coalesce((SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d JOIN pg_catalog.pg_attribute a "
+                                                          "ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = pg_catalog.to_regclass('public.org_ai_disconnect_events') "
+                                                          "AND a.attname = 'kind'), '(none)')"),
+             'row level security on cloud_deals': "(SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deals'))",
              'turn-off byte threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p "
                                              "WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'))"),
              'turn-off row threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 48685::bigint') > 0)::text FROM pg_catalog.pg_proc p "
@@ -710,15 +756,26 @@ FEATURE_TERM_FROM = '20261221100000'
 FEATURE_TERM_OLD, FEATURE_TERM_NEW = 'feature ai_team_tools default and plan rows', 'feature ai_team_tools default'
 FEATURE_TERM_WANT = 'false'
 DATA_EXPR[FEATURE_TERM_NEW] = "coalesce((SELECT f.default_value FROM public.feature_definitions f WHERE f.key = 'ai_team_tools'), '(no such feature)')"
-# BACKLOG-4293: functions the groups migrations rely on and do not write. Their own pre- and post-checks pin these bodies, so
-# the files of those versions and the later finals do too. The md5 is that of the last migration that writes the function.
+# BACKLOG-4293: functions the groups migrations (and 20270103100000, 20270105100000) rely on and no selected migration writes. Their own pre-
+# and post-checks pin these bodies, so the files of those versions and the later finals do too. The md5 is that of the last migration that writes the function.
 _ROWS_MULTI = 'broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamp with time zone,timestamp with time zone,text,integer,integer)'
 RELIED_BODIES = {'20261230100000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
                  '20261230110000': ('can_review_submission(uuid)', 'broker_report_scope(uuid,uuid)', 'org_report_scope(uuid)', _ROWS_MULTI),
-                 '20270102100000': ('can_review_submission(uuid)',)}
+                 '20270102100000': ('can_review_submission(uuid)',),
+                 '20270103100000': ('_cloud_autosave_license(uuid)', '_override_effective(jsonb)'),
+                 '20270105100000': ('_mcp_impersonating(uuid)', '_mcp_refuse(text)', '_org_feature_allowed(uuid,text)', 'member_status_is_deactivated(text)'),
+                 '20270109100000': ('member_status_grants_access(text)',),
+                 # _mcp_bump: the counter of the action's hourly limit; pinned nowhere before (only its variant _mcp_bump_n)
+                 '20270110100000': ('_mcp_bump(text,interval,integer)', '_mcp_impersonating(uuid)', 'member_status_grants_access(text)')}
 KIT_POSTCHECKS = {'20261230100000': 'supabase/tests/backlog-4293/postcheck-20261230100000.sql',
                   '20261230110000': 'supabase/tests/backlog-4293/postcheck-20261230110000.sql',
-                  '20270102100000': 'supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql'}
+                  '20270102100000': 'supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql',
+                  '20270103100000': 'supabase/tests/backlog-4275-trim/postcheck-20270103100000.sql',
+                  '20270105100000': 'supabase/tests/backlog-4297-p2/postcheck-20270105100000.sql',
+                  '20270106100000': 'supabase/tests/backlog-4294/postcheck-20270106100000.sql',
+                  '20270108100000': 'supabase/tests/backlog-4294-p2/postcheck-20270108100000.sql',
+                  '20270109100000': 'supabase/tests/backlog-4297-notices/postcheck-20270109100000.sql',
+                  '20270110100000': 'supabase/tests/backlog-4305/postcheck-20270110100000.sql'}
 
 
 def last_body(name, upto):
@@ -740,7 +797,7 @@ for _v, _sigs in RELIED_BODIES.items():
         _name, _dn = _sig.split('(')[0], f'body md5 of {_sig}'
         _w = last_body(_name, _v)
         assert last_body(_name, VERSIONS[-1]) == _w, ('a function a file relies on is written again later: pin it at that version too', _v, _sig)
-        assert f"'pinned {_name}'" in rd(KIT_POSTCHECKS[_v]) and lit(_w[1]) in rd(KIT_POSTCHECKS[_v]), ("the kit's own post-check pins another body", _v, _sig)
+        assert re.search(f"'(pinned {_name}|{_name} unchanged|{re.escape('public.' + _sig)} unchanged)'", rd(KIT_POSTCHECKS[_v])) and lit(_w[1]) in rd(KIT_POSTCHECKS[_v]), ("the kit's own post-check pins another body", _v, _sig)
         DATA_SET.setdefault(_v, []).append((_dn, _w[1]))
         DATA_EXPR[_dn] = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({lit('public.' + _sig)}))"
 # the two tables of the policies 20261230110000 alters: every policy by name (a second one could open the table), and RLS on
@@ -750,6 +807,19 @@ for _t in ALTERED_POLICY_TABLES:
     DATA_EXPR[f'policies on {_t}'] = DATA_EXPR['policies on cloud_deals'].replace('public.cloud_deals', f'public.{_t}')
     DATA_SET['20261230110000'].append((f'row level security on {_t}', 'true'))
     DATA_EXPR[f'row level security on {_t}'] = f"(SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.{_t}'))"
+# the term of the readers' role is what the migrations and the kit say: the only statements on the role are its CREATE and the
+# ALTER that binds it to row security, and the kit's post-check holds that it may not create in public
+_role = [ws(x) for f in sorted(os.listdir(MIGDIR)) if f.endswith('.sql')
+         for x in re.findall(r'\b(?:CREATE|ALTER) ROLE mcp_reader\b[^;]*;', re.sub(r'--[^\n]*', '', open(os.path.join(MIGDIR, f), encoding='utf-8').read()))]
+assert _role == ['CREATE ROLE mcp_reader NOLOGIN;', 'ALTER ROLE mcp_reader NOLOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT;'] \
+    and "('mcp_reader cannot create in schema public', NOT has_schema_privilege('mcp_reader', 'public', 'CREATE'))" in rd(KIT_POSTCHECKS['20270108100000']) \
+    and dict(DATA_SET['20270108100000'])['role mcp_reader'] == 'skips row security false, superuser false, creates in public false', ('the role term', _role)
+assert re.search(r"CREATE TABLE public\.org_ai_disconnect_events \([^;]*?\n  kind +text NOT NULL DEFAULT 'everyone',\n", rd('supabase/migrations/20270110100000_backlog_4305_disconnect_org_ai_apps.sql')), 'the default of kind'
+# the term of the plan key is what the migration inserts (its row: key, name, description, category, type, default, tier, ...)
+_m = re.search(r"\nVALUES \('ai_connections_switch', '(?:[^']|'')*', '(?:[^']|'')*', '\w+', 'boolean', '(\w+)', '(\w+)', \d+, (?:true|false)\)\n",
+               rd('supabase/migrations/20270105100000_backlog_4297_ai_connections_enforce.sql'))
+assert _m and f'{_m.group(1)}/{_m.group(2)}' == dict(DATA_SET['20270105100000'])['feature ai_connections_switch default and tier'], \
+    ('the plan key of the migration is not the one the post-checks pin', _m and _m.groups())
 per = {}          # version -> what the migration touched
 default_dep = {}  # assertion id -> why it rests on a default or on state from before the lane
 stmt_kinds = {}
@@ -804,6 +874,12 @@ def trg_apply(trg, tr, whens=None):
 def reads_every_event(value):
     """A trigger value with several events or UPDATE OF columns: its post-check reads every event back (EVENTS_FULL)."""
     return ' or ' in value or ' of ' in value
+
+
+def single_reader_reads(value):
+    """EVENTS_SINGLE knows one event word, 'update'; any other event needs EVENTS_FULL (20270109100000's insert trigger was the
+    first pinned with one other event: its file's first run on a database was red for the reading, not for the trigger)."""
+    return re.match(r'\w+ (?:before|after) update (?:row|statement) ', value) is not None
 
 
 def full_trigger_facts(trg, whens, names):
@@ -1079,9 +1155,11 @@ for f in MIGS:
             attrs = mr.group(3).upper()
             vol = 'i' if 'IMMUTABLE' in attrs else 's' if 'STABLE' in attrs else 'v'
             secdef = 'SECURITY DEFINER' in attrs
-            assert re.fullmatch(r"(IMMUTABLE |STABLE |VOLATILE )?(SECURITY (DEFINER|INVOKER) )?SET SEARCH_PATH = ''", attrs), (sig, attrs)
+            # settings in the order written, as CREATE FUNCTION stores them; the lock wait limit is the only one but search_path so far
+            ma = re.fullmatch(r"(IMMUTABLE |STABLE |VOLATILE )?(SECURITY (DEFINER|INVOKER) )?SET SEARCH_PATH = ''(?: SET LOCK_TIMEOUT = '(\d+)(MS|S)')?", attrs)
+            assert ma, (sig, attrs)
             fact = {'md5': md5(body), 'security_definer': str(secdef).lower(), 'volatility': vol, 'language': mr.group(2).lower(),
-                    'config': 'search_path=""', 'returns': ret_model(mr.group(1), v)[0], 'strict': 'false', 'leakproof': 'false', 'parallel': 'u',
+                    'config': 'search_path=""' + (f',lock_timeout={ma.group(4)}{ma.group(5).lower()}' if ma.group(4) else ''), 'returns': ret_model(mr.group(1), v)[0], 'strict': 'false', 'leakproof': 'false', 'parallel': 'u',
                     'result': ret_model(mr.group(1), v)[1], 'last_def': v}
             old = state['fn'].get(sig)
             if old is None:
@@ -1201,7 +1279,7 @@ for f in MIGS:
             if re.fullmatch(r'ENABLE ROW LEVEL SECURITY', rest, re.I):
                 rls_enable(state['tables'], t)
                 continue
-            md = re.fullmatch(r'DROP CONSTRAINT IF EXISTS (\w+)', rest, re.I)
+            md = re.fullmatch(r'DROP CONSTRAINT (?:IF EXISTS )?(\w+)', rest, re.I)
             if md:
                 state['cons'].pop(f'{t}.{md.group(1)}', None)
                 state['conexpr'].pop(f'{t}.{md.group(1)}', None)
@@ -1455,6 +1533,20 @@ MEASURED_POLICY_MD5 = {
 MUST_TEXT_CHECKS = ('cloud_autosave_settings.cloud_autosave_settings_message_scope_ck', 'cloud_messages.cloud_messages_scope_reason_check',
                     'cloud_messages.cloud_messages_removed_scrubbed_ck', 'cloud_message_links.cloud_message_links_link_state_check')
 assert all(k in MEASURED_CHECKDEF_DRYRUN for k in MUST_TEXT_CHECKS)
+# 20270110100000 (BACKLOG-4305): the six rules of an event row and the twelve events of the log, the texts read out of the kit's own
+# post-check, which requires them word for word too. MUST HOLD: a set of words does not tell '<>' from '='
+_kit4305 = rd(KIT_POSTCHECKS['20270110100000'])
+_m = re.search(r"AND k\.contype = 'c'\) = '((?:[^']|'')*)'", _kit4305)
+KIT_CHECKDEF = {f"org_ai_disconnect_events.{x.split(' ', 1)[0]}": x.split(' ', 1)[1] for x in _m.group(1).replace("''", "'").split('; ')}
+_m = re.search(r"'the log accepts the twelve events', .*? = '((?:[^']|'')*)'\) FROM ", _kit4305)
+KIT_CHECKDEF['mcp_call_log.mcp_call_log_event_check'] = _m.group(1).replace("''", "'")
+assert len(KIT_CHECKDEF) == 7 and all(x.startswith('CHECK (') for x in KIT_CHECKDEF.values()), KIT_CHECKDEF
+MUST_TEXT_CHECKS += tuple(KIT_CHECKDEF)
+PREDICTED_CHECKDEF.update(KIT_CHECKDEF)
+# the queue's three column checks are those of ai_app_connect_notices (measured); its fourth is NOT measured, report only
+PREDICTED_CHECKDEF.update({f'org_ai_disconnect_notices.org_ai_disconnect_notices_{c}_check': MEASURED_CHECKDEF[f'ai_app_connect_notices.ai_app_connect_notices_{c}_check']
+                           for c in ('status', 'attempts', 'last_error')})
+PREDICTED_CHECKDEF['org_ai_disconnect_notices.org_ai_disconnect_notices_who'] = 'CHECK ((is_admin OR (lost_apps AND (done_by_email IS NULL) AND (done_by_name IS NULL))))'
 # 20261203110000 (BACKLOG-4272): MEASURED on the dry-run database (BACKLOG-4272 K2 cycle 3, pg_get_constraintdef,
 # answer c3-opt-checkdef.out): the text below, equal to the earlier prediction (the measured scope CHECK on
 # cloud_autosave_settings with the column changed), which the assert keeps. Its label stays report only: the frozen
@@ -1527,7 +1619,20 @@ PREDICTED_CHECKDEF.update({
     'organization_groups.organization_groups_name_check': "CHECK (((name = btrim(name)) AND ((char_length(name) >= 1) AND (char_length(name) <= 80)) AND (name !~ '[[:cntrl:]]'::text)))",
     'organization_group_members.organization_group_members_role_check': "CHECK ((group_role = ANY (ARRAY['agent'::text, 'broker'::text, 'admin'::text])))",
 })
+# 20270106100000 (BACKLOG-4294 phase 1). The outcome text is the kit's own post-check term (compared below), which held on the
+# test database on 2026-12-26 (PostgreSQL 17.11); the other two are NOT measured. Report only; the literals are MUST HOLD
+PREDICTED_CHECKDEF.update({
+    'cloud_deal_history.cloud_deal_history_entity_check': "CHECK ((entity = ANY (ARRAY['deal'::text, 'party'::text])))",
+    'cloud_deal_history.cloud_deal_history_part_check': 'CHECK (((length(part) >= 1) AND (length(part) <= 40)))',
+    'cloud_deal_history.cloud_deal_history_outcome_check':
+        "CHECK ((outcome = ANY (ARRAY['changed'::text, 'removed'::text, 'restored'::text, 'lost'::text, 'held'::text, 'added'::text])))",
+})
+# 20270109100000 (BACKLOG-4297 switch notices): the same three column checks as ai_app_connect_notices, whose texts are measured
+PREDICTED_CHECKDEF.update({f'org_ai_connection_notices.org_ai_connection_notices_{c}_check': MEASURED_CHECKDEF[f'ai_app_connect_notices.ai_app_connect_notices_{c}_check']
+                           for c in ('status', 'attempts', 'last_error')})
 PREDICTED_PREDICATE = {
+    'org_ai_connection_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
+    'org_ai_disconnect_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'organization_groups_live_name_key': '(archived_at IS NULL)', 'organization_groups_org_live_idx': '(archived_at IS NULL)',
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
@@ -1568,7 +1673,9 @@ def checkdef(st, k):
 # ------------------------------------------------------------------------------------------------ pre-lane table grants
 # pre-lane sequences: no grant statement names them; ACL entries of the API roles other than service_role measured on
 # keepr-test (2026-11-24, BACKLOG-4265 catalogue call: owner and service_role entries only)
-PRE_LANE_SEQUENCES = {'mcp_call_log_id_seq': {'PUBLIC': '', 'anon': '', 'authenticated': '', 'mcp_reader': ''}}
+PRE_LANE_SEQUENCES = {'mcp_call_log_id_seq': {'PUBLIC': '', 'anon': '', 'authenticated': '', 'mcp_reader': ''},
+                      # the identity sequence of cloud_deal_history (20270106100000): the default grants, before its REVOKEs
+                      'cloud_deal_history_id_seq': {'PUBLIC': '', 'anon': 'ALL', 'authenticated': 'ALL', 'mcp_reader': ''}}
 
 
 def pre_lane_table_grants(t):
@@ -1756,6 +1863,7 @@ def keys_of(v):
 # column-level grants (pg_attribute.attacl) on created tables: pinned (none, MUST HOLD) in every file of a stage from
 # 20261203100000 on; the files before it keep the bytes they were applied with
 COLGRANTS_FROM = '20261203100000'
+EVENTS_FULL_FROM = '20270109100000'
 colgrant_tables = lambda st, tables, last: [t for t in tables if st['tables'][t]['kind'] == 'r'] if last >= COLGRANTS_FROM else []
 
 
@@ -1798,7 +1906,10 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4275f1', '20261221100000'), ('final-4275f2', '20261221110000'),
                 ('final-4275f3', '20261221115000'), ('final-4276t6', '20261229110000'),
                 ('final-4295w1', '20261231100000'),
-                ('final-4297p1', '20270101100000'), ('final-4293p2b', '20270102100000')]
+                ('final-4297p1', '20270101100000'), ('final-4293p2b', '20270102100000'),
+                ('final-4275trim', '20270103100000'), ('final-4297p2', '20270105100000'),
+                ('final-4294p1', '20270106100000'), ('final-4294p2', '20270108100000'),
+                ('final-4297n', '20270109100000'), ('final-4305', '20270110100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
@@ -1811,7 +1922,10 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4276tc': '6bc4cdb0f60960467ca39383967b2781',
           'final-4275f1': '92e7449c6ce5ceb7a7168121bbc1bf92', 'final-4275f2': '57ae47036ca297fdb8bd9fbbb8fdaa7e',
           'final-4275f3': '6cd4a1863b1915a91ae19bcdbaa76a23', 'final-4276t6': 'a18cf43f75637f9196875ba089fa2339',
-          'final-4295w1': 'b7bd455d295f977c04b737151ccf8ae1', 'final-4297p1': 'b65d9afe83ffc0d86ec7964acf72fefc'}
+          'final-4295w1': 'b7bd455d295f977c04b737151ccf8ae1', 'final-4297p1': 'b65d9afe83ffc0d86ec7964acf72fefc',
+          'final-4293p2b': 'c0f8be9fed74b8769393ab2b60e8065e', 'final-4275trim': 'c74a4a8def212ed493885ef489acabd8',
+          'final-4297p2': '2720f4b7547fcc6430562a3b34fa5c3f', 'final-4294p1': 'fe5f076ba57edcb955c6f5689d111fa0',
+          'final-4294p2': '0f48335510d6f847b3398124ae184411', 'final-4297n': 'f37d79a98821d02be4a845d11754bfc3'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -1825,7 +1939,10 @@ FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final
               'final-4275f2': 'the named final final-4275f2.', 'final-4275f3': 'the named final final-4275f3.',
               'final-4276t6': 'the named final final-4276t6.',
               'final-4295w1': 'the named final final-4295w1.',
-              'final-4297p1': 'the named final final-4297p1.', 'final-4293p2b': 'the named final final-4293p2b.'}
+              'final-4297p1': 'the named final final-4297p1.', 'final-4293p2b': 'the named final final-4293p2b.',
+              'final-4275trim': 'the named final final-4275trim.', 'final-4297p2': 'the named final final-4297p2.',
+              'final-4294p1': 'the named final final-4294p1.', 'final-4294p2': 'the named final final-4294p2.',
+              'final-4297n': 'the named final final-4297n.', 'final-4305': 'the named final final-4305.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1865,9 +1982,22 @@ for _v in VERSIONS:
             m = MEASURED_POLICY_MD5[k]
             got = (md5(ws(x['using'])), md5(ws(x['check'])) if x['check'] else None)
             assert got == (m['using'], m['with_check']), ('the policy text is not the one that was measured: measure it again', _v, k, got)
+# every body a kit's post-check holds as unchanged is in the finals too: written by a selected migration, or on
+# RELIED_BODIES (the first versions of two finals missed one and two of them)
+_unchanged = 0
+for _v, _p in KIT_POSTCHECKS.items():
+    for m in re.finditer(r"\('(?:pinned [^']+|[^'\n]+ unchanged)', [^\n]*?to_regprocedure\('public\.([^']+)'\)[^\n]*?'([0-9a-f]{32})'", rd(_p)):
+        _name, _args = m.group(1)[:-1].split('(', 1)
+        _sig, _st = sig_of(_name, [ctype(a) for a in commas(_args)]), per[_v]['state']
+        _have = _st['fn'][_sig]['md5'] if _sig in _st['fn'] else _st['data'].get(f'body md5 of {_sig}')
+        assert _have == m.group(2), ('a body the kit holds as unchanged is not in the finals: add it to RELIED_BODIES', _v, _sig, _have)
+        _unchanged += 1
+assert _unchanged == 35, ('the unchanged terms of the kit post-checks no longer read as expected', _unchanged)
 # BACKLOG-4293: the EXECUTE and table grants of the model against what the groups kits' own post-checks require (their
 # answers on the test database were green): a wrong grant replay is red here, before any database sees the file
-_kit = {'exact': 0, 'table': 0, 'mode': 0}
+# a signature as the model spells it (timestamptz -> timestamp with time zone)
+nsig = lambda s_: sig_of(s_.split('(', 1)[0], [ctype(a) for a in commas(s_.split('(', 1)[1][:-1])])
+_kit = {'exact': 0, 'table': 0, 'mode': 0, 'execute': 0, 'body': 0, 'no privilege': 0, 'other': 0, 'owner': 0, 'settings': 0}
 for _v, _p in KIT_POSTCHECKS.items():
     for _l in rd(_p).split('\n'):
         m = re.match(r"\s*\('(\w+) exact grants', pg_catalog\.to_(regprocedure|regclass)\('public\.([^']+)'\) IS NOT NULL .* = ARRAY\[(.*?)\]::text\[\]\)", _l)
@@ -1888,7 +2018,75 @@ for _v, _p in KIT_POSTCHECKS.items():
             got = ('PUBLIC' in x['execute'], 'anon' in x['execute'], 'authenticated' in x['execute'])
             assert got == (False, False, m.group(3) == 'true'), ("grants of the model differ from the kit's post-check", _v, m.group(1), got)
             _kit['mode'] += 1
-assert _kit == {'exact': 11, 'table': 2, 'mode': 5}, ('the kit post-checks no longer read as expected', _kit)
+        # the kit of 20270103100000 has one line per function and role; every kit pins the body md5 of each function it writes
+        m = re.match(r"\s*\('public\.(\S+\)) execute (\w+)', has_function_privilege\(.*'EXECUTE'\) = (true|false)\)", _l)
+        if m:
+            got = ('PUBLIC' if m.group(2) == 'public' else m.group(2)) in _LAST_ST['fn'][m.group(1)]['execute']
+            assert got == (m.group(3) == 'true'), ("grants of the model differ from the kit's post-check", _v, m.group(1), m.group(2), got)
+            _kit['execute'] += 1
+        # the kit of 20270108100000: every grantee but the owner; the owner of each function
+        m = re.match(r"\s*\('\w+ exact grants', \(SELECT coalesce\(array_agg.*?to_regprocedure\('public\.([^']+)'\).* = ARRAY\[(.*?)\]::text\[\]\)", _l)
+        if m:
+            x = _LAST_ST['fn'][nsig(m.group(1))]
+            got, want_ = C(f'{r}:EXECUTE' for r in set(x['execute']) - {x['owner']}), C(re.findall(r"'([^']+)'", m.group(2)))
+            assert got == want_, ("grants of the model differ from the kit's post-check", _v, m.group(1), got, want_)
+            _kit['exact'] += 1
+        m = re.match(r"\s*\('\w+ owner mode config', .*?pg_get_userbyid\(p\.proowner\) = '(\w+)' .*to_regprocedure\('public\.([^']+)'\)\)", _l)
+        if m:
+            assert _LAST_ST['fn'][nsig(m.group(2))]['owner'] == m.group(1), ("the owner of the model differs from the kit's post-check", _v, m.group(2))
+            _kit['owner'] += 1
+        # the kit of 20270109100000: every setting of each function (as a set); the queue closed to every role but its owner, row
+        # security on, no policy; the one trigger of the history table (tgtype 5 = after insert, for each row)
+        m = re.match(r"\s*\('\w+ owner mode config', .* p\.proconfig (?:<@|=) ARRAY\[(.*?)\] FROM .*to_regprocedure\('public\.([^']+)'\)\)", _l)
+        if m:
+            got, want_ = _LAST_ST['fn'][nsig(m.group(2))]['config'].split(','), re.findall(r"'([^']+)'", m.group(1))
+            assert C(got) == C(want_), ("the settings of the model differ from the kit's post-check", _v, m.group(2), got, want_)
+            _kit['settings'] += 1
+        if re.match(r"    \('[\w ]+: row security, no policy, no API role', ", _l):
+            t_ = re.search(r"to_regclass\('public\.(\w+)'\)", _l).group(1)
+            x = _LAST_ST['tables'][t_]
+            assert x['rls'] and not any(x['privs'].values()) and not [k for k in _LAST_ST['pol'] if k.startswith(t_ + '.')], \
+                ("the queue of the model is not closed as the kit's post-check requires", _v, x)
+            _kit['other'] += 1
+        if _l.startswith("    ('the trigger: after insert, each row, enabled, the only one', "):
+            m = re.search(r"t\.tgname = '(\w+)' AND t\.tgtype = 5 .*to_regprocedure\('public\.(\w+)\(\)'\)\) FROM .*to_regclass\('public\.(\w+)'\)", _l)
+            got = {n: d for n, d in _LAST_ST['trg'].items() if d.split(' ')[0] == m.group(3)}
+            assert list(got) == [m.group(1)] and 'after insert' in got[m.group(1)] and m.group(2) in got[m.group(1)] and _LAST_ST['trg_when'][m.group(1)] == 'none', \
+                ("the trigger of the model differs from the kit's post-check", _v, got)
+            _kit['other'] += 1
+        # the kit of 20270106100000: EXECUTE per function and role; no privilege on the table and its sequence; the job; the outcomes
+        m = re.match(r"\s*\('\w+ execute (\w+)', has_function_privilege\('\w+', pg_catalog\.to_regprocedure\('public\.([^']+)'\)::oid, 'EXECUTE'\) = (true|false)\)", _l)
+        if m:
+            got = ('PUBLIC' if m.group(1) == 'public' else m.group(1)) in _LAST_ST['fn'][nsig(m.group(2))]['execute']
+            assert got == (m.group(3) == 'true'), ("grants of the model differ from the kit's post-check", _v, m.group(2), m.group(1), got)
+            _kit['execute'] += 1
+        m = re.match(r"\s*\('(\w+) no privilege (\w+)', NOT (?:has_(table|sequence)_privilege|EXISTS )\(", _l)
+        if m:
+            t_, r_ = m.group(1), 'PUBLIC' if m.group(2) == 'public' else m.group(2)
+            if m.group(3) == 'sequence':
+                got = '' if r_ == 'service_role' and t_ in _LAST_ST['sr_revoked'] else pre_grant_after(
+                    pre_lane_table_grants(t_).get(r_, 'ALL'), _LAST_ST['pre_revoked'].get(t_, {}).get(r_, ()))
+            else:
+                got = ','.join(C(_LAST_ST['tables'][t_]['privs'].get(r_, ())))
+            assert got == '', ("grants of the model differ from the kit's post-check", _v, t_, r_, got)
+            _kit['no privilege'] += 1
+        m = re.match(r"\s*\('cron job ([\w-]+)', .*j\.schedule = '([^']+)' AND j\.command = '([^']+)'", _l)
+        if m:
+            x = _LAST_ST['cron'][m.group(1)]
+            assert (x['schedule'], x['command']) == m.groups()[1:], ("the job of the model differs from the kit's post-check", _v, m.group(1), x)
+            _kit['other'] += 1
+        m = re.match(r"\s*\('cloud_deal_history outcomes', .* = '(CHECK .*)'\),$", _l)
+        if m:
+            assert m.group(1).replace("''", "'") == checkdef(_LAST_ST, 'cloud_deal_history.cloud_deal_history_outcome_check'), ('the outcome text is not the one the kit reads', _v)
+            _kit['other'] += 1
+        for _rx in (r"\s*\('claim body', .*to_regprocedure\('public\.(?P<sig>[^']+)'\)\) = '(?P<md5>[0-9a-f]{32})'\)",
+                    r"\s*\('\w+ body owner invoker config', .*?'(?P<md5>[0-9a-f]{32})'.*?to_regprocedure\('public\.(?P<sig>[^']+)'\)",
+                    r"\s*\('\w+ body', .*to_regprocedure\('public\.(?P<sig>[^']+)'\)\) IS NOT DISTINCT FROM '(?P<md5>[0-9a-f]{32})'\)"):
+            m = re.match(_rx, _l)
+            if m:
+                assert _LAST_ST['fn'][nsig(m.group('sig'))]['md5'] == m.group('md5'), ("a body of the model differs from the kit's post-check", _v, m.group('sig'))
+                _kit['body'] += 1
+assert _kit == {'exact': 33, 'table': 2, 'mode': 5, 'execute': 52, 'body': 47, 'no privilege': 7, 'other': 6, 'owner': 36, 'settings': 36}, ('the kit post-checks no longer read as expected', _kit)
 for k, x in MEASURED_POLICY_DRYRUN.items():
     # the transcription matches the migration: the USING text the parser read is the text the catalogue deparsed, and
     # that deparse is the measured text (whitespace collapsed; both PostgreSQL 17)
@@ -2055,7 +2253,10 @@ def render(k):
         # a file that pins a trigger with several events or UPDATE OF columns reads every event back (EVENTS_FULL);
         # the others keep the single-event reading they were applied with (their bytes are on record)
         full = any(reads_every_event(want['trigger ' + n]) for n in keys.get('trg', []))
-        extra = EXTRA_CHECKS.replace(EVENTS_SINGLE, EVENTS_FULL) if full else EXTRA_CHECKS
+        # one other event than UPDATE needs the full reading too, without the list and WHEN rows; from EVENTS_FULL_FROM on every file
+        # has it, also one that pins no trigger (the earlier files keep their bytes)
+        full_events = full or k not in FINALS and k >= EVENTS_FULL_FROM or not all(single_reader_reads(want['trigger ' + n]) for n in keys.get('trg', []))
+        extra = EXTRA_CHECKS.replace(EVENTS_SINGLE, EVENTS_FULL) if full_events else EXTRA_CHECKS
         if full:
             lists = [(i[len('trigger list '):], w) for i, w in want.items() if i.startswith('trigger list ')]
             whens = [(i[len('trigger when '):], want['trigger ' + i[len('trigger when '):]].split(' ')[0], w)
@@ -2387,6 +2588,87 @@ for _n, _l in NAMED_FINALS:
         assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_NEW)} THEN {DATA_EXPR[FEATURE_TERM_NEW]}") == 1 and FEATURE_TERM_OLD not in FILES[_n], ('the feature term', _n)
     elif _l >= '20261220150000':
         assert FILES[_n].count(f"WHEN {lit(FEATURE_TERM_OLD)} THEN {DATA_EXPR[FEATURE_TERM_OLD]}") == 1 and f"({lit(FEATURE_TERM_NEW)}," not in FILES[_n], ('the first feature term', _n)
+# Every trigger text a file wants must be one that file's OWN reading can answer. The reading is taken out of the finished file and
+# run in SQLite over the catalogue row the trigger has: tgtype bits 1 row, 2 before, 4 insert, 8 delete, 16 update, 32 truncate
+# (pg_trigger.h). Two things are replaced, each exactly once or the generator stops: the column list of UPDATE OF (tgattr, given
+# as text) and the ordered string_agg (an aggregate here). A word the reading never answers, or a reading that cannot say the
+# event, is refused.
+TGBIT = {'insert': 4, 'delete': 8, 'update': 16, 'truncate': 32}
+TRG_READ = re.compile(r"coalesce\(\(SELECT string_agg\((g\.tbl .*?), ' & '\)\n\s+FROM pg_catalog\.pg_trigger t WHERE t\.tgname = g\.name", re.S)
+TRG_COLS = re.compile(r"\(\s*SELECT string_agg\(a\.attname::text, ', ' ORDER BY u\.n\)\s+FROM pg_catalog\.unnest\(t\.tgattr::int2\[\]\) WITH ORDINALITY u\(attnum, n\)\s+"
+                      r"JOIN pg_catalog\.pg_attribute a ON a\.attrelid = t\.tgrelid AND a\.attnum = u\.attnum\)")
+
+
+class _OrderedAgg:
+    def __init__(self):
+        self.rows, self.sep = [], ''
+
+    def step(self, w, sep, o):
+        self.rows.append((o, w))
+        self.sep = sep
+
+    def finalize(self):
+        return self.sep.join(w for _, w in sorted(self.rows)) if self.rows else None
+
+
+def trigger_reading(sql):
+    """the trigger reading of one post-check, as an SQLite expression"""
+    m = TRG_READ.findall(sql)
+    assert len(m) == 1, ('the trigger reading is not in the file exactly once', len(m))
+    e = m[0]
+    if 'string_agg' in e:
+        e, n = TRG_COLS.subn('t.cols', e)
+        assert n == 1, 'the column list of UPDATE OF'
+        for a, b in (("string_agg(x.w, ' or ' ORDER BY x.o)", "ordered_agg(x.column2, ' or ', x.column1)"), (') x(o, w)', ') x'), ('x.w IS NOT NULL', 'x.column2 IS NOT NULL')):
+            assert e.count(a) == 1, ('the trigger reading', a)
+            e = e.replace(a, b)
+    e = re.sub(r'::(?:int|text|regproc)\b', '', e)
+    assert '::' not in e and 'string_agg' not in e, ('a trigger reading SQLite cannot run', e)
+    return e
+
+
+_TRG_DB = sqlite3.connect(':memory:')
+_TRG_DB.create_aggregate('ordered_agg', 3, _OrderedAgg)
+
+
+def trigger_answer(reading, tbl, tgtype, cols, fn, enabled='O'):
+    return _TRG_DB.execute(f'SELECT {reading} FROM (SELECT ? AS tbl) g, (SELECT ? AS tgtype, ? AS cols, ? AS tgfoid, ? AS tgenabled) t',
+                           (tbl, tgtype, cols, fn, enabled)).fetchone()[0]
+
+
+def trigger_row(value):
+    """(table, tgtype, UPDATE OF columns or None, function) of a trigger text: what the catalogue holds for it"""
+    m = re.fullmatch(r'(\w+) (before|after) (.+) (row|statement) (\w+)\(\) enabled', value)
+    assert m, ('a trigger text no reading answers', value)
+    bits, cols = (2 if m.group(2) == 'before' else 0) + (1 if m.group(4) == 'row' else 0), None
+    for ev in m.group(3).split(' or '):
+        mu = re.fullmatch(r'(insert|delete|update|truncate)(?: of (.+))?', ev)
+        assert mu, ('a trigger text no reading answers', value)
+        bits, cols = bits + TGBIT[mu.group(1)], mu.group(2) or cols
+    return m.group(1), bits, cols, m.group(5)
+
+
+TRG_READ_TEXTS = 0
+for _k in RUN_ORDER:
+    _texts = [w for i, (kind, w) in WANT[_k].items() if kind == 'trigger' and w != '(absent)']
+    for _w in _texts:
+        _got = trigger_answer(trigger_reading(FILES[_k]), *trigger_row(_w))
+        assert _got == _w, ('a trigger text the reading of its own file does not answer', _k, _w, _got)
+        TRG_READ_TEXTS += 1
+assert TRG_READ_TEXTS > 0
+# the full reading over every kind of trigger: 2 timings x 2 levels x the 15 sets of events, with and without UPDATE OF columns
+_full = trigger_reading(EXTRA_CHECKS.replace(EVENTS_SINGLE, EVENTS_FULL))
+_n = 0
+for _t in range(64):
+    _evs = [e for e in TRG_EVENT_ORDER if _t & TGBIT[e]]
+    for _c in ((None, 'a, b') if _t & 16 else (None,)) if _evs else ():
+        _w = (f"t {'before' if _t & 2 else 'after'} " + ' or '.join(e + (f' of {_c}' if _c and e == 'update' else '') for e in _evs)
+              + f" {'row' if _t & 1 else 'statement'} f() enabled")
+        assert trigger_answer(_full, 't', _t, _c, 'f') == _w and trigger_row(_w) == ('t', _t, _c, 'f'), ('the full trigger reading', _t, _c, _w)
+        _n += 1
+assert _n == 92, _n
+# the row 20270109100000 left in the catalogue, read from the database on 2026-12-26: tgtype 5, enabled
+assert trigger_answer(_full, 'x', 5, None, 'f') == 'x after insert row f() enabled' and trigger_answer(_full, 'x', 5, None, 'f', 'D') == 'x after insert row f() not enabled'
 for _n, _m in FROZEN.items():  # a frozen final is never written differently
     assert md5(FILES[_n]) == _m, ('FROZEN FINAL WOULD MOVE', _n, md5(FILES[_n]), _m)
 # BACKLOG-4276: every file whose last version is QUALIFIED_FROM or later reads returns and result without the
@@ -2402,7 +2684,7 @@ for _k in RUN_ORDER:
         assert _old[0] and not _old[2], ('a file before QUALIFIED_FROM lost the old returns reader', _k)
         _dotted = [i for i, (kind, w) in WANT[_k].items() if kind in ('function returns', 'function result') and '.' in w]
         assert not _dotted, ('a file before QUALIFIED_FROM pins a schema-qualified result; move the boundary', _k, _dotted)
-assert len(QUALIFIED_FILES) == 28, QUALIFIED_FILES
+assert len(QUALIFIED_FILES) == 40, QUALIFIED_FILES
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files
@@ -2673,6 +2955,33 @@ Brokerage groups (`20261230100000`, `20261230110000`, `20270102100000`): their f
 five functions and three policies `20261230110000` replaces or alters, and the bodies of four functions they rely on. Policy
 texts are pinned as the md5 of the catalogue's text without `public.` and with white space collapsed (`gen.py`,
 `MEASURED_POLICY_MD5`). The kits' own post-checks in `../backlog-4293/` and `../backlog-4293-p2b/` stay as they are.
+Quota trim (`20270103100000`): it replaces `cloud_blob_erase_claim`, so its files pin the new body and the earlier finals stay as
+they are. They also pin the bodies of `_cloud_autosave_license` and `_override_effective`, which the new functions call. The
+kit's own post-check is `../backlog-4275-trim/postcheck-20270103100000.sql`.
+AI connections switch, phase 2 (`20270105100000`): it replaces six functions (`_mcp_enter` among them), so its files pin the new
+bodies and the earlier finals stay as they are. They also pin the plan key `ai_connections_switch` (default and tier, no plan
+row) and the bodies of the four functions the new ones call: `_mcp_impersonating`, `_mcp_refuse`, `_org_feature_allowed`,
+`member_status_is_deactivated`. The kit's own post-check is
+`../backlog-4297-p2/postcheck-20270105100000.sql`.
+Deal history, phase 1 (`20270106100000`): it creates `cloud_deal_history` with its purge job and replaces `cloud_upsert_deal`,
+`cloud_upsert_parties` and `cloud_tombstone`, so its files pin the new bodies and the earlier finals stay as they are. The table's
+identity sequence is pinned as a relation without privileges. The defaults of the three new columns are in the kit's own post-check
+only: `../backlog-4294/postcheck-20270106100000.sql`.
+A move keeps messages (`20270108100000`): it replaces `_mcp_r_list_deal_messages`, `_mcp_r_get_message` and `cloud_blob_erase_scrub`, so
+its files pin the new bodies and the earlier finals stay as they are. They also pin that the readers' role `mcp_reader` is bound by row
+security and may not create in `public`, and that `cloud_deals` has row security on. The kit's own post-check is
+`../backlog-4294-p2/postcheck-20270108100000.sql`; its list of functions that name the active computer is only there.
+Switch-change notices (`20270109100000`): it creates `org_ai_connection_notices` (closed to every API role), six functions and the first
+trigger of `org_ai_connection_settings_audit`. The files that pin that table's trigger list as empty (`postcheck-20270101100000.sql` and
+the named finals from `final-4297p1` through `final-4294p2`) are right at their own place in the apply order and stay as they are; after
+this migration they are red on that line and are not run, unless it is rolled back (then `final-4294p2` is the matching one). `final-4297n` pins the trigger, and that it is the only one there. The
+lock wait limit of the trigger's function is in its settings pin. The body of `member_status_grants_access` is pinned too. The kit's own
+post-check is `../backlog-4297-notices/postcheck-20270109100000.sql`.
+Disconnect everyone (`20270110100000`): it creates `org_ai_disconnect_events` and `org_ai_disconnect_notices` (both closed to every API
+role) and six functions, and lets the log take three more events. The words of the seven CHECKs the kit requires word for word (six of
+an event row, the log's events) are MUST HOLD here too, as is the default of `kind`. The body of `_mcp_bump` (the counter of the
+action's hourly limit) is pinned for the first time. The kit's own post-check is `../backlog-4305/postcheck-20270110100000.sql`; the
+foreign keys that point at `mcp_connections` are only there.
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 

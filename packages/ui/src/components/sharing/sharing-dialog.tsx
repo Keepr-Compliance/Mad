@@ -1,17 +1,24 @@
 'use client';
 
 import * as React from 'react';
-import { ChevronDown, Link as LinkIcon, Lock } from 'lucide-react';
-import { cn } from '../../lib/cn';
+import { Link as LinkIcon, Lock } from 'lucide-react';
 import { Button } from '../button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../dialog';
 import { Dropdown } from '../dropdown';
-import { dropdownSide } from '../dropdown/dropdown';
 import type { DropdownOption } from '../dropdown/types';
-import { AccessMenu, type AccessMenuItem } from './access-menu';
+import {
+  AccessList,
+  AccessMenuLayer,
+  useAccessMenuHost,
+  type AccessListHandle,
+  type AccessListRow,
+} from './access-list';
+import type { AccessMenuItem } from './access-menu';
 import { PrincipalPicker } from './principal-picker';
 import { SharingAvatar, displayName, principalKey } from './sharing-avatar';
 import type { SharingDialogProps, SharingEntry, SharingLevel, SharingLevelOption, SharingPrincipal } from './types';
+
+export { accessMenuPosition } from './access-list';
 
 /**
  * SharingDialog (BACKLOG-3513 PR-1): one generic "Share" dialog for anything
@@ -34,6 +41,8 @@ import type { SharingDialogProps, SharingEntry, SharingLevel, SharingLevelOption
  *   calls the callback.
  * - Escape closes the innermost thing first: an open menu or list, then a
  *   confirm, then the dialog.
+ * - The rows, their menus and the focus around them are AccessList's; the
+ *   owner row, the questions and the writes in flight are kept here.
  * - A row's access menu opens in a layer above the dialog (absolute, a direct
  *   child of DialogContent, outside the scrolling body), so it never pushes
  *   the rows below it and the scroll area never clips it. Scrolling the body
@@ -59,7 +68,6 @@ function allowed(level: SharingLevel, maxLevel: SharingLevel | undefined): boole
   return maxLevel === undefined || ORDER[level] <= ORDER[maxLevel];
 }
 
-/** Refocus target meaning the add field rather than a row trigger. */
 /**
  * The owner row's name: "<name> (You)" when the viewer is the owner, the name otherwise, and
  * "You" when the viewer is the owner and no name is known. The avatar always takes the initials
@@ -71,50 +79,7 @@ export function ownerLabel(owner: { name: string; isYou?: boolean }): string {
   return name.length > 0 ? `${name} (You)` : 'You';
 }
 
-const ADD_FIELD = '#add';
-
-function menuIdFor(key: string): string {
-  return `sharing-menu-${key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-}
-
 type Confirm = { kind: 'remove' | 'owner'; key: string } | null;
-
-/** Where the open access menu sits, in DialogContent's padding box. */
-type MenuAt = { top?: number; bottom?: number; right: number };
-
-/** Space between the trigger and the menu. */
-const MENU_GAP = 4;
-/** The tallest the access menu gets (levels, separator, two actions, hints). */
-const MENU_MAX = 260;
-
-function finite(n: number): number {
-  return Number.isFinite(n) ? n : 0;
-}
-
-/** Place the menu under the trigger, right edges aligned; above it when the screen has no room below. */
-export function accessMenuPosition(
-  trigger: { top: number; bottom: number; right: number },
-  content: {
-    top: number;
-    bottom: number;
-    right: number;
-    clientTop: number;
-    clientLeft: number;
-  },
-  viewportHeight: number
-): MenuAt {
-  const right = finite(content.right - content.clientLeft - trigger.right);
-  if (dropdownSide(trigger, viewportHeight, MENU_MAX) === 'top') {
-    return {
-      bottom: finite(content.bottom - content.clientTop - trigger.top + MENU_GAP),
-      right,
-    };
-  }
-  return {
-    top: finite(trigger.bottom - content.top - content.clientTop + MENU_GAP),
-    right,
-  };
-}
 
 export function SharingDialog({
   open,
@@ -138,17 +103,11 @@ export function SharingDialog({
   const firstLevel = levels[0]?.value ?? 'viewer';
   const [chips, setChips] = React.useState<SharingPrincipal[]>([]);
   const [level, setLevel] = React.useState<SharingLevel>(firstLevel);
-  const [menuFor, setMenuFor] = React.useState<string | null>(null);
-  const [menuAt, setMenuAt] = React.useState<MenuAt | null>(null);
-  const contentRef = React.useRef<HTMLDivElement>(null);
+  const menuHost = useAccessMenuHost();
+  const listHandle = React.useRef<AccessListHandle>(null);
   const [confirm, setConfirm] = React.useState<Confirm>(null);
-  const listRef = React.useRef<HTMLUListElement>(null);
   const confirmCancelRef = React.useRef<HTMLButtonElement>(null);
   const addInputId = `${React.useId()}-add`;
-  /** The row whose menu is open: pointer-down outside it closes the menu. */
-  const openRowRef = React.useRef<HTMLDivElement>(null);
-  /** Row whose menu trigger gets focus back after a menu or confirm closes. */
-  const [refocus, setRefocus] = React.useState<string | null>(null);
   /** Rows with a write in flight (adopter returned a promise): what kind, for the pending label. */
   const [busy, setBusy] = React.useState<ReadonlyMap<string, 'remove' | 'level'>>(new Map());
   /** Rows whose remove succeeded and levels whose change succeeded, until the next `entries`. */
@@ -194,13 +153,11 @@ export function SharingDialog({
     );
   }
 
-  // A closed dialog forgets its picks, menus, confirms and what it assumed after a write.
+  // A closed dialog forgets its picks, confirms and what it assumed after a write.
   React.useEffect(() => {
     if (open) return;
     setChips([]);
     setLevel(firstLevel);
-    setMenuFor(null);
-    setMenuAt(null);
     setConfirm(null);
     setGone(new Set());
     setLevelNow(new Map());
@@ -209,18 +166,6 @@ export function SharingDialog({
   React.useEffect(() => {
     if (confirm !== null) confirmCancelRef.current?.focus();
   }, [confirm]);
-
-  React.useEffect(() => {
-    if (refocus === null) return;
-    if (refocus === ADD_FIELD) {
-      document.getElementById(addInputId)?.focus();
-      setRefocus(null);
-      return;
-    }
-    const triggers = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-menu-for]') ?? [];
-    Array.from(triggers).find((b) => b.dataset.menuFor === refocus)?.focus();
-    setRefocus(null);
-  }, [refocus, addInputId]);
 
   // What the list shows: `entries` less rows whose remove succeeded, with levels whose change
   // succeeded, until the adopter's next read replaces them.
@@ -236,37 +181,6 @@ export function SharingDialog({
             }),
     [entries, gone, levelNow]
   );
-
-  // The open menu is placed once, from its trigger. Anything that moves the rows (a row hidden
-  // or added, the list loading, the error line) or the window would leave it beside the wrong
-  // person, so it closes instead (safer than moving it in a permissions dialog). Focus that was
-  // in the menu goes back to its trigger, or to the add field when that row is gone.
-  const layoutKey = `${visible === null ? 'loading' : visible.map(principalKey).join('\u0000')}|${error ? 'error' : ''}`;
-  const layoutKeyRef = React.useRef(layoutKey);
-  const layerRef = React.useRef<HTMLDivElement>(null);
-  const closeMenuMovedRef = React.useRef<() => void>(() => {});
-  closeMenuMovedRef.current = () => {
-    const key = menuFor;
-    if (key === null) return;
-    const active = typeof document !== 'undefined' ? document.activeElement : null;
-    const focusWasInMenu = active === null || active === document.body || (layerRef.current?.contains(active) ?? false);
-    setMenuFor(null);
-    setMenuAt(null);
-    if (!focusWasInMenu) return;
-    const stillThere = (visible ?? []).some((e) => principalKey(e) === key);
-    setRefocus(stillThere ? key : ADD_FIELD);
-  };
-  React.useLayoutEffect(() => {
-    if (layoutKeyRef.current === layoutKey) return;
-    layoutKeyRef.current = layoutKey;
-    closeMenuMovedRef.current();
-  }, [layoutKey]);
-  React.useEffect(() => {
-    if (menuFor === null) return;
-    const onResize = () => closeMenuMovedRef.current();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [menuFor]);
 
   const levelLabel = (value: SharingLevel) => levels.find((l) => l.value === value)?.label ?? value;
   const editorLabel = levelLabel('editor');
@@ -304,103 +218,38 @@ export function SharingDialog({
     setLevel(firstLevel);
   }
 
-  function triggerFor(key: string): HTMLButtonElement | undefined {
-    const triggers = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-menu-for]') ?? [];
-    return Array.from(triggers).find((b) => b.dataset.menuFor === key);
-  }
-
-  function openMenu(key: string, trigger: HTMLElement) {
-    const content = contentRef.current;
-    const t = trigger.getBoundingClientRect();
-    const viewport = typeof window !== 'undefined' ? window.innerHeight : 0;
-    if (content) {
-      const c = content.getBoundingClientRect();
-      const box = { top: c.top, bottom: c.bottom, right: c.right, clientTop: content.clientTop, clientLeft: content.clientLeft };
-      setMenuAt(accessMenuPosition(t, box, viewport));
-    } else {
-      setMenuAt({ top: 0, right: 0 });
-    }
-    setMenuFor(key);
-  }
-
-  function closeMenu(restoreFocus: boolean) {
-    const key = menuFor;
-    setMenuFor(null);
-    setMenuAt(null);
-    if (restoreFocus && key !== null) setRefocus(key);
-  }
-
-  /**
-   * Tab out of the menu continues from the trigger, as if the menu still sat right after it:
-   * Tab goes on to whatever follows the trigger, Shift+Tab lands on the trigger itself.
-   */
-  function tabOutOfMenu(e: React.KeyboardEvent<HTMLDivElement>) {
-    const key = menuFor;
-    const t = key !== null ? triggerFor(key) : undefined;
-    if (e.shiftKey) e.preventDefault();
-    t?.focus();
-    setMenuFor(null);
-    setMenuAt(null);
-  }
-
   function cancelConfirm() {
     const key = confirm?.key ?? null;
     setConfirm(null);
-    if (key !== null) setRefocus(key);
+    if (key !== null) listHandle.current?.focusRow(key);
   }
 
-  function menuItems(entry: SharingEntry): AccessMenuItem[] {
-    const key = principalKey(entry);
-    const items: AccessMenuItem[] = levels.map((l) => ({
-      kind: 'radio',
-      key: `level-${l.value}`,
-      label: l.label,
-      description: l.description,
-      checked: entry.level === l.value,
-      disabled: !allowed(l.value, entry.maxLevel),
-      hint: `Not available for ${displayName(entry)}`,
-      onSelect: () => {
-        closeMenu(true);
-        if (busy.has(key) || entry.level === l.value) return;
-        const to = l.value;
-        track(key, 'level', onChangeLevel(entry, to), () => setLevelNow((prev) => new Map(prev).set(key, to)));
-      },
-    }));
-    items.push({ kind: 'separator', key: 'sep' });
-    if (onTransferOwnership && entry.kind === 'person') {
-      items.push({
+  /** "Make owner…", for people only. */
+  function ownerItem(entry: SharingEntry): AccessMenuItem[] {
+    if (!onTransferOwnership || entry.kind !== 'person') return [];
+    return [
+      {
         kind: 'action',
         key: 'owner',
         label: 'Make owner…',
         disabled: !allowed('editor', entry.maxLevel),
         hint: `Not available for ${displayName(entry)}`,
-        onSelect: () => {
-          setMenuFor(null);
-          setMenuAt(null);
-          setConfirm({ kind: 'owner', key });
-        },
-      });
-    }
-    items.push({
-      kind: 'action',
-      key: 'remove',
-      label: 'Remove access',
-      tone: 'danger',
-      onSelect: () => {
-        setMenuFor(null);
-        setMenuAt(null);
-        setConfirm({ kind: 'remove', key });
+        onSelect: () => setConfirm({ kind: 'owner', key: principalKey(entry) }),
       },
-    });
-    return items;
+    ];
+  }
+
+  function changeLevel(entry: SharingEntry, to: SharingLevel) {
+    const key = principalKey(entry);
+    track(key, 'level', onChangeLevel(entry, to), () => setLevelNow((prev) => new Map(prev).set(key, to)));
   }
 
   const stayCopy = owner && !owner.isYou ? `${owner.name} stays` : 'You stay';
 
-  function renderEntry(entry: SharingEntry) {
+  /** The question shown in place of a row, if it has one. */
+  function question(entry: SharingEntry): React.ReactNode | undefined {
     const key = principalKey(entry);
     const shown = displayName(entry);
-    const forWhom = entry.kind === 'role' ? `role ${entry.name}` : entry.name;
     if (confirm?.key === key && confirm.kind === 'remove') {
       return (
         <div
@@ -419,12 +268,12 @@ export function SharingDialog({
             onClick={() => {
               // No second remove while one is in flight: this confirm unmounts on click, and the
               // row's menu (the only way back to it) is disabled until the write settles.
-              // Focus moves to the next row's trigger, or the add field when this was the last row.
+              // Focus moves to the next row's button, or the add field when this was the last row.
               const list = visible ?? [];
               const at = list.findIndex((e) => principalKey(e) === key);
-              const next = at >= 0 && at + 1 < list.length ? principalKey(list[at + 1]) : ADD_FIELD;
+              const next = at >= 0 && at + 1 < list.length ? principalKey(list[at + 1]) : null;
               setConfirm(null);
-              setRefocus(next);
+              listHandle.current?.focusRow(next);
               track(key, 'remove', onRemove(entry), () => setGone((prev) => new Set(prev).add(key)));
             }}
           >
@@ -461,75 +310,34 @@ export function SharingDialog({
         </div>
       );
     }
-    const pending = busy.get(key);
-    const menuOpen = menuFor === key && !pending;
-    const menuId = menuIdFor(key);
-    const pendingLabel = pending === 'remove' ? 'Removing…' : pending === 'level' ? 'Saving…' : null;
-    return (
-      <div ref={menuOpen ? openRowRef : undefined} aria-busy={pending ? true : undefined}>
-        <div className="flex items-center gap-3 py-2">
-          <SharingAvatar kind={entry.kind} name={entry.name} />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-medium text-gray-900" title={shown}>
-              {shown}
-            </span>
-            {entry.detail ? <span className="truncate text-xs text-gray-500">{entry.detail}</span> : null}
-          </span>
-          <button
-            type="button"
-            data-menu-for={key}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-controls={menuOpen ? menuId : undefined}
-            aria-label={`Access for ${forWhom}: ${pendingLabel ?? levelLabel(entry.level)}`}
-            aria-disabled={pending ? true : undefined}
-            onClick={(e) => {
-              if (pending) return;
-              if (menuOpen) closeMenu(false);
-              else openMenu(key, e.currentTarget);
-            }}
-            onKeyDown={(e) => {
-              if (pending) return;
-              if (!menuOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                e.preventDefault();
-                openMenu(key, e.currentTarget);
-              }
-            }}
-            className={cn(
-              'flex h-8 flex-shrink-0 items-center gap-1 rounded-md border pl-2.5 pr-2 text-sm text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
-              menuOpen ? 'border-gray-300 bg-gray-100' : 'border-gray-200 bg-white hover:bg-gray-100',
-              pending && 'cursor-wait text-gray-500 hover:bg-transparent'
-            )}
-          >
-            {pendingLabel ?? levelLabel(entry.level)}
-            <ChevronDown className={cn('h-4 w-4 text-gray-500', menuOpen && 'rotate-180')} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-    );
+    return undefined;
   }
 
-  // The one open menu, rendered in the overlay layer (see the header comment).
-  const menuEntry =
-    menuFor !== null && !busy.has(menuFor) ? (visible ?? []).find((e) => principalKey(e) === menuFor) : undefined;
-  const menuLayer =
-    menuEntry && menuAt ? (
-      <div
-        ref={layerRef}
-        data-slot="sharing-access-layer"
-        className="absolute z-50"
-        style={{ top: menuAt.top, bottom: menuAt.bottom, right: menuAt.right }}
-      >
-        <AccessMenu
-          id={menuIdFor(principalKey(menuEntry))}
-          ariaLabel={`Access for ${menuEntry.kind === 'role' ? `role ${menuEntry.name}` : menuEntry.name}`}
-          items={menuItems(menuEntry)}
-          onClose={closeMenu}
-          containerRef={openRowRef}
-          onTabOut={tabOutOfMenu}
-        />
-      </div>
-    ) : null;
+  const byKey = new Map((visible ?? []).map((e) => [principalKey(e), e] as const));
+  const rows = Array.from(byKey, ([key, entry]): AccessListRow<SharingLevel> => {
+    const pending = busy.get(key);
+    return {
+      key,
+      kind: entry.kind,
+      name: entry.name,
+      detail: entry.detail,
+      value: entry.level,
+      choices: levels.map((l) => ({
+        value: l.value,
+        label: l.label,
+        description: l.description,
+        disabled: !allowed(l.value, entry.maxLevel),
+        hint: `Not available for ${displayName(entry)}`,
+      })),
+      pendingLabel: pending === 'remove' ? 'Removing…' : pending === 'level' ? 'Saving…' : undefined,
+      replaceWith: question(entry),
+    };
+  });
+  /** For a callback of a listed row, which always has its entry. */
+  const withEntry = (key: string, run: (entry: SharingEntry) => void) => {
+    const entry = byKey.get(key);
+    if (entry) run(entry);
+  };
 
   const selectedGeneral = generalAccess?.options.find((o) => o.value === generalAccess.value);
   const generalLabel = generalAccess?.label ?? 'Who can open it';
@@ -537,7 +345,7 @@ export function SharingDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        ref={contentRef}
+        ref={menuHost.boxRef}
         data-slot="sharing-dialog"
         className="flex max-h-[90vh] flex-col sm:max-w-[560px]"
         onEscapeKeyDown={(e) => {
@@ -547,13 +355,7 @@ export function SharingDialog({
           }
         }}
       >
-        <div
-          data-slot="sharing-body"
-          className="-m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1"
-          onScroll={() => {
-            if (menuFor !== null) closeMenu(false);
-          }}
-        >
+        <div data-slot="sharing-body" className="-m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1">
           <DialogHeader>
             <DialogTitle className="truncate pr-6">Share “{name}”</DialogTitle>
             <DialogDescription>{description}</DialogDescription>
@@ -592,13 +394,15 @@ export function SharingDialog({
 
           <div className="flex flex-col gap-1">
             <p className="mb-1 text-xs font-medium uppercase tracking-wider text-gray-500">People with access</p>
-            {visible === null ? (
-              <p className="text-sm text-gray-500">Loading…</p>
-            ) : visible.length === 0 && !owner ? (
-              <p className="text-sm text-gray-500">Only you</p>
-            ) : (
-              <ul ref={listRef} aria-label="People with access" className="flex flex-col divide-y divide-gray-100">
-                {owner ? (
+            {/* Stays mounted while loading and when empty, so an open menu closes properly. */}
+            <AccessList
+              ariaLabel="People with access"
+              handleRef={listHandle}
+              menuHost={menuHost}
+              fallbackFocusId={addInputId}
+              layoutKey={`${visible === null ? 'loading' : ''}|${error ? 'error' : ''}`}
+              leading={
+                owner && visible !== null ? (
                   <li data-slot="sharing-owner" className="flex items-center gap-3 py-2">
                     <SharingAvatar kind="person" name={owner.name} tone="owner" />
                     <span className="flex min-w-0 flex-1 flex-col">
@@ -609,14 +413,19 @@ export function SharingDialog({
                     </span>
                     <span className="px-2.5 text-sm text-gray-600">Owner</span>
                   </li>
-                ) : null}
-                {visible.map((entry) => (
-                  <li key={principalKey(entry)} data-slot="sharing-entry">
-                    {renderEntry(entry)}
-                  </li>
-                ))}
-              </ul>
-            )}
+                ) : undefined
+              }
+              empty={<p className="text-sm text-gray-500">{visible === null ? 'Loading…' : 'Only you'}</p>}
+              rows={rows}
+              menuLabel={(row) => `Access for ${row.kind === 'role' ? `role ${row.name}` : row.name}`}
+              onChoose={(key, to) => withEntry(key, (entry) => changeLevel(entry, to))}
+              extraItems={(row) => {
+                const entry = byKey.get(row.key);
+                return entry ? ownerItem(entry) : [];
+              }}
+              onRemove={(key) => setConfirm({ kind: 'remove', key })}
+              removeLabel="Remove access"
+            />
           </div>
 
           {generalAccess ? (
@@ -672,7 +481,7 @@ export function SharingDialog({
             </Button>
           </div>
         </div>
-        {menuLayer}
+        <AccessMenuLayer host={menuHost} />
       </DialogContent>
     </Dialog>
   );

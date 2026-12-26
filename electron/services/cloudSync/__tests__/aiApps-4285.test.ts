@@ -20,6 +20,7 @@ import { CloudClient, type RpcResponse } from "../cloudClient";
 import {
   AI_APP_OPEN_URLS,
   aiAppsStatus,
+  BROKERAGE_ANSWER_TIMEOUT_MS,
   disconnectAiApp,
   METADATA_BODY_CAP,
   METADATA_TIMEOUT_MS,
@@ -28,6 +29,7 @@ import {
   validateResource,
   type AiAppsDeps,
 } from "../aiApps";
+import { gateInvokeListener } from "../../windowLock/ipcLockGate";
 import { CloudSyncService, type CloudSyncServiceDeps } from "../cloudSyncService";
 import type { SessionIdentity } from "../session";
 import type { SqlDb } from "../../db/cloudSyncSqlDb";
@@ -218,10 +220,13 @@ describe("M3: providers map to apps; scope is not required", () => {
     expect((await aiAppsStatus(h3.deps, { service: "on", address: "x" })).connected).toEqual({ claude: true, chatgpt: false });
   });
 
-  it("the list call is mcp_list_my_connections with no arguments", async () => {
+  it("the calls are mcp_list_my_connections and get_my_ai_connections_allowed (BACKLOG-4297), with no arguments", async () => {
     const h = harness();
     await aiAppsStatus(h.deps, { service: "on", address: "x" });
-    expect(h.rpcCalls).toEqual([{ fn: "mcp_list_my_connections", args: {} }]);
+    expect(h.rpcCalls).toEqual([
+      { fn: "mcp_list_my_connections", args: {} },
+      { fn: "get_my_ai_connections_allowed", args: {} },
+    ]);
   });
 });
 
@@ -347,7 +352,7 @@ describe("M5: signed out → signed_out, no request of any kind", () => {
     const s = await svc.aiAppsStatus(true);
     expect(s).toEqual({ success: true, service: "on", address: "https://app.keeprcompliance.com/api/mcp", connected: { claude: false, chatgpt: false } });
     expect(counters.fetch).toBe(1);
-    expect(h.rpcCalls.map((c) => c.fn)).toEqual(["mcp_list_my_connections"]);
+    expect(h.rpcCalls.map((c) => c.fn)).toEqual(["mcp_list_my_connections", "get_my_ai_connections_allowed"]);
   });
 
   it("signed out: status, disconnect and open make no call", async () => {
@@ -376,5 +381,139 @@ describe("SF-1: polls reuse the address; Settings open and Open read it again", 
     const s = await svc.aiAppsStatus(false);
     expect(s.address).toBe("https://app.keeprcompliance.com/api/mcp");
     expect(counters.fetch).toBe(1);
+  });
+});
+
+// ------------------------------------------------------------ BACKLOG-4297: the brokerage's request and its timer
+
+describe("BACKLOG-4297: the brokerage request ends after 5 s", () => {
+  const PROBE = { service: "on", address: "x" } as const;
+  const TODAY = { success: true, service: "on", address: "x", connected: { claude: false, chatgpt: false } };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  // the two ways an aborted request can come back: supabase-js returns an error; another transport may throw
+  it.each<[string, "returns" | "throws"]>([
+    ["the aborted request comes back as an error", "returns"],
+    ["the aborted request throws", "throws"],
+  ])("%s: its signal is aborted at 5 s, not before, and nothing is said to be off", async (_label, shape) => {
+    const signals: AbortSignal[] = [];
+    const client = new CloudClient(async (fn, _args, signal) => {
+      if (fn === "mcp_list_my_connections") return listOk([]);
+      signals.push(signal);
+      return new Promise<RpcResponse>((resolve, reject) => {
+        signal.addEventListener("abort", () =>
+          shape === "returns" ? resolve({ data: null, error: { code: "" }, status: 0 }) : reject(new Error("aborted")),
+        );
+      });
+    }, 30_000);
+    const p = aiAppsStatus({ ...harness().deps, client }, PROBE);
+    await jest.advanceTimersByTimeAsync(BROKERAGE_ANSWER_TIMEOUT_MS - 1);
+    expect(signals.map((s) => s.aborted)).toEqual([false]);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+    expect(await p).toStrictEqual(TODAY);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("an answer in time leaves no timer behind", async () => {
+    const h = harness({ rpc: (fn) => (fn === "mcp_list_my_connections" ? listOk([]) : { data: { ok: true, allowed: false }, error: null, status: 200 }) });
+    expect(await aiAppsStatus(h.deps, PROBE)).toStrictEqual({ ...TODAY, brokerageOff: true });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+// ------------------------------------------------------------ BACKLOG-4297: the brokerage has turned connections off
+// No database has get_my_ai_connections_allowed yet: its answers follow the plan (pm_comments daa133c3), not a capture.
+
+describe("BACKLOG-4297: brokerageOff only for exactly {ok:true, allowed:false}", () => {
+  const PROBE = { service: "on", address: "x" } as const;
+  const withAnswer = (answer: Rpc) => harness({ rpc: (fn, args) => (fn === "mcp_list_my_connections" ? listOk([row(ID_A1, "anthropic")]) : answer(fn, args)) });
+  const ok = (data: unknown): Rpc => () => ({ data, error: null, status: 200 });
+  /** The whole status of today: no key added. */
+  const TODAY = { success: true, service: "on", address: "x", connected: { claude: true, chatgpt: false } };
+
+  it("off: brokerageOff true, the rest unchanged", async () => {
+    expect(await aiAppsStatus(withAnswer(ok({ ok: true, allowed: false })).deps, PROBE)).toStrictEqual({ ...TODAY, brokerageOff: true });
+  });
+
+  it("off is still said when the list cannot be read", async () => {
+    const h = harness({ rpc: (fn) => (fn === "mcp_list_my_connections" ? { data: null, error: { code: "57014" }, status: 500 } : { data: { ok: true, allowed: false }, error: null, status: 200 }) });
+    expect(await aiAppsStatus(h.deps, PROBE)).toStrictEqual({ ...TODAY, connected: null, brokerageOff: true });
+  });
+
+  it.each<[string, Rpc]>([
+    ["on", ok({ ok: true, allowed: true })],
+    ["the function is missing", () => ({ data: null, error: { code: "PGRST202" }, status: 404 })],
+    ["a failure", () => ({ data: null, error: { code: "57014" }, status: 500 })],
+    ["a thrown error", () => Promise.reject(new Error("down"))],
+    ["a refusal", ok({ ok: false, error: "impersonating" })],
+    ["ok false with allowed false", ok({ ok: false, allowed: false })],
+    ["an extra key", ok({ ok: true, allowed: false, x: 1 })],
+    ["the success envelope", ok({ success: true, allowed: false })],
+    ["allowed as text", ok({ ok: true, allowed: "false" })],
+    ["allowed null", ok({ ok: true, allowed: null })],
+    ["allowed missing", ok({ ok: true })],
+    ["a bare false", ok(false)],
+    ["no body", ok(null)],
+  ])("%s: exactly today's status", async (_label, answer) => {
+    expect(await aiAppsStatus(withAnswer(answer).deps, PROBE)).toStrictEqual(TODAY);
+  });
+
+  it("a client that throws: not off", async () => {
+    const h = withAnswer(ok({ ok: true, allowed: false }));
+    const real = h.deps.client.call.bind(h.deps.client);
+    jest.spyOn(h.deps.client, "call").mockImplementation((fn, args) => (fn === "mcp_list_my_connections" ? real(fn, args) : Promise.reject(new Error("boom"))));
+    expect(await aiAppsStatus(h.deps, PROBE)).toStrictEqual(TODAY);
+  });
+
+  it("no answer: the status waits 5 s at most, then is today's", async () => {
+    jest.useFakeTimers();
+    try {
+      const h = withAnswer(() => new Promise(() => undefined));
+      const deps = { ...h.deps, client: new CloudClient(async (fn) => (fn === "mcp_list_my_connections" ? listOk([row(ID_A1, "anthropic")]) : new Promise<RpcResponse>(() => undefined)), 30_000) };
+      let status: unknown;
+      const p = aiAppsStatus(deps, PROBE).then((s) => {
+        status = s;
+      });
+      await jest.advanceTimersByTimeAsync(BROKERAGE_ANSWER_TIMEOUT_MS - 1);
+      expect(status).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+      await p;
+      expect(status).toStrictEqual(TODAY);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe("BACKLOG-4297: the reader is reached only through cloud-sync:ai-apps-status, which the window lock refuses", () => {
+  it("locked: refused, and neither function is called; unlocked: both are", async () => {
+    const { svc, h, counters } = service({ value: true });
+    let locked = true;
+    const handler = gateInvokeListener("cloud-sync:ai-apps-status", () => svc.aiAppsStatus(true), { isLocked: () => locked, log: () => undefined });
+    await expect(handler({})).rejects.toThrow("KEEPR_LOCKED");
+    expect(h.rpcCalls).toEqual([]);
+    expect(counters.fetch).toBe(0);
+    locked = false;
+    await handler({});
+    expect(h.rpcCalls.map((c) => c.fn)).toEqual(["mcp_list_my_connections", "get_my_ai_connections_allowed"]);
+  });
+
+  it("no other file in electron/ or src/ names the function", () => {
+    const root = path.join(__dirname, "..", "..", "..", "..");
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) {
+          if (e.name !== "__tests__" && e.name !== "node_modules") walk(p);
+        } else if (/\.tsx?$/.test(e.name) && fs.readFileSync(p, "utf8").includes('"get_my_ai_connections_allowed"')) hits.push(path.relative(root, p));
+      }
+    };
+    walk(path.join(root, "electron"));
+    walk(path.join(root, "src"));
+    expect(hits).toEqual([path.join("electron", "services", "cloudSync", "aiApps.ts")]);
   });
 });

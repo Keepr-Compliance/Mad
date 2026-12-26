@@ -15,21 +15,23 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, CircleHelp } from 'lucide-react';
 import { getDecisionDetail, listAssignableUsers } from '@/lib/pm-queries';
+import { readWhenSignedIn } from '@/lib/supabase/signedInCall';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { waitingPhrase } from '@/lib/pm-decision-wording';
+import { loadFailure, NOT_FOUND_TEXT, type LoadFailure } from '@/lib/pm-decisions/load-failure';
 import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
 import type { DecisionDetailResponse, PmDecision } from '@/lib/pm-types';
 import {
   answeredByOwner,
   DECISION_STATUS_COLORS,
   DECISION_STATUS_LABELS,
-  errorMessage,
   formatDecisionTimestamp,
   itemRef,
   userName,
 } from '@/lib/pm-decision-display';
 import { TaskStatusBadge } from '../../components/TaskStatusBadge';
 import { TaskCommentComposer } from '../../components/TaskCommentComposer';
+import { DecisionLoadError } from '../components/DecisionLoadError';
 import { DecisionStatusBadge } from '../components/DecisionStatusBadge';
 import { DecisionOptions } from '../components/DecisionOptions';
 import { DecisionThread } from '../components/DecisionThread';
@@ -86,9 +88,11 @@ function DecisionDetailContent() {
   const [detail, setDetail] = useState<DecisionDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   /** The page cannot be shown at all: nothing has loaded yet. */
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadFailure | null>(null);
   /** A refresh failed while a decision is on screen: shown inline, the decision stays. */
-  const [reloadError, setReloadError] = useState<string | null>(null);
+  const [reloadError, setReloadError] = useState<LoadFailure | null>(null);
+  /** Bumped by "Try again": every read of the page runs again. */
+  const [attempt, setAttempt] = useState(0);
   const [users, setUsers] = useState<UserMap>(new Map());
   const loadedFor = useRef<string | null>(null);
 
@@ -100,9 +104,9 @@ function DecisionDetailContent() {
       setError(null);
       setReloadError(null);
     } catch (err) {
-      const message = errorMessage(err, 'Failed to load decision');
-      if (loadedFor.current === decisionId) setReloadError(message);
-      else setError(message);
+      const failure = loadFailure(err);
+      if (loadedFor.current === decisionId) setReloadError(failure);
+      else setError(failure);
     } finally {
       setLoading(false);
     }
@@ -110,12 +114,19 @@ function DecisionDetailContent() {
 
   useEffect(() => {
     loadDetail();
-  }, [loadDetail]);
+  }, [loadDetail, attempt]);
+
+  const retry = () => {
+    if (!detail) setLoading(true);
+    setError(null);
+    setReloadError(null);
+    setAttempt((n) => n + 1);
+  };
 
   // Names for answered_by; a miss renders as "unknown user".
   useEffect(() => {
     let live = true;
-    listAssignableUsers()
+    readWhenSignedIn(listAssignableUsers)
       .then((rows) => {
         if (live) setUsers(new Map(rows.map((u) => [u.id, { display_name: u.display_name, email: u.email }])));
       })
@@ -123,7 +134,7 @@ function DecisionDetailContent() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
   // An answer that was saved: show the decision the database returned right away, so
   // "Answered by Owner" is on screen even if the refetch that follows fails.
@@ -149,9 +160,7 @@ function DecisionDetailContent() {
           <ArrowLeft className="h-4 w-4" />
           Back to Decisions
         </Link>
-        <div className="bg-white rounded-lg border border-red-200 p-8 text-center">
-          <p className="text-red-600 text-sm">{error || 'Decision not found'}</p>
-        </div>
+        <DecisionLoadError failure={error ?? { text: NOT_FOUND_TEXT, retry: false }} onRetry={retry} layout="page" />
       </div>
     );
   }
@@ -195,11 +204,7 @@ function DecisionDetailContent() {
         </div>
       </div>
 
-      {reloadError && (
-        <div role="alert" className="mb-6 bg-red-50 border border-red-200 rounded-md px-3 py-2 text-sm text-red-700">
-          Could not refresh this decision: {reloadError}
-        </div>
-      )}
+      {reloadError && <DecisionLoadError failure={reloadError} onRetry={retry} layout="banner" />}
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         {/* Left: context, answer, discussion */}

@@ -255,6 +255,7 @@ describe('view refusals and malformed answers', () => {
     ['request_invalid', M_C.requestInvalid],
     ['impersonating', M_C.supportSession],
     ['disabled', M_C.disabled],
+    ['org_off', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'], // BACKLOG-4297
   ])('%s → fixed message, no buttons, no database text', async (code, message) => {
     mockRpc.mockResolvedValue({ data: refused(code), error: null });
     const { container } = await renderPage();

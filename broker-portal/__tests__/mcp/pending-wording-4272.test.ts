@@ -29,6 +29,7 @@ const ENTRIES = Object.entries(PENDING_WORDING) as Array<[string, PendingText]>;
  * keeps the normal length floor and must have a 15+ character fragment found only in the registry.
  */
 const SHORT_LABELS = new Set([
+  'ai_disc_ask_confirm', // CONN-X6, BACKLOG-4305
   'deals_title', 'deals_empty', 'deals_empty_filtered', 'deals_search',
   'deals_back', 'deals_field_closing', 'deals_saved_online', 'deals_status_active',
   'deals_status_pending', 'deals_status_closed', 'deals_key_contacts', 'deals_contacts_empty',
@@ -66,7 +67,7 @@ describe('the pending-wording registry', () => {
     expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
   });
 
-  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284), CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5) and the BACKLOG-4276 PR-3 drafts (TEAM-*, CONSENT-4*) and the BACKLOG-4293 groups screens (G-*)', () => {
+  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..5 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284), CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5) and the BACKLOG-4276 PR-3 drafts (TEAM-*, CONSENT-4*) and the BACKLOG-4293 groups screens (G-*)', () => {
     expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
       ['computer_not_active', 'P1'],
       ['connect_email_can_change_todos', 'P4'],
@@ -74,6 +75,7 @@ describe('the pending-wording registry', () => {
       ['move_email_moved', 'K9-2'],
       ['move_email_if_you', 'K9-3'],
       ['move_email_if_not_you', 'K9-4'],
+      ['move_email_nothing_deleted', 'K9-5'], // BACKLOG-4294
       ['notice_late', 'N-LATE'], // BACKLOG-4268
       ['reconnect_needed', 'T-1'], // BACKLOG-4284
       ['template_list_invalid_input', 'T-2'], // BACKLOG-4284
@@ -197,11 +199,32 @@ describe('the pending-wording registry', () => {
       ['deals_messages_hidden', 'DEALS-59'], // BACKLOG-4295
       ['deals_unknown_sender', 'DEALS-97'], // BACKLOG-4295
       ['deals_unknown_date', 'DEALS-98'], // BACKLOG-4295
-      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297 (not served yet)
-      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297 (not served yet)
+      ['ai_conn_switch_title', 'CONN-S1'], // BACKLOG-4297
+      ['ai_conn_switch_line', 'CONN-S2'], // BACKLOG-4297
+      ['ai_conn_refused_tool', 'CONN-R1'], // BACKLOG-4297
+      ['ai_conn_refused_connect', 'CONN-R2'], // BACKLOG-4297
+      ['ai_conn_desktop_off', 'CONN-D1'], // BACKLOG-4297
+      ['ai_conn_apps_empty_off', 'CONN-P1'], // BACKLOG-4297
+      ['ai_conn_switch_off_title', 'CONN-S3'], // BACKLOG-4297
+      ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
+      ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
+      ['ai_conn_team_tools_note', 'CONN-S7'], // BACKLOG-4297
+      ['ai_disc_title', 'CONN-X1'], // BACKLOG-4305
+      ['ai_disc_card_title', 'CONN-X1-CARD'], // BACKLOG-4305
+      ['ai_disc_line', 'CONN-X2'], // BACKLOG-4305
+      ['ai_disc_line_off', 'CONN-X2-OFF'], // BACKLOG-4305
+      ['ai_disc_button', 'CONN-X3'], // BACKLOG-4305
+      ['ai_disc_ask_title', 'CONN-X4'], // BACKLOG-4305
+      ['ai_disc_ask_line', 'CONN-X5'], // BACKLOG-4305
+      ['ai_disc_ask_line_off', 'CONN-X5-OFF'], // BACKLOG-4305
+      ['ai_disc_ask_confirm', 'CONN-X6'], // BACKLOG-4305
+      ['ai_disc_done', 'CONN-X7'], // BACKLOG-4305
+      ['ai_disc_done_one_person', 'CONN-X7-ONE'], // BACKLOG-4305
+      ['ai_disc_done_none', 'CONN-X8'], // BACKLOG-4305
+      ['ai_disc_not_done', 'CONN-X9'], // BACKLOG-4305
+      ['ai_disc_rate_limited', 'CONN-X9-HOUR'], // BACKLOG-4305
+      ['ai_disc_unconfirmed', 'CONN-X10'], // BACKLOG-4305
+      ['ai_disc_unconfirmed_mail', 'CONN-X10-MAIL'], // BACKLOG-4305
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -241,17 +264,46 @@ describe('the pending-wording registry', () => {
       ['groups_filter_label', 'G-37'], // BACKLOG-4293 phase 5
       ['groups_part_label', 'G-38'], // BACKLOG-4293 phase 5
       ['groups_err_changed', 'G-39'], // BACKLOG-4293 phase 5
+      ['groups_sections', 'G-40'], // BACKLOG-4293
+      ['groups_remove', 'G-41'], // BACKLOG-4293
+      ['groups_reviewer_reason', 'G-42'], // BACKLOG-4293
+      ['switch_email_subject_off', 'CONN-E1'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_subject_on', 'CONN-E2'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_off', 'CONN-E3'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_on', 'CONN-E4'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_off_no_name', 'CONN-E5'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_on_no_name', 'CONN-E6'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_off_means', 'CONN-E7'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_on_means', 'CONN-E8'], // BACKLOG-4297, the switch e-mail
+      ['switch_email_unexpected', 'CONN-E9'], // BACKLOG-4297, the switch e-mail
+      ['disc_email_subject', 'CONN-X11'], // BACKLOG-4305, the e-mails
+      ['disc_email_subject_none', 'CONN-X11-NONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin', 'CONN-X12'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin_none', 'CONN-X12-NONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin_no_name', 'CONN-X13'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin_none_no_name', 'CONN-X13-NONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_counts', 'CONN-X14'], // BACKLOG-4305, the e-mails
+      ['disc_email_counts_one_person', 'CONN-X14-ONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_nothing', 'CONN-X15'], // BACKLOG-4305, the e-mails
+      ['disc_email_own', 'CONN-X16'], // BACKLOG-4305, the e-mails
+      ['disc_email_again', 'CONN-X17'], // BACKLOG-4305, the e-mails
+      ['disc_email_again_off', 'CONN-X17-OFF'], // BACKLOG-4305, the e-mails
+      ['disc_email_subject_member', 'CONN-X18'], // BACKLOG-4305, the e-mails
+      ['disc_email_member', 'CONN-X19'], // BACKLOG-4305, the e-mails
+      ['disc_email_member_again', 'CONN-X20'], // BACKLOG-4305, the e-mails
+      ['disc_email_member_again_off', 'CONN-X20-OFF'], // BACKLOG-4305, the e-mails
+      ['disc_email_member_questions', 'CONN-X21'], // BACKLOG-4305, the e-mails
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // So is the card's one-word saving text.
     // BACKLOG-4295 PR-2: the My deals labels (tabs, field names, pills) are single words by design: floor 1.
     // The groups screens (BACKLOG-4293) register every label and button too, down to the one word "Group".
-    const floor = (k: string) => (SHORT_LABELS.has(k) ? 1 : k.startsWith('groups_') ? 4 : k === 'ai_team_switch_saving' ? 5 : k === 'ai_team_switch_title' ? 10 : 20);
+    const floor = (k: string) => (SHORT_LABELS.has(k) ? 1 : k.startsWith('groups_') ? 4 : k === 'ai_team_switch_saving' ? 5 : k === 'ai_team_switch_title' || k === 'ai_disc_title' ? 10 : 20);
     for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(floor(k));
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272), CONSENT-3 on 2026-12-20, T-1..T-8 on 2026-12-23 (BACKLOG-4284), the first BACKLOG-4276 texts on 2026-12-23, and TEAM-S7 (the switch card's saving text) and the ten BOTH-*, APPS-* and REFUSED-* texts on 2026-12-24.
-  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25.
+  // The G-* groups texts, the DEALS-* My deals texts and the CONN-* switch texts were approved on 2026-12-25 (CONN-P1, S3, S5 and S6 by the lane), except CONN-S2, CONN-S7, CONN-E7 and CONN-E8 (2026-12-26, see their lines).
   // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
@@ -259,6 +311,8 @@ describe('the pending-wording registry', () => {
     ['move_email_subject', 'Keepr Cloud moved to another computer'],
     ['move_email_moved', 'On {when}, Keepr Cloud on your account started saving from a different computer.'],
     ['move_email_if_you', 'If you chose this, you do not need to do anything.'],
+    // BACKLOG-4294 K9-5: approved by the lane on 2026-12-26 (pm_comments 098b5947, amended per SR 39889fc4 W1)
+    ['move_email_nothing_deleted', 'The move deleted nothing. If you made it and want to remove what your other computer saved online, open Settings, Keepr Cloud on the computer that saves now.'],
     ['move_email_if_not_you', 'If you did not, contact Keepr support now.'],
     ['notice_late', 'This notice is late: it could not be sent when it happened.'],
     // BACKLOG-4284 T-1..T-8: approved by the owner on 2026-12-23 (q21)
@@ -277,7 +331,8 @@ describe('the pending-wording registry', () => {
     ['consent_v4_team_scope', 'It can read the deals the agents of your brokerage submitted for review in Keepr: each deal\'s address, type, prices, dates and status, the brokerage\'s own checklist checks, which required items are still missing, the review notes written in the brokerage, and reports counted from them. It sees how many emails and files were submitted with a deal, but not what they say. It cannot read anyone\'s personal Keepr data, yours included: deals saved to Keepr Cloud, todos, emails, texts, files or contacts. It cannot change, send or delete anything.'],
     ['consent_v4_team_agreement', 'What it reads, including agents\' names and the brokerage\'s review notes, is sent to {provider}. What {provider} does with it is covered by your agreement with {provider}.'],
     ['connect_email_team', 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.'],
-    ['ai_team_switch_title', 'AI Tools connected'],
+    // TEAM-S1 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738)
+    ['ai_team_switch_title', 'AI tools for brokers and admins'],
     ['ai_team_switch_line', 'When on, your admins, IT admins and brokers can connect an AI app that reads the deals your agents submitted for review.'],
     ['ai_team_switch_last_change', 'Last changed by {who} on {when}.'],
     ['ai_team_switch_plan_off', 'Your plan does not include AI team tools.'],
@@ -365,7 +420,24 @@ describe('the pending-wording registry', () => {
     ['groups_part_label', 'Role for {name} in {group}'],
     // BACKLOG-4293 G-39: approved by the owner on 2026-12-25 (board card Q45, tracker row 2fd3df77)
     ['groups_err_changed', 'Someone changed this group while you were editing. Close this window and open it again.'],
-    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-*: approved by the owner on 2026-12-25 (pm_comments 3eea3b15)
+    // BACKLOG-4293 G-40: approved by the lane on 2026-12-26 (tracker row a3f00152)
+    ['groups_sections', 'Users and groups'],
+    // BACKLOG-4293 G-41, G-42: approved by the lane on 2026-12-26 (tracker row a3f00152)
+    ['groups_remove', 'Remove from group'],
+    ['groups_reviewer_reason', 'Only a broker or an admin can be a reviewer.'],
+    // BACKLOG-4297, the switch e-mail: pm_comments b4b63fdd, in the row's order; the two *_means texts (CONN-E7, E8) reworded and approved under the owner's wording
+    // delegation, 2026-12-26, MCP lane (pm_comments 72f2f0ca); "unless an admin ..." in both: pm_comments 1a6253f9
+    ['switch_email_subject_off', 'AI app connections were turned off for your brokerage'],
+    ['switch_email_off', 'On {when}, {name} turned off AI app connections for {brokerage}.'],
+    ['switch_email_off_means', 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
+    ['switch_email_unexpected', 'If you did not expect this, ask your other admins, and contact support if none of them made this change.'],
+    ['switch_email_subject_on', 'AI app connections were turned on for your brokerage'],
+    ['switch_email_on', 'On {when}, {name} turned on AI app connections for {brokerage}.'],
+    ['switch_email_on_means', 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that was not used for 30 days may have to be connected again.'],
+    ['switch_email_off_no_name', 'On {when}, AI app connections were turned off for {brokerage}.'],
+    ['switch_email_on_no_name', 'On {when}, AI app connections were turned on for {brokerage}.'],
+    // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
+    // 3eea3b15). CONN-P1 has its own line below.
     ['deals_title', 'My deals'],
     ['deals_subtitle', 'Your Keepr Cloud deals. To make changes, use the Keepr app.'],
     ['deals_empty', 'No deals yet'],
@@ -432,13 +504,62 @@ describe('the pending-wording registry', () => {
     ['deals_unknown_sender', 'Unknown'],
     ['deals_unknown_date', 'Unknown date'],
     ['ai_conn_switch_title', 'Allow AI app connections'],
-    ['ai_conn_switch_line', 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.'],
+    // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738);
+    // last sentence: fact from SR review (pm_comments 50d3a3ff)
+    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again, unless an admin also disconnects everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
+    // BACKLOG-4297 CONN-P1: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 76adb553)
+    ['ai_conn_apps_empty_off', 'You have no AI apps connected.'],
+    // BACKLOG-4297 CONN-S3 and CONN-S5 (CONN-S4 is retired): approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments fa0131a1;
+    // the delegation: db50d65e on BACKLOG-4276)
+    ['ai_conn_switch_off_title', 'Turn off AI app connections?'],
+    ['ai_conn_switch_off_confirm', 'Turn off AI connections'],
+    // BACKLOG-4297 CONN-S6: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 6eec0ea9)
+    ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
+    // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 5d9aa9fe)
+    ['ai_conn_team_tools_note', 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.'],
+    // BACKLOG-4305 CONN-X*: approved on 2026-12-26 by the lane, under the owner's delegation of wording (pm_comments 705225e1)
+    ['ai_disc_title', 'AI app connections'],
+    // CONN-X1-CARD: approved the same way on 2026-12-26
+    ['ai_disc_card_title', 'Disconnect everyone\'s AI apps'],
+    ['ai_disc_line', 'End every AI app connection in your brokerage. Each person has to connect and approve again.'],
+    ['ai_disc_line_off', 'End every AI app connection in your brokerage. After AI app connections are turned back on, each person has to connect and approve again.'],
+    ['ai_disc_button', 'Disconnect everyone\'s AI apps'],
+    ['ai_disc_ask_title', 'Disconnect everyone\'s AI apps?'],
+    ['ai_disc_ask_line', 'Every AI app loses access to Keepr right away for everyone in your brokerage, including for their own deals. To use one again, each person has to connect and approve it again. What the apps already received is not deleted.'],
+    ['ai_disc_ask_line_off', 'Every AI app connection ends for everyone in your brokerage, including for their own deals. After AI app connections are turned back on, each person has to connect and approve again. What the apps already received is not deleted.'],
+    ['ai_disc_ask_confirm', 'Disconnect all'],
+    ['ai_disc_done', 'Disconnected {n} AI apps for {m} people.'],
+    ['ai_disc_done_one_person', 'Disconnected {n} AI apps for 1 person.'],
+    ['ai_disc_done_none', 'No AI apps were connected.'],
+    ['ai_disc_not_done', 'Nothing was disconnected. Try again.'],
+    ['ai_disc_rate_limited', 'This was used too many times in the last hour. Try again later.'],
+    ['ai_disc_unconfirmed', 'Keepr could not confirm this. Reload the page and try again.'],
+    // CONN-X10-MAIL: approved the same way on 2026-12-26 (pm_comments f0a33c97)
+    ['ai_disc_unconfirmed_mail', 'Keepr could not confirm this. Admins get an e-mail when it worked. If none comes, try again.'],
+    // The e-mails, CONN-X11 to CONN-X21 (pm_comments 705225e1)
+    ['disc_email_subject', 'All AI apps were disconnected in your brokerage'],
+    ['disc_email_subject_none', 'Someone used "Disconnect everyone\'s AI apps" in your brokerage'],
+    ['disc_email_admin', 'On {when}, {name} disconnected all AI apps for {brokerage}.'],
+    ['disc_email_admin_none', 'On {when}, {name} used "Disconnect everyone\'s AI apps" for {brokerage}.'],
+    ['disc_email_admin_no_name', 'On {when}, all AI apps were disconnected for {brokerage}.'],
+    ['disc_email_admin_none_no_name', 'On {when}, "Disconnect everyone\'s AI apps" was used for {brokerage}.'],
+    ['disc_email_counts', 'This ended {n} connections for {m} people.'],
+    ['disc_email_counts_one_person', 'This ended {n} connections for 1 person.'],
+    ['disc_email_nothing', 'No AI app was connected at that time.'],
+    ['disc_email_own', 'Your own AI apps were disconnected too.'],
+    ['disc_email_again', 'To use an AI app again, each person has to connect and approve it again. What the apps already received is not deleted.'],
+    ['disc_email_again_off', 'After AI app connections are turned back on, each person has to connect and approve again. What the apps already received is not deleted.'],
+    ['disc_email_subject_member', 'Your AI apps were disconnected from Keepr'],
+    ['disc_email_member', 'On {when}, an admin of {brokerage} disconnected everyone\'s AI apps, including yours.'],
+    ['disc_email_member_again', 'To use an AI app again, connect it and approve it again. What it already received is not deleted.'],
+    ['disc_email_member_again_off', 'After your brokerage turns AI app connections back on, you can connect an AI app again. What it already received is not deleted.'],
+    ['disc_email_member_questions', 'If you have questions, ask your brokerage admin.'],
   ];
 
-  it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
+  it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
     const e = (PENDING_WORDING as Record<string, PendingText>)[key];
     expect(e.text).toBe(text);
     expect(e.approved).toBe(true);
@@ -461,12 +582,19 @@ describe('the pending-wording registry', () => {
 
   // TEAM-S7 is one common word that other portal screens already show on their own save buttons, so it cannot be unique
   // in the tree. It is checked against its one served place instead.
-  it('ai_team_switch_saving: the card does not inline the word', () => {
-    const card = SOURCES.find(([f]) => f === 'components/settings/AiTeamToolsCard.tsx')![1];
-    expect(card).not.toMatch(/Saving(…|\.\.\.)/);
+  it.each(['components/settings/AiTeamToolsCard.tsx', 'components/settings/AiConnectionsCard.tsx', 'lib/aiApps/switchTexts.ts'])('ai_team_switch_saving: %s does not inline the word', (file) => {
+    const src = SOURCES.find(([f]) => f === file)![1];
+    expect(src).not.toMatch(/Saving(…|\.\.\.)/);
   });
 
-  it.each(ENTRIES.filter((e) => !isShortLabel(e) && e[0] !== 'ai_team_switch_saving'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
+  // CONN-X1 is the plain name of the thing: comments and longer texts all over the portal say it. Checked against the card instead.
+  it('ai_disc_title: the card does not inline it', () => {
+    const src = SOURCES.find(([f]) => f === 'components/settings/AiConnectionsCard.tsx')![1];
+    const { text } = PENDING_WORDING.ai_disc_title;
+    for (const copy of [`'${text}'`, `"${text}"`, `>${text}<`]) expect(src).not.toContain(copy);
+  });
+
+  it.each(ENTRIES.filter((e) => !isShortLabel(e) && e[0] !== 'ai_team_switch_saving' && e[0] !== 'ai_disc_title'))('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (k, e) => {
     const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
     // BACKLOG-4295 PR-2: a named short label under 15 characters has no fragment to look for; its one reader is
     // checked below (lib/deals/text.ts) instead.
@@ -480,6 +608,7 @@ describe('the pending-wording registry', () => {
     ['move_email_subject', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_moved', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_if_you', 'lib/email/templates/cloud-computer-moved.ts'],
+    ['move_email_nothing_deleted', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_if_not_you', 'lib/email/templates/cloud-computer-moved.ts'],
     ['notice_late', 'lib/email/templates/notice-late.ts'],
     ['reconnect_needed', 'lib/mcp/tools/text.ts'],
@@ -523,10 +652,10 @@ describe('the pending-wording registry', () => {
     ['connect_email_team', 'lib/email/templates/ai-app-connected.ts'],
     ['ai_team_switch_title', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_line', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_last_change', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_unconfirmed', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_failed', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_saving', 'components/settings/AiTeamToolsCard.tsx'],
+    ['ai_team_switch_last_change', 'lib/aiApps/switchTexts.ts'],
+    ['ai_team_switch_unconfirmed', 'lib/aiApps/switchTexts.ts'],
+    ['ai_team_switch_failed', 'lib/aiApps/switchTexts.ts'],
+    ['ai_team_switch_saving', 'lib/aiApps/switchTexts.ts'],
     ['both_consent_lead', 'lib/mcp/account/messages.ts'],
     ['both_consent_write_lead', 'lib/mcp/account/messages.ts'],
     ['both_consent_team_scope', 'lib/mcp/account/messages.ts'],
@@ -538,6 +667,7 @@ describe('the pending-wording registry', () => {
     ['refused_access', 'lib/mcp/account/messages.ts'],
     ['refused_team', 'lib/mcp/account/messages.ts'],
     ...ENTRIES.filter(([k]) => k.startsWith('groups_')).map(([k]) => [k, 'lib/groups/texts.ts']),
+    ...ENTRIES.filter(([k]) => k.startsWith('switch_email_')).map(([k]) => [k, 'lib/email/templates/ai-connections-switched.ts']),
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
@@ -583,9 +713,9 @@ describe('the pending-wording registry', () => {
     for (const k of keys) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(true);
   });
 
-  it('the BACKLOG-4293 groups texts: all 39 are approved', () => {
+  it('the BACKLOG-4293 groups texts: all 42 are approved', () => {
     const groups = ENTRIES.filter(([k]) => k.startsWith('groups_'));
-    expect(groups).toHaveLength(39);
+    expect(groups).toHaveLength(42);
     expect(groups.filter(([, e]) => !e.approved).map(([k]) => k)).toEqual([]);
     // The forms for exactly one, as the approved design gives them.
     expect(groups.filter(([, e]) => e.one !== undefined).map(([, e]) => [e.id, e.one])).toEqual([
@@ -600,13 +730,49 @@ describe('the pending-wording registry', () => {
     expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
   });
 
-  it('the BACKLOG-4297 texts (CONN-*) are approved and not served anywhere yet', () => {
-    const keys = Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'));
-    expect(keys).toEqual(['ai_conn_switch_title', 'ai_conn_switch_line', 'ai_conn_refused_tool', 'ai_conn_refused_connect', 'ai_conn_desktop_off']);
-    for (const k of keys) {
+  it('the BACKLOG-4297 texts (CONN-*) are approved; each is served from the one file its entry names', () => {
+    const files: Record<string, string[]> = {
+      ai_conn_switch_title: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_line: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_refused_tool: ['lib/mcp/tools/text.ts'],
+      ai_conn_refused_connect: ['lib/mcp/account/messages.ts'],
+      ai_conn_desktop_off: ['lib/mcp/account/messages.ts'],
+      ai_conn_apps_empty_off: ['lib/mcp/account/messages.ts'],
+      ai_conn_switch_off_title: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_off_confirm: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_switch_not_in_plan: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_team_tools_note: ['components/settings/AiTeamToolsCard.tsx'],
+    };
+    expect(Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'))).toEqual(Object.keys(files));
+    for (const [k, places] of Object.entries(files)) {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
-      expect([k, e.approved, e.servedAt.startsWith('NOT SERVED YET'), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, []]);
+      const says = e.servedAt.startsWith(`${places[0]};`);
+      expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
     }
+  });
+
+  it('the BACKLOG-4305 texts (CONN-X*) are approved; each is served from the one file its entry names, and CONN-X1 is not served', () => {
+    const all = ENTRIES.filter(([k]) => k.startsWith('ai_disc_'));
+    expect(all).toHaveLength(16);
+    expect([PENDING_WORDING.ai_disc_title.approved, PENDING_WORDING.ai_disc_title.servedAt.startsWith('NOT SERVED'), filesWith('PENDING_WORDING.ai_disc_title')]).toEqual([true, true, []]);
+    const entries = all.filter(([k]) => k !== 'ai_disc_title');
+    for (const [k, e] of entries) {
+      const place = 'components/settings/AiDisconnectPart.tsx';
+      expect([k, e.approved, e.servedAt.startsWith(`${place};`), filesWith(`PENDING_WORDING.${k}.text`)]).toEqual([k, true, true, k === 'ai_disc_done' ? [] : [place]]);
+    }
+    // read whole, for its form for exactly one
+    expect(filesWith('PENDING_WORDING.ai_disc_done;')).toEqual(['components/settings/AiDisconnectPart.tsx']);
+    expect(entries.filter(([, e]) => e.one !== undefined).map(([k, e]) => [k, e.one])).toEqual([['ai_disc_done', 'Disconnected 1 AI app for 1 person.']]);
+  });
+
+  it('the BACKLOG-4305 e-mail texts (CONN-X11 to X21) are approved; each is read by the one template', () => {
+    const entries = ENTRIES.filter(([k]) => k.startsWith('disc_email_'));
+    expect(entries).toHaveLength(17);
+    const place = 'lib/email/templates/ai-apps-disconnected.ts';
+    for (const [k, e] of entries) {
+      expect([k, e.approved, e.servedAt.startsWith(`${place};`), filesWith(`PENDING_WORDING.${k}${k === 'disc_email_counts' ? ';' : '.text'}`)]).toEqual([k, true, true, [place]]);
+    }
+    expect(entries.filter(([, e]) => e.one !== undefined).map(([k, e]) => [k, e.one])).toEqual([['disc_email_counts', 'This ended 1 connection for 1 person.']]);
   });
 
   it('TEAM-N1 (the agents\' notice) is not served anywhere yet: no notice queue or sender exists for it (a later PR)', () => {
@@ -643,6 +809,7 @@ describe('the pending-wording registry', () => {
       `\n${PENDING_WORDING.move_email_moved.text.replace('{when}', '23 November 2026 at 09:41 UTC')}\n`
     );
     expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_you.text}\n`);
+    expect(move.text).toContain(`\n${PENDING_WORDING.move_email_nothing_deleted.text}\n`);
     expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_not_you.text}\n`);
     // BACKLOG-4268: the late sentence is the first line of a late e-mail (right after the heading), never on time
     const lateLine = PENDING_WORDING.notice_late.text;

@@ -22,6 +22,7 @@ import { domainManagedMessage } from '@/lib/auth/jitJoin';
 import { Spinner } from '@keepr/design-system';
 import { CheckCircle2, Info, Loader2, XCircle } from 'lucide-react';
 import { arrivedForUnlock, arrivedFromDesktop } from '@/lib/desktop-handoff';
+import { signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { signOutLocal } from '@/lib/auth/signOutLocal';
 
 type Status = 'loading' | 'redirecting' | 'success' | 'error' | 'domain_managed';
@@ -39,20 +40,11 @@ function DesktopCallbackContent() {
 
   const handleCallback = useCallback(async () => {
     // Check for errors in hash fragment first (Supabase puts errors there)
-    const hash = window.location.hash;
-    if (hash) {
-      const params = new URLSearchParams(hash.substring(1));
-      const errorDesc = params.get('error_description');
-      const errorCode = params.get('error');
-      if (errorCode || errorDesc) {
-        setStatus('error');
-        setErrorMessage(
-          errorDesc
-            ? decodeURIComponent(errorDesc.replace(/\+/g, ' '))
-            : 'Authentication failed. Please try again.'
-        );
-        return;
-      }
+    const hashError = signInErrorFromHash(window.location.hash, 'Authentication failed. Please try again.');
+    if (hashError) {
+      setStatus('error');
+      setErrorMessage(hashError);
+      return;
     }
 
     // BACKLOG-4274 (L3p): read synchronously here, once, so the decision below

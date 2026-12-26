@@ -47,19 +47,33 @@ function AiAppsCardBody({ view }: { view: AiAppsCardView | null }) {
   if (view.kind === 'support') {
     return <p className="mt-1 text-sm text-gray-700">{M_A.supportSession}</p>;
   }
+  // BACKLOG-4297: the brokerage has AI app connections off: said first, and no instruction to connect one
+  const offLine = view.off ? (
+    <p className="mt-1 text-sm font-semibold text-gray-900" data-testid="account-ai-apps-off">
+      {AI_APPS.brokerageOff}
+    </p>
+  ) : null;
   if (view.apps.length === 0) {
-    return <p className="mt-1 text-sm text-gray-700">{M_A.empty}</p>;
+    return (
+      <>
+        {offLine}
+        <p className="mt-1 text-sm text-gray-700">{view.off ? M_A.emptyOff : M_A.empty}</p>
+      </>
+    );
   }
   const hidden = view.apps.length - CARD_APPS_SHOWN;
   return (
-    <ul className="mt-1 space-y-0.5 text-sm text-gray-700" data-testid="account-ai-apps-list">
-      {view.apps.slice(0, CARD_APPS_SHOWN).map((app) => (
-        <li key={app.id} data-testid="account-ai-app">
-          <span className="font-medium text-gray-900">{app.providerLabel}</span> · {app.lastUsed}
-        </li>
-      ))}
-      {hidden > 0 && <li>{AI_APPS.more(hidden)}</li>}
-    </ul>
+    <>
+      {offLine}
+      <ul className="mt-1 space-y-0.5 text-sm text-gray-700" data-testid="account-ai-apps-list">
+        {view.apps.slice(0, CARD_APPS_SHOWN).map((app) => (
+          <li key={app.id} data-testid="account-ai-app">
+            <span className="font-medium text-gray-900">{app.providerLabel}</span> · {app.lastUsed}
+          </li>
+        ))}
+        {hidden > 0 && <li>{AI_APPS.more(hidden)}</li>}
+      </ul>
+    </>
   );
 }
 

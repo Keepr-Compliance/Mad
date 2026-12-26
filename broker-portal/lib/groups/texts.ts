@@ -16,6 +16,7 @@ const LOAD_FAILED = PENDING_WORDING.groups_load_failed.text;
 
 export const GROUP_TEXT = {
   title: PENDING_WORDING.groups_title.text,
+  sections: PENDING_WORDING.groups_sections.text,
   line: PENDING_WORDING.groups_line.text,
   empty: PENDING_WORDING.groups_empty.text,
   add: PENDING_WORDING.groups_add.text,
@@ -24,6 +25,8 @@ export const GROUP_TEXT = {
   firstNotice: PENDING_WORDING.groups_first_notice.text,
   edit: PENDING_WORDING.groups_edit.text,
   reviewer: PENDING_WORDING.groups_part_reviewer.text,
+  reviewerReason: PENDING_WORDING.groups_reviewer_reason.text,
+  remove: PENDING_WORDING.groups_remove.text,
   notListed: PENDING_WORDING.groups_not_listed.text,
   noReviewer: PENDING_WORDING.groups_no_reviewer.text,
   archive: PENDING_WORDING.groups_archive.text,

@@ -30,7 +30,11 @@ function deleteSourceMaps() {
   };
 }
 
+// BACKLOG-4307: the renderer reads the app version from this constant.
+const { version } = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [
     react(),
     // Sentry source map upload (TASK-1967)

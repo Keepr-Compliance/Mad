@@ -32,10 +32,22 @@ import {
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { createClient } from '@/lib/supabase/server';
 import { loadVerifiedDomains } from '@/lib/domain/claimView';
+import { readAiConnectionsState, type AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { readAiTeamToolsState, type AiTeamToolsState, type SwitchClient } from '@/lib/aiApps/teamToolsSwitch';
-import { readGroupsWithPeople, type GroupsWithPeople } from '@/lib/groups/read';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import OrgSettingsClient from './OrgSettingsClient';
+
+/**
+ * BACKLOG-4297: the brokerage switch for AI app connections. Any failure, refusal or unknown answer, a database without the
+ * function included, is null (the card then has no switch, BACKLOG-4305); it never rejects and never takes Settings down.
+ */
+async function readAiConnections(organizationId: string): Promise<AiConnectionsState | null> {
+  try {
+    return await readAiConnectionsState((await createClient()) as unknown as SwitchClient, organizationId);
+  } catch {
+    return null;
+  }
+}
 
 export default async function SettingsPage() {
   // Support sessions read this page through impersonation and have no
@@ -79,6 +91,10 @@ export default async function SettingsPage() {
     verifiedDomains = [];
   }
 
+  // BACKLOG-4297: for an admin and an IT admin, who both change it (a broker returned above).
+  // Anybody else: undefined, no card at all. Null would be the card with the disconnect button. Read beside the next switch.
+  const aiConnectionsRead = seesOrgPolicy(access.role) ? readAiConnections(access.organizationId) : Promise.resolve(undefined);
+
   // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins change it; IT admins see it read-only (q27: the
   // getter admits both from migration 20261229110000; the setter and setAiTeamToolsEnabled still refuse an IT admin).
   // Only admin and it_admin reach this line (a broker got the People-only page above). Any failure or refusal is no
@@ -93,17 +109,6 @@ export default async function SettingsPage() {
     }
   }
 
-  // BACKLOG-4293: the groups card, for an admin and an IT admin (both may change groups; the write functions admit
-  // both). No card when this database has no group tables or the organization is a personal one.
-  let groups: GroupsWithPeople = { status: 'absent' };
-  if (seesOrgPolicy(access.role)) {
-    try {
-      groups = await readGroupsWithPeople(await createClient(), access.organizationId);
-    } catch {
-      groups = { status: 'failed' };
-    }
-  }
-
   return (
     <OrgSettingsClient
       features={features}
@@ -111,7 +116,7 @@ export default async function SettingsPage() {
       verifiedDomains={verifiedDomains}
       aiTeamTools={aiTeamTools}
       aiTeamToolsCanChange={aiTeamToolsCanChange}
-      groups={groups}
+      aiConnections={await aiConnectionsRead}
     />
   );
 }

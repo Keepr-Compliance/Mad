@@ -17,6 +17,7 @@ const APPS: readonly AiAppId[] = ["claude", "chatgpt"];
 
 const BLOCK_LINE: Record<Exclude<ReturnType<typeof aiBlockReason>, null>, string> = {
   off: C.aiOff,
+  brokerage_off: C.aiBrokerageOff,
   needs_cloud: C.aiNeedsCloud,
   cloud_not_ready: C.aiCloudNotReady,
   unreachable: C.aiUnreachable,
@@ -139,7 +140,8 @@ export function KeeprAiApps({ view, onManage }: { view: CloudSyncView; onManage:
   const [confirmApp, setConfirmApp] = useState<AiAppId | null>(null);
   const states = APPS.map((app) => aiRowState(app, view, ai.status, ai.waiting, ai.panels));
   const reason = aiBlockReason(view, ai.status);
-  const showLine = reason !== null && states.some((s) => s === "blocked");
+  // the brokerage's line also shows when every app is connected: those apps are refused too
+  const showLine = reason === "brokerage_off" || (reason !== null && states.some((s) => s === "blocked"));
   const confirmName = confirmApp ? C.appNames[confirmApp] : "";
 
   return (

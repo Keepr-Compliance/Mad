@@ -10,15 +10,17 @@ export function initialsOf(name: string): string {
   return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 }
 
-/** 32px round avatar: initials for a person, a people icon for a role. Decorative. */
+/** 32px round avatar: initials for a person, a people icon for a role or a group. Decorative. */
 export function SharingAvatar({
   kind,
   name,
   tone = 'default',
+  className,
 }: {
-  kind: 'person' | 'role';
+  kind: 'person' | 'role' | 'group';
   name: string;
   tone?: 'default' | 'owner';
+  className?: string;
 }) {
   return (
     <span
@@ -30,16 +32,17 @@ export function SharingAvatar({
           ? 'bg-primary-100 text-primary-800'
           : tone === 'owner'
             ? 'bg-primary-700 text-white'
-            : 'bg-gray-100 text-gray-700'
+            : 'bg-gray-100 text-gray-700',
+        className
       )}
     >
-      {kind === 'role' ? <Users className="h-4 w-4" /> : initialsOf(name)}
+      {kind === 'person' ? initialsOf(name) : <Users className="h-4 w-4" />}
     </span>
   );
 }
 
 /** How a principal reads in rows, chips and confirms. */
-export function displayName(p: { kind: 'person' | 'role'; name: string }): string {
+export function displayName(p: { kind: 'person' | 'role' | 'group'; name: string }): string {
   return p.kind === 'role' ? `Role: ${p.name}` : p.name;
 }
 

@@ -27,6 +27,8 @@ jest.mock("@/services/cloudSyncService", () => ({
     aiAppsStatus: async () => ({ success: true, service: "on", address: "https://app.keeprcompliance.com/api/mcp", connected: { claude: false, chatgpt: false } }),
     aiAppsDisconnect: async () => ({ success: true }),
     aiAppsOpen: async () => ({ success: true }),
+    // BACKLOG-4274: the "Sync now" row inside the section.
+    syncStatus: async () => ({ lastSyncedAt: null, waitMs: 0 }),
     listRemovedDeals: jest.fn(),
     listRemovedOnline: jest.fn(),
     restoreDeal: jest.fn(),
