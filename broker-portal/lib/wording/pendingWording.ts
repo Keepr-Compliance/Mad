@@ -14,7 +14,7 @@
  * 6eec0ea9) were approved by the lane under the owner's delegation of wording (pm_comments db50d65e on BACKLOG-4276).
  * CONN-S2 and TEAM-S1 were reworded and approved under the owner's wording delegation on 2026-12-26 (pm_comments
  * 0e195738), and so was CONN-S7 (pm_comments 5d9aa9fe). CONN-S2's last sentence came from the SR review (pm_comments
- * b5bfe33b). CONN-S4 is retired.
+ * 50d3a3ff). CONN-S4 is retired.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -1067,11 +1067,11 @@ export const PENDING_WORDING: {
     approved: true,
   },
   // CONN-S2 was reworded and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738).
-  // Last sentence: owner's wording delegation, 2026-12-26; fact from SR review (pm_comments b5bfe33b).
+  // Last sentence: owner's wording delegation, 2026-12-26; fact from SR review (pm_comments 50d3a3ff).
   ai_conn_switch_line: {
     id: 'CONN-S2',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title and the body of the question before turning the switch off ({list} = the PROVIDER_SHORT_NAMES values of lib/mcp/account/messages.ts, joined with ", ")',
-    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. A connection nobody uses for 30 days still expires, as it does today.',
+    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.',
     approved: true,
   },
   ai_conn_refused_tool: {

@@ -440,8 +440,8 @@ describe('the pending-wording registry', () => {
     ['deals_unknown_date', 'Unknown date'],
     ['ai_conn_switch_title', 'Allow AI app connections'],
     // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738);
-    // last sentence: fact from SR review (pm_comments b5bfe33b)
-    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. A connection nobody uses for 30 days still expires, as it does today.'],
+    // last sentence: fact from SR review (pm_comments 50d3a3ff)
+    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
