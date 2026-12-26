@@ -225,6 +225,8 @@ class Race:
         need = lambda ok, what: None if ok else bad.append(what)
         for k, s in (('first', a[0]), ('last', a[9])):
             need(s.get('clean') is True and s.get('rows') == {} and s.get('deal_history') is False and s.get('race_accounts') == [] and s.get('unread') == [], f'{k} state read: not clean: {json.dumps(s)[:200]}')
+        slow = a[0].get('census_s')
+        need(isinstance(slow, (int, float)) and not isinstance(slow, bool) and 0 <= slow <= 3, f'first state read: census_s {slow}, not 0 to 3: the setup must not be sent')
         need(a[0].get('counts') == a[9].get('counts') == a[8].get('counts') and bool(a[0].get('counts')), 'the counts after the teardown are not those before the setup')
         made = {k.rsplit('.', 1)[0] for k in MADE}
         need({t: (n or 0) + (1 if t in made else 0) for t, n in (a[0].get('counts') or {}).items()} == a[1].get('counts'), 'the setup did not add exactly one row to each of its tables')
@@ -235,4 +237,7 @@ class Race:
         need(waited(a[5]), f'b after 2a: {a[5]}')
         need(a[6].get('someone_waited') is True and a[6].get('body') == self.M.md5(self.M.prosrc(self.wrong_function() + '\n')), f'3a: the other session did not wait, or the wrong order was not in effect: {a[6]}')
         need(sorted(x == '40P01' for x in (a[6].get('t'), a[7].get('t'))) == [False, True] and {a[6].get('t'), a[7].get('t')} == {'ok', '40P01'}, f'3a / b: not exactly one 40P01: the pair cannot see a wrong order: {a[6]} {a[7]}')
+        saved = lambda x: x.get('t') == 'ok' and x.get('saved') == 'applied'
+        stopped = lambda x, k: x.get('t') == '40P01' and x.get(k) is None
+        need((stopped(a[6], 'saved') and waited(a[7])) or (saved(a[6]) and stopped(a[7], 'status')), f'3a / b: the side that went on did not finish as it should, or the stopped side reports a result: {a[6]} {a[7]}')
         return bad

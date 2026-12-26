@@ -679,6 +679,10 @@ def selftest(green_ok=False):
                     ('rows inside a result text', http(tight, lambda v: {'result': 'Below is the result.\n<data>\n' + tight(v) + '\n</data>'}))]:
         say(not R.judge(t), f'race judge: {what}: passes')
         say(bool(R.judge(t.replace('40P01', 'ok'))), f'MUTATION APPLIED J_race: {what}, no deadlock in 3a: refused')
+    for what, t in [('first state read: a count of 3.1 s', put(0, census_s=3.1)), ('first state read: no census time', put(0, census_s=None)),
+                    ('3a: b went on with another status', put(7, status='applied')), ('3a: b went on without waiting', put(7, waited_s=0.0)), ('3a: the stopped side reports a save', put(6, saved='applied'))]:
+        say(bool(R.judge(t)), f'MUTATION APPLIED J_race: {what}: refused')
+    say(not R.judge(put(0, census_s=3)), 'race judge: a first count of 3 s passes')
     for what, t in [('an account of a two-session fixture left', put(9, race_accounts=['race-x@example.test'])), ('a table that could not be read', put(0, unread=['auth.x'])), ('first state read not clean', put(0, clean=False)), ('last state read not clean', put(9, clean=False, rows={'public.users.id': 1})), ('the switch left on', put(9, deal_history=True)),
                     ('a row too many after the teardown', more(9, 'auth.users', 1)), ('the setup added two rows somewhere', more(1, 'public.cloud_deals', 1)), ('a deadlocked', put(2, t='40P01')),
                     ('a kept no history', put(2, history_rows=0)), ('b did not wait', put(3, waited_s=0.0)), ('2a deadlocked: the real order is wrong', put(4, t='40P01', saved=None)),

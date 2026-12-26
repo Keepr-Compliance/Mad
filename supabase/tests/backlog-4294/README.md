@@ -260,11 +260,45 @@ save. In steps 3 to 6 it means the real lock order is wrong: teardown, state rea
 one is required: none means the pair is blind. `someone_waited` false: `b` came too late; send both files of that pair again.
 
 **Stop rules.** The setup counts the fixed ids twice and the teardown three times, each file within 25 s; the setup therefore refuses when one
-count takes more than 3 s. How long a count takes on the hosted database is not measured yet: step 1 says it (`census_s`). The setup also refuses after minute 10 and in the hour of 04:13 UTC; `2a` and `3a` refuse after minute 16; the teardown never
+count takes more than 3 s. Step 1 says how long one takes (`census_s`); the judge refuses more than 3 as well. The setup also refuses after minute 10 and in the hour of 04:13 UTC; `2a` and `3a` refuse after minute 16; the teardown never
 refuses for the time. After any stop once step 2 was sent: the teardown, the state read, nothing else. Lost answer of 2 or 9: the state
 read, never the same file again. A teardown that refuses changes nothing: report what it names, delete nothing by hand. One sitting at a
 time: the invented account of every two-session fixture is `race-<kit>@example.test`, and each setup refuses while any such account is
 there, its own included, and names it. Other `@example.test` accounts are left alone and do not stop it.
+
+**Nobody saves from a desktop during the sitting.** `a` and `b` take the first live deal of an active computer they find and, unlike `2a` and
+`3a`, do not check that it is the fixture's. That is why the setup requires `cloud_deals` to be empty, and why no desktop may be signed in to
+the test database from step 1 to step 10: a deal saved in between could be picked. Nothing of it would be stored, but it would be held for
+about 6 s.
+
+**What the pairs do not show.** They prove the lock order of `cloud_upsert_parties` only. `cloud_tombstone` (removing a person), replaced by
+the same migration, is in no pair: that it takes the deal, then the person, and never the todo head is known from reading its text, not from
+a run.
+
+A pair sent again because `someone_waited` was false: leave its first try out of the answers file; the judge wants exactly ten answers.
+
+### Sitting of 2026-12-26, hosted test database: green
+
+Files at commit `e5c2a35af`, 05:01:19 to 05:01:44 UTC. `gen.py race`: `BACKLOG-4294 two sessions: OK`. No pair was sent twice.
+
+| Step | Answer |
+|---|---|
+| 1 state read | clean true, `rows` {}, `deal_history` false, `race_accounts` [], `unread` [], `census_s` 0.07 |
+| 2 setup | setup done; nine tables one row more |
+| 3 `a` | ok, applied, applied, `history_rows` 2 |
+| 4 `b` | ok, not_found, waited 4.1 s |
+| 5 `2a` | ok, applied, `someone_waited` true, body 32b58461 (the function as applied) |
+| 6 `b` | ok, not_found, waited 4.0 s |
+| 7 `3a` | 40P01 after 1.0 s, `someone_waited` true, body 8440b8d2 (the wrong order) |
+| 8 `b` | ok, not_found, waited 5.1 s |
+| 9 teardown | teardown done; every count as in step 1 |
+| 10 state read | as step 1, every count equal, `census_s` 0.07 |
+
+The state read was sent once more, ten seconds before step 1; on that first call the count took 1.44 s.
+
+**Follow-up for the next time the fixture is regenerated:** the setup leaves `confirmation_token`, `recovery_token`, `email_change_token_new` and
+`email_change` of the invented account NULL; write empty strings, which the auth service's account list expects. Not changed now: it would
+change the setup file after its green run.
 
 ### What the setup writes
 
@@ -309,7 +343,7 @@ Inside the window (minute 0 to 18):
 Outside it, should the fixture stay longer:
 
 - **Attachment erase, minute 23** (practice mode; 20270103100000:296): counts messages, files and blobs, of which the fixture has none, and
-  lists people with messages from another computer (:457-462), so not this one. Nothing is written about the person, live or in practice.
+  lists people with messages from another computer (:457-462), so not this one; since 20270108100000 (:305) its step per person does nothing.
 - **History purge, 04:13 UTC** (20270106100000:237, :244, :251): deletes history rows older than 30 days; the fixture never has a committed
   one. The setup refuses in that hour all the same.
 - **Todo purge, 04:37 UTC** (20261118110000:2531, body from :1261): works on removed or old rows only.
