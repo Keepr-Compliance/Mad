@@ -183,9 +183,9 @@ export const PENDING_WORDING: {
   readonly ai_conn_desktop_off: PendingText;
   readonly ai_conn_apps_empty_off: PendingText;
   readonly ai_conn_switch_off_title: PendingText;
-  readonly ai_conn_switch_off_line: PendingText;
   readonly ai_conn_switch_off_confirm: PendingText;
   readonly ai_conn_switch_not_in_plan: PendingText;
+  readonly ai_conn_team_tools_note: PendingText;
   // BACKLOG-4293 phase 5: the groups screens (organization settings and Users). Approved by the owner on 2026-12-25
   readonly groups_title: PendingText;
   readonly groups_line: PendingText;
@@ -511,10 +511,11 @@ export const PENDING_WORDING: {
     text: 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.',
     approved: true,
   },
+  // The title was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane.
   ai_team_switch_title: {
     id: 'TEAM-S1',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (the card title and the switch label; organization settings, admins only)',
-    text: 'AI Tools connected',
+    text: 'AI tools for brokers and admins',
     approved: true,
   },
   ai_team_switch_line: {
@@ -1062,10 +1063,11 @@ export const PENDING_WORDING: {
     text: 'Allow AI app connections',
     approved: true,
   },
+  // CONN-S2 was reworded on 2026-12-26 and approved under the owner's wording delegation, 2026-12-26, MCP lane.
   ai_conn_switch_line: {
     id: 'CONN-S2',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title',
-    text: 'When off, no one in your brokerage can use an AI app with Keepr. Connections are kept and work again when you turn this back on.',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title and the body of the question before turning the switch off ({list} = the PROVIDER_SHORT_NAMES values of lib/email/templates/ai-app-connected.ts, joined with ", ")',
+    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again.',
     approved: true,
   },
   ai_conn_refused_tool: {
@@ -1101,12 +1103,7 @@ export const PENDING_WORDING: {
     text: 'Turn off AI app connections?',
     approved: true,
   },
-  ai_conn_switch_off_line: {
-    id: 'CONN-S4',
-    servedAt: 'components/settings/AiConnectionsCard.tsx; the question before turning the switch off',
-    text: 'AI apps stop working with Keepr right away for everyone in your brokerage, including for their own deals. Connections are kept and work again when you turn this back on.',
-    approved: true,
-  },
+  // CONN-S4 (the body of that question) is retired: the question shows CONN-S2, one text for both places.
   ai_conn_switch_off_confirm: {
     id: 'CONN-S5',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the confirm button of that question',
@@ -1118,6 +1115,13 @@ export const PENDING_WORDING: {
     id: 'CONN-S6',
     servedAt: 'components/settings/AiConnectionsCard.tsx; turning the switch off was refused because the plan does not include it (database code not_in_plan)',
     text: 'Your plan does not include turning AI app connections off.',
+    approved: true,
+  },
+  // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane
+  ai_conn_team_tools_note: {
+    id: 'CONN-S7',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx; the note under the line while the AI app connections switch is off',
+    text: 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.',
     approved: true,
   },
   // BACKLOG-4293 phase 5: the groups screens. G-1..G-38: approved by the owner on 2026-12-25 (board card Q44, tracker row 3d654a4b).
