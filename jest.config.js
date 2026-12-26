@@ -2,6 +2,9 @@ module.exports = {
   // Test environment - use node for backend, jsdom for frontend
   testEnvironment: 'jest-environment-jsdom',
 
+  // BACKLOG-4307: the constant vite.config.js defines for the renderer.
+  globals: { __APP_VERSION__: require('./package.json').version },
+
   // Setup files
   // BACKLOG-3284: the network guard. install.js patches net.Socket.prototype.connect
   // before any test module loads; assert.js turns a blocked attempt into a failing

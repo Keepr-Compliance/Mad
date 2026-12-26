@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withSentryConfig } from '@sentry/nextjs';
+import buildVersion from './lib/build-version.js';
 import { LEGACY_REDIRECTS } from './lib/legacy-redirects.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -8,6 +9,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+
+  // BACKLOG-4307: shown on the sign-in pages (components/shared/VersionLabel).
+  env: buildVersion.buildVersionEnv(
+    path.resolve(__dirname, '..', 'package.json'),
+    process.env.VERCEL_GIT_COMMIT_SHA
+  ),
   typescript: {
     ignoreBuildErrors: true,
   },
