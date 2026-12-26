@@ -647,8 +647,8 @@ const Login = ({
         )}
       </div>
 
-      {/* BACKLOG-4307: not on the lock screen, which cannot read the version. */}
-      {!lockScreen && <VersionLabel />}
+      {/* BACKLOG-4307 */}
+      <VersionLabel />
     </div>
   );
 };

@@ -48,14 +48,16 @@ describe.each([
   ['/setup', () => <SetupPage />],
   ['/auth/desktop', () => <DesktopLoginPage />],
 ])('%s', (_name, page) => {
-  it('shows version and commit at the page wrapper, not in a form', async () => {
+  it('shows version and commit at the page wrapper, outside the card', async () => {
     build(SHA);
     const { container } = render(page());
     const label = await screen.findByTestId('version-label');
     expect(label.textContent).toBe(`Version ${VERSION} · 009827f`);
     expect(label.parentElement).toBe(container.firstElementChild);
     expect(label.parentElement).toHaveClass('relative');
-    expect(label.closest('form')).toBeNull();
+    const card = container.firstElementChild?.firstElementChild as HTMLElement;
+    expect(card).toContainElement(screen.getAllByRole('button')[0]);
+    expect(card).not.toContainElement(label);
   });
 
   it('shows the version alone without a commit', async () => {

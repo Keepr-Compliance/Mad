@@ -3,11 +3,10 @@
  * screen. The parent must be `relative` with room in its bottom padding.
  */
 import React from "react";
-import { useAppVersion } from "../../hooks/useAppVersion";
+import { APP_VERSION } from "../../constants/appVersion";
 
 export function VersionLabel(): React.ReactElement | null {
-  const version = useAppVersion();
-  if (!version) return null;
+  if (!APP_VERSION) return null;
   return (
     <p
       data-testid="version-label"
@@ -19,7 +18,7 @@ export function VersionLabel(): React.ReactElement | null {
       }}
     >
       <span className="sr-only">Version </span>
-      {version}
+      {APP_VERSION}
     </p>
   );
 }

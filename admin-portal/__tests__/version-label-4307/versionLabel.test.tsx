@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * BACKLOG-4307: the sign-in page shows the release version and short commit.
  */
@@ -37,7 +38,14 @@ describe('admin sign-in version label', () => {
     expect(labelText(render(sha))).toBe(`Version ${VERSION}`);
   });
 
-  it('is not inside a form', () => {
-    expect(render(SHA)).not.toContain('<form');
+  it('sits in the page wrapper, outside the card', () => {
+    document.body.innerHTML = render(SHA);
+    const label = document.querySelector('[data-testid="version-label"]')!;
+    const wrapper = document.querySelector('main')!.firstElementChild!;
+    const card = wrapper.firstElementChild!;
+    expect(card.querySelector('button')).not.toBeNull();
+    expect(card.contains(label)).toBe(false);
+    expect(label.parentElement).toBe(wrapper);
+    expect(wrapper.classList.contains('relative')).toBe(true);
   });
 });
