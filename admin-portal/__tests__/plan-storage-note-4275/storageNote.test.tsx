@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * BACKLOG-4275: the attachment-storage row of the plan editor says what lowering it does. Real FeatureToggleList; the
+ * BACKLOG-4275: the plan editor shows no note on the attachment-storage row. The note returns, with its test, when the
+ * cloud erase job is switched on (git history of this file and of FeatureToggleList.tsx). Real FeatureToggleList; the
  * definition is the row migration 20261221100000 inserts. Identifiers are placeholders.
- * Control: the note removed from the row, or one word changed -> the first test red.
+ * Control: the VALUE_NOTES entry put back -> red.
  */
 
 import React from 'react';
@@ -14,8 +15,6 @@ vi.mock('@/lib/admin-queries', () => ({ updatePlanFeature: vi.fn() }));
 
 import { FeatureToggleList } from '@/app/dashboard/plans/components/FeatureToggleList';
 
-const NOTE =
-  'If you lower this, people over the new limit lose their oldest online copies after 24 hours. Files on their computers stay.';
 const STORAGE = {
   id: 'fd-storage', key: 'cloud_file_quota_mb', name: 'Attachment storage (MB)',
   description: 'Attachment storage per person in MB, read by public._cloud_file_quota_mb (BACKLOG-4275). An organization override value wins over the plan value; a missing, malformed or negative value reads as the default.',
@@ -29,19 +28,11 @@ const row = (def: typeof STORAGE) => ({
 afterEach(cleanup);
 
 describe('attachment storage note (BACKLOG-4275)', () => {
-  it('shows the approved wording once, on the storage row only', () => {
+  it('is not shown on the storage row', () => {
     render(
       <FeatureToggleList planId="p1" planTier="team" features={[row(STORAGE), row(OTHER)]} allFeatures={[STORAGE, OTHER]} dependencies={[]} canManage />,
     );
-    const note = screen.getByText(NOTE);
-    const storageRow = screen.getByText('cloud_file_quota_mb').closest('div[class*="px-6"]')!;
-    const otherRow = screen.getByText('max_transaction_size').closest('div[class*="px-6"]')!;
-    expect(storageRow.contains(note)).toBe(true);
-    expect(otherRow.contains(note)).toBe(false);
-  });
-
-  it('shows nothing when the plan has no storage row', () => {
-    render(<FeatureToggleList planId="p1" planTier="team" features={[row(OTHER)]} allFeatures={[OTHER]} dependencies={[]} canManage />);
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.getByText('cloud_file_quota_mb')).toBeTruthy();
+    expect(screen.queryByText(/If you lower this/)).toBeNull();
   });
 });
