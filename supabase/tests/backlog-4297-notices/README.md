@@ -20,7 +20,8 @@ Offline, `gen.py selftest` runs the recipients statement and the claim's choice 
 mutations. The other 23, and everything about the trigger, the grants, the leases and the rollback, are decided only on the database.
 
 **A ledger that ends later than the one of sitting 4.** 20270108100000 replaces `_mcp_r_list_deal_messages`, `_mcp_r_get_message` and `cloud_blob_erase_scrub`, and
-makes no table, column or trigger; its grants are on those three only. Neither this migration nor a call of the kit names, calls or reads any of the three, directly or through
+makes no table, column or trigger; its grants are on those three, and a right on the
+schema for `mcp_reader` that it gives and takes back. Neither this migration nor a call of the kit names, calls or reads any of the three, directly or through
 `set_org_ai_connections`, and the kit asks the ledger only for 20270101100000, 20270105100000 and "nothing from 20270109100000 on". So nothing a unit answers can differ on
 a ledger ending 20270108100000; by reading, not run. (20270106100000 was in the ledger of sitting 4.) The pre-check reports the last version; that value differs.
 
