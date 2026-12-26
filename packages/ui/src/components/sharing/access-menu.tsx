@@ -10,7 +10,7 @@ import { cn } from '../../lib/cn';
  * primitive (Dropdown is a listbox), so this one is local to sharing/.
  *
  * Keyboard: focus lands on the checked level (or the first enabled item);
- * ArrowUp/ArrowDown/Home/End move between enabled items; Enter/Space
+ * ArrowUp/ArrowDown/Home/End move between all items; Enter/Space
  * activate (native buttons); Tab closes. Escape is caught on window in the
  * capture phase while open, the same way Dropdown does it, so the enclosing
  * Radix Dialog does not also close.
@@ -18,12 +18,12 @@ import { cn } from '../../lib/cn';
  * A pointer-down outside both the menu and `containerRef` (the row holding the
  * trigger) closes it without moving focus; a click on the trigger toggles.
  *
- * The menu itself takes no layout space: the caller renders it in an overlay
- * layer (SharingDialog: an absolute layer above the dialog body), never in
+ * The menu itself takes no layout space: AccessList renders it in an overlay
+ * layer (AccessMenuLayer: an absolute layer above the dialog body), never in
  * the flow of the list, so opening it moves nothing.
  *
- * Disabled items stay in the menu with aria-disabled (so a screen reader
- * hears they exist), are skipped by the arrow keys and do nothing on click.
+ * Disabled items stay in the menu with aria-disabled. The arrow keys stop on
+ * them, so their reason (`hint`) can be reached; they do nothing when activated.
  */
 export type AccessMenuItem =
   | {
@@ -62,22 +62,23 @@ export interface AccessMenuProps {
    * sat right after it.
    */
   onTabOut?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  /** Items at least 44px high below md. Default false. */
+  phoneTargets?: boolean;
 }
 
-export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabOut }: AccessMenuProps) {
+export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabOut, phoneTargets = false }: AccessMenuProps) {
   const menuRef = React.useRef<HTMLDivElement>(null);
 
-  const enabledButtons = React.useCallback((): HTMLButtonElement[] => {
-    const all = menuRef.current?.querySelectorAll<HTMLButtonElement>('[data-menu-item]') ?? [];
-    return Array.from(all).filter((b) => b.getAttribute('aria-disabled') !== 'true');
-  }, []);
+  const allItems = React.useCallback(
+    (): HTMLButtonElement[] => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[data-menu-item]') ?? []),
+    []
+  );
 
   // Focus the checked level, else the first enabled item, on open.
   React.useEffect(() => {
-    const checked = menuRef.current?.querySelector<HTMLButtonElement>('[data-menu-item][aria-checked="true"]');
-    if (checked && checked.getAttribute('aria-disabled') !== 'true') checked.focus();
-    else enabledButtons()[0]?.focus();
-  }, [enabledButtons]);
+    const enabled = allItems().filter((b) => b.getAttribute('aria-disabled') !== 'true');
+    (enabled.find((b) => b.getAttribute('aria-checked') === 'true') ?? enabled[0])?.focus();
+  }, [allItems]);
 
   // Escape: window capture, so the Dialog's own Escape never sees it.
   const onCloseRef = React.useRef(onClose);
@@ -106,7 +107,7 @@ export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabO
   }, [containerRef, closeFromOutside]);
 
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    const buttons = enabledButtons();
+    const buttons = allItems();
     if (buttons.length === 0) return;
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     let next: number | null = null;
@@ -156,6 +157,7 @@ export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabO
               onClick={activate}
               className={cn(
                 'flex items-start gap-2 rounded-md px-2.5 py-2 text-left focus:bg-gray-100 focus:outline-none',
+                phoneTargets && 'max-md:min-h-11 max-md:items-center',
                 item.checked && 'bg-gray-100',
                 disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-gray-100'
               )}
@@ -185,6 +187,7 @@ export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabO
             onClick={activate}
             className={cn(
               'flex flex-col gap-0.5 rounded-md py-2 pl-8 pr-2.5 text-left text-sm focus:bg-gray-100 focus:outline-none',
+              phoneTargets && 'max-md:min-h-11 max-md:justify-center',
               item.tone === 'danger' ? 'text-danger-700' : 'text-gray-900',
               disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-gray-100'
             )}

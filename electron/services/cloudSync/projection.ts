@@ -234,6 +234,7 @@ export const PARTY_ROW_COLUMNS = [
 export const PARTY_CONTACT_COLUMNS = ["display_name", "company", "source", "removed_at", "removed_reason"] as const;
 export const PARTY_EMAIL_COLUMNS = ["contact_id", "email", "is_primary", "label"] as const;
 export const PARTY_PHONE_COLUMNS = ["contact_id", "phone_e164", "phone_display", "is_primary", "label"] as const;
+/** Watched by the contact_source_links triggers only: no projection reads them, so such a mark sends nothing by itself. */
 export const PARTY_SOURCE_LINK_COLUMNS = ["contact_id", "source_type"] as const;
 
 export const PARTY_HASHED_FIELDS = [
@@ -253,8 +254,6 @@ export const PARTY_HASHED_FIELDS = [
   "details_withheld",
 ] as const;
 
-export const GOOGLE_CONTACTS_SOURCE = "google_contacts";
-
 function cleanBool(value: unknown): boolean | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "boolean") return value;
@@ -268,16 +267,6 @@ export interface PartySource {
   contact: Record<string, unknown> | null;
   emails: Array<Record<string, unknown>>;
   phones: Array<Record<string, unknown>>;
-  /** source_type values of the contact's contact_source_links rows. */
-  sourceTypes: string[];
-}
-
-/** The Google predicate (P3-4): contact source google_contacts OR any google_contacts link. */
-export function isWithheld(source: PartySource): boolean {
-  return (
-    source.contact?.source === GOOGLE_CONTACTS_SOURCE ||
-    source.sourceTypes.includes(GOOGLE_CONTACTS_SOURCE)
-  );
 }
 
 function byPrimaryThen<T>(rows: T[], key: (r: T) => string, id: (r: T) => string, primary: (r: T) => boolean): T[] {
@@ -316,12 +305,12 @@ export function partyPhones(rows: Array<Record<string, unknown>>): JsonValue[] {
 }
 
 /**
- * The hashed party DTO. When withheld, name, company, emails and phones are
- * blanked BEFORE hashing, so the hash covers exactly what is sent (P3-2).
+ * The hashed party DTO. Every person on a deal is sent the same way, whatever address book they came from (BACKLOG-4294,
+ * decision 16). `details_withheld` stays in the contract and in the hash, always false: the server still blanks a person
+ * whose row says true, as older versions of the app send it.
  */
 export function buildPartyDto(source: PartySource): { [key: string]: JsonValue } {
   const c = source.contact;
-  const withheld = isWithheld(source);
   const contactDeleted = c === null || (c.removed_at !== null && c.removed_at !== undefined);
   return {
     local_contact_id: cleanText(source.row.contact_id),
@@ -330,14 +319,14 @@ export function buildPartyDto(source: PartySource): { [key: string]: JsonValue }
     specific_role: cleanText(source.row.specific_role),
     is_primary: cleanBool(source.row.is_primary),
     notes: cleanText(source.row.notes),
-    display_name: withheld ? null : cleanText(c?.display_name),
-    company: withheld ? null : cleanText(c?.company),
-    emails: withheld ? [] : partyEmails(source.emails),
-    phones: withheld ? [] : partyPhones(source.phones),
+    display_name: cleanText(c?.display_name),
+    company: cleanText(c?.company),
+    emails: partyEmails(source.emails),
+    phones: partyPhones(source.phones),
     contact_source: cleanText(c?.source),
     contact_deleted: contactDeleted,
     removed_reason: contactDeleted ? cleanText(c?.removed_reason) : null,
-    details_withheld: withheld,
+    details_withheld: false,
   };
 }
 

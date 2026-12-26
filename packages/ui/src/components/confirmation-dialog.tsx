@@ -27,6 +27,8 @@ export interface ConfirmationDialogProps {
   loading?: boolean;
   /** Disables the confirm button only, e.g. until a required box is ticked. Cancel still works. */
   confirmDisabled?: boolean;
+  /** Cancel is the filled button and confirm the white one, to discourage confirming. With `isDestructive` the icon stays and confirm is not red. */
+  emphasizeCancel?: boolean;
 }
 
 /**
@@ -49,6 +51,7 @@ export function ConfirmationDialog({
   isDestructive = false,
   loading = false,
   confirmDisabled = false,
+  emphasizeCancel = false,
 }: ConfirmationDialogProps) {
   return (
     <AlertDialog
@@ -89,6 +92,8 @@ export function ConfirmationDialog({
               e.preventDefault();
               onCancel();
             }}
+            // border-0: the filled look has no border, the cancel button's default look has one
+            className={cn(emphasizeCancel && [buttonVariants({ variant: 'primary' }), 'border-0'])}
           >
             {cancelLabel}
           </AlertDialogCancel>
@@ -101,7 +106,9 @@ export function ConfirmationDialog({
               onConfirm();
             }}
             className={cn(
+              emphasizeCancel && buttonVariants({ variant: 'secondary' }),
               isDestructive &&
+                !emphasizeCancel &&
                 buttonVariants({ variant: 'destructive' })
             )}
           >

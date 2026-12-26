@@ -7,12 +7,11 @@
 
 import {
   AI_APPS_PATH,
-  PROVIDER_SHORT_NAMES,
   buildAiAppConnectedEmail,
   formatConnectedAt,
   type AiAppConnectedParams,
 } from '@/lib/email/templates/ai-app-connected';
-import { PROVIDER_LABELS } from '@/lib/mcp/account/messages';
+import { PROVIDER_LABELS, PROVIDER_SHORT_NAMES } from '@/lib/mcp/account/messages';
 import { buildSimpleNotice } from '@/lib/email/templates/simple-notice';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 

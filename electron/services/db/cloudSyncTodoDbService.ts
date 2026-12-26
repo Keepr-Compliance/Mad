@@ -11,7 +11,7 @@
  */
 import type { JsonValue } from "../cloudSync/jcs";
 import type { SqlDb } from "./cloudSyncSqlDb";
-import { checklistJson, CLOCK_STEP_SECONDS, itemJson, SEED_TODO_COUNTER_SQL } from "./cloudSyncTodoSql";
+import { checklistJson, CLOCK_STEP_SECONDS, itemJson, SEED_TODO_COUNTER_SQL, TODO_NOW } from "./cloudSyncTodoSql";
 import type { AnswerAction } from "../cloudSync/todos/answers";
 import { TRANSACTION_SUBMISSION_STATUS_SQL } from "./core/transactionEligibilitySql";
 import { dealLockReason } from "../transactionEligibility";
@@ -173,6 +173,12 @@ export function stepTodoEpoch(db: SqlDb, projectRef: string, now: Date): number 
     .prepare("SELECT clock_epoch FROM cloud_sync_todo_counter WHERE project_ref = ? AND install_id = ?")
     .get(projectRef, install) as { clock_epoch: number } | undefined;
   return r ? r.clock_epoch : null;
+}
+
+/** The database clock now, in the form the capture triggers stamp edits with (BACKLOG-4304). */
+export const DATABASE_NOW_SQL = `SELECT ${TODO_NOW} AS at`;
+export function databaseNow(db: SqlDb): string {
+  return (db.prepare(DATABASE_NOW_SQL).get() as { at: string }).at;
 }
 
 /**

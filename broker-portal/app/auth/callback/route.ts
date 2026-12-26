@@ -86,7 +86,7 @@ export async function GET(request: Request) {
   const next = readNextPathCookie(request) ?? DEFAULT_NEXT_PATH;
 
   if (code) {
-    const supabase = await createClient();
+    const supabase = await createClient({ signInCallback: true });
     const { data: exchanged, error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (error) {

@@ -10,6 +10,7 @@
  */
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { LOAD_FAILED_TEXT } from '@/lib/pm-decisions/load-failure';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNames, fail, ok, resetRpc, rpcState, stubClient, type RpcAnswer, type RpcHandler } from './rpcStub';
 import { FX, id } from './fixtures';
@@ -77,7 +78,9 @@ describe('S1: a saved answer survives a failed refetch', () => {
     });
     fireEvent.click(radio(/^A\s*First/));
     fireEvent.click(confirmButton());
-    expect((await screen.findByText(/Could not refresh this decision: network down/)).getAttribute('role')).toBe('alert');
+    expect((await screen.findByText(LOAD_FAILED_TEXT)).closest('[role="alert"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('network down');
     expect(screen.getByText('fx4292r page first, edited', { selector: 'h1' })).toBeTruthy(); // the returned decision
     expect(screen.getByText(/Answered by/).textContent).toContain('Owner');
     // the page stayed (not the error page); PR-3: its back link leads to the list
@@ -88,7 +91,8 @@ describe('S1: a saved answer survives a failed refetch', () => {
     route.id = id(17);
     resetRpc({ pm_get_decision_detail: fail({ message: 'network down' }), pm_list_assignable_users: users });
     render(<DecisionDetailPage />);
-    expect(await screen.findByText('network down')).toBeTruthy();
+    expect(await screen.findByText(LOAD_FAILED_TEXT)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('network down');
     expect(screen.getByText(/Back to Decisions/).closest('a')?.getAttribute('href')).toBe('/dashboard/pm/decisions');
   });
 });

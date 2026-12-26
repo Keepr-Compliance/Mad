@@ -9,6 +9,10 @@
  * BACKLOG-4276: a connection with team access says so: alone ('mcp:team' in the list), or as a second line when the
  * access answer says team (from migration 20261220200000). A connection without it shows nothing about team access,
  * unless the database says this person can add it by connecting again (team_reconnect).
+ *
+ * BACKLOG-4297: while the person's brokerage has AI app connections turned off (get_my_ai_connections_allowed answers
+ * exactly allowed false), the page says so first and nothing on it suggests connecting an app: connecting is refused.
+ * The rows and Disconnect stay. A missing function, a refusal or a failure is never shown as off.
  */
 
 import { notFound, redirect } from 'next/navigation';
@@ -21,7 +25,7 @@ import { AI_APPS, CONSENT, M_A, PROVIDER_LABELS } from '@/lib/mcp/account/messag
 import { readLines } from '@/lib/mcp/account/readLines';
 import { logAccount } from '@/lib/mcp/account/logging';
 import { readAccountRequest } from '@/lib/mcp/account/request';
-import { listMyConnectionAccess, listMyConnections, listMyMessageReads } from '@/lib/mcp/account/rpc';
+import { listMyConnectionAccess, listMyConnections, listMyMessageReads, myConnectionsAllowed } from '@/lib/mcp/account/rpc';
 import { formatDate, formatDateTime } from '@/lib/mcp/account/format';
 import { ReplayOff } from '@/components/sentry/ReplayOff';
 import { AiAppsList, type AiAppRow } from './AiAppsList';
@@ -77,10 +81,15 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
   }
   const sp = (await searchParams) ?? {};
   const cursor = typeof sp.reads === 'string' ? sp.reads : null;
-  const [access, reads] = await Promise.all([
+  const [access, reads, allowedNow] = await Promise.all([
     list.connections.length > 0 ? listMyConnectionAccess() : Promise.resolve(null),
     listMyMessageReads(cursor),
+    myConnectionsAllowed(),
   ]);
+  const off = allowedNow.kind === 'off';
+  if (allowedNow.kind === 'unknown' && allowedNow.reason !== 'missing') {
+    logAccount('ai-apps', `allowed_${allowedNow.reason}`, 200, started);
+  }
   if (access !== null && access.kind === 'unknown' && access.reason !== 'missing') {
     logAccount('ai-apps', `access_${access.reason}`, 200, started);
   }
@@ -95,10 +104,17 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
     />
   );
 
+  const offLine = off ? (
+    <p role="status" className="font-semibold text-gray-900" data-testid="ai-apps-brokerage-off">
+      {AI_APPS.brokerageOff}
+    </p>
+  ) : null;
+
   if (list.connections.length === 0) {
     return (
       <Shell email={email}>
-        <p>{M_A.empty}</p>
+        {offLine}
+        <p>{off ? M_A.emptyOff : M_A.empty}</p>
         {readsBlock}
       </Shell>
     );
@@ -131,13 +147,15 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
       lastUsed: c.lastUsedAt === null ? AI_APPS.notUsed : AI_APPS.lastUsed(formatDate(c.lastUsedAt)),
       allowed,
       allowedTeam: hasTeam ? AI_APPS.allowedTeam : null,
-      hint: messages === false ? AI_APPS.noMessages : null,
-      templatesHint: known?.templatesReconnect.has(c.id) ? AI_APPS.templatesReconnect : null,
-      teamHint: known?.teamReconnect.has(c.id) ? AI_APPS.teamReconnect : null,
+      // the three hints say to connect the app again, which is refused while the brokerage has connections off
+      hint: !off && messages === false ? AI_APPS.noMessages : null,
+      templatesHint: !off && known?.templatesReconnect.has(c.id) ? AI_APPS.templatesReconnect : null,
+      teamHint: !off && known?.teamReconnect.has(c.id) ? AI_APPS.teamReconnect : null,
     };
   });
   return (
     <Shell email={email}>
+      {offLine}
       <p className="text-sm text-gray-600">{AI_APPS.disconnectHere}</p>
       <AiAppsList rows={rows} />
       {readsBlock}

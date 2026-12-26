@@ -26,7 +26,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(`${origin}/login?error=no_code`);
   }
 
-  const supabase = await createClient();
+  const supabase = await createClient({ signInCallback: true });
   const { error } = await supabase.auth.exchangeCodeForSession(code);
 
   if (error) {

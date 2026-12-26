@@ -1,0 +1,3636 @@
+{
+ "keys": [
+  "not_connected",
+  "disabled",
+  "rate_limited",
+  "busy",
+  "not_entitled",
+  "invalid_input",
+  "not_found",
+  "too_large",
+  "timeout",
+  "error",
+  "read_only",
+  "computer_not_active",
+  "reconnect_needed",
+  "day_limit",
+  "choose_brokerage",
+  "refused",
+  "something_new",
+  "TRANSPORT"
+ ],
+ "answers": {
+  "with_messages": {
+   "get_status": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_deals": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "get_deal": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "get_deal_checklists": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_all_deals": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "find_people": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account has searched for people too many times today. Try again after midnight UTC."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_todos": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_deal_messages": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr is not sharing emails and texts for this account right now."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the ids, the part number and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for fewer messages (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "get_message": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr is not sharing emails and texts for this account right now."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the ids, the part number and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No email or text with that id on a saved deal, or no part with that number."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That message is too large to show."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "update_todo": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr is saving other changes to these todos right now. Try again in a few seconds."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved todo or deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "add_todo": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr is saving other changes to these todos right now. Try again in a few seconds."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved todo or deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "remove_todo": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr is saving other changes to these todos right now. Try again in a few seconds."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved todo or deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "restore_todo": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr is saving other changes to these todos right now. Try again in a few seconds."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal id and the limits in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved todo or deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for one checklist (checklist_id) or fewer deals (limit)."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot change todos."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_checklist_templates": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the cursor and include_items in the tool description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Call it again without include_items."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot add checklists."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "attach_template": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr is saving other changes to this deal right now. Try again in a few seconds."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This Keepr account does not have Keepr Cloud on, so there are no saved deals to read."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the deal_id and the template_id."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No saved deal or checklist template with that id."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That checklist template has more items than can be added here. Nothing was added."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection can only read from Keepr. It cannot add checklists."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_team_brokerages": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person cannot read that brokerage's submitted deals with team tools now. Team tools need a broker, admin or IT admin role in the brokerage, access to its Submissions report, and a brokerage admin to switch them on."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the ids, statuses, dates and cursor in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No submitted deal with that id in this brokerage."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for fewer deals or a shorter period."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before team tools were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person can read more than one brokerage. Call the tool again with organization_id set to one of these: [{\"organization_id\":\"@BROKERAGE_1@\",\"name\":\"Fixture 1\",\"role\":\"broker\"},{\"organization_id\":\"@BROKERAGE_2@\",\"name\":\"Fixture 2\",\"role\":\"broker\"}]"
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_team_submissions": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person cannot read that brokerage's submitted deals with team tools now. Team tools need a broker, admin or IT admin role in the brokerage, access to its Submissions report, and a brokerage admin to switch them on."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the ids, statuses, dates and cursor in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No submitted deal with that id in this brokerage."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for fewer deals or a shorter period."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before team tools were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person can read more than one brokerage. Call the tool again with organization_id set to one of these: [{\"organization_id\":\"@BROKERAGE_1@\",\"name\":\"Fixture 1\",\"role\":\"broker\"},{\"organization_id\":\"@BROKERAGE_2@\",\"name\":\"Fixture 2\",\"role\":\"broker\"}]"
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "get_team_submission": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person cannot read that brokerage's submitted deals with team tools now. Team tools need a broker, admin or IT admin role in the brokerage, access to its Submissions report, and a brokerage admin to switch them on."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the ids, statuses, dates and cursor in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No submitted deal with that id in this brokerage."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for fewer deals or a shorter period."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before team tools were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person can read more than one brokerage. Call the tool again with organization_id set to one of these: [{\"organization_id\":\"@BROKERAGE_1@\",\"name\":\"Fixture 1\",\"role\":\"broker\"},{\"organization_id\":\"@BROKERAGE_2@\",\"name\":\"Fixture 2\",\"role\":\"broker\"}]"
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "list_missing_items": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person cannot read that brokerage's submitted deals with team tools now. Team tools need a broker, admin or IT admin role in the brokerage, access to its Submissions report, and a brokerage admin to switch them on."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the ids, statuses, dates and cursor in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No submitted deal with that id in this brokerage."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for fewer deals or a shorter period."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before team tools were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person can read more than one brokerage. Call the tool again with organization_id set to one of these: [{\"organization_id\":\"@BROKERAGE_1@\",\"name\":\"Fixture 1\",\"role\":\"broker\"},{\"organization_id\":\"@BROKERAGE_2@\",\"name\":\"Fixture 2\",\"role\":\"broker\"}]"
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "team_report": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was removed. Reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr AI access is turned off right now."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Too many requests. Try again in a minute."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person cannot read that brokerage's submitted deals with team tools now. Team tools need a broker, admin or IT admin role in the brokerage, access to its Submissions report, and a brokerage admin to switch them on."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That request was not valid. Check the ids, statuses, dates and cursor in the tool's description."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No submitted deal with that id in this brokerage."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "That answer is too large. Ask for fewer deals or a shorter period."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This connection was approved before team tools were added. To use them, reconnect Keepr in your AI app."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "This person can read more than one brokerage. Call the tool again with organization_id set to one of these: [{\"organization_id\":\"@BROKERAGE_1@\",\"name\":\"Fixture 1\",\"role\":\"broker\"},{\"organization_id\":\"@BROKERAGE_2@\",\"name\":\"Fixture 2\",\"role\":\"broker\"}]"
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Keepr could not answer. Try again."
+      }
+     ],
+     "isError": true
+    }
+   }
+  },
+  "without_messages": {
+   "list_deal_messages": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    }
+   },
+   "get_message": {
+    "not_connected": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "disabled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "rate_limited": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "busy": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "not_entitled": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "invalid_input": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "not_found": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "too_large": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "timeout": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "error": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "read_only": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "computer_not_active": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "reconnect_needed": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "day_limit": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "choose_brokerage": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "refused": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "something_new": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    },
+    "TRANSPORT": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Emails and texts are not available on this connection."
+      }
+     ],
+     "isError": true
+    }
+   }
+  }
+ }
+}

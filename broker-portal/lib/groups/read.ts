@@ -9,7 +9,7 @@
  * without an error, and a cut member list would mark people as
  * ungrouped who are in a group, so every list is paged against its exact count.
  *
- * Reachability: app/dashboard/settings/page.tsx, app/dashboard/users/page.tsx
+ * Reachability: app/dashboard/users/page.tsx
  * and lib/actions/organizationGroups.ts.
  */
 
@@ -124,7 +124,7 @@ interface PersonUser {
   display_name: string | null;
 }
 
-/** The groups and the people who can be in them, for the Settings card. Never throws. */
+/** The groups and the people who can be in them, for the Groups card. Never throws. */
 export async function readGroupsWithPeople(client: GroupsReader, organizationId: string): Promise<GroupsWithPeople> {
   try {
     const { data: org, error } = await client

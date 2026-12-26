@@ -69,6 +69,9 @@ export const CLOUD_SYNC_CHANNELS = [
   "cloud-sync:forget-other-project",
   "cloud-sync:retry",
   "cloud-sync:pull-now",
+  // BACKLOG-4274: the "Sync now" button and the "last synced" label (Settings › Keepr Cloud).
+  "cloud-sync:sync-now",
+  "cloud-sync:sync-status",
   "cloud-sync:open-ai-apps",
   // BACKLOG-4285: the AI apps block (Settings › Keepr Cloud).
   "cloud-sync:ai-apps-status",
@@ -154,6 +157,8 @@ export function registerCloudSyncHandlers(service: CloudSyncService): void {
   ipcMain.handle("cloud-sync:retry", () => service.retry());
   // BACKLOG-4273: a deal was opened. No arguments: the pass is the scheduled pass, never scoped or forced.
   ipcMain.handle("cloud-sync:pull-now", () => service.requestPull());
+  ipcMain.handle("cloud-sync:sync-now", () => service.syncNow());
+  ipcMain.handle("cloud-sync:sync-status", () => service.syncStatus());
   ipcMain.handle("cloud-sync:open-ai-apps", () => service.openAiApps());
   // BACKLOG-4285: the renderer sends an app name ("claude" | "chatgpt") or a boolean, never an id or a URL.
   ipcMain.handle("cloud-sync:ai-apps-status", (_event, args: unknown) => {

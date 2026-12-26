@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   error: null as unknown,
   allow: null as null | Set<string>,
   calls: [] as string[],
+  session: null as null | { access_token: string },
 }));
 
 vi.mock('next/navigation', () => ({
@@ -43,6 +44,7 @@ vi.mock('@/components/providers/PermissionsProvider', () => ({
 }));
 vi.mock('@/lib/supabase/client', () => ({
   createClient: () => ({
+    auth: { getSession: async () => ({ data: { session: state.session }, error: null }) },
     rpc: async (fn: string) => {
       state.calls.push(fn);
       if (fn === 'pm_decisions_waiting_count') return { data: state.waiting, error: state.error };
@@ -67,6 +69,7 @@ beforeEach(() => {
   state.error = null;
   state.allow = null;
   state.calls = [];
+  state.session = { access_token: 'token-test' };
 });
 afterEach(cleanup);
 

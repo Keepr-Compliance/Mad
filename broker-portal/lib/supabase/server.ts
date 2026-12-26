@@ -6,8 +6,15 @@
 
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { isAuthTokenCookie } from '@/lib/supabase/cookie-guard';
 
-export async function createClient() {
+/**
+ * `signInCallback` is for the OAuth callback routes ONLY (BACKLOG-4303). Their
+ * client replaces whatever session the browser had, so it sees the old session
+ * cookies by name, to remove them, but with an empty value. Otherwise it would
+ * start refreshing the old session while it exchanges the code for the new one.
+ */
+export async function createClient({ signInCallback = false }: { signInCallback?: boolean } = {}) {
   const cookieStore = await cookies();
 
   return createServerClient(
@@ -17,7 +24,8 @@ export async function createClient() {
       cookies: {
         get(name: string) {
           try {
-            return cookieStore.get(name)?.value;
+            const value = cookieStore.get(name)?.value;
+            return signInCallback && value !== undefined && isAuthTokenCookie(name) ? '' : value;
           } catch {
             // BACKLOG-1486: Handle corrupted cookie values (invalid UTF-8
             // sequences) that crash during parsing. Return undefined so

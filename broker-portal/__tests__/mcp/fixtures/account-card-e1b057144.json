@@ -1,0 +1,4 @@
+{
+ "one_app": "<div class=\"min-w-0\"><h2 class=\"text-lg font-semibold text-gray-900\">AI apps</h2><p class=\"mt-1 text-sm text-gray-500\">AI apps you connected to your Keepr data.</p><ul class=\"mt-1 space-y-0.5 text-sm text-gray-700\" data-testid=\"account-ai-apps-list\"><li data-testid=\"account-ai-app\"><span class=\"font-medium text-gray-900\">Claude (Anthropic)</span> · Not used yet</li></ul></div>",
+ "no_app": "<div class=\"min-w-0\"><h2 class=\"text-lg font-semibold text-gray-900\">AI apps</h2><p class=\"mt-1 text-sm text-gray-500\">AI apps you connected to your Keepr data.</p><p class=\"mt-1 text-sm text-gray-700\">No AI apps are connected. To connect one, add Keepr as a connector in Claude or ChatGPT and sign in.</p></div>"
+}

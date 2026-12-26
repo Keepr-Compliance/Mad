@@ -343,7 +343,9 @@ const LATER_ALLOWED = [TEAM_WORDING];
 /** Later migrations that READ the setting and never write the table (by file name): any write statement on mcp_settings,
  * of any column, is a problem. 20261220200000: approve stamps the version on a connection, as before. */
 const TEAM_CONNECT = '20261220200000_backlog_4276_team_connect.sql';
-const LATER_READS_ONLY = [TEAM_CONNECT];
+/** 20270105100000: the same two connect-page functions with one more check; they read the version as before. */
+const SWITCH_ENFORCE = '20270105100000_backlog_4297_ai_connections_enforce.sql';
+const LATER_READS_ONLY = [TEAM_CONNECT, SWITCH_ENFORCE];
 const SETTINGS_WRITE =
   /\b(?:UPDATE|INSERT\s+INTO|MERGE\s+INTO|DELETE\s+FROM|ALTER\s+TABLE|TRUNCATE(?:\s+TABLE)?|COPY)\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?mcp_settings\b/i;
 const TEAM_BUMP = 'UPDATE public.mcp_settings s SET notice_version = 4, updated_at = now() WHERE s.id';
@@ -433,10 +435,12 @@ describe('approval-page version 4 is the team wording (claim 007dc7dc)', () => {
     expect(laterProblems(later, '-- mcp_settings.notice_version is read elsewhere\nSELECT 1;')).toEqual([]);
     expect(laterProblems(TEAM_WORDING, ok)).toEqual([]);
     // the read-only allow-list: the real file passes; any write of the table added to it does not
-    const connect = read(`supabase/migrations/${TEAM_CONNECT}`);
-    expect(laterProblems(TEAM_CONNECT, connect)).toEqual([]);
-    for (const write of [p3, p4, `${TEAM_BUMP};`, 'ALTER TABLE ONLY public.mcp_settings ALTER COLUMN notice_version SET DEFAULT 9;'])
-      expect(laterProblems(TEAM_CONNECT, `${connect}\n${write}\n`)).toHaveLength(1);
+    for (const name of LATER_READS_ONLY) {
+      const connect = read(`supabase/migrations/${name}`);
+      expect(laterProblems(name, connect)).toEqual([]);
+      for (const write of [p3, p4, `${TEAM_BUMP};`, 'ALTER TABLE ONLY public.mcp_settings ALTER COLUMN notice_version SET DEFAULT 9;'])
+        expect(laterProblems(name, `${connect}\n${write}\n`)).toHaveLength(1);
+    }
     // a file at or before T2 is the plain sweep's
     expect(laterProblems('20261220160000_backlog_4276_team_readers.sql', p3)).toEqual([]);
   });

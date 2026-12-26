@@ -10,10 +10,11 @@
  */
 
 import { type NextRequest, NextResponse } from 'next/server';
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { createServerClient, type SetAllCookies } from '@supabase/ssr';
 import { isBareAuthTokenCookie, safeAuthErrorInfo } from '@/lib/supabase/cookie-guard';
 import { requiredPermissionsFor } from '@/lib/route-permissions';
 import { safeNextPath } from '@/lib/auth/safeNextPath';
+import { isFailedSignIn } from '@/lib/auth/failedSignIn';
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({
@@ -22,62 +23,58 @@ export async function middleware(request: NextRequest) {
     },
   });
 
+  // BACKLOG-4303: the sign-in callback writes the new session itself, and its
+  // cookies must be the only ones on the response. Before the client below:
+  // creating it already starts a refresh of a session that is about to expire.
+  if (request.nextUrl.pathname === '/auth/callback') {
+    return response;
+  }
+
+  // The last cookies + headers Supabase asked for. Each write covers every
+  // cookie of the session, because getAll sees the names of earlier writes.
+  let written: Parameters<SetAllCookies> | null = null;
+  const writeSession = (target: NextResponse) => {
+    if (!written) return target;
+    const [cookies, headers] = written;
+    cookies.forEach(({ name, value, options }) => target.cookies.set(name, value, options));
+    Object.entries(headers).forEach(([key, value]) => target.headers.set(key, value));
+    return target;
+  };
+  // BACKLOG-4303: a redirect is its own response, so it needs the refreshed
+  // session too. A session that ENDED (removals only) is not written here; the
+  // page the redirect leads to does that.
+  const withSession = (redirect: NextResponse) =>
+    written?.[0].some(({ value }) => value) ? writeSession(redirect) : redirect;
+
   // Create Supabase client with cookie handling
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        get(name: string) {
+        getAll() {
           try {
-            const value = request.cookies.get(name)?.value;
             // BACKLOG-1952 (H1): if the auth-token cookie is a bare JSON session
             // string (not the base64- form), the single-cookie adapter assigns
             // `.user` onto the string and throws a TypeError containing the raw
             // session. Hide the poisoned cookie from the SDK → it sees no
             // session → clean redirect to login instead of a token-leaking crash.
-            if (isBareAuthTokenCookie(name, value)) {
-              return undefined;
-            }
-            return value;
+            return request.cookies
+              .getAll()
+              .filter(({ name, value }) => !isBareAuthTokenCookie(name, value));
           } catch {
             // Handle invalid UTF-8 sequences in cookie values
-            return undefined;
+            return [];
           }
         },
-        set(name: string, value: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-        },
-        remove(name: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value: '',
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value: '',
-            ...options,
-          });
+        setAll(cookies: Parameters<SetAllCookies>[0], headers: Parameters<SetAllCookies>[1]) {
+          // BACKLOG-4303: a refresh also asks to remove the sign-in code verifier.
+          // The sign-in callback still needs it, and removes it after using it.
+          const kept = cookies.filter(({ name, value }) => value || !name.endsWith('-code-verifier'));
+          written = [kept, headers];
+          kept.forEach(({ name, value }) => request.cookies.set(name, value));
+          // Built after the request cookies change, so the page render sees them.
+          response = writeSession(NextResponse.next({ request: { headers: request.headers } }));
         },
       },
     }
@@ -97,7 +94,7 @@ export async function middleware(request: NextRequest) {
     if (isProtectedRoute && !user) {
       const loginUrl = new URL('/login', request.url);
       loginUrl.searchParams.set('redirectTo', pathname);
-      return NextResponse.redirect(loginUrl);
+      return withSession(NextResponse.redirect(loginUrl));
     }
 
     // Verify internal role for protected routes
@@ -110,7 +107,7 @@ export async function middleware(request: NextRequest) {
 
       if (!internalRole) {
         // User is authenticated but does not have an internal role
-        return NextResponse.redirect(new URL('/login?error=not_authorized', request.url));
+        return withSession(NextResponse.redirect(new URL('/login?error=not_authorized', request.url)));
       }
 
       // Check route-level permissions (skip for /dashboard root — always allowed for internal users)
@@ -122,13 +119,14 @@ export async function middleware(request: NextRequest) {
         });
 
         if (!hasAnyPerm) {
-          return NextResponse.redirect(new URL('/dashboard?error=insufficient_permissions', request.url));
+          return withSession(NextResponse.redirect(new URL('/dashboard?error=insufficient_permissions', request.url)));
         }
       }
     }
 
-    // Redirect authenticated internal users from login page to dashboard
-    if (isAuthRoute && user) {
+    // Redirect authenticated internal users from login page to dashboard,
+    // except after a failed sign-in: the page then shows the error (BACKLOG-4303).
+    if (isAuthRoute && user && !isFailedSignIn(request.nextUrl.searchParams.get('error'))) {
       const { data: internalRole } = await supabase
         .from('internal_roles')
         .select('role_id')
@@ -137,7 +135,7 @@ export async function middleware(request: NextRequest) {
 
       if (internalRole) {
         const redirectTo = safeNextPath(request.nextUrl.searchParams.get('redirectTo'));
-        return NextResponse.redirect(new URL(redirectTo, request.url));
+        return withSession(NextResponse.redirect(new URL(redirectTo, request.url)));
       }
     }
   } catch (error) {

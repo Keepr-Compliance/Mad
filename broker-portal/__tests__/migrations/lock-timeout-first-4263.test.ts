@@ -5,7 +5,7 @@
  * Each file has exactly one lock_timeout statement, `SET LOCAL lock_timeout = '<n>ms|s'` (1 ms to 3 s), at top level.
  * No other top-level statement or DO block may touch lock_timeout (a plain SET, RESET, RESET ALL, DISCARD ALL,
  * set_config('lock_timeout', ...)); function bodies are not checked (they run later, when called).
- * Allowed before the lock_timeout statement: comments, and DO blocks that only read the catalogue: no CREATE, ALTER,
+ * Allowed before the lock_timeout statement: comments, one kind of setting, `SET LOCAL statement_timeout = '<n>ms|s'` (BACKLOG-4305), and DO blocks that only read the catalogue: no CREATE, ALTER,
  * DROP, GRANT, REVOKE, LOCK, INSERT, UPDATE, DELETE, TRUNCATE, EXECUTE or PERFORM, no row lock, and every item after a
  * FROM, a JOIN or a comma in a FROM list is one of: pg_catalog.<name>, a parenthesised subquery or VALUES list, VALUES,
  * or a named set-returning function (SRF below). Anything else turns this red. CI has no database: this checks file
@@ -108,6 +108,8 @@ export function statements(sql: string): { text: string; code: string; bare: str
 }
 
 const LOCK_TIMEOUT = /^SET\s+LOCAL\s+lock_timeout\s*(?:=|TO)\s*'(\d+)(ms|s)'$/i;
+/** Takes no lock and reads no table; only ever for its own transaction. */
+const STATEMENT_TIMEOUT = /^SET\s+LOCAL\s+statement_timeout\s*=\s*'\d+(?:ms|s)'$/i;
 const IS_FUNCTION = /^CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b/i;
 const TOUCHES_TIMEOUT = /\block_timeout\b|\bRESET\s+ALL\b|\bDISCARD\s+ALL\b/i;
 const TAKES_LOCK =
@@ -178,6 +180,7 @@ export function problem(sql: string): string | null {
   if (ms < 1 || ms > 3000) return `lock_timeout ${m[1]}${m[2]} is not 1 ms to 3 s`;
   for (const s of st.slice(0, at)) {
     const head = `before lock_timeout: ${s.text.slice(0, 80).replace(/\s+/g, ' ')}`;
+    if (STATEMENT_TIMEOUT.test(s.text)) continue;
     if (!/^DO\s/i.test(s.text)) return head;
     const body = s.code.replace(/^DO\s/i, '');
     const hit = TAKES_LOCK.exec(body);
@@ -219,6 +222,14 @@ describe('BACKLOG-4263 lock_timeout is set before the first statement that takes
     const p = problem(read(f));
     if (f in ALLOWED_AS_IS) expect(`${f}: ${p}`).toBe(`${f}: ${ALLOWED_AS_IS[f]}`);
     else expect(`${f}: ${p}`).toBe(`${f}: null`);
+  });
+
+  it('a statement limit for this transaction may come first; without LOCAL, or another setting, may not', () => {
+    const rest = "SET LOCAL lock_timeout = '3s';\nCREATE TABLE t (a int);";
+    expect(problem(`SET LOCAL statement_timeout = '10s';\n${rest}`)).toBeNull();
+    for (const first of ["SET statement_timeout = '10s'", "SET LOCAL role = 'x'", 'RESET statement_timeout', "SET LOCAL statement_timeout = '10s' + (SELECT 1)"]) {
+      expect(problem(`${first};\n${rest}`)).toBe(`before lock_timeout: ${first}`);
+    }
   });
 
   it('the rule itself: a lock-taking statement moved above lock_timeout is reported; catalogue-only checks are not', () => {

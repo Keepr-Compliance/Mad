@@ -61,7 +61,6 @@ export function projectChildren(rows: DealChildRows): Record<ChildKind, Projecte
   };
   const emails = byContact(rows.emails);
   const phones = byContact(rows.phones);
-  const links = byContact(rows.sourceLinks);
   const parties = rows.parties
     .filter((p) => p.removed_at === null || p.removed_at === undefined)
     .map((p) => {
@@ -71,7 +70,6 @@ export function projectChildren(rows: DealChildRows): Record<ChildKind, Projecte
         contact: contacts.get(cid) ?? null,
         emails: emails.get(cid) ?? [],
         phones: phones.get(cid) ?? [],
-        sourceTypes: (links.get(cid) ?? []).map((l) => String(l.source_type)),
       };
       return projectChild("party", localIdOf(p), buildPartyDto(source));
     });

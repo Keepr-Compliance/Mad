@@ -6,6 +6,7 @@
  */
 
 import { createClient } from '@/lib/supabase/client';
+import { readWhenSignedIn } from '@/lib/supabase/signedInCall';
 import { fetchAllPages, type FetchAllResult } from './pm-paging';
 import {
   DECISION_REVISION_FIELD,
@@ -1023,26 +1024,33 @@ export async function bulkDelete(
 // Every call goes through the signed-in browser client above, so PostgREST runs
 // it as the user. pm_answer_decision is not granted to service_role and refuses
 // any call that is not a signed-in portal session.
+//
+// The reads wait for that session (readWhenSignedIn). The two writes do not: they are
+// only offered once a read has answered, and a write is never sent twice.
 // ---------------------------------------------------------------------------
 
 /** 45. pm_get_decision_detail -- one decision with its comments, events and related decisions. */
 export async function getDecisionDetail(decisionId: string): Promise<DecisionDetailResponse> {
-  const supabase = createClient();
-  const { data, error } = await supabase.rpc('pm_get_decision_detail', {
-    p_decision_id: decisionId,
+  return readWhenSignedIn(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('pm_get_decision_detail', {
+      p_decision_id: decisionId,
+    });
+    if (error) throw error;
+    return validateDecisionDetailResponse(data);
   });
-  if (error) throw error;
-  return validateDecisionDetailResponse(data);
 }
 
 /** 46. pm_list_item_decisions -- the decisions on one backlog item, and how many are open. */
 export async function listItemDecisions(itemId: string): Promise<ItemDecisionsResponse> {
-  const supabase = createClient();
-  const { data, error } = await supabase.rpc('pm_list_item_decisions', {
-    p_item_id: itemId,
+  return readWhenSignedIn(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('pm_list_item_decisions', {
+      p_item_id: itemId,
+    });
+    if (error) throw error;
+    return validateItemDecisionsResponse(data);
   });
-  if (error) throw error;
-  return validateItemDecisionsResponse(data);
 }
 
 /**
@@ -1087,30 +1095,34 @@ export async function addDecisionComment(
  * run in the database; an empty list means no filter. Limit 1-500 (R:159).
  */
 export async function listDecisions(params: DecisionListParams = {}): Promise<DecisionListResponse> {
-  const supabase = createClient();
-  const { data, error } = await supabase.rpc('pm_list_decisions', {
-    p_status: params.status && params.status.length > 0 ? params.status : null,
-    p_item_ids: params.itemIds && params.itemIds.length > 0 ? params.itemIds : null,
-    p_last_by: params.lastBy && params.lastBy.length > 0 ? params.lastBy : null,
-    p_search: params.search && params.search.trim().length > 0 ? params.search.trim() : null,
-    p_sort: params.sort ?? 'default',
-    p_limit: params.limit ?? 50,
-    p_offset: params.offset ?? 0,
+  return readWhenSignedIn(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('pm_list_decisions', {
+      p_status: params.status && params.status.length > 0 ? params.status : null,
+      p_item_ids: params.itemIds && params.itemIds.length > 0 ? params.itemIds : null,
+      p_last_by: params.lastBy && params.lastBy.length > 0 ? params.lastBy : null,
+      p_search: params.search && params.search.trim().length > 0 ? params.search.trim() : null,
+      p_sort: params.sort ?? 'default',
+      p_limit: params.limit ?? 50,
+      p_offset: params.offset ?? 0,
+    });
+    if (error) throw error;
+    return validateDecisionListResponse(data);
   });
-  if (error) throw error;
-  return validateDecisionListResponse(data);
 }
 
 /** 50. pm_decisions_waiting_count -- open decisions, and those where someone other than the owner wrote last. */
 export async function getDecisionsWaitingCount(): Promise<DecisionWaitingCount> {
-  const supabase = createClient();
-  const { data, error } = await supabase.rpc('pm_decisions_waiting_count');
-  if (error) throw error;
-  const d = data as Record<string, unknown> | null;
-  if (!d || typeof d.open !== 'number' || typeof d.agent_wrote_last !== 'number') {
-    throw new Error('Invalid response from pm_decisions_waiting_count: open or agent_wrote_last is not a number');
-  }
-  return d as unknown as DecisionWaitingCount;
+  return readWhenSignedIn(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('pm_decisions_waiting_count');
+    if (error) throw error;
+    const d = data as Record<string, unknown> | null;
+    if (!d || typeof d.open !== 'number' || typeof d.agent_wrote_last !== 'number') {
+      throw new Error('Invalid response from pm_decisions_waiting_count: open or agent_wrote_last is not a number');
+    }
+    return d as unknown as DecisionWaitingCount;
+  });
 }
 
 /**
@@ -1119,10 +1131,12 @@ export async function getDecisionsWaitingCount(): Promise<DecisionWaitingCount> 
  * than a strict boolean (null, a string, a number) is "unknown" (null); a refusal or any error throws.
  */
 export async function getViewerIsDecisionOwner(): Promise<boolean | null> {
-  const supabase = createClient();
-  const { data, error } = await supabase.rpc('pm_decision_viewer_is_owner');
-  if (error) throw error;
-  return typeof data === 'boolean' ? data : null;
+  return readWhenSignedIn(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('pm_decision_viewer_is_owner');
+    if (error) throw error;
+    return typeof data === 'boolean' ? data : null;
+  });
 }
 
 // ---------------------------------------------------------------------------

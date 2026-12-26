@@ -12,6 +12,7 @@
  *   closed, or on unmount;
  * - outside waiting: one call on window focus when the last call is 30 s old or more (a disconnect made on the website
  *   clears Connected).
+ * BACKLOG-4297: when the brokerage has turned AI app connections off, every wait ends and every panel closes.
  * The address is read again on the first call and on the first call after each "Open"; polls reuse it.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -23,12 +24,13 @@ export const AI_WAIT_MS = 10 * 60_000;
 export const AI_FOCUS_IDLE_MS = 30_000;
 
 /** Why every unconnected row's Connect is disabled (one line for the block), or null. */
-export type AiBlockReason = "off" | "needs_cloud" | "cloud_not_ready" | "unreachable" | null;
+export type AiBlockReason = "off" | "brokerage_off" | "needs_cloud" | "cloud_not_ready" | "unreachable" | null;
 
 export type AiRowState = "checking" | "connected" | "waiting" | "blocked" | "panel_open" | "not_connected";
 
 /**
- * Precedence (first match wins): AI apps unavailable in this build → Keepr Cloud off or turning off → Keepr Cloud
+ * Precedence (first match wins): AI apps unavailable in this build → the brokerage has turned AI app connections off
+ * (turning on Keepr Cloud would not help) → Keepr Cloud off or turning off → Keepr Cloud
  * paused, not active or needing an update → the AI connection switched off on the server → could not check.
  * Connect is enabled in the four remaining statuses (on, error, needs_confirmation, other_computer): the server's
  * consent rule needs only the account's entitlement, not this computer.
@@ -36,6 +38,7 @@ export type AiRowState = "checking" | "connected" | "waiting" | "blocked" | "pan
 export function aiBlockReason(view: CloudSyncView, status: AiAppsStatus | null): AiBlockReason {
   if (!view.aiAppsAvailable) return "off";
   if (!status) return null;
+  if (status.brokerageOff) return "brokerage_off";
   if (view.status === "off" || view.status === "turning_off") return "needs_cloud";
   if (view.status === "paused" || view.status === "not_active" || view.status === "update_needed") return "cloud_not_ready";
   if (status.service === "off") return "off";
@@ -133,6 +136,9 @@ export function useAiApps(enabled: boolean): UseAiApps {
     setStatus(r);
     if (r.error === "signed_out") {
       setWaiting(new Set());
+    } else if (r.brokerageOff) {
+      setWaiting(new Set());
+      setPanels(new Set());
     } else if (r.connected) {
       const connected = r.connected;
       setWaiting((prev) => {

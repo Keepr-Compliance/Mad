@@ -60,6 +60,25 @@ describe("KeeprCloudSettings", () => {
     expect(screen.getByRole("switch", { name: C.switchLabel })).toBeInTheDocument();
   });
 
+  it("BACKLOG-4274: no Sync now row while off or turning off, or without the engine; every other state has it", () => {
+    const { rerender } = render(<KeeprCloudSettings cloud={fakeCloud(VIEW)} />);
+    const shown = (view: Partial<CloudSyncView>) => {
+      rerender(<KeeprCloudSettings cloud={fakeCloud({ ...VIEW, ...view })} />);
+      return screen.queryByTestId("cloud-sync-row") !== null;
+    };
+    const EVERY: Record<CloudSyncView["status"], boolean> = {
+      hidden: false, off: false, turning_off: false,
+      on: true, error: true, paused: true, needs_confirmation: true, not_active: true, update_needed: true, other_computer: true,
+    };
+    for (const [status, want] of Object.entries(EVERY)) expect([status, shown({ status: status as CloudSyncView["status"] })]).toEqual([status, want]);
+    expect(shown({ status: "on", engineInstalled: false })).toBe(false);
+  });
+
+  it("the other-account state is said once, by the section", () => {
+    render(<KeeprCloudSettings cloud={fakeCloud({ ...VIEW, status: "paused", pausedReason: "identity" })} />);
+    expect(screen.getByTestId("cloud-status")).toHaveTextContent(C.pausedOther);
+  });
+
   it("C1.2: the switch shows the notice; Cancel sends nothing; Turn on sends the shown version", async () => {
     const cloud = fakeCloud(VIEW);
     render(<KeeprCloudSettings cloud={cloud} />);
