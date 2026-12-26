@@ -116,7 +116,8 @@ def _claim_db():
     c.create_function('public_grants', 1, lambda s: sqlite3.connect(':memory:').execute(GRANTS, {'s': s}).fetchone()[0])
     c.executescript("""CREATE TABLE public.organization_members (organization_id TEXT, user_id TEXT, role TEXT, license_status TEXT);
       CREATE TABLE public.org_ai_connection_settings_audit (id TEXT, organization_id TEXT, enabled_before INT, enabled_after INT, changed_at INT);
-      CREATE TABLE public.org_ai_connection_notices (id TEXT, audit_id TEXT, user_id TEXT, status TEXT, last_error TEXT, lease_until INT);
+      CREATE TABLE public.org_ai_connection_notices (id TEXT, audit_id TEXT, user_id TEXT, status TEXT, last_error TEXT, lease_until INT,
+        attempts INT DEFAULT 1, sent_at INT, alerted_at INT, changed_by_email TEXT DEFAULT 'who', changed_by_name TEXT DEFAULT 'Who');
       CREATE TABLE auth.users (id TEXT);""")
     return c
 
@@ -140,13 +141,13 @@ def gaps(stmt):
         c.execute("INSERT INTO public.org_ai_connection_settings_audit VALUES ('a', 'O', ?, ?, ?)", (before, after, at))
         c.execute("INSERT INTO public.organization_members VALUES ('O', 'u', ?, ?)", (role, status))
         if noticed:
-            c.execute("INSERT INTO public.org_ai_connection_notices VALUES ('n', 'a', 'u', 'due', NULL, NULL)")
+            c.execute("INSERT INTO public.org_ai_connection_notices (id, audit_id, user_id, status) VALUES ('n', 'a', 'u', 'due')")
         i = body.index('  SELECT count(*) INTO v_missing')
         out[name] = _run(c, body[i:body.index(';', i)]).fetchone()[0] == want
     c = _claim_db()
     c.execute("INSERT INTO auth.users VALUES ('here')")
     for row in [('gone', 'x', 'due', None, None), ('kept', 'here', 'due', None, None), ('sent', 'x', 'sent', None, None), ('leased', 'x', 'due', None, 1000061), ('free', 'x', 'due', None, 1000060)]:
-        c.execute("INSERT INTO public.org_ai_connection_notices VALUES (?, 'a', ?, ?, ?, ?)", row)
+        c.execute("INSERT INTO public.org_ai_connection_notices (id, audit_id, user_id, status, last_error, lease_until) VALUES (?, 'a', ?, ?, ?, ?)", row)
     if '/*LEASE:deleted*/' in body:
         i = body.rindex('  UPDATE ', 0, body.index('/*LEASE:deleted*/'))
         _run(c, body[i:body.index(';', i)])
@@ -154,3 +155,33 @@ def gaps(stmt):
     skip = ('skipped', 'account_deleted')
     return {'C_gap_reported': out['missed'] and out['first'], 'C_gap_closed': all(v for k, v in out.items() if k not in ('missed', 'first')),
             'C_deleted_skipped': got == {'gone': skip, 'kept': ('due', None), 'sent': ('sent', None), 'leased': ('due', None), 'free': skip}}
+
+
+def _statement(body, mark):
+    i = body.rindex('  UPDATE ', 0, body.index(mark))
+    return body[i:body.index(';', i)]
+
+
+def copies(fns):
+    """who made the change, in the row: kept while the notice may still be sent or its alert is open, gone when it is finished"""
+    kept = lambda c, i='n': c.execute('SELECT changed_by_email IS NOT NULL, changed_by_name IS NOT NULL FROM public.org_ai_connection_notices WHERE id = ?', (i,)).fetchone()
+    got = {}
+    for st in ('due', 'sent', 'queued', 'skipped', 'failed'):
+        c = _claim_db()
+        c.create_function('left_', 2, lambda t, n: None if t is None else t[:n])
+        c.execute("INSERT INTO public.org_ai_connection_notices (id, status) VALUES ('n', 'due')")
+        sql = _statement(M.prosrc(fns['org_ai_connection_notice_done']), 'n.id = p_id').replace('left(', 'left_(')
+        for a, b in (('p_id', "'n'"), ('p_attempts', '1'), ('p_status', f"'{st}'"), ('p_error', 'NULL')):
+            sql = re.sub(rf'\b{a}\b', b, sql)
+        _run(c, sql)
+        assert c.execute('SELECT status FROM public.org_ai_connection_notices').fetchone() == (st,), st
+        got[st] = kept(c)
+    c = _claim_db()
+    c.execute("INSERT INTO public.org_ai_connection_notices (id, status) VALUES ('n', 'failed'), ('other', 'failed')")
+    _run(c, _statement(M.prosrc(fns['org_ai_connection_notice_gave_up_ack']), '/*ACK:scope*/').replace('= ANY (p_ids)', "IN ('n')"))
+    acked, other = kept(c), kept(c, 'other')
+    c = _claim_db()
+    c.execute("INSERT INTO public.org_ai_connection_notices (id, user_id, status) VALUES ('n', 'gone', 'due')")
+    _run(c, _statement(M.prosrc(fns['org_ai_connection_notice_claim']), '/*LEASE:deleted*/'))
+    return {'C_copy_kept': got['due'] == (1, 1), 'C_copy_kept_unacked': got['failed'] == (1, 1) and other == (1, 1), 'C_copy_cleared_sent': got['sent'] == got['queued'] == got['skipped'] == (0, 0),
+            'C_copy_cleared_acked': acked == (0, 0), 'C_copy_cleared_skipped': kept(c) == (0, 0)}

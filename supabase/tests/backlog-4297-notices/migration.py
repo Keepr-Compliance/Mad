@@ -12,6 +12,7 @@ V = '20270109100000'
 NAME = 'backlog_4297_ai_connections_notices'
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
 P1V = '20270101100000'
+P2V = '20270105100000'     # the switch takes effect: before it "AI apps have stopped working" is not true
 T = 'public.org_ai_connection_notices'
 AUD = 'public.org_ai_connection_settings_audit'
 TRG = 'org_ai_connection_notice_on_change'
@@ -165,9 +166,10 @@ MISSING = f"""  -- changes that still have no notice although their brokerage ha
                   WHERE m.organization_id = a.organization_id AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin')
                     AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
 """
+CLEAR_SKIP = ', changed_by_email = NULL, changed_by_name = NULL'
 DELETED = f"""  -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
   UPDATE {T} n
-     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL   /*DELETED:skip*/
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL{CLEAR_SKIP}   /*DELETED:skip*/
    WHERE n.id IN (SELECT x.id FROM {T} x
                    WHERE x.status = 'due'
                      AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
@@ -226,6 +228,11 @@ FN['org_ai_connection_notice_gave_up_ack'] = ("CREATE OR REPLACE FUNCTION public
     + "  IF p_ids IS NULL OR cardinality(p_ids) > 500 THEN   /*ACK:cap*/\n"
       "    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'org_ai_connection_notice_gave_up_ack: between 0 and 500 ids';\n  END IF;\n"
     + _a + "  GET DIAGNOSTICS v_n = ROW_COUNT;\n  RETURN v_n;\nEND\n$fn$;\n" + grants(SIGS['org_ai_connection_notice_gave_up_ack'], 'service_role'))
+# the copy of who made the change goes when the notice is finished: sent, skipped, or given up and acknowledged
+CLEAR_DONE = ''.join(f"         {c} = CASE WHEN p_status IN ('sent', 'queued', 'skipped') THEN NULL ELSE n.{c} END,   /*COPY:done*/\n" for c in ('changed_by_email', 'changed_by_name'))
+FN['org_ai_connection_notice_done'] = edit(FN['org_ai_connection_notice_done'], "         lease_until = NULL,\n", "         lease_until = NULL,\n" + CLEAR_DONE)
+CLEAR_ACK = ', changed_by_email = NULL, changed_by_name = NULL   /*COPY:acked*/'
+FN['org_ai_connection_notice_gave_up_ack'] = edit(FN['org_ai_connection_notice_gave_up_ack'], 'SET alerted_at = now()\n', 'SET alerted_at = now()' + CLEAR_ACK + '\n')
 assert list(FN) == list(SIGS)
 assert not any('cloud_computer_move' in s or 'moved_at' in s for s in FN.values())
 
@@ -248,7 +255,8 @@ READS = [('the history table carries who, when, before and after', cols_ok(AUD, 
          ('the member columns', cols_ok('public.organization_members', [('organization_id', UUID), ('user_id', UUID), ('role', ''), ('license_status', '')])),
          ('the name columns', cols_ok('public.users', [('id', UUID), ('display_name', ''), ('first_name', ''), ('last_name', '')])),
          ('the account columns', cols_ok('auth.users', [('id', UUID), ('email', '')]))]
-PRE_TERMS = ([(f'ledger {P1V} present', f"EXISTS (SELECT 1 FROM {LEDGER} m WHERE m.version = '{P1V}')"),
+PRE_TERMS = ([(f'ledger {v} present', f"EXISTS (SELECT 1 FROM {LEDGER} m WHERE m.version = '{v}')") for v in (P1V, P2V)]
+             + [
               (f'ledger has nothing at or above {V}', f"NOT EXISTS (SELECT 1 FROM {LEDGER} m WHERE m.version >= '{V}')")]
              + READS + [(f'{s} as read', body_ok(s, w)) for s, w in DEPS.items()]
              + [('no notice table yet', f"pg_catalog.to_regclass('{T}') IS NULL"),
@@ -257,6 +265,8 @@ PRE_TERMS = ([(f'ledger {P1V} present', f"EXISTS (SELECT 1 FROM {LEDGER} m WHERE
                 ('no trigger on the history table', f"NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('{AUD}') AND NOT t.tgisinternal)")])
 
 
+GRANTS = lambda acl, owner: ("(SELECT coalesce(string_agg(g.x, ',' ORDER BY g.x COLLATE \"C\"), '') FROM (SELECT (CASE WHEN z.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(z.grantee)::text END)"
+                             f" || ':' || z.privilege_type AS x FROM pg_catalog.aclexplode({acl}) z WHERE z.grantee <> {owner}) g)")
 CONFIG_MD5 = {fn: md5(','.join(sorted(c))) for fn, c in CONFIG.items()}
 
 
@@ -314,7 +324,7 @@ MIGRATION = f"""-- =============================================================
 --   brokerages (each one's oldest due notice first) and also answers the new value, the brokerage's name and who made the change; besides the
 --   notices, how many it had to queue itself and how many changes still have none.
 -- Who made the change (account e-mail and name) is copied into the row when it is queued; later edits do not change it. Null when that
---   account no longer existed. A notice whose recipient's account was deleted is skipped ('account_deleted').
+--   account no longer existed. Cleared when the notice is finished: sent, skipped, or given up and acknowledged. A notice whose recipient's account was deleted is skipped ('account_deleted').
 -- New, no API role: _org_ai_connection_notice_queue, _org_ai_connection_notice_on_change.
 -- Locks: lock_timeout 3s; SHARE ROW EXCLUSIVE on org_ai_connection_settings_audit until commit (changes of the switch wait). auth.users: no
 --   foreign key and no lock that makes a sign-in wait.

@@ -4,7 +4,7 @@
 `migration.py` (texts) and `harness.py` (calls, mutations). Do not hand-edit them. Phase 1 is `../backlog-4297/`.
 
 **No PostgreSQL has parsed any of these files.** Offline, `gen.py selftest` runs the recipients statement and the claim's choice of
-rows as they are written through SQLite (`model.py`), with 20 of the 43 mutations. The other 23, and everything about the trigger, the
+rows as they are written through SQLite (`model.py`), with 24 of the 48 mutations. The other 24, and everything about the trigger, the
 grants, the leases and the rollback, are decided only on the database.
 
 ## What it adds
@@ -22,8 +22,9 @@ No existing function is replaced. The sender is `broker-portal/lib/aiApps/switch
   included. The address is looked up when the e-mail is sent. An admin added later gets none; one removed before the send still gets it.
 - **Who made the change is copied into the row when it is queued**: the account e-mail (`auth.users`) and the name (`users`: display name, else
   first and last name, 200 characters). For a row queued by a later claim (below) that is the identity at that time, not at the time of the
-  change. A later rename, a new address or a deleted account does not change a waiting notice. The copy goes
-  with the row: 30 days after the change, or 90 for a given-up row whose alert was acknowledged.
+  change. A later rename, a new address or a deleted account does not change a waiting notice. The copy is
+  cleared when the notice is finished: sent, skipped, or given up and its alert acknowledged. The row itself goes 30 days after the change, or 90
+  for a given-up row.
 - **The claim takes turns between brokerages**: each one's oldest due notice first, then each one's second. Many changes in one brokerage
   delay only its own notices. None is dropped or merged. The answer and the backstop use the same order.
 - **A change is a change of the value.** Never set means on. Setting the value already in force writes a history row and sends nothing.
@@ -48,16 +49,38 @@ No existing function is replaced. The sender is `broker-portal/lib/aiApps/switch
 | 4 | `harness-4297n-controls-3.sql` | clean, 5 mutations (the e-mail job) |
 | 5 | `harness-4297n-controls-4.sql` | clean, 6 mutations (turns between brokerages, who made the change) |
 | 6 | `harness-4297n-controls-5.sql` | clean, 11 mutations (callers, grants, rollback) |
-| 7 | `harness-4297n-controls-6.sql` | clean, 5 mutations (gaps, deleted accounts) |
+| 7 | `harness-4297n-controls-6.sql` | clean, 10 mutations (gaps, deleted accounts, the copy, the ledger rule) |
 
-Hosted test database only, with 20270101100000 applied and nothing at or above 20270109100000 (the fixture refuses otherwise); 20270105100000
-may be applied or not. Each is one call that ends in `RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means
-something was committed: stop. Limits: statement 25 s, transaction 30 s, lock wait 3 s; no unit starts after 20 s.
+Hosted test database only, with 20270101100000 and 20270105100000 applied and nothing at or above 20270109100000. Each is one call that ends in
+`RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: HTTP 400 is expected, HTTP 200 means something was committed: stop. Limits: statement 25 s,
+transaction 30 s, lock wait 3 s; no unit starts after 20 s.
 
-1. `gen.py check`, then `gen.py sends` for the md5 of every file. Send the pre-check: when its `changes_last_7_days` is not 0, stop: older
-   notices would take places in the claims the checks count.
-2. Send s0, save the answer; `gen.py judge answers.txt s0` must say OK. If 12 times its slowest unit is over 18 s, stop.
-3. Send c1 to c6 one at a time into the same file; `gen.py judge answers.txt` must exit 0.
+1. `gen.py check`, then `gen.py sends` for the md5 of every file.
+2. Send the pre-check. **Stop rule: send nothing more unless it says `ok` and `changes_last_7_days` is 0.** Two checks count the whole
+   database. The calls refuse too: a change of the last 7 days ends them with `FIXTURE no change of the switch ... failed`.
+3. Send s0, save the answer; `gen.py judge answers.txt s0` must say OK. If 12 times its slowest unit (`unit_ms`) is over 18 s, stop.
+4. Send c1 into the same file. Read `unit_ms` again: if 12 times c1's slowest unit is over 18 s, stop before c5 and c6 and split them.
+5. Send c2 to c6 one at a time; `gen.py judge answers.txt` must exit 0.
+
+### How to see that a mutation was in place
+
+Each unit answers what it ran on, read from the catalogue after the mutation and before the checks:
+
+- `units.<unit>.live`: per function the md5 of its body, its settings (md5), owner and mode, and grants; `table grants`; `triggers`;
+  `migration text` and `rollback text`, the md5 of the texts the unit ran.
+- `units.<unit>.differs`: the keys of `live` that are not as in the clean unit of the same call. For a mutation it must name exactly what the
+  mutation changes, for instance `["body org_ai_connection_notice_claim"]` or `["table grants"]`. An empty list means the mutation was not there.
+- `units.<unit>.ran_as`: `current_user/auth.role()` for each kind of call the checks make.
+
+The judge prints `differs` with the live values for every mutation, and refuses a unit whose `live` is not exactly the committed state plus the
+generated mutant ("NOT IN EFFECT"), or that ran as another role. `T_applied` only says that the statement ran without an error.
+
+### People the calls remove
+
+One helper, `pg_temp.gone`, deletes one account and its profile from `auth.users` and `public.users`, with triggers off. The person (IT) is one of
+13 the call's fixture inserted in the same transaction, which the final RAISE undoes. It refuses, and removes nothing, unless the id is in the list
+that INSERT returned (`t_made`), its address is one of this call's invented ones, and each DELETE finds exactly one row. A check asks it to remove an id
+that is not a person of the call and wants the refusal.
 
 **Not exercised by the kit: a real lock wait.** It needs two sessions. The kit and the post-check only pin that the trigger function carries
 `lock_timeout=1s`; that the wait then ends as a caught error, and the change stays, is read from PostgreSQL's rules, not shown.
@@ -71,12 +94,13 @@ something was committed: stop. Limits: statement 25 s, transaction 30 s, lock wa
   do deletions of a brokerage or a person (their foreign keys write that table).
 - `org_ai_connection_notices`: ACCESS EXCLUSIVE in the rollback; the e-mail job waits. A wait of ours ends after 3 s and nothing changes.
 - Written by the calls and undone: auth.users, users, organizations, organization_plans, organization_members, org_ai_connection_settings,
-  org_ai_connection_settings_audit, org_ai_connection_notices, supabase_migrations.schema_migrations (a DELETE of 0 rows).
+  org_ai_connection_settings_audit, org_ai_connection_notices, supabase_migrations.schema_migrations (one DELETE of the 20270105100000 row, undone at
+  once: the pre-check must refuse without it; the rollback's DELETE finds 0 rows).
 
 ## Apply
 
-1. After 20270105100000 and every other lower version: its pre-check refuses while a later version is in the ledger, and until it is applied "AI apps have stopped
-   working" is not true.
+1. After 20270105100000 (this pre-check requires it: before it "AI apps have stopped working" is not true) and after every other lower version
+   (their pre-checks refuse while a later one is in the ledger).
 2. `precheck-20270109100000.sql`: one row, `ok`; it raises when a term is red. `changes_last_7_days` in its answer is the number of
    earlier changes the first claim will send e-mails about.
 3. `apply-20270109100000.sql` as one call, then `postcheck-20270109100000.sql`: one row, `ok`.

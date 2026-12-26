@@ -102,6 +102,19 @@ def static_problems(files):
     return bad
 
 
+def in_effect(u, got):
+    """what was really in place while the unit ran: exactly the committed state, plus exactly what the mutation changes"""
+    want, live, ran = H.EXPECT[u], got.get('live'), got.get('ran_as')
+    if not isinstance(live, dict):
+        return [f'does not say what was in place (live is {str(live)[:80]})']
+    out = [f'NOT IN EFFECT: {k} is {str(live.get(k))[:80]!r}, must be {v!r}' for k, v in want.items() if live.get(k) != v] + [f'live names {k}, which nothing expects' for k in live if k not in want]
+    if u != 'clean' and got.get('differs') != sorted(H.changes(u)):
+        out.append(f"differs from the clean unit in {got.get('differs')}, must be {sorted(H.changes(u))}")
+    if ran != H.RAN_AS:
+        out.append(f'ran as {ran}, must be {H.RAN_AS}')
+    return out
+
+
 def judge(text, only=None):
     bad, calls, lines = [], {}, []
     text = H.P1.unwrap(text)
@@ -119,6 +132,9 @@ def judge(text, only=None):
         if meta['call'] in calls:
             bad.append(f"{meta['call']}: answered twice")
         calls[meta['call']] = a['units']
+        for u, got in a['units'].items():
+            if isinstance(got, dict) and u != 'clean':
+                lines.append(f"{meta['call']} {u}: differs {json.dumps(got.get('differs'))} " + ' '.join(str((got.get('live') or {}).get(k))[:40] for k in got.get('differs') or []))
         lines.append(f"{meta['call']}: total_s {meta.get('total_s')}; unit_ms {json.dumps(meta.get('unit_ms'))}")
     for call in [only] if only else H.CALLS:
         if call not in calls:
@@ -128,7 +144,9 @@ def judge(text, only=None):
             got = calls[call].get(u)
             if not isinstance(got, dict):
                 bad.append(f'{call} {u}: {str(got)[:300]}')
-            elif u == 'clean':
+                continue
+            bad += [f'{call} {u}: {x}' for x in in_effect(u, got)]
+            if u == 'clean':
                 bad += [f'{call} clean: {c} {str(got.get(c, "missing"))[:300]}' for c in H.CHECKS if got.get(c) != 'PASS']
             else:
                 if isinstance(H.MUT[u][0], str) and got.get('T_applied') != 'PASS':
@@ -171,20 +189,25 @@ def selftest(green_ok):
     say(got == ['admin/active', 'it_admin/active'], f'offline, 4 roles x 6 statuses: a notice goes to {got}')
     say(counted == ['0>1', '1>0', 'None>0'], f'offline, 6 before/after pairs: counted as a change {counted} (None: never set, which is on)')
     say(model.identities(M.FN[Q]), 'offline, who made the change: display name, first and last name, none, 200 characters, no account')
+    k = model.copies(M.FN)
+    say(all(k.values()), f'offline, the copy of who made the change, per way a notice ends: {k}')
     f = model.fair(M.FN[C])
     g = model.gaps(M.FN[C])
     say(all(g.values()), f'offline, changes without notices (9 cases) and deleted accounts (5 rows): {g}')
     say(all(f.values()), f'offline, the claim with 200 due rows of one brokerage before 1 of another: {f}')
     for u, (what, red) in H.MUT.items():
-        text = what if isinstance(what, str) else what['rb']
-        ref = (M.MIGRATION if isinstance(what, str) else M.ROLLBACK).split('\n')
+        text = what if isinstance(what, str) else next(iter(what.values()))
+        ref = (M.ROLLBACK if 'rb' in what else M.MIGRATION).split('\n')
         diff = [l for l in text.split('\n') if l.strip() and l not in ref]
         whole = M.stmt_of(M.MIGRATION, re.search(r'public\.(\w+)\(', text).group(1)) if text.startswith('CREATE OR') else ''
-        gone = [l for l in whole.split('\n') if l not in text.split('\n')]
+        gone = [l for l in (M.MIGRATION if 'mig' in what and not isinstance(what, str) else whole).split('\n') if l not in text.split('\n')]
         say(bool(diff or gone), f'MUTATION APPLIED {u}: ' + (f'+ {diff[0].strip()[:130]}' if diff else f'- {gone[0].strip()[:130]}' if gone else 'NOTHING CHANGED'))
         queued = text.startswith(f'CREATE OR REPLACE FUNCTION public.{Q}(')
         claim = {'M_oldest_first': model.fair, 'M_one_per_brokerage': model.fair, 'M_sent_again': model.fair, 'M_gap_hidden': model.gaps, 'M_gap_every_call': model.gaps,
                  'M_deleted_handed_out': model.gaps, 'M_deleted_alerted': model.gaps}.get(u)
+        if u.startswith('M_copy_'):
+            fn = re.search(r'public\.(\w+)\(', what).group(1)
+            claim = lambda t, fn=fn: model.copies({**M.FN, fn: t})
         if not queued and claim is None:
             db.append(u)
             continue
@@ -201,17 +224,25 @@ def selftest(green_ok):
     H.BODY = M.edit(body, 'c := pg_temp.mine(pg_temp.claim(20));', 'c := pg_temp.claim(20);')
     say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that reads the raw answer as an array')
     H.BODY = body
-    good = {c: {'clean': {x: 'PASS' for x in H.CHECKS}, **{u: {'T_applied': 'PASS', **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.CHECKS}} for u in us}} for c, us in H.CALLS.items()}
+    state = lambda u: {'live': H.EXPECT[u], 'ran_as': H.RAN_AS, **({} if u == 'clean' else {'differs': sorted(H.changes(u))})}
+    good = {c: {'clean': {**state('clean'), **{x: 'PASS' for x in H.CHECKS}}, **{u: {'T_applied': 'PASS', **state(u), **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.CHECKS}} for u in us}} for c, us in H.CALLS.items()}
     wrap = lambda calls, **k: ''.join(json.dumps({'message': f'ERROR: P0001: {H.MARK} ' + json.dumps({'meta': {'call': c, 'migration_md5': M.MIG_MD5, 'rollback_md5': md5(M.ROLLBACK), **k}, 'units': u}) + '\nCONTEXT: x'}) + '\nHTTP 400\n' for c, u in calls.items())
     alter = lambda c, u, x, v: {**good, c: {**good[c], u: {**good[c][u], x: v} if x else v}}
     first = H.CALLS['c1'][0]
     for what, text, only, want in [
             ('a good answer', wrap(good), None, False), ('s0 alone as s0', wrap({'s0': good['s0']}), 's0', False), ('s0 alone as all', wrap({'s0': good['s0']}), None, True), ('other files', wrap(good, migration_md5='0'), None, True),
             ('a clean check red', wrap(alter('c2', 'clean', 'C_leased', 'FAIL: x')), None, True), ('a clean check missing', wrap(alter('c2', 'clean', 'C_leased', None)), None, True),
-            ('a mutation that stays green', wrap(alter('c1', first, None, {'T_applied': 'PASS', **{x: 'PASS' for x in H.CHECKS}})), None, not green_ok),
+            ('a mutation that stays green', wrap(alter('c1', first, None, {'T_applied': 'PASS', **state(first), **{x: 'PASS' for x in H.CHECKS}})), None, not green_ok),
+            ('a role that is not the one a check needs', wrap(alter('c5', 'clean', 'ran_as', {**H.RAN_AS, 'job': 'postgres/service_role'})), None, True), ('a unit that does not say what was in place', wrap(alter('c1', first, 'live', None)), None, True),
             ('a mutation that did not apply', wrap(alter('c1', first, 'T_applied', 'FAIL: x')), None, True), ('a unit not run', wrap(alter('c3', H.CALLS['c3'][-1], None, 'NOT RUN: 20 s used')), None, True),
             ('a call twice', wrap(good) + wrap({'s0': good['s0']}), None, True), ('a committed call', wrap(good) + 'HTTP 200\n', None, True), ('no answer', 'HTTP 400', None, True)]:
         say(bool(judge(text, only)[0]) == want, f'judge: {what}')
+    # a mutation that silently does not apply: every check answers as if it had, but the committed state was in place
+    silent = {**state('clean'), 'differs': []}
+    missed = [f'{c} {u}' for c, us in H.CALLS.items() for u in us if not any('NOT IN EFFECT' in b for b in judge(wrap({**good, c: {**good[c], u: {**good[c][u], **silent}}}))[0])]
+    say(not missed, f'judge: a mutation that silently did not apply is refused, for each of {sum(map(len, H.CALLS.values()))} mutation units {missed}')
+    other = [f'{c} {u}' for c, us in H.CALLS.items() for u in us for k in H.changes(u) if not judge(wrap({**good, c: {**good[c], u: {**good[c][u], 'live': {**H.EXPECT[u], k: 'another'}}}}))[0]]
+    say(not other, f'judge: another mutant than the generated one in place is refused {other}')
     print(f'checks per unit: {len(H.CHECKS)}; mutations: {len(H.MUT)}; calls: {len(H.CALLS)}\nselftest: ' + ('OK' if not wrong else f'{wrong} wrong'))
     return 1 if wrong else 0
 

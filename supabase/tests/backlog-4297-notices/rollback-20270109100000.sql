@@ -12,10 +12,10 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._org_ai_connection_notice_queue(uuid)', '31f366c2136c6c94fac028f0ecc1b1bd'),
       ('public._org_ai_connection_notice_on_change()', 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
-      ('public.org_ai_connection_notice_claim(integer)', '899c7c40b0630f86bbf88ead6736bf4f'),
-      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', '00089a7a738275b2826979f6e023ec7c'),
+      ('public.org_ai_connection_notice_claim(integer)', '25544c38bed7cad9e1635e429016bad8'),
+      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', 'cbeb30cc8a095c0217988720a0dcb40e'),
       ('public.org_ai_connection_notice_gave_up_list()', '904e7a6bebaa53cde88ac0073a0d4876'),
-      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', '739ead95b99ecd52bd19c5c1d457c031')) x(fn, want) LOOP
+      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', 'd534b729cce3f64144f7e34e191b6f43')) x(fn, want) LOOP
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
     IF v IS DISTINCT FROM r.want THEN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);

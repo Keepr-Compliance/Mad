@@ -2,6 +2,7 @@
 -- One SELECT, writes nothing. All terms hold: one row, answer 'ok'. Otherwise it RAISES 22P02 with the red terms in the text.
 WITH term(k, ok) AS (VALUES
     ('ledger 20270101100000 present', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000')),
+    ('ledger 20270105100000 present', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270105100000')),
     ('ledger has nothing at or above 20270109100000', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '20270109100000')),
     ('the history table carries who, when, before and after', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('organization_id', 'uuid'), ('changed_by', 'uuid'), ('enabled_before', 'boolean'), ('enabled_after', 'boolean'), ('changed_at', 'timestamp with time zone')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
     ('the member columns', NOT EXISTS (SELECT 1 FROM (VALUES ('organization_id', 'uuid'), ('user_id', 'uuid'), ('role', ''), ('license_status', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.organization_members') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),

@@ -26,7 +26,7 @@ def helper(name):
     return m.group(0)
 
 
-HELPERS = ("CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\n"
+HELPERS = ("CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\nCREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;\n"
            + ''.join(helper(n) for n in ('f', 's', 'put', 'j', 'pass', 'claims', 'api_claims', 'call_as', 'as_user', 'run', 'fx_check', 'ms', 'setc')) + r"""
 -- a function of the e-mail job, called as the service role
 CREATE FUNCTION pg_temp.job(q text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ SELECT pg_temp.j(pg_temp.call_as(NULL, 'SELECT to_jsonb(' || q || ')', 'service_role')) $h$;
@@ -70,13 +70,27 @@ BEGIN
   END IF;
   SET LOCAL session_replication_role = origin;
 END $h$;
--- u's account and profile are gone (triggers off: nothing else is removed)
-CREATE FUNCTION pg_temp.gone(u text) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
+-- u's account and profile are gone (triggers off: nothing else is removed). Refuses, and removes nothing, unless this call's own fixture inserted
+-- that account (t_made) and its address is one of this call's invented ones, and unless each DELETE finds exactly one row
+CREATE FUNCTION pg_temp.gone(u text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE cnt integer; res text := 'ok';
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_temp.t_made w JOIN auth.users acc ON acc.id = w.id WHERE w.id = pg_temp.f(u) AND acc.email LIKE 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-%@example.test') THEN
+    RETURN 'REFUSED: not a person of this call';
+  END IF;
   SET LOCAL session_replication_role = replica;
-  DELETE FROM public.users WHERE id = pg_temp.f(u);
-  DELETE FROM auth.users WHERE id = pg_temp.f(u);
+  BEGIN
+    DELETE FROM public.users WHERE id = pg_temp.f(u);
+    GET DIAGNOSTICS cnt = ROW_COUNT;
+    IF cnt <> 1 THEN RAISE EXCEPTION 'REFUSED: % profiles', cnt; END IF;
+    DELETE FROM auth.users WHERE id = pg_temp.f(u);
+    GET DIAGNOSTICS cnt = ROW_COUNT;
+    IF cnt <> 1 THEN RAISE EXCEPTION 'REFUSED: % accounts', cnt; END IF;
+  EXCEPTION WHEN OTHERS THEN
+    res := left(SQLERRM, 200);
+  END;
   SET LOCAL session_replication_role = origin;
+  RETURN res;
 END $h$;
 -- an object's keys, sorted; NULL for anything else (jsonb_object_keys raises on a scalar)
 CREATE FUNCTION pg_temp.keys(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
@@ -84,6 +98,38 @@ CREATE FUNCTION pg_temp.keys(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
 $h$;
 -- the account address the fixture gave u
 CREATE FUNCTION pg_temp.addr(u text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test' $h$;
+-- what is in place now: body, settings, owner and mode, grants of each function; the table's grants; the history table's triggers; the texts
+-- this unit runs. The judge compares it with what the unit must have
+CREATE FUNCTION pg_temp.live(mig text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE fn record; res jsonb := '{}';
+BEGIN
+  FOR fn IN SELECT p.proname::text AS name, md5(p.prosrc) AS body, (SELECT md5(string_agg(z, ',' ORDER BY z COLLATE "C")) FROM unnest(p.proconfig) z) AS config,
+                   pg_catalog.pg_get_userbyid(p.proowner)::text || CASE WHEN p.prosecdef THEN ' definer' ELSE ' invoker' END AS mode,
+                   """ + M.GRANTS("coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))", 'p.proowner') + r""" AS acl
+              FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (""" + ', '.join(lit(f) for f in FN) + r""") LOOP
+    res := res || jsonb_build_object('body ' || fn.name, fn.body, 'settings ' || fn.name, fn.config, 'mode ' || fn.name, fn.mode, 'grants ' || fn.name, fn.acl);
+  END LOOP;
+  RETURN res || jsonb_build_object(
+    'table grants', (SELECT """ + M.GRANTS("coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))", 'c.relowner') + " FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('" + T + r"""')),
+    'triggers', (SELECT coalesce(string_agg(tg.tgname::text, ',' ORDER BY tg.tgname::text COLLATE "C"), '') FROM pg_catalog.pg_trigger tg WHERE tg.tgrelid = pg_catalog.to_regclass('""" + AUD + r"""') AND NOT tg.tgisinternal),
+    'migration text', md5(array_to_string(mig, E'\n')), 'rollback text', md5(array_to_string(rb, E'\n')));
+END $h$;
+-- the keys whose value differs
+CREATE FUNCTION pg_temp.differs(a jsonb, b jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT coalesce(jsonb_agg(y.key ORDER BY y.key COLLATE "C"), '[]')
+    FROM (SELECT x.key FROM jsonb_each(CASE WHEN jsonb_typeof(a) = 'object' THEN a ELSE '{}' END) x UNION SELECT x.key FROM jsonb_each(CASE WHEN jsonb_typeof(b) = 'object' THEN b ELSE '{}' END) x) y
+   WHERE a -> y.key IS DISTINCT FROM b -> y.key
+$h$;
+-- the database role and the request's role each kind of call runs as: current_user/auth.role()
+CREATE FUNCTION pg_temp.ran_as() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE q text := 'SELECT to_jsonb(current_user::text || ''/'' || coalesce(auth.role(), ''-''))'; res jsonb;
+BEGIN
+  res := jsonb_build_object('switch and closed', pg_temp.as_user('AD', q), 'job', pg_temp.j(pg_temp.call_as(NULL, q, 'service_role')), 'closed anon', pg_temp.j(pg_temp.call_as(pg_temp.f('AD'), q, 'anon')));
+  PERFORM pg_temp.api_claims(pg_temp.f('AD'), 'authenticated');
+  res := res || jsonb_build_object('caller check', current_user::text || '/' || coalesce(auth.role(), '-'));
+  PERFORM pg_temp.claims(NULL);
+  RETURN res;
+END $h$;
 -- the statements with acknowledgement ack, then everything undone: what they answered
 CREATE FUNCTION pg_temp.run_undo(stmts text[], ack text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE t text;
@@ -117,9 +163,12 @@ BEGIN
   PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest({arr(PEOPLE + ORGS)}) x;
   -- DIRECT (GoTrue and the billing flows write these): users, organizations, members, plans
   SET LOCAL session_replication_role = replica;
+  WITH made AS (
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   SELECT pg_temp.f(u), 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test', 'authenticated', 'authenticated',
-         '00000000-0000-0000-0000-000000000000', '{{"provider":"email"}}', '{{}}', now(), now() FROM unnest({arr(PEOPLE)}) u;
+         '00000000-0000-0000-0000-000000000000', '{{"provider":"email"}}', '{{}}', now(), now() FROM unnest({arr(PEOPLE)}) u
+  RETURNING id)
+  INSERT INTO pg_temp.t_made (id) SELECT made.id FROM made;
   INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
   SELECT pg_temp.f(u), 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '-profile@example.test', 'email', pg_temp.s(u), 'Fixture 4297 ' || u
     FROM unnest({arr(PEOPLE)}) u ON CONFLICT (id) DO NOTHING;
@@ -133,8 +182,11 @@ BEGIN
   SELECT gen_random_uuid(), pg_temp.f(m.o), pg_temp.f(m.u), m.r, m.s, CASE WHEN m.u IS NULL THEN 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-invited@example.test' END, now() - interval '10 days'
     FROM (VALUES {', '.join('(' + ', '.join('NULL' if x is None else lit(x) for x in m) + ')' for m in MEMBERS)}) m(o, u, r, s);
   SET LOCAL session_replication_role = origin;
-  PERFORM pg_temp.fx_check('{M.P1V} is applied', EXISTS (SELECT 1 FROM {M.LEDGER} m WHERE m.version = '{M.P1V}'), NULL);
+  PERFORM pg_temp.fx_check('{M.P1V} and {M.P2V} are applied', (SELECT count(*) = 2 FROM {M.LEDGER} m WHERE m.version IN ('{M.P1V}', '{M.P2V}')), NULL);
   PERFORM pg_temp.fx_check('{V} is not', NOT EXISTS (SELECT 1 FROM {M.LEDGER} m WHERE m.version >= '{V}'), NULL);
+  PERFORM pg_temp.fx_check('no change of the switch in the last 7 days (changes_last_7_days of the pre-check is not 0: stop)',
+    NOT EXISTS (SELECT 1 FROM {AUD} a WHERE {M.WINDOW} AND {M.CHANGED}), NULL);
+  PERFORM pg_temp.fx_check('the plan lets both brokerages turn the switch off', public._org_feature_allowed(pg_temp.f('OT'), 'ai_connections_switch') AND public._org_feature_allowed(pg_temp.f('OX'), 'ai_connections_switch'), NULL);
 END
 $fx$;
 """
@@ -144,9 +196,12 @@ ck = lambda name, cond, detail: f"  res := res || jsonb_build_object('{name}', p
 ROLES = ('anon', 'authenticated', 'service_role')
 _calls = [f"public.{n}" for n in ("org_ai_connection_notice_claim(1)", "org_ai_connection_notice_done(gen_random_uuid(), 1, ''sent'', NULL)",
                                   "org_ai_connection_notice_gave_up_list()", "org_ai_connection_notice_gave_up_ack(ARRAY[]::uuid[])")]
+NO_05 = f"DELETE FROM {M.LEDGER} WHERE version = '{M.P2V}'"
 BODY = (
-    "  t := pg_temp.run(mig);\n" + ck('C_applies', "t = 'ok'", 't') + "  IF t <> 'ok' THEN RETURN res; END IF;\n"
+    ck('C_needs_enforcement', f"pg_temp.run_undo({arr([NO_05])} || mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%ledger {M.P2V} present%'", f"'applied without {M.P2V}'")
+    + "  t := pg_temp.run(mig);\n" + ck('C_applies', "t = 'ok'", 't') + "  IF t <> 'ok' THEN RETURN res; END IF;\n"
     "  IF extra IS NOT NULL THEN t := pg_temp.run(extra); res := res || jsonb_build_object('T_applied', pg_temp.pass(t = 'ok', t)); IF t <> 'ok' THEN RETURN res; END IF; END IF;\n"
+    "  res := res || jsonb_build_object('live', pg_temp.live(mig, rb), 'ran_as', pg_temp.ran_as());\n"
     "  PERFORM pg_temp.claim(0);\n"
     + ck('C_lock_limit', f"(SELECT p.proconfig @> ARRAY['lock_timeout=1s'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{M.SIGS['_org_ai_connection_notice_on_change']}'))", "'the trigger function has no lock limit'")
     # one change, never set before -> off
@@ -171,6 +226,8 @@ BODY = (
     + "  i1 := b -> 0 ->> 'id'; i2 := b -> 1 ->> 'id';\n"
     "  a := pg_temp.done(i1, 1, 'sent', NULL); c := pg_temp.done(i2, 1, 'due', 'send_failed');\n"
     + ck('C_done_answers', "a = 'true' AND c = 'true'", 'a::text || c::text')
+    + ck('C_copy_kept', "(SELECT n.changed_by_email IS NOT NULL AND n.changed_by_name IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid)", "'cleared although it is sent again'")
+    + ck('C_copy_cleared_sent', "(SELECT n.status = 'sent' AND n.changed_by_email IS NULL AND n.changed_by_name IS NULL FROM public.org_ai_connection_notices n WHERE n.id = i1::uuid)", "'the copy outlives the send'")
     + ck('C_retry_waits', "pg_temp.mine(pg_temp.claim(50)) = '[]'", "'a failed send is due at once'")
     + "  PERFORM pg_temp.due_now();\n  UPDATE public.org_ai_connection_notices SET lease_until = now() - interval '1 minute' WHERE id = i2::uuid;\n"
     "  c := pg_temp.mine(pg_temp.claim(50));\n"
@@ -178,12 +235,15 @@ BODY = (
     + ck('C_sent_never_again', "NOT EXISTS (SELECT 1 FROM jsonb_array_elements(c) x WHERE x ->> 'id' = i1) AND (SELECT n.status = 'sent' AND n.sent_at IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i1::uuid)", 'c::text')
     + ck('C_late_done_ignored', "pg_temp.done(i2, 1, 'sent', NULL) = 'false' AND pg_temp.done(i2, 2, 'sent', NULL) = 'true'", "'an older attempt was accepted'")
     # given up, alerted
-    + "  UPDATE public.org_ai_connection_notices SET first_attempt_at = now() - interval '25 hours', attempts = 8, lease_until = NULL, status = 'due' WHERE id = i2::uuid;\n"
+    + "  UPDATE public.org_ai_connection_notices SET first_attempt_at = now() - interval '25 hours', attempts = 8, lease_until = NULL, status = 'due',"
+    " changed_by_email = pg_temp.addr('AD'), changed_by_name = 'Fixture 4297 AD' WHERE id = i2::uuid;\n"
     "  PERFORM pg_temp.claim(0);\n  c := pg_temp.job('public.org_ai_connection_notice_gave_up_list()');\n"
     + ck('C_gave_up_listed', "c @> jsonb_build_array(jsonb_build_object('id', i2, 'code', 'attempts'))", 'c::text')
+    + ck('C_copy_kept_unacked', "(SELECT n.status = 'failed' AND n.changed_by_email IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid)", "'cleared before the alert was acknowledged'")
     + "  c := pg_temp.job(format('public.org_ai_connection_notice_gave_up_ack(ARRAY[%L, %L]::uuid[])', i1, i2));\n"
     + ck('C_gave_up_acked', "c = '1' AND (SELECT n.alerted_at IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid)"
          " AND (SELECT n.alerted_at IS NULL FROM public.org_ai_connection_notices n WHERE n.id = i1::uuid)", 'c::text')
+    + ck('C_copy_cleared_acked', "(SELECT n.changed_by_email IS NULL AND n.changed_by_name IS NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid)", "'the copy outlives the alert'")
     # the next change, right away
     + "  a := pg_temp.setc('IT', 'OT', true);\n" + ck('C_two_changes_two_sets', f"a ->> 'ok' = 'true' AND pg_temp.who('OT') = '{who(WANT, 2)}'", "pg_temp.who('OT')")
     + "  c := pg_temp.mine(pg_temp.claim(50));\n" + ck('C_on_says', "(SELECT count(*) = 3 AND bool_and(x ->> 'enabled' = 'true' AND x #>> '{changed_by,name}' = 'Fixture 4297 IT') FROM jsonb_array_elements(c) x WHERE x ->> 'enabled' = 'true')", 'c::text')
@@ -212,9 +272,11 @@ BODY = (
     + "  cnt := jsonb_array_length(c);\n  FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;\n"
     + ck('C_fair_drops_none', "cnt = 202", 'cnt::text')
     # the changer's own account is deleted before the send: that notice is skipped, the others still name the person
-    + "  a := pg_temp.setc('IT', 'OT', false);\n  PERFORM pg_temp.gone('IT');\n  c := pg_temp.mine(pg_temp.claim(50));\n"
+    + "  a := pg_temp.setc('IT', 'OT', false);\n  t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');\n  c := pg_temp.mine(pg_temp.claim(50));\n"
     + ck('C_deleted_skipped', "(SELECT string_agg(z.k, ',' ORDER BY z.k) FROM jsonb_array_elements(c) x JOIN pg_temp.t_fx z ON z.v = (x ->> 'user_id')::uuid) = 'A2,AD'"
          f" AND (SELECT count(*) = 1 FROM {T} n WHERE n.user_id = pg_temp.f('IT') AND n.status = 'skipped' AND n.last_error = 'account_deleted' AND n.attempts = 0)", 'c::text')
+    + ck('C_gone_only_ours', "t = 'ok / REFUSED: not a person of this call'", 't')
+    + ck('C_copy_cleared_skipped', "(SELECT count(*) = 1 AND bool_and(n.changed_by_email IS NULL AND n.changed_by_name IS NULL) FROM public.org_ai_connection_notices n WHERE n.user_id = pg_temp.f('IT') AND n.last_error = 'account_deleted')", "'the copy outlives the skip'")
     + ck('C_deleted_changer_named', "(SELECT bool_and(x #>> '{changed_by,name}' = 'Fixture 4297 IT' AND x #>> '{changed_by,email}' = pg_temp.addr('IT')) FROM jsonb_array_elements(c) x)", 'c::text')
     # no API role
     + f"  t := '';\n  FOREACH r IN ARRAY {arr(ROLES)} LOOP\n"
@@ -283,6 +345,11 @@ MUT = {
     'M_gap_late_uncounted': (e(_cl, f'      v_late := v_late + (SELECT count(*) FROM {T} n WHERE n.audit_id = v_audit);   /*GAP:late*/\n', ''), ['C_gap_closed']),
     'M_deleted_handed_out': (e(_cl, M.DELETED, ''), ['C_deleted_skipped']),
     'M_deleted_alerted': (e(_cl, "SET status = 'skipped', last_error = 'account_deleted'", "SET status = 'failed', last_error = 'account_deleted'"), ['C_deleted_skipped']),
+    'M_copy_outlives_send': (e('org_ai_connection_notice_done', M.CLEAR_DONE, ''), ['C_copy_cleared_sent']),
+    'M_copy_cleared_on_retry': (e('org_ai_connection_notice_done', M.CLEAR_DONE, M.CLEAR_DONE.replace("IN ('sent', 'queued', 'skipped')", 'IS NOT NULL')), ['C_copy_kept']),
+    'M_copy_outlives_ack': (e('org_ai_connection_notice_gave_up_ack', M.CLEAR_ACK, ''), ['C_copy_cleared_acked']),
+    'M_copy_outlives_skip': (e(_cl, M.CLEAR_SKIP, ''), ['C_copy_cleared_skipped']),
+    'M_enforcement_not_required': ({'mig': edit(M.MIGRATION, f"    ('ledger {M.P2V} present', EXISTS (SELECT 1 FROM {M.LEDGER} m WHERE m.version = '{M.P2V}')),\n", '')}, ['C_needs_enforcement']),
     # who may call and read
     'M_claim_any_caller': (_noauth(_cl, 'claim'), ['C_job_checks_caller']),
     'M_done_any_caller': (_noauth('org_ai_connection_notice_done', 'done'), ['C_job_checks_caller']),
@@ -299,6 +366,30 @@ MUT = {
 }
 _n = list(MUT)
 _at = lambda a, b: _n[_n.index(a):_n.index(b)]
+# ------------------------------------------------------------------------------------------------ what must be in place in each unit
+_text = lambda t: md5('\n'.join(H1.statements(t)))
+CLEAN_LIVE = {**{f'body {f}': M.FN_MD5[f] for f in FN}, **{f'settings {f}': M.CONFIG_MD5[f] for f in FN}, **{f'mode {f}': 'postgres ' + ('definer' if M.MODES[f][0] else 'invoker') for f in FN},
+              **{f'grants {f}': ','.join(sorted(r + ':EXECUTE' for r in M.MODES[f][1])) for f in FN}, 'table grants': '', 'triggers': TRG, 'migration text': _text(M.MIGRATION), 'rollback text': _text(M.ROLLBACK)}
+RAN_AS = {'switch and closed': 'authenticated/authenticated', 'job': 'service_role/service_role', 'closed anon': 'anon/anon', 'caller check': 'postgres/authenticated'}
+# mutations that are not a function text
+_other = {'M_no_trigger': {'triggers': ''}, 'M_no_lock_limit': {f'settings {_t}': md5('search_path=""')}, 'M_claim_granted': {f'grants {_cl}': 'authenticated:EXECUTE,service_role:EXECUTE'},
+          'M_queue_granted': {f'grants {_q}': 'service_role:EXECUTE'}, 'M_table_writable': {'table grants': 'service_role:INSERT'}, 'M_table_readable': {'table grants': 'authenticated:SELECT'},
+          'M_table_truncate': {'table grants': 'anon:TRUNCATE'}}
+
+
+def changes(u):
+    """what the mutation must have changed: {key: value}"""
+    what = MUT[u][0]
+    if isinstance(what, dict):
+        (part, text), = what.items()
+        return {{'mig': 'migration text', 'rb': 'rollback text'}[part]: _text(text)}
+    m = re.match(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', what)
+    return {f'body {m.group(1)}': md5(M.prosrc(what))} if m else _other[u]
+
+
+for _u in MUT:
+    assert changes(_u) and all(CLEAN_LIVE[k] != v for k, v in changes(_u).items()), _u
+EXPECT = {'clean': CLEAN_LIVE, **{u: {**CLEAN_LIVE, **changes(u)} for u in MUT}}
 CALLS = {'s0': ['M_no_trigger'], 'c1': _at('M_to_every_role', 'M_every_call'), 'c2': _at('M_every_call', 'M_no_trigger') + _at('M_error_stops_change', 'M_no_lease'),
          'c3': _at('M_no_lease', 'M_oldest_first'), 'c4': _at('M_oldest_first', 'M_gap_hidden'), 'c5': _at('M_claim_any_caller', 'M_rb_unsent_ignored') + _n[_n.index('M_rb_unsent_ignored'):],
          'c6': _at('M_gap_hidden', 'M_claim_any_caller')}
@@ -310,16 +401,17 @@ def call_file(call):
     rows, keys = [f"('mig', {stmts(M.MIGRATION)})", f"('rb', {stmts(M.ROLLBACK)})"], {'clean': ('mig', None, 'rb')}
     for u in CALLS[call]:
         what = MUT[u][0]
-        rows.append(f"('{u}', {stmts(what if isinstance(what, str) else what['rb'])})")
-        keys[u] = ('mig', u, 'rb') if isinstance(what, str) else ('mig', None, u)
+        rows.append(f"('{u}', {stmts(what if isinstance(what, str) else next(iter(what.values())))})")
+        keys[u] = ('mig', u, 'rb') if isinstance(what, str) else (u, None, 'rb') if 'mig' in what else ('mig', None, u)
     q = lambda k: 'NULL' if k is None else f"(SELECT x.v FROM pg_temp.t_sql x WHERE x.k = '{k}')"
     unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
             "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
-    main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;", "BEGIN",
+    main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;", "BEGIN",
             f"  meta := jsonb_build_object('call', '{call}', 'migration_md5', '{M.MIG_MD5}', 'rollback_md5', '{md5(M.ROLLBACK)}');"]
     for u in keys:
         main += ["  r := NULL;", "  t0 := clock_timestamp();", f"  IF t0 - now() > interval '{NO_NEW_UNIT_S} seconds' THEN r := to_jsonb('NOT RUN: {NO_NEW_UNIT_S} s used'::text);", "  ELSE", "  BEGIN",
-                 f"    r := pg_temp.unit({', '.join(q(k) for k in keys[u])});", "    RAISE EXCEPTION 'undo-unit';", "  EXCEPTION WHEN OTHERS THEN",
+                 f"    r := pg_temp.unit({', '.join(q(k) for k in keys[u])});",
+                 "    clean := r -> 'live';" if u == 'clean' else "    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));", "    RAISE EXCEPTION 'undo-unit';", "  EXCEPTION WHEN OTHERS THEN",
                  "    IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;", "  END;", "  END IF;",
                  f"  um := um || jsonb_build_object('{u}', pg_temp.ms(t0, clock_timestamp()));", f"  res := res || jsonb_build_object('{u}', r);"]
     main += ["  meta := meta || jsonb_build_object('unit_ms', um, 'total_s', round(pg_temp.ms(now(), clock_timestamp()) / 1000, 3));",

@@ -7,6 +7,7 @@ SET LOCAL transaction_timeout = '30s';
 -- BACKLOG-4297 switch notices, call c2 (send order s0, c1, c2, c3, c4, c5, c6; stop unless s0 is OK). Units: clean, M_every_call, M_never_set_is_unknown, M_first_change_missed, M_off_only, M_one_hour_window, M_error_stops_change, M_no_lock_limit, M_no_backstop.
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
+CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
 CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;
 CREATE FUNCTION pg_temp.s(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT v::text FROM pg_temp.t_fx WHERE t_fx.k = s.k $h$;
 CREATE FUNCTION pg_temp.put(k text, v uuid) RETURNS uuid LANGUAGE sql AS $h$
@@ -114,13 +115,27 @@ BEGIN
   END IF;
   SET LOCAL session_replication_role = origin;
 END $h$;
--- u's account and profile are gone (triggers off: nothing else is removed)
-CREATE FUNCTION pg_temp.gone(u text) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
+-- u's account and profile are gone (triggers off: nothing else is removed). Refuses, and removes nothing, unless this call's own fixture inserted
+-- that account (t_made) and its address is one of this call's invented ones, and unless each DELETE finds exactly one row
+CREATE FUNCTION pg_temp.gone(u text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE cnt integer; res text := 'ok';
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_temp.t_made w JOIN auth.users acc ON acc.id = w.id WHERE w.id = pg_temp.f(u) AND acc.email LIKE 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-%@example.test') THEN
+    RETURN 'REFUSED: not a person of this call';
+  END IF;
   SET LOCAL session_replication_role = replica;
-  DELETE FROM public.users WHERE id = pg_temp.f(u);
-  DELETE FROM auth.users WHERE id = pg_temp.f(u);
+  BEGIN
+    DELETE FROM public.users WHERE id = pg_temp.f(u);
+    GET DIAGNOSTICS cnt = ROW_COUNT;
+    IF cnt <> 1 THEN RAISE EXCEPTION 'REFUSED: % profiles', cnt; END IF;
+    DELETE FROM auth.users WHERE id = pg_temp.f(u);
+    GET DIAGNOSTICS cnt = ROW_COUNT;
+    IF cnt <> 1 THEN RAISE EXCEPTION 'REFUSED: % accounts', cnt; END IF;
+  EXCEPTION WHEN OTHERS THEN
+    res := left(SQLERRM, 200);
+  END;
   SET LOCAL session_replication_role = origin;
+  RETURN res;
 END $h$;
 -- an object's keys, sorted; NULL for anything else (jsonb_object_keys raises on a scalar)
 CREATE FUNCTION pg_temp.keys(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
@@ -128,6 +143,38 @@ CREATE FUNCTION pg_temp.keys(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
 $h$;
 -- the account address the fixture gave u
 CREATE FUNCTION pg_temp.addr(u text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test' $h$;
+-- what is in place now: body, settings, owner and mode, grants of each function; the table's grants; the history table's triggers; the texts
+-- this unit runs. The judge compares it with what the unit must have
+CREATE FUNCTION pg_temp.live(mig text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE fn record; res jsonb := '{}';
+BEGIN
+  FOR fn IN SELECT p.proname::text AS name, md5(p.prosrc) AS body, (SELECT md5(string_agg(z, ',' ORDER BY z COLLATE "C")) FROM unnest(p.proconfig) z) AS config,
+                   pg_catalog.pg_get_userbyid(p.proowner)::text || CASE WHEN p.prosecdef THEN ' definer' ELSE ' invoker' END AS mode,
+                   (SELECT coalesce(string_agg(g.x, ',' ORDER BY g.x COLLATE "C"), '') FROM (SELECT (CASE WHEN z.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(z.grantee)::text END) || ':' || z.privilege_type AS x FROM pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) z WHERE z.grantee <> p.proowner) g) AS acl
+              FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('_org_ai_connection_notice_queue', '_org_ai_connection_notice_on_change', 'org_ai_connection_notice_claim', 'org_ai_connection_notice_done', 'org_ai_connection_notice_gave_up_list', 'org_ai_connection_notice_gave_up_ack') LOOP
+    res := res || jsonb_build_object('body ' || fn.name, fn.body, 'settings ' || fn.name, fn.config, 'mode ' || fn.name, fn.mode, 'grants ' || fn.name, fn.acl);
+  END LOOP;
+  RETURN res || jsonb_build_object(
+    'table grants', (SELECT (SELECT coalesce(string_agg(g.x, ',' ORDER BY g.x COLLATE "C"), '') FROM (SELECT (CASE WHEN z.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(z.grantee)::text END) || ':' || z.privilege_type AS x FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) z WHERE z.grantee <> c.relowner) g) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.org_ai_connection_notices')),
+    'triggers', (SELECT coalesce(string_agg(tg.tgname::text, ',' ORDER BY tg.tgname::text COLLATE "C"), '') FROM pg_catalog.pg_trigger tg WHERE tg.tgrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND NOT tg.tgisinternal),
+    'migration text', md5(array_to_string(mig, E'\n')), 'rollback text', md5(array_to_string(rb, E'\n')));
+END $h$;
+-- the keys whose value differs
+CREATE FUNCTION pg_temp.differs(a jsonb, b jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT coalesce(jsonb_agg(y.key ORDER BY y.key COLLATE "C"), '[]')
+    FROM (SELECT x.key FROM jsonb_each(CASE WHEN jsonb_typeof(a) = 'object' THEN a ELSE '{}' END) x UNION SELECT x.key FROM jsonb_each(CASE WHEN jsonb_typeof(b) = 'object' THEN b ELSE '{}' END) x) y
+   WHERE a -> y.key IS DISTINCT FROM b -> y.key
+$h$;
+-- the database role and the request's role each kind of call runs as: current_user/auth.role()
+CREATE FUNCTION pg_temp.ran_as() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE q text := 'SELECT to_jsonb(current_user::text || ''/'' || coalesce(auth.role(), ''-''))'; res jsonb;
+BEGIN
+  res := jsonb_build_object('switch and closed', pg_temp.as_user('AD', q), 'job', pg_temp.j(pg_temp.call_as(NULL, q, 'service_role')), 'closed anon', pg_temp.j(pg_temp.call_as(pg_temp.f('AD'), q, 'anon')));
+  PERFORM pg_temp.api_claims(pg_temp.f('AD'), 'authenticated');
+  res := res || jsonb_build_object('caller check', current_user::text || '/' || coalesce(auth.role(), '-'));
+  PERFORM pg_temp.claims(NULL);
+  RETURN res;
+END $h$;
 -- the statements with acknowledgement ack, then everything undone: what they answered
 CREATE FUNCTION pg_temp.run_undo(stmts text[], ack text) RETURNS text LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE t text;
@@ -149,6 +196,7 @@ DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
     ('ledger 20270101100000 present', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000')),
+    ('ledger 20270105100000 present', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270105100000')),
     ('ledger has nothing at or above 20270109100000', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '20270109100000')),
     ('the history table carries who, when, before and after', NOT EXISTS (SELECT 1 FROM (VALUES ('id', 'uuid'), ('organization_id', 'uuid'), ('changed_by', 'uuid'), ('enabled_before', 'boolean'), ('enabled_after', 'boolean'), ('changed_at', 'timestamp with time zone')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.org_ai_connection_settings_audit') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
     ('the member columns', NOT EXISTS (SELECT 1 FROM (VALUES ('organization_id', 'uuid'), ('user_id', 'uuid'), ('role', ''), ('license_status', '')) w(c, t) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.organization_members') AND a.attname = w.c AND NOT a.attisdropped AND (w.t = '' OR pg_catalog.format_type(a.atttypid, NULL) = w.t)))),
@@ -251,7 +299,7 @@ BEGIN
                     AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
   -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
   UPDATE public.org_ai_connection_notices n
-     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL   /*DELETED:skip*/
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
    WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
                    WHERE x.status = 'due'
                      AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
@@ -325,6 +373,8 @@ BEGIN
      SET status = p_status,
          last_error = left(p_error, 40),
          lease_until = NULL,
+         changed_by_email = CASE WHEN p_status IN ('sent', 'queued', 'skipped') THEN NULL ELSE n.changed_by_email END,   /*COPY:done*/
+         changed_by_name = CASE WHEN p_status IN ('sent', 'queued', 'skipped') THEN NULL ELSE n.changed_by_name END,   /*COPY:done*/
          sent_at = CASE WHEN p_status IN ('sent', 'queued') THEN now() ELSE n.sent_at END
    WHERE n.id = p_id
      AND n.attempts = p_attempts
@@ -367,7 +417,7 @@ BEGIN
   IF p_ids IS NULL OR cardinality(p_ids) > 500 THEN   /*ACK:cap*/
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'org_ai_connection_notice_gave_up_ack: between 0 and 500 ids';
   END IF;
-  UPDATE public.org_ai_connection_notices n SET alerted_at = now()
+  UPDATE public.org_ai_connection_notices n SET alerted_at = now(), changed_by_email = NULL, changed_by_name = NULL   /*COPY:acked*/
    WHERE n.id = ANY (p_ids) AND n.status = 'failed' AND n.alerted_at IS NULL;   /*ACK:scope*/
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
@@ -382,16 +432,16 @@ BEGIN
     ('_org_ai_connection_notice_on_change body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()')) IS NOT DISTINCT FROM 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
     ('_org_ai_connection_notice_on_change owner mode config', (SELECT p.prosecdef = false AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '7fb148ac04ba7d83a973bdb0503055c3' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()')) IS TRUE),
     ('_org_ai_connection_notice_on_change exact grants', pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()') AND a.grantee <> o.proowner) g) = ARRAY[]::text[]),
-    ('org_ai_connection_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)')) IS NOT DISTINCT FROM '899c7c40b0630f86bbf88ead6736bf4f'),
+    ('org_ai_connection_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)')) IS NOT DISTINCT FROM '25544c38bed7cad9e1635e429016bad8'),
     ('org_ai_connection_notice_claim owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)')) IS TRUE),
     ('org_ai_connection_notice_claim exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_claim(integer)') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
-    ('org_ai_connection_notice_done body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM '00089a7a738275b2826979f6e023ec7c'),
+    ('org_ai_connection_notice_done body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM 'cbeb30cc8a095c0217988720a0dcb40e'),
     ('org_ai_connection_notice_done owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)')) IS TRUE),
     ('org_ai_connection_notice_done exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_done(uuid,integer,text,text)') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
     ('org_ai_connection_notice_gave_up_list body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()')) IS NOT DISTINCT FROM '904e7a6bebaa53cde88ac0073a0d4876'),
     ('org_ai_connection_notice_gave_up_list owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()')) IS TRUE),
     ('org_ai_connection_notice_gave_up_list exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_list()') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
-    ('org_ai_connection_notice_gave_up_ack body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])')) IS NOT DISTINCT FROM '739ead95b99ecd52bd19c5c1d457c031'),
+    ('org_ai_connection_notice_gave_up_ack body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])')) IS NOT DISTINCT FROM 'd534b729cce3f64144f7e34e191b6f43'),
     ('org_ai_connection_notice_gave_up_ack owner mode config', (SELECT p.prosecdef = true AND p.provolatile = 'v' AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND (SELECT md5(string_agg(c, ',' ORDER BY c COLLATE "C")) FROM unnest(p.proconfig) c) = '033ede72622928c856582b307dccfe4b' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])')) IS TRUE),
     ('org_ai_connection_notice_gave_up_ack exact grants', pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])') IS NOT NULL AND (SELECT coalesce(array_agg(g.x ORDER BY g.x COLLATE "C"), ARRAY[]::text[]) FROM (SELECT (CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee)::text END) || ':' || a.privilege_type AS x FROM pg_catalog.pg_proc o CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(o.proacl, pg_catalog.acldefault('f', o.proowner))) a WHERE o.oid = pg_catalog.to_regprocedure('public.org_ai_connection_notice_gave_up_ack(uuid[])') AND a.grantee <> o.proowner) g) = ARRAY['service_role:EXECUTE']::text[]),
     ('notice table: row security, no policy, no API role', (SELECT c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a WHERE a.grantee <> c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.org_ai_connection_notices')) IS TRUE),
@@ -417,10 +467,10 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._org_ai_connection_notice_queue(uuid)', '31f366c2136c6c94fac028f0ecc1b1bd'),
       ('public._org_ai_connection_notice_on_change()', 'd5bfab9b40ec2839d1ff127ad6b82ac6'),
-      ('public.org_ai_connection_notice_claim(integer)', '899c7c40b0630f86bbf88ead6736bf4f'),
-      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', '00089a7a738275b2826979f6e023ec7c'),
+      ('public.org_ai_connection_notice_claim(integer)', '25544c38bed7cad9e1635e429016bad8'),
+      ('public.org_ai_connection_notice_done(uuid,integer,text,text)', 'cbeb30cc8a095c0217988720a0dcb40e'),
       ('public.org_ai_connection_notice_gave_up_list()', '904e7a6bebaa53cde88ac0073a0d4876'),
-      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', '739ead95b99ecd52bd19c5c1d457c031')) x(fn, want) LOOP
+      ('public.org_ai_connection_notice_gave_up_ack(uuid[])', 'd534b729cce3f64144f7e34e191b6f43')) x(fn, want) LOOP
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.fn));
     IF v IS DISTINCT FROM r.want THEN
       bad := bad || (r.fn || ' is ' || coalesce(v, 'missing') || ', expected ' || r.want);
@@ -588,7 +638,7 @@ BEGIN
                     AND public.member_status_grants_access(m.license_status));   /*GAP:missing*/
   -- the recipient's account was deleted since: nobody to write to, and nothing to alert about
   UPDATE public.org_ai_connection_notices n
-     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL   /*DELETED:skip*/
+     SET status = 'skipped', last_error = 'account_deleted', lease_until = NULL, changed_by_email = NULL, changed_by_name = NULL   /*DELETED:skip*/
    WHERE n.id IN (SELECT x.id FROM public.org_ai_connection_notices x
                    WHERE x.status = 'due'
                      AND (x.lease_until IS NULL OR x.lease_until <= now() + interval '1 minute')   /*LEASE:deleted*/
@@ -654,9 +704,12 @@ BEGIN
   PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['A2', 'AD', 'AG', 'BK', 'EA', 'IT', 'PA', 'SA', 'SI', 'UA', 'XA', 'XI', 'LA', 'OT', 'OX']) x;
   -- DIRECT (GoTrue and the billing flows write these): users, organizations, members, plans
   SET LOCAL session_replication_role = replica;
+  WITH made AS (
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   SELECT pg_temp.f(u), 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '@example.test', 'authenticated', 'authenticated',
-         '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now() FROM unnest(ARRAY['A2', 'AD', 'AG', 'BK', 'EA', 'IT', 'PA', 'SA', 'SI', 'UA', 'XA', 'XI', 'LA']) u;
+         '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now() FROM unnest(ARRAY['A2', 'AD', 'AG', 'BK', 'EA', 'IT', 'PA', 'SA', 'SI', 'UA', 'XA', 'XI', 'LA']) u
+  RETURNING id)
+  INSERT INTO pg_temp.t_made (id) SELECT made.id FROM made;
   INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
   SELECT pg_temp.f(u), 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(u) || '-profile@example.test', 'email', pg_temp.s(u), 'Fixture 4297 ' || u
     FROM unnest(ARRAY['A2', 'AD', 'AG', 'BK', 'EA', 'IT', 'PA', 'SA', 'SI', 'UA', 'XA', 'XI', 'LA']) u ON CONFLICT (id) DO NOTHING;
@@ -670,17 +723,22 @@ BEGIN
   SELECT gen_random_uuid(), pg_temp.f(m.o), pg_temp.f(m.u), m.r, m.s, CASE WHEN m.u IS NULL THEN 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-invited@example.test' END, now() - interval '10 days'
     FROM (VALUES ('OT', 'AD', 'admin', 'active'), ('OT', 'A2', 'admin', 'active'), ('OT', 'IT', 'it_admin', 'active'), ('OT', 'AG', 'agent', 'active'), ('OT', 'BK', 'broker', 'active'), ('OT', 'SA', 'admin', 'suspended'), ('OT', 'SI', 'it_admin', 'suspended'), ('OT', 'EA', 'admin', 'expired'), ('OT', 'UA', 'admin', 'unassigned'), ('OT', 'PA', 'admin', 'pending'), ('OT', NULL, 'admin', 'pending'), ('OX', 'XA', 'admin', 'active'), ('OX', 'XI', 'it_admin', 'active'), ('OX', 'AG', 'admin', 'active')) m(o, u, r, s);
   SET LOCAL session_replication_role = origin;
-  PERFORM pg_temp.fx_check('20270101100000 is applied', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20270101100000'), NULL);
+  PERFORM pg_temp.fx_check('20270101100000 and 20270105100000 are applied', (SELECT count(*) = 2 FROM supabase_migrations.schema_migrations m WHERE m.version IN ('20270101100000', '20270105100000')), NULL);
   PERFORM pg_temp.fx_check('20270109100000 is not', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '20270109100000'), NULL);
+  PERFORM pg_temp.fx_check('no change of the switch in the last 7 days (changes_last_7_days of the pre-check is not 0: stop)',
+    NOT EXISTS (SELECT 1 FROM public.org_ai_connection_settings_audit a WHERE a.changed_at > now() - interval '7 days' AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after), NULL);
+  PERFORM pg_temp.fx_check('the plan lets both brokerages turn the switch off', public._org_feature_allowed(pg_temp.f('OT'), 'ai_connections_switch') AND public._org_feature_allowed(pg_temp.f('OX'), 'ai_connections_switch'), NULL);
 END
 $fx$;
 CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
 BEGIN
+  res := res || jsonb_build_object('C_needs_enforcement', pg_temp.pass(pg_temp.run_undo(ARRAY['DELETE FROM supabase_migrations.schema_migrations WHERE version = ''20270105100000'''] || mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%ledger 20270105100000 present%', 'applied without 20270105100000'));
   t := pg_temp.run(mig);
   res := res || jsonb_build_object('C_applies', pg_temp.pass(t = 'ok', t));
   IF t <> 'ok' THEN RETURN res; END IF;
   IF extra IS NOT NULL THEN t := pg_temp.run(extra); res := res || jsonb_build_object('T_applied', pg_temp.pass(t = 'ok', t)); IF t <> 'ok' THEN RETURN res; END IF; END IF;
+  res := res || jsonb_build_object('live', pg_temp.live(mig, rb), 'ran_as', pg_temp.ran_as());
   PERFORM pg_temp.claim(0);
   res := res || jsonb_build_object('C_lock_limit', pg_temp.pass((SELECT p.proconfig @> ARRAY['lock_timeout=1s'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()')), 'the trigger function has no lock limit'));
   a := pg_temp.setc('AD', 'OT', false);
@@ -704,6 +762,8 @@ BEGIN
   i1 := b -> 0 ->> 'id'; i2 := b -> 1 ->> 'id';
   a := pg_temp.done(i1, 1, 'sent', NULL); c := pg_temp.done(i2, 1, 'due', 'send_failed');
   res := res || jsonb_build_object('C_done_answers', pg_temp.pass(a = 'true' AND c = 'true', a::text || c::text));
+  res := res || jsonb_build_object('C_copy_kept', pg_temp.pass((SELECT n.changed_by_email IS NOT NULL AND n.changed_by_name IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid), 'cleared although it is sent again'));
+  res := res || jsonb_build_object('C_copy_cleared_sent', pg_temp.pass((SELECT n.status = 'sent' AND n.changed_by_email IS NULL AND n.changed_by_name IS NULL FROM public.org_ai_connection_notices n WHERE n.id = i1::uuid), 'the copy outlives the send'));
   res := res || jsonb_build_object('C_retry_waits', pg_temp.pass(pg_temp.mine(pg_temp.claim(50)) = '[]', 'a failed send is due at once'));
   PERFORM pg_temp.due_now();
   UPDATE public.org_ai_connection_notices SET lease_until = now() - interval '1 minute' WHERE id = i2::uuid;
@@ -711,12 +771,14 @@ BEGIN
   res := res || jsonb_build_object('C_failed_retried', pg_temp.pass((SELECT count(*) = 1 AND bool_and(x ->> 'id' = i2 AND x ->> 'attempts' = '2') FROM jsonb_array_elements(c) x), c::text));
   res := res || jsonb_build_object('C_sent_never_again', pg_temp.pass(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(c) x WHERE x ->> 'id' = i1) AND (SELECT n.status = 'sent' AND n.sent_at IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i1::uuid), c::text));
   res := res || jsonb_build_object('C_late_done_ignored', pg_temp.pass(pg_temp.done(i2, 1, 'sent', NULL) = 'false' AND pg_temp.done(i2, 2, 'sent', NULL) = 'true', 'an older attempt was accepted'));
-  UPDATE public.org_ai_connection_notices SET first_attempt_at = now() - interval '25 hours', attempts = 8, lease_until = NULL, status = 'due' WHERE id = i2::uuid;
+  UPDATE public.org_ai_connection_notices SET first_attempt_at = now() - interval '25 hours', attempts = 8, lease_until = NULL, status = 'due', changed_by_email = pg_temp.addr('AD'), changed_by_name = 'Fixture 4297 AD' WHERE id = i2::uuid;
   PERFORM pg_temp.claim(0);
   c := pg_temp.job('public.org_ai_connection_notice_gave_up_list()');
   res := res || jsonb_build_object('C_gave_up_listed', pg_temp.pass(c @> jsonb_build_array(jsonb_build_object('id', i2, 'code', 'attempts')), c::text));
+  res := res || jsonb_build_object('C_copy_kept_unacked', pg_temp.pass((SELECT n.status = 'failed' AND n.changed_by_email IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid), 'cleared before the alert was acknowledged'));
   c := pg_temp.job(format('public.org_ai_connection_notice_gave_up_ack(ARRAY[%L, %L]::uuid[])', i1, i2));
   res := res || jsonb_build_object('C_gave_up_acked', pg_temp.pass(c = '1' AND (SELECT n.alerted_at IS NOT NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid) AND (SELECT n.alerted_at IS NULL FROM public.org_ai_connection_notices n WHERE n.id = i1::uuid), c::text));
+  res := res || jsonb_build_object('C_copy_cleared_acked', pg_temp.pass((SELECT n.changed_by_email IS NULL AND n.changed_by_name IS NULL FROM public.org_ai_connection_notices n WHERE n.id = i2::uuid), 'the copy outlives the alert'));
   a := pg_temp.setc('IT', 'OT', true);
   res := res || jsonb_build_object('C_two_changes_two_sets', pg_temp.pass(a ->> 'ok' = 'true' AND pg_temp.who('OT') = 'A2:2,AD:2,IT:2', pg_temp.who('OT')));
   c := pg_temp.mine(pg_temp.claim(50));
@@ -747,9 +809,11 @@ BEGIN
   FOR k IN 1..5 LOOP cnt := cnt + jsonb_array_length(pg_temp.mine(pg_temp.claim(50))); END LOOP;
   res := res || jsonb_build_object('C_fair_drops_none', pg_temp.pass(cnt = 202, cnt::text));
   a := pg_temp.setc('IT', 'OT', false);
-  PERFORM pg_temp.gone('IT');
+  t := pg_temp.gone('IT') || ' / ' || pg_temp.gone('OT');
   c := pg_temp.mine(pg_temp.claim(50));
   res := res || jsonb_build_object('C_deleted_skipped', pg_temp.pass((SELECT string_agg(z.k, ',' ORDER BY z.k) FROM jsonb_array_elements(c) x JOIN pg_temp.t_fx z ON z.v = (x ->> 'user_id')::uuid) = 'A2,AD' AND (SELECT count(*) = 1 FROM public.org_ai_connection_notices n WHERE n.user_id = pg_temp.f('IT') AND n.status = 'skipped' AND n.last_error = 'account_deleted' AND n.attempts = 0), c::text));
+  res := res || jsonb_build_object('C_gone_only_ours', pg_temp.pass(t = 'ok / REFUSED: not a person of this call', t));
+  res := res || jsonb_build_object('C_copy_cleared_skipped', pg_temp.pass((SELECT count(*) = 1 AND bool_and(n.changed_by_email IS NULL AND n.changed_by_name IS NULL) FROM public.org_ai_connection_notices n WHERE n.user_id = pg_temp.f('IT') AND n.last_error = 'account_deleted'), 'the copy outlives the skip'));
   res := res || jsonb_build_object('C_deleted_changer_named', pg_temp.pass((SELECT bool_and(x #>> '{changed_by,name}' = 'Fixture 4297 IT' AND x #>> '{changed_by,email}' = pg_temp.addr('IT')) FROM jsonb_array_elements(c) x), c::text));
   t := '';
   FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
@@ -788,15 +852,16 @@ BEGIN
   RETURN res;
 END $h$;
 DO $unitsc2$
-DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; t0 timestamptz;
+DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;
 BEGIN
-  meta := jsonb_build_object('call', 'c2', 'migration_md5', 'cb113c7a20d6977d2e44bcd0c61a153a', 'rollback_md5', '93746fd1882cdcf993bad5f269f29adf');
+  meta := jsonb_build_object('call', 'c2', 'migration_md5', '0f002e586d006fbb4fe4d364c293ea5d', 'rollback_md5', 'f50698d532a8f5246259514d2f932f69');
   r := NULL;
   t0 := clock_timestamp();
   IF t0 - now() > interval '20 seconds' THEN r := to_jsonb('NOT RUN: 20 s used'::text);
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), NULL, (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    clean := r -> 'live';
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -810,6 +875,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_every_call'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -823,6 +889,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_never_set_is_unknown'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -836,6 +903,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_first_change_missed'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -849,6 +917,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_off_only'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -862,6 +931,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_one_hour_window'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -875,6 +945,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_error_stops_change'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -888,6 +959,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_no_lock_limit'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
@@ -901,6 +973,7 @@ BEGIN
   ELSE
   BEGIN
     r := pg_temp.unit((SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'mig'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'M_no_backstop'), (SELECT x.v FROM pg_temp.t_sql x WHERE x.k = 'rb'));
+    r := r || jsonb_build_object('differs', pg_temp.differs(clean, r -> 'live'));
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN r := to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
