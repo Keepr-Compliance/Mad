@@ -11,7 +11,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Alert } from '@keepr/design-system';
 import { AppMark } from '@keepr/ui';
-import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, signInErrorFromHash } from '@/lib/auth/failedSignIn';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 import { useStillSignedIn } from '@/lib/auth/useStillSignedIn';
 
 // Error messages for auth failure states
@@ -36,7 +36,7 @@ function LoginForm() {
   // Get error from URL params (set by auth callback)
   const urlError = searchParams.get('error');
   const signedIn = useStillSignedIn(isFailedSignIn(urlError));
-  const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
+  const displayError = error || hashError || messageForCode(ERROR_MESSAGES, urlError);
 
   const handleOAuthLogin = async (provider: 'google' | 'azure') => {
     // Dynamic import to avoid SSR issues

@@ -27,3 +27,9 @@ export function signInErrorFromHash(hash: string, failedText: string): string | 
   if (!['error', 'error_code', 'error_description'].some((key) => params.has(key))) return null;
   return params.get('error') === 'access_denied' ? CANCELLED_TEXT : failedText;
 }
+
+/** The page's own sentence for an `error` code in the address, or null when the page has none for it. */
+export function messageForCode(messages: Readonly<Record<string, string>>, code: string | null): string | null {
+  // Own keys only: `constructor` and the like are not codes.
+  return code !== null && Object.prototype.hasOwnProperty.call(messages, code) ? messages[code] : null;
+}

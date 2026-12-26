@@ -19,7 +19,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { Alert, Spinner } from '@keepr/design-system';
 import { Wordmark } from '@keepr/ui';
 import { Loader2, XCircle } from 'lucide-react';
-import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, signInErrorFromHash } from '@/lib/auth/failedSignIn';
+import { CONTINUE_TEXT, STILL_SIGNED_IN_TEXT, isFailedSignIn, messageForCode, signInErrorFromHash } from '@/lib/auth/failedSignIn';
 
 const ERROR_MESSAGES: Record<string, string> = {
   auth_failed: 'Authentication failed. Please try again.',
@@ -73,7 +73,7 @@ function SetupForm() {
     setHashError(signInErrorFromHash(window.location.hash, ERROR_MESSAGES.auth_failed));
   }, []);
 
-  const displayError = error || hashError || (urlError ? ERROR_MESSAGES[urlError] : null);
+  const displayError = error || hashError || messageForCode(ERROR_MESSAGES, urlError);
   const inviteToken = searchParams.get('token');
 
   const handleSetup = async () => {
