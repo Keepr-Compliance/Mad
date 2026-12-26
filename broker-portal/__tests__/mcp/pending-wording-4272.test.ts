@@ -432,7 +432,7 @@ describe('the pending-wording registry', () => {
     ['switch_email_unexpected', 'If you did not expect this, ask your other admins, and contact support if none of them made this change.'],
     ['switch_email_subject_on', 'AI app connections were turned on for your brokerage'],
     ['switch_email_on', 'On {when}, {name} turned on AI app connections for {brokerage}.'],
-    ['switch_email_on_means', 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin disconnected everyone\'s AI apps while this was off. An app that was not used for 30 days may have to be connected again.'],
+    ['switch_email_on_means', 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that was not used for 30 days may have to be connected again.'],
     ['switch_email_off_no_name', 'On {when}, AI app connections were turned off for {brokerage}.'],
     ['switch_email_on_no_name', 'On {when}, AI app connections were turned on for {brokerage}.'],
     // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
@@ -505,7 +505,7 @@ describe('the pending-wording registry', () => {
     ['ai_conn_switch_title', 'Allow AI app connections'],
     // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738);
     // last sentence: fact from SR review (pm_comments 50d3a3ff)
-    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
+    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again, unless an admin also disconnects everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],

@@ -155,6 +155,25 @@ describe('one e-mail per notice', () => {
     expect(sends().map((s) => s.text.includes('This notice is late'))).toEqual([true, false]);
   });
 
+  it("later than 30 minutes, a person's e-mail says so too", async () => {
+    notice(ID.c1, USER_A, PERSON_ROW, BASE - 31 * MIN);
+    await run();
+    expect(sends().map((s) => [s.to, s.text.includes('This notice is late')])).toEqual([[ADDRESS_A, true]]);
+  });
+
+  it("the admin's e-mail links the support form on the portal, as an absolute address", async () => {
+    notice(ID.c1, USER_A);
+    await run();
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0].text).toContain('https://portal.example.test/support');
+    expect(sends()[0].html).toContain('href="https://portal.example.test/support');
+  });
+
+  it('claims at most 20 notices a run', async () => {
+    await run();
+    expect(named(DISCONNECT_CLAIM_FN).map((c) => c.args)).toEqual([{ p_limit: 20 }]);
+  });
+
   it('a second run sends nothing more', async () => {
     notice(ID.c1, USER_A);
     await run();

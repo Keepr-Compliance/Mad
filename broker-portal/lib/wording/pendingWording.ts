@@ -1125,10 +1125,11 @@ export const PENDING_WORDING: {
   },
   // CONN-S2 was reworded and approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738).
   // Last sentence: owner's wording delegation, 2026-12-26; fact from SR review (pm_comments 50d3a3ff).
+  // CONN-S2: exception clause changed under the owner's wording delegation, 2026-12-26 (pm_comments 4593ff86).
   ai_conn_switch_line: {
     id: 'CONN-S2',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the line under the title and the body of the question before turning the switch off ({list} = the PROVIDER_SHORT_NAMES values of lib/mcp/account/messages.ts, joined with ", ")',
-    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.',
+    text: 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again, unless an admin also disconnects everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.',
     approved: true,
   },
   ai_conn_refused_tool: {
@@ -1584,10 +1585,11 @@ export const PENDING_WORDING: {
     text: 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.',
     approved: true,
   },
+  // CONN-E8: exception clause changed under the owner's wording delegation, 2026-12-26 (pm_comments 4593ff86).
   switch_email_on_means: {
     id: 'CONN-E8',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; what it means, turned on',
-    text: 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin disconnected everyone\'s AI apps while this was off. An app that was not used for 30 days may have to be connected again.',
+    text: 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that was not used for 30 days may have to be connected again.',
     approved: true,
   },
   switch_email_unexpected: {
