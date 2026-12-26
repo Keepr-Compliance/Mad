@@ -24,7 +24,7 @@ END
 $guard4271sw$;
 DO $race$
 DECLARE v_z uuid := '00000000-0000-4275-8103-000000000001';   -- pii-allow-uuid: invented fixture id
-  v_mail text := 'fx4275race@example.test'; v_have jsonb := '{}'; v_c record; v_n bigint;
+  v_mail text := 'race-4275trim@example.test'; v_have jsonb := '{}'; v_c record; v_n bigint;
 BEGIN
   IF extract(minute FROM clock_timestamp()) > 10 THEN   /*RACE:minute*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: minute % is not in 0 to 10: wait for the next hour', extract(minute FROM clock_timestamp());
@@ -63,8 +63,8 @@ BEGIN
   IF v_have IS DISTINCT FROM '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail) OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail) THEN   /*RACE:exists*/
     RAISE EXCEPTION 'race setup REFUSED, nothing kept: the fixture id or address is already there: %', v_have;
   END IF;
-  IF EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) LIKE '%@example.test' AND md5(u.id::text) <> '53a385187695375e2e8695625a20a77a') THEN   /*RACE:other*/
-    RAISE EXCEPTION 'race setup REFUSED, nothing kept: another fixture person is there, wait until its teardown: % account(s) at example.test', (SELECT count(*) FROM auth.users u WHERE lower(u.email) LIKE '%@example.test' AND md5(u.id::text) <> '53a385187695375e2e8695625a20a77a');
+  IF EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) LIKE 'race-%@example.test') THEN   /*RACE:other*/
+    RAISE EXCEPTION 'race setup REFUSED, nothing kept: the account of a race sitting is there, wait until its teardown: %', (SELECT string_agg(u.email, ', ' ORDER BY u.email) FROM auth.users u WHERE lower(u.email) LIKE 'race-%@example.test');
   END IF;
   INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
   VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());

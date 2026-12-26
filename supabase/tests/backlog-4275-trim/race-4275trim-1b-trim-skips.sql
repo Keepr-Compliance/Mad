@@ -24,7 +24,7 @@ END
 $guard4271sw$;
 DO $race$
 DECLARE v_z uuid := '00000000-0000-4275-8103-000000000001';   -- pii-allow-uuid: invented fixture id
-  v_mail text := 'fx4275race@example.test'; v_r text; v_t0 timestamptz;
+  v_mail text := 'race-4275trim@example.test'; v_r text; v_t0 timestamptz;
 BEGIN
   IF extract(minute FROM clock_timestamp()) > 16 THEN   /*RACE:late*/
     RAISE EXCEPTION 'RACE-B1-ANSWER %', json_build_object('error', 'after minute 16: send the teardown now');

@@ -10,14 +10,13 @@ Each body is written as a list of STEPS (below). The files are rendered from it,
 steps, their own conditions and statements, in SQLite: every refusal is shown with the mutation that removes it. SQLite, not
 PostgreSQL: it says nothing about locks, triggers or rights."""
 import copy
-import hashlib
 import json
 import re
 import sqlite3
 
 ID = '00000000-0000-4275-8103-000000000001'   # pii-allow-uuid: invented fixture id
 WAIVE = '   -- pii-allow-uuid: invented fixture id'
-MAIL = 'fx4275race@example.test'
+MAIL = 'race-4275trim@example.test'
 LAST_START, LAST_STEP = 10, 16   # the setup starts in minutes 0 to 10; no race step after minute 16; the erase job runs at 23
 FILES = {'state': 'race-4275trim-state-read.sql', 'setup': 'race-4275trim-0-setup-COMMITS.sql', 'a1': 'race-4275trim-1a-upload-holds.sql',
          'b1': 'race-4275trim-1b-trim-skips.sql', 'a2': 'race-4275trim-2a-trim-holds.sql', 'b2': 'race-4275trim-2b-upload-waits.sql',
@@ -59,10 +58,10 @@ COUNT = """  v_have := '{}';
 """
 MARKED = 'SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.user_id = v_z AND s.files_over_since IS NOT NULL'
 
-# another race sitting's person: any @example.test account but the reserved one. One account of the hosted test database is on the
-# record as reserved (tracker, BACKLOG-2710); it is also the account the test-database guard looks for, by the md5 of its id
-RESERVED = '53a385187695375e2e8695625a20a77a'
-OTHER = f"FROM auth.users u WHERE lower(u.email) LIKE '%@example.test' AND md5(u.id::text) <> '{RESERVED}'"
+# a race sitting's person, of this kit or of another: every two-session kit makes its account under this pattern (race-<kit>@example.test),
+# so two sittings cannot overlap. Standing test accounts at example.test do not carry the prefix and do not count
+RACERS = "FROM auth.users u WHERE lower(u.email) LIKE 'race-%@example.test'"
+assert re.fullmatch(r'race-[a-z0-9]+@example\.test', MAIL)
 
 # not _cloud_erase_job_live(): that one also asks for scope_step_at, which a live run does not set today
 LIVE = "EXISTS (SELECT 1 FROM public.cloud_blob_erase_runs run WHERE run.mode = 'live' AND run.started_at > now() - interval '2 days')"
@@ -81,7 +80,7 @@ STEPS = {
         ('count',),
         ('refuse', 'exists', "v_have IS DISTINCT FROM '{}'::jsonb OR EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_mail)"
                              " OR EXISTS (SELECT 1 FROM public.users u WHERE lower(u.email) = v_mail)", 'the fixture id or address is already there: %', 'v_have'),
-        ('refuse', 'other', f'EXISTS (SELECT 1 {OTHER})', 'another fixture person is there, wait until its teardown: % account(s) at example.test', f'(SELECT count(*) {OTHER})'),
+        ('refuse', 'other', f'EXISTS (SELECT 1 {RACERS})', 'the account of a race sitting is there, wait until its teardown: %', f"(SELECT string_agg(u.email, ', ' ORDER BY u.email) {RACERS})"),
         ('sql', "INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)\n"
                 "  VALUES (v_z, v_mail, 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', '{\"provider\":\"email\"}', '{}', now(), now())"),
         ('sql', "INSERT INTO public.cloud_autosave_settings (user_id, files_over_since, files_over_limit_mb, files_over_seen_at)\n"
@@ -100,6 +99,10 @@ STEPS = {
     ],
     'state': [('count',)],
 }
+# a message goes into a quoted SQL literal and has one value: no quote, one place
+for _s in (x for _x in STEPS.values() for x in _x if x[0] == 'refuse'):
+    assert "'" not in _s[3] and _s[3].count('%') == 1, ('a refusal text that breaks its RAISE', _s[1])
+
 CLEAN = "v_have = '{}'::jsonb"
 
 
@@ -210,7 +213,6 @@ def sq(e, v):
 def model_run(steps, rows, v, minute=5, live=0, applied=True, settable=True):
     """('done' or 'refused: <name>', the rows after it) of one file over rows {table: [(id, email or None)]}"""
     db = sqlite3.connect(':memory:', isolation_level=None)
-    db.create_function('md5', 1, lambda x: RESERVED if x == 'u-reserved' else hashlib.md5(str(x).encode()).hexdigest())
     cols = {'auth_users': 'id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at', 'public_users': 'id, email',
             'public_cloud_autosave_settings': 'user_id, files_over_since, files_over_limit_mb, files_over_seen_at', 'public_member_addons': 'user_id', 'auth_identities': 'user_id',
             'supabase_migrations_schema_migrations': 'version', 'public_cloud_blob_erase_runs': 'mode, started_at'}
@@ -275,8 +277,8 @@ def cases(v):
         'setup, triggers may not be switched off': ('setup', BASE, {'settable': False}, 'refused: 42501', {}),
         'setup, migration not applied': ('setup', BASE, {'applied': False}, 'refused: migration', {}),
         'setup, a live erase run': ('setup', BASE, {'live': 1}, 'refused: live', {}),
-        "setup while another race's person is there": ('setup', plus(BASE, {'auth.users': [('u-2', 'fx-other-race@Example.test')]}), {}, 'refused: other', {}),
-        'setup with the reserved account at such an address': ('setup', plus(BASE, {'auth.users': [('u-reserved', 'r@example.test')]}), {}, 'done', BOTH),
+        "setup while another race's person is there": ('setup', plus(BASE, {'auth.users': [('u-2', 'race-other@Example.test')]}), {}, 'refused: other', {}),
+        'setup with standing test accounts': ('setup', plus(BASE, {'auth.users': [('u-3', 'qa-0000-walk@example.test'), ('u-4', 'x-race-1@example.test'), ('u-5', 'race-1@example.com')]}), {}, 'done', BOTH),
         'setup on an existing id': ('setup', plus(BASE, {'auth.users': [(ID, 'x@example.test')]}), {}, 'refused: exists', {'auth.users.id': 1}),
         'setup on an existing address': ('setup', plus(BASE, {'auth.users': [('u-2', MAIL.upper())]}), {}, 'refused: exists', {}),
         'setup on a leftover profile': ('setup', plus(BASE, {'public.users': [(ID, None)]}), {}, 'refused: exists', {'public.users.id': 1}),
@@ -303,7 +305,7 @@ def mutants():
         'setup without the check for an existing id or address': ('setup', without('setup', 'exists'),
                                                                  ['setup on an existing id', 'setup on an existing address', 'setup on a leftover profile', 'setup sent twice']),
         "setup without the check for another race's person": ('setup', without('setup', 'other'), ["setup while another race's person is there"]),
-        'setup that does not know the reserved account': ('setup', swap('setup', f" AND md5(u.id::text) <> '{RESERVED}'", ''), ['setup with the reserved account at such an address']),
+        'setup without the prefix in that check': ('setup', swap('setup', "'race-%@example.test'", "'%@example.test'"), ['setup with standing test accounts']),
         'setup without any check of accounts and rows': ('setup', [s for s in without('setup', 'exists') if s[1:2] not in (('made',), ('other',))],
                                                          ["setup while another race's person is there", 'setup on an existing id', 'setup on an existing address',
                                                           'setup on a leftover profile', 'setup sent twice']),

@@ -24,7 +24,7 @@ END
 $guard4271sw$;
 DO $race$
 DECLARE v_z uuid := '00000000-0000-4275-8103-000000000001';   -- pii-allow-uuid: invented fixture id
-  v_mail text := 'fx4275race@example.test'; v_have jsonb := '{}'; v_c record; v_n bigint;
+  v_mail text := 'race-4275trim@example.test'; v_have jsonb := '{}'; v_c record; v_n bigint;
 BEGIN
   v_have := '{}';
   FOR v_c IN
