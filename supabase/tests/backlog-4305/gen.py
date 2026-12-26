@@ -102,12 +102,12 @@ def static_problems(files):
         bad += [f'{p}: {x}' for x in scanned(t)[0]]
     if re.search(r'jsonb_(object_keys|array_elements|array_length)\(', H.BODY):
         bad.append('harness: a check may raise on a scalar')
-    for p in (PRE_P, POST_P, R.path('state')):
+    for p in (PRE_P, POST_P, R.path('state'), R.FACTS):
         code = '\n'.join(l for l in files[p].split('\n') if not l.startswith('--'))
         bare = re.sub(r"'(?:[^']|'')*'", "''", code)
         if not code.startswith(('WITH ', 'SELECT ')) or bare.count(';') != 1 or re.search(r'(?i)\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|CREATE|ALTER|DROP|GRANT|REVOKE|DO|SET|CALL|LOCK|COPY|INTO|EXECUTE)\b', bare):
             bad.append(f'{p}: not one read-only statement')
-        if p != R.path('state') and '::integer::text END AS answer' not in code:
+        if p not in (R.path('state'), R.FACTS) and '::integer::text END AS answer' not in code:
             bad.append(f'{p}: does not raise when a term is red')
     if "'mcp_call_log_rows', (SELECT count(*)" not in files[PRE_P]:
         bad.append('pre-check: does not report the rows of the log')

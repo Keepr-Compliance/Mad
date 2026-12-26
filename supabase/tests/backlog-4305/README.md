@@ -36,6 +36,8 @@ No existing function is changed. The migration is applied after 20270109100000 a
   migration (BACKLOG-4306), by nothing here; **nobody** is told, neither admins nor the person (the owner's decision 15 of 2026-12-26). The queue writes nothing for them, the claim
   never hands them out and never counts them as events without notices. So a sender needs no text for them: it never sees them, and the claim's answer has no `kind`.
   `done_by` may be empty for those two, never for `everyone`.
+- **For BACKLOG-4306:** a deactivation that could not end the connections at once is recorded in a table of 4306's own, not in `org_ai_disconnect_events`: with no people counted the
+  list `affected` must be empty, so a pending row there could not name the person.
 - **A use that ends nothing** still writes its event and tells the admins.
 - **What is kept, and for how long:**
 
@@ -319,6 +321,20 @@ Session A and session B are two connections. One call per file. A waits for its 
 | 14 | B, 1 s after the line above was sent | `race-4305-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 15 | A, always, before minute 18 | `race-4305-9-teardown-COMMITS.sql` | HTTP 200, `race: teardown done`, the `counts` and `outside_connections` of line 1 |
 | 16 | A | `race-4305-state-read.sql` | as line 1, the same numbers |
+
+### Before the second limited sitting, and again before the full form
+
+The pair "admin removed" rests on a policy, two grants and triggers this kit does not create. `facts-4305-admin-removed.sql` reads them in one row, from the catalogs only. It must
+answer `ok` true and `red` []; anything else is a stop. It is not counted in the sends of a sitting.
+
+- **(a)** the policy `organization_members_all_public`: for ALL, role `authenticated` only, for brokerage admins or the service role; and no restrictive policy on the table.
+- **(b)** `authenticated` has SELECT and DELETE on `organization_members`, and row security is on.
+- **(c)** `_guard_last_admin_del` (before delete) and `_guard_last_admin_upd` (before update) are enabled, and the guard's body is, by md5, the text of 20261021040000: it locks the
+  brokerage's row `FOR UPDATE` and tests the roles.
+- **(d)** the other two triggers that fire on that delete are there and enabled: `org_billing_contact_member_delete_guard` and `org_member_change_log`. What they do is undone with the file.
+
+`delete_triggers` and `policies` list every name it found. Expected delete triggers: `_guard_last_admin_del`, `org_billing_contact_member_delete_guard`, `org_member_change_log`. Another
+name there is a new fact: report it before sending.
 
 ### Send list, limited form, second sitting, another hour: 14 sends
 
