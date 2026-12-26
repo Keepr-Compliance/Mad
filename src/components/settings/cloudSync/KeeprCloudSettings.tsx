@@ -14,6 +14,7 @@ import { KEEPR_CLOUD_COPY as C, NOTICE_TEXTS } from "./keeprCloudCopy";
 import { useKeeprCloudRemoved } from "./useKeeprCloudRemoved";
 import { KeeprCloudRemovedDeals } from "./KeeprCloudRemovedDeals";
 import { KeeprAiApps } from "./KeeprAiApps";
+import { KeeprCloudSync } from "./KeeprCloudSync";
 import type { CloudSyncView } from "../../../../electron/types/ipc/window-api-cloud-sync";
 
 function minutesAgo(iso: string | null): string | null {
@@ -144,6 +145,11 @@ export function KeeprCloudSettings({
               />
             </button>
           </div>
+        )}
+
+        {/* Off or turning off: the switch and its line above say what to do. */}
+        {view.engineInstalled && view.status !== "off" && view.status !== "turning_off" && (
+          <KeeprCloudSync status={view.status} busy={cloud.busy} onEnded={cloud.refresh} />
         )}
 
         {view.engineInstalled && view.status === "needs_confirmation" && (

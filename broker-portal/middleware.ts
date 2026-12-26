@@ -8,7 +8,7 @@
  */
 
 import { type NextRequest, NextResponse } from 'next/server';
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { createServerClient, type SetAllCookies } from '@supabase/ssr';
 import { IMPERSONATION_COOKIE_NAME } from '@/lib/constants';
 import { isBareAuthTokenCookie, safeAuthErrorInfo } from '@/lib/supabase/cookie-guard';
 import {
@@ -35,62 +35,48 @@ export async function middleware(request: NextRequest) {
     },
   });
 
+  // The last cookies + headers Supabase asked for. Each write covers every
+  // cookie of the session, because getAll sees the names of earlier writes.
+  let written: Parameters<SetAllCookies> | null = null;
+  const writeSession = (target: NextResponse) => {
+    if (!written) return target;
+    const [cookies, headers] = written;
+    cookies.forEach(({ name, value, options }) => target.cookies.set(name, value, options));
+    Object.entries(headers).forEach(([key, value]) => target.headers.set(key, value));
+    return target;
+  };
+  // BACKLOG-4303: a redirect is its own response, so it needs the refreshed
+  // session too. A session that ENDED (removals only) is not written here; the
+  // page the redirect leads to does that.
+  const withSession = (redirect: NextResponse) =>
+    written?.[0].some(({ value }) => value) ? writeSession(redirect) : redirect;
+
   // Create Supabase client with cookie handling
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        get(name: string) {
+        getAll() {
           try {
-            const value = request.cookies.get(name)?.value;
             // BACKLOG-1952 (H1): if the auth-token cookie is a bare JSON session
             // string (not the base64- form), the single-cookie adapter assigns
             // `.user` onto the string and throws a TypeError containing the raw
             // session. Hide the poisoned cookie from the SDK → it sees no
             // session → clean redirect to login instead of a token-leaking crash.
-            if (isBareAuthTokenCookie(name, value)) {
-              return undefined;
-            }
-            return value;
+            return request.cookies
+              .getAll()
+              .filter(({ name, value }) => !isBareAuthTokenCookie(name, value));
           } catch {
             // Handle invalid UTF-8 sequences in cookie values
-            return undefined;
+            return [];
           }
         },
-        set(name: string, value: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-        },
-        remove(name: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value: '',
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value: '',
-            ...options,
-          });
+        setAll(...args: Parameters<SetAllCookies>) {
+          written = args;
+          args[0].forEach(({ name, value }) => request.cookies.set(name, value));
+          // Built after the request cookies change, so the page render sees them.
+          response = writeSession(NextResponse.next({ request: { headers: request.headers } }));
         },
       },
     }
@@ -135,7 +121,7 @@ export async function middleware(request: NextRequest) {
       // BACKLOG-3863 R7: /auth/callback reads this to land on the same page
       // after OAuth. Only a path safeNextPath() accepts is stored.
       setNextPathCookie(bounce, nextPath);
-      return bounce;
+      return withSession(bounce);
     }
 
     // BACKLOG-3080: what this person may open, from the one shared classifier
@@ -159,7 +145,7 @@ export async function middleware(request: NextRequest) {
 
       // Not a portal user at all: end this browser's portal session.
       if (access.kind === 'none') {
-        return NextResponse.redirect(new URL('/auth/logout?error=not_authorized', request.url));
+        return withSession(NextResponse.redirect(new URL('/auth/logout?error=not_authorized', request.url)));
       }
 
       // BACKLOG-3878: a suspended account keeps Billing (personal owner only),
@@ -172,7 +158,7 @@ export async function middleware(request: NextRequest) {
       } else if (suspended) {
         const billingOn = billingEnabled();
         if (!maySuspendedOpenPath(access, pathname, billingOn)) {
-          return NextResponse.redirect(new URL(suspendedLanding(access, billingOn), request.url));
+          return withSession(NextResponse.redirect(new URL(suspendedLanding(access, billingOn), request.url)));
         }
       }
 
@@ -188,7 +174,7 @@ export async function middleware(request: NextRequest) {
         } else if (orgSuspended) {
           const billingOn = billingEnabled();
           if (!mayOrgSuspendedOpenPath(access, pathname, billingOn)) {
-            return NextResponse.redirect(new URL(orgSuspendedLanding(access, billingOn), request.url));
+            return withSession(NextResponse.redirect(new URL(orgSuspendedLanding(access, billingOn), request.url)));
           }
         }
       }
@@ -201,7 +187,7 @@ export async function middleware(request: NextRequest) {
 
       // A path above this person's access goes back to the dashboard.
       if (!mayOpenDashboardPath(access, pathname, { billingContact })) {
-        return NextResponse.redirect(new URL('/dashboard', request.url));
+        return withSession(NextResponse.redirect(new URL('/dashboard', request.url)));
       }
     }
 
@@ -209,7 +195,7 @@ export async function middleware(request: NextRequest) {
     if (isAuthRoute && user) {
       // BACKLOG-3705 / 3863 R7: the shared validator, never a local pattern.
       const redirectTo = safeNextPath(request.nextUrl.searchParams.get('redirectTo'));
-      return NextResponse.redirect(new URL(redirectTo, request.url));
+      return withSession(NextResponse.redirect(new URL(redirectTo, request.url)));
     }
   } catch (error) {
     // BACKLOG-1952 (H1): NEVER log the error object, error.message, or the

@@ -214,6 +214,13 @@ const CASES: Array<{
     name: 'backlog_4275_quota_trim',
   },
   {
+    // BACKLOG-4297 phase 2: version 20270105100000 (block 20270105 reserved on the tracker)
+    migration: 'supabase/migrations/20270105100000_backlog_4297_ai_connections_enforce.sql',
+    apply: 'supabase/tests/backlog-4297-p2/apply-20270105100000.sql',
+    version: '20270105100000',
+    name: 'backlog_4297_ai_connections_enforce',
+  },
+  {
     // BACKLOG-4294 phase 2: version 20270108100000 (block 20270108 reserved on the tracker)
     migration: 'supabase/migrations/20270108100000_backlog_4294_move_keeps_messages.sql',
     apply: 'supabase/tests/backlog-4294-p2/apply-20270108100000.sql',
