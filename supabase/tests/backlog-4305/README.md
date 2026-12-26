@@ -301,24 +301,25 @@ The limited form has two sittings, because one would have more than 20 sends. Ea
 
 ### Send list, limited form, first sitting: 16 sends
 
-Session A and session B are two connections. One call per file. A waits for its own answer, and for B's, before its next file.
+Session A and session B are two connections. One call per file. **B starts 2 s after A:** A looks for a waiting session for 8 s, and a slow first call of A must not let B in first
+(the comments in the files say 1 s; nothing reads it). A waits for its own answer, and for B's, before its next file.
 
 | Step | Session | File | Must answer |
 |---|---|---|---|
 | 1 | A | `race-4305-state-read.sql` | `clean` true, `race_accounts` [], `action_there` false. Keep `counts` and `outside_connections`. Anything else: stop here |
 | 2 | A, minute 0 to 10 | `race-4305-0-setup-COMMITS.sql` | HTTP 200, `race: setup done` |
 | 3 | A | `race-4305-1a-approve-COMMITS.sql` | HTTP 200, `t` ok, `someone_waited` true |
-| 4 | B, 1 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 4 | B, 2 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 5 | A | `race-4305-2a-exchange.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 6 | B, 1 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 6 | B, 2 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 7 | A | `race-4305-3a-refresh.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 8 | B, 1 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 8 | B, 2 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 9 | A | `race-4305-4a-tool-call.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 10 | B, 1 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 10 | B, 2 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 11 | A | `race-4305-5a-personal-disconnect.sql` | HTTP 400, `t` ok, `someone_waited` true (or `t` 40P01: the personal disconnect may be the one that is stopped) |
-| 12 | B, 1 s after the line above was sent | `race-4305-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 12 | B, 2 s after the line above was sent | `race-4305-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 13 | A | `race-4305-6a-second-press.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 14 | B, 1 s after the line above was sent | `race-4305-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 14 | B, 2 s after the line above was sent | `race-4305-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 15 | A, always, before minute 18 | `race-4305-9-teardown-COMMITS.sql` | HTTP 200, `race: teardown done`, the `counts` and `outside_connections` of line 1 |
 | 16 | A | `race-4305-state-read.sql` | as line 1, the same numbers |
 
@@ -343,15 +344,15 @@ name there is a new fact: report it before sending.
 | 1 | A | `race-4305-state-read.sql` | `clean` true, `race_accounts` [], `action_there` false. Keep `counts` and `outside_connections`. Anything else: stop here |
 | 2 | A, minute 0 to 10 | `race-4305-0-setup-COMMITS.sql` | HTTP 200, `race: setup done` |
 | 3 | A | `race-4305-7a-admin-removed.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 4 | B, 1 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 4 | B, 2 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 5 | A | `race-4305-1a-approve-COMMITS.sql` | HTTP 200, `t` ok, `someone_waited` true |
-| 6 | B, 1 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 6 | B, 2 s after the line above was sent | `race-4305-b-press-no-second-try.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 7 | A | `race-4305-3a-refresh.sql` | HTTP 400, `t` ok, `someone_waited` true (or `t` 40P01 here and ok in the next) |
-| 8 | B, 1 s after the line above was sent | `race-4305-b-WRONG-connections-before-tokens.sql` | **`t` 40P01** (or in the line above): the pair can see a wrong order |
+| 8 | B, 2 s after the line above was sent | `race-4305-b-WRONG-connections-before-tokens.sql` | **`t` 40P01** (or in the line above): the pair can see a wrong order |
 | 9 | A | `race-4305-1a-approve-COMMITS.sql` | HTTP 200, `t` ok, `someone_waited` true |
-| 10 | B, 1 s after the line above was sent | `race-4305-b-WRONG-connections-before-requests.sql` | `t` ok and **`left` 1**: the pair can see a wrong order |
+| 10 | B, 2 s after the line above was sent | `race-4305-b-WRONG-connections-before-requests.sql` | `t` ok and **`left` 1**: the pair can see a wrong order |
 | 11 | A | `race-4305-7a-admin-removed.sql` | HTTP 400, `t` ok, `someone_waited` true (or `t` 40P01 here and ok in the next) |
-| 12 | B, 1 s after the line above was sent | `race-4305-b-WRONG-no-brokerage-lock.sql` | **`t` 40P01** (or in the line above): the pair can see that the lock is missing |
+| 12 | B, 2 s after the line above was sent | `race-4305-b-WRONG-no-brokerage-lock.sql` | **`t` 40P01** (or in the line above): the pair can see that the lock is missing |
 | 13 | A, always, before minute 18 | `race-4305-9-teardown-COMMITS.sql` | HTTP 200, `race: teardown done`, the `counts` and `outside_connections` of line 1 |
 | 14 | A | `race-4305-state-read.sql` | as line 1, the same numbers |
 
@@ -362,19 +363,19 @@ name there is a new fact: report it before sending.
 | 1 | A | `race-4305-state-read.sql` | `clean` true, `race_accounts` [], `action_there` true. Keep `counts` and `outside_connections`. Anything else: stop here |
 | 2 | A, minute 0 to 10 | `race-4305-0-setup-COMMITS.sql` | HTTP 200, `race: setup done` |
 | 3 | A | `race-4305-full-1a-approve.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 4 | B, 1 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 4 | B, 2 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 5 | A | `race-4305-full-2a-exchange.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 6 | B, 1 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 6 | B, 2 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 7 | A | `race-4305-full-3a-refresh.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 8 | B, 1 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 8 | B, 2 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 9 | A | `race-4305-full-4a-tool-call.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 10 | B, 1 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 10 | B, 2 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 11 | A | `race-4305-full-5a-personal-disconnect.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 12 | B, 1 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 12 | B, 2 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 13 | A | `race-4305-full-6a-second-press.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 14 | B, 1 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 14 | B, 2 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 15 | A | `race-4305-full-7a-admin-removed.sql` | HTTP 400, `t` ok, `someone_waited` true |
-| 16 | B, 1 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
+| 16 | B, 2 s after the line above was sent | `race-4305-full-b-press.sql` | `t` ok, `answer` ok with `disconnected` 3 and `people` 2, `left` 0 |
 | 17 | A, always, before minute 18 | `race-4305-9-teardown-COMMITS.sql` | HTTP 200, `race: teardown done`, the `counts` and `outside_connections` of line 1 |
 | 18 | A | `race-4305-state-read.sql` | as line 1, the same numbers |
 
@@ -405,9 +406,13 @@ teardown, state read, and the sitting again in another hour.
 
 1. 20270109100000 is in the ledger, the rolled-back calls and both sittings of the limited two-session form are green.
 2. `precheck-20270110100000.sql`: one row, `ok`; note `mcp_call_log_rows`.
-3. `apply-20270110100000.sql` as one call. It answers nothing. It waits at most 3 s for a lock, then fails and changes nothing.
-4. `postcheck-20270110100000.sql`: one row, `ok`. Then the cumulative checks of `../backlog-4263-prod/` for this version (not made here).
-5. The full two-session form, on the test database, before any production card.
+3. `probe-4305-apply-limit.sql`: the apply byte for byte, then one read, always rolled back. HTTP 400 with `APPLY-PROBE-ANSWER`, `statement_timeout` 10s, `lock_timeout` 3s and
+   `one_transaction` true. Anything else: stop. It holds the locks of the apply, like one unit of the calls above.
+4. `apply-20270110100000.sql` as one call. It answers nothing. It waits at most 3 s for a lock, then fails and changes nothing.
+   Its first statement is `SET LOCAL statement_timeout = '10s'`. **A statement that hits the 10 s limit (57014) fails the whole apply, which then changes nothing: stop, send nothing
+   more, tell the coordinator.** The limit is for each of the 35 statements, so it does not bound the apply as a whole. It ends with the call's transaction.
+5. `postcheck-20270110100000.sql`: one row, `ok`. Then `postcheck-20270110100000.sql` (md5 6328b297) and `postcheck-final-4305.sql` (7bfcb4de), both of `../backlog-4263-prod/`.
+6. The full two-session form, on the test database, before any production card.
 
 `rollback-20270110100000.sql` removes everything, but only while the action was never used: afterwards the event and log rows are the record of it. To stop the action then:
 `REVOKE EXECUTE ON FUNCTION public.disconnect_org_ai_apps(uuid) FROM authenticated;`

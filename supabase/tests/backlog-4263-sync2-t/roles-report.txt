@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20270110100000
-files 1191
+files 1192
 statements 1271
 wrong_role 0
 migration_wrong_role 0
@@ -2397,7 +2397,7 @@ input 8b09c379d1987ceb78a630641459c9fb supabase/tests/backlog-4297-p2/harness-42
 input 535545782c93f1585c06b895a40a3cf2 supabase/tests/backlog-4297-p2/postcheck-20270105100000.sql
 input e0c697dad1ab18599cbf6b0de4a8aaf3 supabase/tests/backlog-4297-p2/precheck-20270105100000.sql
 input 1204bddf85dea06766f341002e93829d supabase/tests/backlog-4297-p2/rollback-20270105100000.sql
-input 05d00b50f45cfb0fa4d9b6d206bc2853 supabase/tests/backlog-4305/apply-20270110100000.sql
+input 656c04662d69d8d310cdd69134f85708 supabase/tests/backlog-4305/apply-20270110100000.sql
 input 6c2b2a6e3ce5199221a6832b2448ca8e supabase/tests/backlog-4305/facts-4305-admin-removed.sql
 input de659607252e45d139f2958af2f9b114 supabase/tests/backlog-4305/harness-4305-controls-01.sql
 input 4a44f9f99cce9fb352f6e80717667a35 supabase/tests/backlog-4305/harness-4305-controls-02.sql
@@ -2442,6 +2442,7 @@ input b898677255c6fcce83ceb203d2af6d73 supabase/tests/backlog-4305/harness-4305-
 input 6bc628aeb4d325c39af8cd62874edad7 supabase/tests/backlog-4305/harness-4305-s0-structure.sql
 input 4d14bcc5f9dbff3515a2651d2ad91dcf supabase/tests/backlog-4305/postcheck-20270110100000.sql
 input 3b89a8a51680bd362906966c3c02d737 supabase/tests/backlog-4305/precheck-20270110100000.sql
+input c7a23540af7f97df2cda1a2ce6f7e599 supabase/tests/backlog-4305/probe-4305-apply-limit.sql
 input 4b2712dde0fe9b0a8356c68019a6a74f supabase/tests/backlog-4305/race-4305-0-setup-COMMITS.sql
 input 6d49f4c97352845b160701b1ebc0e144 supabase/tests/backlog-4305/race-4305-1a-approve-COMMITS.sql
 input d7a9f5b08b1bd952a5ea7f747d588875 supabase/tests/backlog-4305/race-4305-2a-exchange.sql
