@@ -65,8 +65,7 @@ Hosted test database only, with 20270101100000 and 20270105100000 applied and no
 transaction 30 s, lock wait 3 s; no unit starts after 20 s.
 
 1. `gen.py check`, then `gen.py sends` for the md5 of every file.
-2. Send the pre-check. **Stop rule: send nothing more unless it says `ok` and `changes_last_7_days` is 0.** Two checks count the whole
-   database. The calls refuse too: a change of the last 7 days ends them with `FIXTURE no change of the switch ... failed`.
+2. Send the pre-check. **Stop unless it says `ok`.** `changes_last_7_days` may be any number: other brokerages' changes do not disturb the kit (below).
 3. Send one file at a time, append its answer to one file and judge it before the next: `gen.py judge answers.txt <call>`. Anything but OK is a
    stop. The judge also applies the time rule below and names the next call.
 4. At the end `gen.py judge answers.txt` must exit 0: it also wants all 12 repeated runs together, on 12 different fixtures.
@@ -84,6 +83,22 @@ transaction 30 s, lock wait 3 s; no unit starts after 20 s.
 - after `c8`: stop if its slowest unit is over **3000 ms** (next: `r1`, 6 units)
 - after `r1`: stop if its slowest unit is over **3000 ms** (next: `r2`, 6 units)
 - after `r2`: stop if its slowest unit is over **9000 ms** (next: `c9`, 2 units)
+
+### Other brokerages in the same database
+
+The test database holds real rows of the switch and its history, and somebody may be using the switch. The kit needs none of that to stop.
+
+- Each unit first lets the claim queue notices for changes made before (`pg_temp.settle`) and sets those of any brokerage but its own two (OT, OX) aside,
+  in the unit's own copy of the notice table. No row that was there before the call is written.
+- The claim's gap report is for the whole database by design. `C_gap_reported` and `C_gap_closed` measure the difference from where the unit started.
+  Nothing can change under them: a unit holds the history table against writers from its apply until it is undone.
+- Every fixture plants two brokerages that are not the kit's own: FO, with two changes and one call that changed nothing, and one admin; FN, with one
+  change and nobody to tell. `C_earlier_changes_told` wants FO's admin told twice and nobody told about FN's.
+- Each unit answers `others`: how many changes were there, how many notices were set aside, and the gap it started from.
+
+**A click on the switch during a call waits** until the unit that is running is undone (about 1.6 s). **A unit waits for a click too, at most 3 s:** then it
+fails with `55P03` (`C_applies FAIL: ERR 55P03 ... lock timeout`), or the whole call does. That is not a fault of the kit. Stop, and send that file
+again only after a new note.
 
 ### The order of the claim, and how the kit reads it
 
@@ -156,8 +171,10 @@ that is not a person of the call and wants the refusal.
 
 1. After 20270105100000 (this pre-check requires it: before it "AI apps have stopped working" is not true) and after every other lower version
    (their pre-checks refuse while a later one is in the ledger).
-2. `precheck-20270109100000.sql`: one row, `ok`; it raises when a term is red. `changes_last_7_days` in its answer is the number of
-   earlier changes the first claim will send e-mails about.
+2. `precheck-20270109100000.sql`: one row, `ok`; it raises when a term is red. **Read three numbers in `reported` and write them into the note:** the
+   first claim after a committed apply sends e-mails about real changes of the last 7 days: `changes_last_7_days` changes, `first_claim_emails`
+   e-mails to `first_claim_people` people, each with the late sentence when the change is over 30 minutes old. Not 0: the owner is told before the
+   apply.
 3. `apply-20270109100000.sql` as one call, then `postcheck-20270109100000.sql`: one row, `ok`.
 4. The portal may go live before or after. Before: the job sends nothing and raises one error signal a day (`claim_missing_function`).
    After: notices wait and are sent with the late sentence.

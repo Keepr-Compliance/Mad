@@ -8,6 +8,7 @@ SET LOCAL transaction_timeout = '30s';
 -- Read the answer with: python3 -I supabase/tests/backlog-4297-notices/gen.py judge <saved answers> [s0]
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;
+CREATE TEMP TABLE t_foreign (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;
 CREATE FUNCTION pg_temp.s(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT v::text FROM pg_temp.t_fx WHERE t_fx.k = s.k $h$;
 CREATE FUNCTION pg_temp.put(k text, v uuid) RETURNS uuid LANGUAGE sql AS $h$
@@ -142,6 +143,23 @@ END $h$;
 CREATE FUNCTION pg_temp.due_now() RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
   UPDATE public.org_ai_connection_notices SET next_attempt_at = now() - interval '1 minute' WHERE user_id IN (SELECT t.v FROM pg_temp.t_fx t);
+END $h$;
+CREATE FUNCTION pg_temp.foreign_id(u text) RETURNS uuid LANGUAGE sql VOLATILE AS $h$ SELECT w.v FROM pg_temp.t_foreign w WHERE w.k = u $h$;
+-- everything that is not about the kit's own brokerages OT and OX, dealt with before the checks: the claim queues what the database's earlier changes
+-- lack, then those notices are set aside (in this unit's own copy of the notice table; no row that was there before is written). gap: how many
+-- changes still have none; the gap checks measure from there. No other change can come in: the unit holds the history table against writers
+CREATE FUNCTION pg_temp.settle() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE ans jsonb; cnt integer;
+BEGIN
+  FOR i IN 1..5 LOOP
+    ans := pg_temp.claim(0);
+    EXIT WHEN ans -> 'changes_without_notices' = '0';
+  END LOOP;
+  UPDATE public.org_ai_connection_notices SET status = 'skipped'
+   WHERE audit_id IN (SELECT y.id FROM public.org_ai_connection_settings_audit y WHERE y.organization_id NOT IN (pg_temp.f('OT'), pg_temp.f('OX')));
+  GET DIAGNOSTICS cnt = ROW_COUNT;
+  RETURN jsonb_build_object('notices set aside', cnt, 'gap', ans -> 'changes_without_notices',
+                            'changes', (SELECT count(*) FROM public.org_ai_connection_settings_audit y WHERE y.organization_id NOT IN (pg_temp.f('OT'), pg_temp.f('OX'))));
 END $h$;
 -- after the change: A2 suspended, LA a new admin (triggers off, as the fixtures); false puts both back
 CREATE FUNCTION pg_temp.later(on_ boolean) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
@@ -998,11 +1016,22 @@ BEGIN
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, invited_email, created_at)
   SELECT gen_random_uuid(), pg_temp.f(m.o), pg_temp.f(m.u), m.r, m.s, CASE WHEN m.u IS NULL THEN 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-invited@example.test' END, now() - interval '10 days'
     FROM (VALUES ('OT', 'AD', 'admin', 'active'), ('OT', 'A2', 'admin', 'active'), ('OT', 'IT', 'it_admin', 'active'), ('OT', 'AG', 'agent', 'active'), ('OT', 'BK', 'broker', 'active'), ('OT', 'SA', 'admin', 'suspended'), ('OT', 'SI', 'it_admin', 'suspended'), ('OT', 'EA', 'admin', 'expired'), ('OT', 'UA', 'admin', 'unassigned'), ('OT', 'PA', 'admin', 'pending'), ('OT', NULL, 'admin', 'pending'), ('OX', 'XA', 'admin', 'active'), ('OX', 'XI', 'it_admin', 'active'), ('OX', 'AG', 'admin', 'active')) m(o, u, r, s);
+  -- stand-ins for the database's real brokerages, NOT among the kit's own (t_foreign, never t_fx). FO has one admin, FA: turned off two days ago, on
+  -- one day ago, and one call that changed nothing. FN has nobody to tell: turned off one day ago. FC, no member anywhere, made the changes
+  INSERT INTO pg_temp.t_foreign (k, v) SELECT x, gen_random_uuid() FROM unnest(ARRAY['FO', 'FN', 'FA', 'FC']) x;
+  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  SELECT w.v, 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(w.k) || '@example.test', 'authenticated', 'authenticated',
+         '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now() FROM pg_temp.t_foreign w WHERE w.k IN ('FA', 'FC');
+  INSERT INTO public.organizations (id, name, slug)
+  SELECT w.v, 'Fixture 4297 ' || w.k, 'fx4297n-' || lower(w.k) || '-' || left(pg_temp.s('RUN'), 12) FROM pg_temp.t_foreign w WHERE w.k IN ('FO', 'FN');
+  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
+  VALUES (gen_random_uuid(), pg_temp.foreign_id('FO'), pg_temp.foreign_id('FA'), 'admin', 'active', now() - interval '10 days');
+  INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after, changed_at)
+  VALUES (pg_temp.foreign_id('FO'), pg_temp.foreign_id('FC'), true, false, now() - interval '2 days'), (pg_temp.foreign_id('FO'), pg_temp.foreign_id('FC'), false, true, now() - interval '1 day'),
+         (pg_temp.foreign_id('FO'), pg_temp.foreign_id('FC'), true, true, now() - interval '1 hour'), (pg_temp.foreign_id('FN'), pg_temp.foreign_id('FC'), NULL, false, now() - interval '1 day');
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('20270101100000 and 20270105100000 are applied', (SELECT count(*) = 2 FROM supabase_migrations.schema_migrations m WHERE m.version IN ('20270101100000', '20270105100000')), NULL);
   PERFORM pg_temp.fx_check('20270109100000 is not', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '20270109100000'), NULL);
-  PERFORM pg_temp.fx_check('no change of the switch in the last 7 days (changes_last_7_days of the pre-check is not 0: stop)',
-    NOT EXISTS (SELECT 1 FROM public.org_ai_connection_settings_audit a WHERE a.changed_at > now() - interval '7 days' AND coalesce(a.enabled_before, true) IS DISTINCT FROM a.enabled_after), NULL);
   PERFORM pg_temp.fx_check('the plan lets both brokerages turn the switch off', public._org_feature_allowed(pg_temp.f('OT'), 'ai_connections_switch') AND public._org_feature_allowed(pg_temp.f('OX'), 'ai_connections_switch'), NULL);
 END
 $fx$;
@@ -1012,7 +1041,7 @@ BEGIN
 END
 $fxrun$;
 CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;
+DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; others jsonb; gap0 integer; t text; r text; q text; i1 text; i2 text; cnt bigint;
 BEGIN
   res := res || jsonb_build_object('C_needs_enforcement', pg_temp.pass(pg_temp.run_undo(ARRAY['DELETE FROM supabase_migrations.schema_migrations WHERE version = ''20270105100000'''] || mig, NULL) LIKE 'ERR P0001 MIGRATION%REFUSED%ledger 20270105100000 present%', 'applied without 20270105100000'));
   t := pg_temp.run(mig);
@@ -1020,7 +1049,10 @@ BEGIN
   IF t <> 'ok' THEN RETURN res; END IF;
   IF extra IS NOT NULL THEN t := pg_temp.run(extra); res := res || jsonb_build_object('T_applied', pg_temp.pass(t = 'ok', t)); IF t <> 'ok' THEN RETURN res; END IF; END IF;
   res := res || jsonb_build_object('live', pg_temp.live(mig, rb), 'ran_as', pg_temp.ran_as());
-  PERFORM pg_temp.claim(0);
+  others := pg_temp.settle();
+  gap0 := (others ->> 'gap')::int;
+  res := res || jsonb_build_object('others', others);
+  res := res || jsonb_build_object('C_earlier_changes_told', pg_temp.pass((SELECT count(*) = 2 AND count(DISTINCT y.id) = 2 AND bool_and(y.organization_id = pg_temp.foreign_id('FO')) FROM public.org_ai_connection_notices w JOIN public.org_ai_connection_settings_audit y ON y.id = w.audit_id WHERE w.user_id = pg_temp.foreign_id('FA')) AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices w JOIN public.org_ai_connection_settings_audit y ON y.id = w.audit_id WHERE y.organization_id = pg_temp.foreign_id('FN')), others::text));
   res := res || jsonb_build_object('C_lock_limit', pg_temp.pass((SELECT p.proconfig @> ARRAY['lock_timeout=1s'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._org_ai_connection_notice_on_change()')), 'the trigger function has no lock limit'));
   a := pg_temp.setc('AD', 'OT', false);
   t := pg_temp.who('OT');
@@ -1071,12 +1103,12 @@ BEGIN
   res := res || jsonb_build_object('C_error_keeps_change', pg_temp.pass(a = '{"ok": true, "connections_enabled": false}'::jsonb AND (SELECT s.connections_enabled IS FALSE FROM public.org_ai_connection_settings s WHERE s.organization_id = pg_temp.f('OX')) AND (SELECT count(*) = 2 FROM public.org_ai_connection_settings_audit x WHERE x.organization_id = pg_temp.f('OX')) AND pg_temp.who('OX') = '', a::text));
   c := pg_temp.claim(0);
   res := res || jsonb_build_object('C_claim_survives_error', pg_temp.pass(jsonb_typeof(c -> 'notices') = 'array', c::text));
-  res := res || jsonb_build_object('C_gap_reported', pg_temp.pass(c -> 'changes_without_notices' = '1' AND c -> 'backstop_queued' = '0', c::text));
+  res := res || jsonb_build_object('C_gap_reported', pg_temp.pass((c ->> 'changes_without_notices')::int = gap0 + 1 AND c -> 'backstop_queued' = '0', c::text));
   ALTER TABLE public.org_ai_connection_notices DROP CONSTRAINT x4297_broken;
   UPDATE public.org_ai_connection_settings_audit SET changed_by = NULL WHERE organization_id = pg_temp.f('OX');
   c := pg_temp.claim(0); a := pg_temp.claim(0);
   res := res || jsonb_build_object('C_error_queued_later', pg_temp.pass(pg_temp.who('OX') = 'AG:1,XA:1,XI:1', pg_temp.who('OX')));
-  res := res || jsonb_build_object('C_gap_closed', pg_temp.pass(c -> 'backstop_queued' = '3' AND c -> 'changes_without_notices' = '0' AND a -> 'backstop_queued' = '0' AND a -> 'changes_without_notices' = '0', c::text || a::text));
+  res := res || jsonb_build_object('C_gap_closed', pg_temp.pass(c -> 'backstop_queued' = '3' AND (c ->> 'changes_without_notices')::int = gap0 AND a -> 'backstop_queued' = '0' AND (a ->> 'changes_without_notices')::int = gap0, c::text || a::text));
   c := pg_temp.mine(pg_temp.claim(50));
   res := res || jsonb_build_object('C_changer_gone_null', pg_temp.pass((SELECT count(*) = 3 AND bool_and(x -> 'changed_by' = 'null'::jsonb) FROM jsonb_array_elements(c) x WHERE x ->> 'organization_name' = 'Fixture 4297 OX'), c::text));
   INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after, changed_at)

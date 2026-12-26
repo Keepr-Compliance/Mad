@@ -26,7 +26,7 @@ def helper(name):
     return m.group(0)
 
 
-HELPERS = ("CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\nCREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;\n"
+HELPERS = ("CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\nCREATE TEMP TABLE t_made (id uuid PRIMARY KEY) ON COMMIT DROP;\nCREATE TEMP TABLE t_foreign (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\n"
            + ''.join(helper(n) for n in ('f', 's', 'put', 'j', 'pass', 'claims', 'api_claims', 'call_as', 'as_user', 'run', 'fx_check', 'ms', 'setc')) + r"""
 -- a function of the e-mail job, called as the service role
 CREATE FUNCTION pg_temp.job(q text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$ SELECT pg_temp.j(pg_temp.call_as(NULL, 'SELECT to_jsonb(' || q || ')', 'service_role')) $h$;
@@ -97,6 +97,23 @@ END $h$;
 CREATE FUNCTION pg_temp.due_now() RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
   UPDATE public.org_ai_connection_notices SET next_attempt_at = now() - interval '1 minute' WHERE user_id IN (SELECT t.v FROM pg_temp.t_fx t);
+END $h$;
+CREATE FUNCTION pg_temp.foreign_id(u text) RETURNS uuid LANGUAGE sql VOLATILE AS $h$ SELECT w.v FROM pg_temp.t_foreign w WHERE w.k = u $h$;
+-- everything that is not about the kit's own brokerages OT and OX, dealt with before the checks: the claim queues what the database's earlier changes
+-- lack, then those notices are set aside (in this unit's own copy of the notice table; no row that was there before is written). gap: how many
+-- changes still have none; the gap checks measure from there. No other change can come in: the unit holds the history table against writers
+CREATE FUNCTION pg_temp.settle() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE ans jsonb; cnt integer;
+BEGIN
+  FOR i IN 1..5 LOOP
+    ans := pg_temp.claim(0);
+    EXIT WHEN ans -> 'changes_without_notices' = '0';
+  END LOOP;
+  UPDATE public.org_ai_connection_notices SET status = 'skipped'
+   WHERE audit_id IN (SELECT y.id FROM public.org_ai_connection_settings_audit y WHERE y.organization_id NOT IN (pg_temp.f('OT'), pg_temp.f('OX')));
+  GET DIAGNOSTICS cnt = ROW_COUNT;
+  RETURN jsonb_build_object('notices set aside', cnt, 'gap', ans -> 'changes_without_notices',
+                            'changes', (SELECT count(*) FROM public.org_ai_connection_settings_audit y WHERE y.organization_id NOT IN (pg_temp.f('OT'), pg_temp.f('OX'))));
 END $h$;
 -- after the change: A2 suspended, LA a new admin (triggers off, as the fixtures); false puts both back
 CREATE FUNCTION pg_temp.later(on_ boolean) RETURNS void LANGUAGE plpgsql VOLATILE AS $h$
@@ -227,11 +244,22 @@ BEGIN
   INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, invited_email, created_at)
   SELECT gen_random_uuid(), pg_temp.f(m.o), pg_temp.f(m.u), m.r, m.s, CASE WHEN m.u IS NULL THEN 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-invited@example.test' END, now() - interval '10 days'
     FROM (VALUES {', '.join('(' + ', '.join('NULL' if x is None else lit(x) for x in m) + ')' for m in MEMBERS)}) m(o, u, r, s);
+  -- stand-ins for the database's real brokerages, NOT among the kit's own (t_foreign, never t_fx). FO has one admin, FA: turned off two days ago, on
+  -- one day ago, and one call that changed nothing. FN has nobody to tell: turned off one day ago. FC, no member anywhere, made the changes
+  INSERT INTO pg_temp.t_foreign (k, v) SELECT x, gen_random_uuid() FROM unnest(ARRAY['FO', 'FN', 'FA', 'FC']) x;
+  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  SELECT w.v, 'fx4297n-' || left(pg_temp.s('RUN'), 8) || '-' || lower(w.k) || '@example.test', 'authenticated', 'authenticated',
+         '00000000-0000-0000-0000-000000000000', '{{"provider":"email"}}', '{{}}', now(), now() FROM pg_temp.t_foreign w WHERE w.k IN ('FA', 'FC');
+  INSERT INTO public.organizations (id, name, slug)
+  SELECT w.v, 'Fixture 4297 ' || w.k, 'fx4297n-' || lower(w.k) || '-' || left(pg_temp.s('RUN'), 12) FROM pg_temp.t_foreign w WHERE w.k IN ('FO', 'FN');
+  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
+  VALUES (gen_random_uuid(), pg_temp.foreign_id('FO'), pg_temp.foreign_id('FA'), 'admin', 'active', now() - interval '10 days');
+  INSERT INTO public.org_ai_connection_settings_audit (organization_id, changed_by, enabled_before, enabled_after, changed_at)
+  VALUES (pg_temp.foreign_id('FO'), pg_temp.foreign_id('FC'), true, false, now() - interval '2 days'), (pg_temp.foreign_id('FO'), pg_temp.foreign_id('FC'), false, true, now() - interval '1 day'),
+         (pg_temp.foreign_id('FO'), pg_temp.foreign_id('FC'), true, true, now() - interval '1 hour'), (pg_temp.foreign_id('FN'), pg_temp.foreign_id('FC'), NULL, false, now() - interval '1 day');
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('{M.P1V} and {M.P2V} are applied', (SELECT count(*) = 2 FROM {M.LEDGER} m WHERE m.version IN ('{M.P1V}', '{M.P2V}')), NULL);
   PERFORM pg_temp.fx_check('{V} is not', NOT EXISTS (SELECT 1 FROM {M.LEDGER} m WHERE m.version >= '{V}'), NULL);
-  PERFORM pg_temp.fx_check('no change of the switch in the last 7 days (changes_last_7_days of the pre-check is not 0: stop)',
-    NOT EXISTS (SELECT 1 FROM {AUD} a WHERE {M.WINDOW} AND {M.CHANGED}), NULL);
   PERFORM pg_temp.fx_check('the plan lets both brokerages turn the switch off', public._org_feature_allowed(pg_temp.f('OT'), 'ai_connections_switch') AND public._org_feature_allowed(pg_temp.f('OX'), 'ai_connections_switch'), NULL);
 END
 $fx$;
@@ -249,7 +277,11 @@ BODY = (
     + "  t := pg_temp.run(mig);\n" + ck('C_applies', "t = 'ok'", 't') + "  IF t <> 'ok' THEN RETURN res; END IF;\n"
     "  IF extra IS NOT NULL THEN t := pg_temp.run(extra); res := res || jsonb_build_object('T_applied', pg_temp.pass(t = 'ok', t)); IF t <> 'ok' THEN RETURN res; END IF; END IF;\n"
     "  res := res || jsonb_build_object('live', pg_temp.live(mig, rb), 'ran_as', pg_temp.ran_as());\n"
-    "  PERFORM pg_temp.claim(0);\n"
+    "  others := pg_temp.settle();\n  gap0 := (others ->> 'gap')::int;\n  res := res || jsonb_build_object('others', others);\n"
+    # the first claim after the apply tells the admins of a brokerage about its earlier changes: FA about FO's two; nobody about FN's
+    + ck('C_earlier_changes_told', "(SELECT count(*) = 2 AND count(DISTINCT y.id) = 2 AND bool_and(y.organization_id = pg_temp.foreign_id('FO')) FROM public.org_ai_connection_notices w"
+         " JOIN public.org_ai_connection_settings_audit y ON y.id = w.audit_id WHERE w.user_id = pg_temp.foreign_id('FA'))"
+         " AND NOT EXISTS (SELECT 1 FROM public.org_ai_connection_notices w JOIN public.org_ai_connection_settings_audit y ON y.id = w.audit_id WHERE y.organization_id = pg_temp.foreign_id('FN'))", 'others::text')
     + ck('C_lock_limit', f"(SELECT p.proconfig @> ARRAY['lock_timeout=1s'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{M.SIGS['_org_ai_connection_notice_on_change']}'))", "'the trigger function has no lock limit'")
     # one change, never set before -> off
     +    "  a := pg_temp.setc('AD', 'OT', false);\n  t := pg_temp.who('OT');\n"
@@ -302,10 +334,10 @@ BODY = (
          " AND (SELECT count(*) = 2 FROM public.org_ai_connection_settings_audit x WHERE x.organization_id = pg_temp.f('OX')) AND pg_temp.who('OX') = ''", 'a::text')
     + "  c := pg_temp.claim(0);\n"
     + ck('C_claim_survives_error', "jsonb_typeof(c -> 'notices') = 'array'", 'c::text')
-    + ck('C_gap_reported', "c -> 'changes_without_notices' = '1' AND c -> 'backstop_queued' = '0'", 'c::text')
+    + ck('C_gap_reported', "(c ->> 'changes_without_notices')::int = gap0 + 1 AND c -> 'backstop_queued' = '0'", 'c::text')
     + f"  ALTER TABLE {T} DROP CONSTRAINT x4297_broken;\n  UPDATE public.org_ai_connection_settings_audit SET changed_by = NULL WHERE organization_id = pg_temp.f('OX');\n  c := pg_temp.claim(0); a := pg_temp.claim(0);\n"
     + ck('C_error_queued_later', f"pg_temp.who('OX') = '{who(XWANT)}'", "pg_temp.who('OX')")
-    + ck('C_gap_closed', "c -> 'backstop_queued' = '3' AND c -> 'changes_without_notices' = '0' AND a -> 'backstop_queued' = '0' AND a -> 'changes_without_notices' = '0'", "c::text || a::text")
+    + ck('C_gap_closed', "c -> 'backstop_queued' = '3' AND (c ->> 'changes_without_notices')::int = gap0 AND a -> 'backstop_queued' = '0' AND (a ->> 'changes_without_notices')::int = gap0", "c::text || a::text")
     + "  c := pg_temp.mine(pg_temp.claim(50));\n"
     + ck('C_changer_gone_null', "(SELECT count(*) = 3 AND bool_and(x -> 'changed_by' = 'null'::jsonb) FROM jsonb_array_elements(c) x WHERE x ->> 'organization_name' = 'Fixture 4297 OX')", 'c::text')
     # 201 older due notices of OT (67 changes, 3 people), one newer of OX: one claim of the sender's size reaches OX, and every one comes out
@@ -430,15 +462,15 @@ ALSO = {
     'M_to_every_role': _sets, 'M_to_brokers_too': _sets, 'M_to_any_status': _sets + _gone, 'M_to_not_deactivated': _sets + _gone,
     'M_to_admins_only': _sets + _ox + ['C_copy_cleared_skipped', 'C_fair_sweep'],      # IT and XI get none
     'M_not_the_changer': _sets + _ox + ['C_copy_cleared_skipped'],      # AD, IT, XA and XI make the changes
-    'M_to_any_brokerage': _sets + _ox + _gone + _first + ['C_leased', 'C_retry_waits', 'C_fair_sweep'],      # also every admin of the test database, in id order
+    'M_to_any_brokerage': _sets + _ox + _gone + _first + ['C_leased', 'C_retry_waits', 'C_fair_sweep', 'C_earlier_changes_told'],      # also every admin of the test database, in id order
     # more or fewer changes count
-    'M_every_call': ['C_identity_at_change', 'C_fixed_at_change', 'C_two_changes_two_sets', 'C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],
+    'M_every_call': ['C_earlier_changes_told', 'C_identity_at_change', 'C_fixed_at_change', 'C_two_changes_two_sets', 'C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],
     'M_never_set_is_unknown': ['C_error_keeps_change', 'C_error_queued_later', 'C_changer_gone_null'],      # XA's first "on" already queued OX's three
     'M_first_change_missed': _first + ['C_changer_included', 'C_same_value_none', 'C_two_changes_two_sets', 'C_gap_reported', 'C_gap_closed'],      # nothing at the first change
-    'M_off_only': ['C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'],      # the gap count still counts "on"; XI's change is an "on"
+    'M_off_only': ['C_earlier_changes_told', 'C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'],      # the gap count still counts "on"; XI's change is an "on"
     'M_one_hour_window': _gone + ['C_on_says', 'C_gap_reported', 'C_gap_closed', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none', 'C_fair_sweep'],      # the same person's next notices
     'M_error_stops_change': ['C_gap_reported', 'C_error_queued_later', 'C_gap_closed', 'C_changer_gone_null', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'],      # OX never went off, so XI's "on" is no change
-    'M_no_backstop': ['C_gap_closed', 'C_changer_gone_null'],
+    'M_no_backstop': ['C_earlier_changes_told', 'C_gap_closed', 'C_changer_gone_null'],
     # the claim hands out other rows
     'M_no_lease': ['C_done_answers', 'C_copy_cleared_sent', 'C_retry_waits', 'C_failed_retried', 'C_sent_never_again', 'C_late_done_ignored', 'C_fair', 'C_fair_sent_early', 'C_fair_drops_none'] + _gone,
     'M_sent_again': ['C_failed_retried'],
@@ -531,7 +563,7 @@ def call_file(call):
         keys[u] = ('mig', u, 'rb') if isinstance(what, str) else (u, None, 'rb') if 'mig' in what else ('mig', None, u)
     q = lambda k: 'NULL' if k is None else f"(SELECT x.v FROM pg_temp.t_sql x WHERE x.k = '{k}')"
     unit = ("CREATE FUNCTION pg_temp.unit(mig text[], extra text[], rb text[], swept boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
-            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
+            "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; q0 jsonb; raw jsonb; others jsonb; gap0 integer; t text; r text; q text; i1 text; i2 text; cnt bigint;\nBEGIN\n" + BODY + "  RETURN res;\nEND $h$;\n")
     main = [f"DO $units{call}$", "DECLARE res jsonb := '{}'; um jsonb := '{}'; r jsonb; meta jsonb; clean jsonb; t0 timestamptz;", "BEGIN",
             f"  meta := jsonb_build_object('call', '{call}', 'migration_md5', '{M.MIG_MD5}', 'rollback_md5', '{md5(M.ROLLBACK)}');"]
     for u in keys:

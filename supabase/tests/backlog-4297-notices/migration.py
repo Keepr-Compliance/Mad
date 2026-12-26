@@ -382,8 +382,12 @@ def raising_read(name, what, terms, extra):
 
 
 _REP = f"'ledger_max', (SELECT max(m.version) FROM {LEDGER} m), 'waiting_locks', (SELECT count(*) FROM pg_catalog.pg_locks l WHERE NOT l.granted), "
-PRECHECK = raising_read('precheck', "Run before the apply. changes_last_7_days: changes the first claim will queue notices for.", PRE_TERMS,
-                        _REP + f"'changes_last_7_days', (SELECT count(*) FROM {AUD} a WHERE a.changed_at > now() - interval '7 days' AND {CHANGED})")
+_FIRST = (f"FROM {AUD} a JOIN public.organization_members m ON m.organization_id = a.organization_id WHERE a.changed_at > now() - interval '7 days' AND {CHANGED}"
+          " AND m.user_id IS NOT NULL AND m.role IN ('admin', 'it_admin') AND public.member_status_grants_access(m.license_status)")
+PRECHECK = raising_read('precheck', "Run before the apply and before a sitting. Reported, not a term: changes_last_7_days are the changes of the switch the\n"
+                        "-- first claim after a COMMITTED apply sends e-mails about: first_claim_emails e-mails to first_claim_people admins and IT admins.", PRE_TERMS,
+                        _REP + f"'changes_last_7_days', (SELECT count(*) FROM {AUD} a WHERE a.changed_at > now() - interval '7 days' AND {CHANGED}),"
+                        f" 'first_claim_emails', (SELECT count(*) {_FIRST}), 'first_claim_people', (SELECT count(DISTINCT m.user_id) {_FIRST})")
 POSTCHECK = raising_read('postcheck', 'Run after the apply commits.', POST_TERMS + [(f'ledger {V} present', f"EXISTS (SELECT 1 FROM {LEDGER} m WHERE m.version = '{V}')")],
                          _REP + f"'notices', (SELECT count(*) FROM {T} n)")
 FILES = {MIG: MIGRATION, f'{REL}/apply-{V}.sql': APPLY, f'{REL}/rollback-{V}.sql': ROLLBACK, f'{REL}/precheck-{V}.sql': PRECHECK, f'{REL}/postcheck-{V}.sql': POSTCHECK}

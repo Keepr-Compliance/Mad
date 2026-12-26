@@ -66,6 +66,11 @@ def static_problems(files):
     for l in stop_lines():
         if l not in rd(f'{REL}/README.md'):
             bad.append(f'README: the stop rule does not say: {l}')
+    # the test database holds real brokerages: nothing in a unit may rest on there being none
+    if re.search(r"changes_without_notices' = '\d", H.BODY) or H.BODY.count('gap0') != 4:
+        bad.append('harness: a gap check compares with a fixed number, not with where the unit started')
+    if not re.search(r"pg_temp\.settle\(\).*pg_temp\.setc\('AD', 'OT', false\)", H.BODY, re.S) or 'changes_last_7_days' in H.FIXTURES or 'last 7 days' in H.FIXTURES:
+        bad.append('harness: other brokerages are not set aside first, or their changes stop a call')
     # a check must answer red on any input, never raise: jsonb_object_keys and jsonb_array_* raise on a scalar. Keys go through pg_temp.keys, and
     # arrays only come from pg_temp.mine, which always answers one
     # a list built without an order comes in any order: every aggregate that builds one says its order
@@ -152,6 +157,8 @@ def judge(text, only=None):
             bad.append(f"{meta['call']}: answered twice")
         calls[meta['call']], metas[meta['call']] = a['units'], meta
         for u, got in a['units'].items():
+            if isinstance(got, dict) and 'others' in got:
+                lines.append(f"{meta['call']} {u}: other brokerages: {json.dumps(got['others'])}")
             if isinstance(got, dict) and 'place' in got:
                 lines.append(f"{meta['call']} {u}: run {got.get('run')}, OX's notice handed out as number {got['place']}; in the sweep {json.dumps(got.get('sweep'))}")
             if isinstance(got, dict) and u in H.MUT:
@@ -245,6 +252,17 @@ def selftest(green_ok):
             ok = model.order_sweep(what)['C_fair_sweep'] if fn.group(1) == C else model.recipients_sweep(what)
             say(ok or u in H.SWEPT, f'MUTATION APPLIED {u}: the 30 cases {"stay green" if ok else "GO RED"}; its unit {"runs" if u in H.SWEPT else "leaves out"} them')
     say(model.recipients_sweep(M.FN[Q]) and sorted(c for c in H.UNITS if not {'clean', *H.RUNS} & set(H.UNITS[c])) == [], 'offline, the 30 cases with the committed recipients: green; every call has a clean unit')
+    # other brokerages' changes in the same database
+    say(model.earlier_changes(M.FN[Q]), 'offline, earlier changes of other brokerages: their admin is told of the two real ones, nobody else')
+    for u, (what, red) in H.MUT.items():
+        if isinstance(what, str) and what.startswith(f'CREATE OR REPLACE FUNCTION public.{Q}('):
+            ok = model.earlier_changes(what)
+            say(ok or 'C_earlier_changes_told' in H.may_be_red(u), f'MUTATION APPLIED {u}: C_earlier_changes_told {"stays green" if ok else "GOES RED, and is listed"}')
+    say(all(model.foreign_gap(M.FN[C], n) for n in (0, 1, 2, 7)), "offline, the gap checks with 0, 1, 2 and 7 changes of others nobody was told about: a clean unit passes, the kit's own gap is seen and seen closed")
+    say(model.foreign_gap(M.FN[C], 0, True) and not any(model.foreign_gap(M.FN[C], n, True) for n in (1, 2, 7)), 'MUTATION APPLIED: the gap checks against 1 and 0 instead of the difference: green alone, red with 1, 2 or 7 changes of others')
+    hidden = H.MUT['M_gap_hidden'][0]
+    say(not any(model.foreign_gap(hidden, n) for n in (0, 1, 2, 7)), "MUTATION APPLIED M_gap_hidden: with 0, 1, 2 or 7 changes of others the kit's own gap is still missed: red")
+    say(all(model.foreign_due(M.FN[C], n, True) for n in (1, 5, 40)) and not any(model.foreign_due(M.FN[C], n, False) for n in (1, 5, 40)), 'MUTATION APPLIED: due notices of 1, 5 or 40 other brokerages not set aside: the order checks go red; set aside: green')
     # claims whose order is not determined, or not fair when times tie: refused
     final, ranked = 'ORDER BY u.turn, u.changed_at, u.id', 'PARTITION BY a.organization_id ORDER BY x.changed_at, x.id'
     for what, old, new in (('the answer ordered by the random id', final, 'ORDER BY u.id'), ('the answer without a unique last key', final, 'ORDER BY u.turn, u.changed_at'),
@@ -285,6 +303,10 @@ def selftest(green_ok):
     say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that raises when changed_by is null')
     H.BODY = M.edit(body, 'c := pg_temp.mine(raw);', 'c := pg_temp.claim(20);')
     say('harness: a check may raise on a scalar' in static_problems(all_files()), 'text rule red on: a check that reads the raw answer as an array')
+    H.BODY = M.edit(body, "= gap0 + 1 AND", "= 1 AND")
+    say(any('fixed number' in x for x in static_problems(all_files())), 'text rule red on: a gap check against a fixed number')
+    H.BODY = M.edit(body, 'others := pg_temp.settle();', 'PERFORM pg_temp.claim(0);')
+    say(any('not set aside first' in x for x in static_problems(all_files())), 'text rule red on: other brokerages not set aside')
     H.BODY = body
     state = lambda u: {'live': H.EXPECT[u], 'ran_as': H.RAN_AS, **({} if u == 'clean' else {'differs': sorted(H.changes(u))})}
     good = {c: {'clean': {**state('clean'), **{x: 'PASS' for x in H.checks_of('clean')}}, **{u: {'T_applied': 'PASS', **state(u), **{x: 'FAIL: x' if x in H.MUT[u][1] else 'PASS' for x in H.checks_of(u)}} for u in us}} for c, us in H.CALLS.items()}

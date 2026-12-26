@@ -243,3 +243,35 @@ def recipients_sweep(stmt):
                 kept = [(a, u) for a, us in got.items() if a not in ('p', 'q') for u in us if u in ('AD', 'XI')]
                 ok &= sorted(kept) == sorted([(f'a{g:02}', 'AD') for g in range(many)] + [('x', 'XI')])
     return ok
+
+
+def earlier_changes(stmt):
+    """the stand-ins for the database's real brokerages, through the recipients statement: FA is told of FO's two changes, nobody of FN's"""
+    ch = [('off', 'FO', 'FC', 1, 0, 1), ('on', 'FO', 'FC', 0, 1, 90000), ('same', 'FO', 'FC', 1, 1, 170000), ('none', 'FN', 'FC', None, 0, 90001)]
+    return queue(stmt, ch, H.MEMBERS + [('FO', 'FA', 'admin', 'active')]) == {'off': ['FA'], 'on': ['FA'], 'same': [], 'none': []}
+
+
+def foreign_gap(stmt, foreign, absolute=False):
+    """the two gap checks with that many changes of other brokerages that nobody was told about and that stay so: (the clean unit passes, a missed change
+    of the kit's own is seen, and is seen to be closed). absolute: the checks as they were before, against 1 and 0"""
+    body = M.prosrc(stmt)
+    i = body.index('  SELECT count(*) INTO v_missing')
+    sql = body[i:body.index(';', i)]
+    c = _claim_db()
+    for o in ['F%d' % n for n in range(foreign)] + ['OX']:
+        c.execute("INSERT INTO public.organization_members VALUES (?, 'u', 'admin', 'active')", (o,))
+    for n in range(foreign):
+        c.execute("INSERT INTO public.org_ai_connection_settings_audit VALUES (?, ?, 1, 0, 999999)", (f'f{n}', f'F{n}'))
+    count = lambda: _run(c, sql).fetchone()[0]
+    start = 0 if absolute else count()
+    c.execute("INSERT INTO public.org_ai_connection_settings_audit VALUES ('own', 'OX', 1, 0, 999999)")
+    reported = count() == start + 1
+    c.execute("INSERT INTO public.org_ai_connection_notices (id, audit_id, user_id, status) VALUES ('n', 'own', 'u', 'due')")
+    return reported and count() == start
+
+
+def foreign_due(stmt, foreign, aside):
+    """the order checks with that many due notices of other brokerages: the kit's 20 of one claim, OX's first or second"""
+    rows = [(f'k{g:03}', 'OT', -7000 + g // 3) for g in range(201)] + [('ox', 'OX', 0)] + ([] if aside else [(f'f{n}', f'F{n}', -90000) for n in range(foreign)])
+    got = answer_order(stmt, rows, 20)
+    return len([i for i in got if i[0] != 'f']) == 20 and 'ox' in got[:2]
