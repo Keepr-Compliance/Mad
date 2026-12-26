@@ -15,13 +15,15 @@ const mockAccess = jest.fn();
 const mockImpersonation = jest.fn();
 const mockRpc = jest.fn();
 const mockCreateClient = jest.fn();
+/** Answers of seesOrgPolicy, in order; empty: the real one. */
+const mockSees: boolean[] = [];
 
 jest.mock('@/lib/supabase/server', () => ({ createClient: () => mockCreateClient() }));
 jest.mock('@/lib/impersonation', () => ({ getImpersonationSession: () => mockImpersonation() }));
 jest.mock('@/lib/impersonation-guards', () => ({ blockWriteDuringImpersonation: async () => ((await mockImpersonation()) ? { error: 'read-only' } : null) }));
 jest.mock('@/lib/org-settings-access', () => {
   const actual = jest.requireActual('@/lib/org-settings-access');
-  return { ...actual, checkOrgSettingsAccess: () => mockAccess(), resolveOrgSettingsFeatures: async () => actual.impersonationFeatureView() };
+  return { ...actual, seesOrgPolicy: (role: string) => (mockSees.length ? mockSees.shift() : actual.seesOrgPolicy(role)), checkOrgSettingsAccess: () => mockAccess(), resolveOrgSettingsFeatures: async () => actual.impersonationFeatureView() };
 });
 jest.mock('@/lib/domain/claimView', () => ({ loadVerifiedDomains: async () => [] }));
 jest.mock('@/components/settings/PeopleCard', () => ({ PeopleCard: () => null }));
@@ -63,6 +65,16 @@ describe('who gets the card', () => {
   it.each(['broker', 'agent'])('%s: another page, without this card', async (role) => {
     mockAccess.mockResolvedValue(as(role));
     expect((await page()).type).not.toBe(OrgSettingsClient);
+  });
+
+  it('a role that must not see the card but got past the check for the whole page: no value, so no card', async () => {
+    mockAccess.mockResolvedValue(as('admin'));
+    mockSees.push(true, false);
+    const el = await page();
+    expect(mockSees).toEqual([]);
+    expect(el.type).toBe(OrgSettingsClient);
+    expect(el.props.aiConnections).toBeUndefined();
+    expect(mockRpc.mock.calls.filter(([fn]) => String(fn).includes('connection'))).toEqual([]);
   });
 
   it('a support session: the page without a value for the card', async () => {
@@ -120,7 +132,6 @@ describe('disconnectOrgAiApps', () => {
   });
 
   it.each<[string, () => Promise<unknown>]>([
-    ['the function is not there yet', async () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })],
     ['a cancelled statement', async () => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })],
     ['an error beside an answer', async () => ({ data: DONE, error: { code: 'XX000', message: 'boom' } })],
     ['the network fails', async () => { throw new Error('network'); }],
@@ -135,6 +146,15 @@ describe('disconnectOrgAiApps', () => {
       expect(l).not.toHaveBeenCalled();
       l.mockRestore();
     }
+  });
+});
+
+describe('the database does not have the function yet', () => {
+  it.each(['PGRST202', '42883'])('%s: told apart from a lost answer, after one call', async (code) => {
+    mockAccess.mockResolvedValue(as('admin'));
+    answers(null, { code, message: 'Could not find the function' });
+    expect(await disconnectOrgAiApps()).toStrictEqual({ ok: false, error: 'unavailable' });
+    expect(mockRpc).toHaveBeenCalledTimes(1);
   });
 });
 

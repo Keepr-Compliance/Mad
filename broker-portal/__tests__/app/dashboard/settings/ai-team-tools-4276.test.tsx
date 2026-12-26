@@ -77,7 +77,7 @@ describe('the card', () => {
   it('no state from the page (not an admin, refused, failed): no card', async () => {
     render(<OrgSettingsClient features={FEATURES} />);
     await screen.findByText('Manage your organization settings');
-    expect(screen.queryByTestId('ai-team-tools-card')).toBeNull();
+    expect(screen.queryByTestId('ai-team-tools-header-row')).toBeNull();
     expect(screen.queryByRole('switch', { name: TITLE })).toBeNull();
   });
 
@@ -85,7 +85,7 @@ describe('the card', () => {
     mockImpersonating = true;
     render(<OrgSettingsClient features={FEATURES} aiTeamTools={ON} />);
     await screen.findByText('Read-only during support session');
-    expect(screen.queryByTestId('ai-team-tools-card')).toBeNull();
+    expect(screen.queryByTestId('ai-team-tools-header-row')).toBeNull();
     const { container } = render(<AiTeamToolsCard initial={ON} />);
     expect(container).toBeEmptyDOMElement();
     expect(mockSet).not.toHaveBeenCalled();

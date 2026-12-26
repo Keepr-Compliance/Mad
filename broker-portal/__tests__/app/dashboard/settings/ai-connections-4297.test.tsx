@@ -45,7 +45,7 @@ const FEATURES: OrgSettingsFeatureView = {
 const ON: AiConnectionsState = { enabled: true, planAllows: true, changedBy: 'Casey Can', changedAt: '2026-12-20T14:55:16.976703+00:00' };
 const OFF: AiConnectionsState = { enabled: false, planAllows: true, changedBy: 'Morgan Moved', changedAt: '2026-12-21T09:00:00Z' };
 const TITLE = 'Allow AI app connections';
-const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.';
+const LINE = 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app (Claude, ChatGPT) works as before, and nobody has to connect or approve again, unless an admin also disconnects everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.';
 const SAVING = 'Saving…';
 const NOT_SAVED = 'The change was not saved. Try again.';
 

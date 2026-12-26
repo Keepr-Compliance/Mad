@@ -59,7 +59,12 @@ export function changerLabel(by: SwitchChanger | null): string | null {
 }
 
 /** Fills {when}, {name} and {brokerage} in one pass, so a name that contains a placeholder stays as it was typed. */
-const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+export const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+
+/** The last line; the e-mail to admins about a disconnect of everybody (ai-apps-disconnected.ts) ends with it too. */
+export function notExpectedLine(): string {
+  return PENDING_WORDING.switch_email_unexpected.text;
+}
 
 export function aiConnectionsSwitchedSubject(enabled: boolean): string {
   return enabled ? PENDING_WORDING.switch_email_subject_on.text : PENDING_WORDING.switch_email_subject_off.text;
@@ -76,7 +81,7 @@ export function aiConnectionsSwitchedLines(params: AiConnectionsSwitchedParams):
       brokerage: cleanName(params.brokerage) || 'your brokerage',
     }),
     params.enabled ? PENDING_WORDING.switch_email_on_means.text : PENDING_WORDING.switch_email_off_means.text,
-    PENDING_WORDING.switch_email_unexpected.text,
+    notExpectedLine(),
   ];
 }
 

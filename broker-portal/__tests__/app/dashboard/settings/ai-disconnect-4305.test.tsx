@@ -3,11 +3,11 @@
  *
  *   - shown whenever the card is: with the switch, outside the plan, and when the switch could not be read; never in a support
  *     session (who gets the card at all is in ai-disconnect-access-4305.test.tsx)
- *   - a question before it, in the page; one call per confirmed question
+ *   - a question before it, in the page; one call per confirmed question; the second half of a double click confirms nothing
  *   - every answer has its sentence; an answer that is lost or unknown says "could not confirm", never a success
  *   - the texts for a switch that is off, or not known, do not promise connecting again now
  *
- * The sentences are typed here as they were approved (pm_comments 705225e1).
+ * The sentences are typed here as they were approved (pm_comments 705225e1; the lost answer: f0a33c97).
  */
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -33,6 +33,7 @@ jest.mock('@/lib/actions/aiTeamTools', () => ({ setAiTeamToolsEnabled: jest.fn()
 
 import OrgSettingsClient from '@/app/dashboard/settings/OrgSettingsClient';
 import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
+import { DOUBLE_PRESS_MS } from '@/components/settings/AiDisconnectPart';
 import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import type { OrgSettingsFeatureView } from '@/lib/org-settings-access';
 
@@ -50,13 +51,21 @@ const ASK_OFF =
   'Every AI app connection ends for everyone in your brokerage, including for their own deals. After AI app connections are turned back on, each person has to connect and approve again. What the apps already received is not deleted.';
 const NOT_DONE = 'Nothing was disconnected. Try again.';
 const RATE_LIMITED = 'This was used too many times in the last hour. Try again later.';
-const UNCONFIRMED = 'Keepr could not confirm this. Reload the page and try again.';
+const UNAVAILABLE = 'Keepr could not confirm this. Reload the page and try again.';
+const UNCONFIRMED = 'Keepr could not confirm this. Admins get an e-mail when it worked. If none comes, try again.';
 
 const part = () => screen.getByTestId('ai-disconnect-part');
 // by text: while the question is open the page behind it is hidden from the accessibility tree
 const theButton = () => within(part()).getByText("Disconnect everyone's AI apps").closest('button')!;
 const question = () => screen.queryByRole('alertdialog');
-const confirmButton = () => within(question()!).getByRole('button', { name: 'Disconnect all' });
+const confirmNow = () => within(question()!).getByRole('button', { name: 'Disconnect all' });
+/** The clock, ahead of the real one by this much. */
+let ahead = 0;
+/** The confirm button after the time a person needs to read the question. */
+const confirmButton = () => {
+  ahead += 10_000;
+  return confirmNow();
+};
 const done = () => screen.getByTestId('ai-disconnect-done').textContent;
 async function press() {
   await userEvent.click(theButton());
@@ -68,7 +77,14 @@ function pending() {
   return settle;
 }
 
+const realNow = Date.now;
+afterAll(() => {
+  Date.now = realNow;
+});
+
 beforeEach(() => {
+  ahead = 0;
+  Date.now = () => realNow() + ahead;
   mockImpersonating = false;
   mockSet.mockReset();
   mockEnd.mockReset().mockResolvedValue({ ok: true, disconnected: 9, people: 8 });
@@ -153,6 +169,38 @@ describe('the question', () => {
     confirm.mockRestore();
   });
 
+  it('a double click that opens the question and lands on its confirm button: nothing is sent, the question stays; a later press sends', async () => {
+    const start = realNow();
+    let at = start;
+    Date.now = () => at;
+    render(<AiConnectionsCard initial={ON} />);
+    fireEvent.click(theButton());
+    for (const after of [0, 60, 300, DOUBLE_PRESS_MS - 1]) {
+      at = start + after;
+      fireEvent.click(confirmNow());
+      expect([after, mockEnd.mock.calls.length, question() !== null]).toEqual([after, 0, true]);
+    }
+    at = start + DOUBLE_PRESS_MS;
+    await act(async () => void fireEvent.click(confirmNow()));
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+    expect(DOUBLE_PRESS_MS).toBe(500);
+    // counted again from each time the question opens
+    fireEvent.click(theButton());
+    fireEvent.click(confirmNow());
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('a clock set back while the question is open does not lock the button', async () => {
+    const start = realNow();
+    let at = start;
+    Date.now = () => at;
+    render(<AiConnectionsCard initial={ON} />);
+    fireEvent.click(theButton());
+    at = start - 3_600_000;
+    await act(async () => void fireEvent.click(confirmNow()));
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+  });
+
   it('two clicks on confirm in the same moment: one call', async () => {
     const call = pending();
     render(<AiConnectionsCard initial={ON} />);
@@ -226,6 +274,7 @@ describe('what it says afterwards', () => {
   it.each<[string, () => Promise<unknown>, string]>([
     ['refused or busy', async () => ({ ok: false, error: 'not_done' }), NOT_DONE],
     ['too many uses', async () => ({ ok: false, error: 'rate_limited' }), RATE_LIMITED],
+    ['the database does not have the function yet: no e-mail is promised', async () => ({ ok: false, error: 'unavailable' }), UNAVAILABLE],
     ['not known', async () => ({ ok: false, error: 'unconfirmed' }), UNCONFIRMED],
     ['a code this page does not know', async () => ({ ok: false, error: 'something_new' }), UNCONFIRMED],
     ['the call is lost', async () => { throw new Error('network'); }, UNCONFIRMED],

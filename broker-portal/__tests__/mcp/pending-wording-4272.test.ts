@@ -223,6 +223,7 @@ describe('the pending-wording registry', () => {
       ['ai_disc_not_done', 'CONN-X9'], // BACKLOG-4305
       ['ai_disc_rate_limited', 'CONN-X9-HOUR'], // BACKLOG-4305
       ['ai_disc_unconfirmed', 'CONN-X10'], // BACKLOG-4305
+      ['ai_disc_unconfirmed_mail', 'CONN-X10-MAIL'], // BACKLOG-4305
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -274,6 +275,23 @@ describe('the pending-wording registry', () => {
       ['switch_email_off_means', 'CONN-E7'], // BACKLOG-4297, the switch e-mail
       ['switch_email_on_means', 'CONN-E8'], // BACKLOG-4297, the switch e-mail
       ['switch_email_unexpected', 'CONN-E9'], // BACKLOG-4297, the switch e-mail
+      ['disc_email_subject', 'CONN-X11'], // BACKLOG-4305, the e-mails
+      ['disc_email_subject_none', 'CONN-X11-NONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin', 'CONN-X12'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin_none', 'CONN-X12-NONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin_no_name', 'CONN-X13'], // BACKLOG-4305, the e-mails
+      ['disc_email_admin_none_no_name', 'CONN-X13-NONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_counts', 'CONN-X14'], // BACKLOG-4305, the e-mails
+      ['disc_email_counts_one_person', 'CONN-X14-ONE'], // BACKLOG-4305, the e-mails
+      ['disc_email_nothing', 'CONN-X15'], // BACKLOG-4305, the e-mails
+      ['disc_email_own', 'CONN-X16'], // BACKLOG-4305, the e-mails
+      ['disc_email_again', 'CONN-X17'], // BACKLOG-4305, the e-mails
+      ['disc_email_again_off', 'CONN-X17-OFF'], // BACKLOG-4305, the e-mails
+      ['disc_email_subject_member', 'CONN-X18'], // BACKLOG-4305, the e-mails
+      ['disc_email_member', 'CONN-X19'], // BACKLOG-4305, the e-mails
+      ['disc_email_member_again', 'CONN-X20'], // BACKLOG-4305, the e-mails
+      ['disc_email_member_again_off', 'CONN-X20-OFF'], // BACKLOG-4305, the e-mails
+      ['disc_email_member_questions', 'CONN-X21'], // BACKLOG-4305, the e-mails
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // So is the card's one-word saving text.
@@ -407,14 +425,14 @@ describe('the pending-wording registry', () => {
     ['groups_remove', 'Remove from group'],
     ['groups_reviewer_reason', 'Only a broker or an admin can be a reviewer.'],
     // BACKLOG-4297, the switch e-mail: pm_comments b4b63fdd, in the row's order; the two *_means texts (CONN-E7, E8) reworded and approved under the owner's wording
-    // delegation, 2026-12-26, MCP lane (pm_comments 72f2f0ca)
+    // delegation, 2026-12-26, MCP lane (pm_comments 72f2f0ca); "unless an admin ..." in both: pm_comments 1a6253f9
     ['switch_email_subject_off', 'AI app connections were turned off for your brokerage'],
     ['switch_email_off', 'On {when}, {name} turned off AI app connections for {brokerage}.'],
-    ['switch_email_off_means', 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
+    ['switch_email_off_means', 'AI apps have stopped working with Keepr for everyone in your brokerage. No one\'s connection was deleted. When an admin turns this back on, each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
     ['switch_email_unexpected', 'If you did not expect this, ask your other admins, and contact support if none of them made this change.'],
     ['switch_email_subject_on', 'AI app connections were turned on for your brokerage'],
     ['switch_email_on', 'On {when}, {name} turned on AI app connections for {brokerage}.'],
-    ['switch_email_on_means', 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again. An app that was not used for 30 days may have to be connected again.'],
+    ['switch_email_on_means', 'People in your brokerage can use AI apps with Keepr again. Each person\'s AI app works as before, and nobody has to connect or approve again, unless an admin also disconnected everyone\'s AI apps. An app that was not used for 30 days may have to be connected again.'],
     ['switch_email_off_no_name', 'On {when}, AI app connections were turned off for {brokerage}.'],
     ['switch_email_on_no_name', 'On {when}, AI app connections were turned on for {brokerage}.'],
     // BACKLOG-4295 DEALS-* and BACKLOG-4297 CONN-S1, R1, R2, D1: approved by the owner on 2026-12-25 (pm_comments
@@ -487,7 +505,7 @@ describe('the pending-wording registry', () => {
     ['ai_conn_switch_title', 'Allow AI app connections'],
     // CONN-S2 reworded: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 0e195738);
     // last sentence: fact from SR review (pm_comments 50d3a3ff)
-    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
+    ['ai_conn_switch_line', 'Turning this off pauses every AI app\'s access to Keepr (the Keepr Cloud MCP connection) right away for everyone in your brokerage, including for their own deals. It does not delete anyone\'s connection. When you turn it back on, each person\'s AI app ({list}) works as before, and nobody has to connect or approve again, unless an admin also disconnects everyone\'s AI apps. An app that is not used for 30 days, including while this is off, may have to be connected again.'],
     ['ai_conn_refused_tool', 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.'],
     ['ai_conn_refused_connect', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'],
     ['ai_conn_desktop_off', 'Your brokerage has turned off AI app connections.'],
@@ -516,6 +534,26 @@ describe('the pending-wording registry', () => {
     ['ai_disc_not_done', 'Nothing was disconnected. Try again.'],
     ['ai_disc_rate_limited', 'This was used too many times in the last hour. Try again later.'],
     ['ai_disc_unconfirmed', 'Keepr could not confirm this. Reload the page and try again.'],
+    // CONN-X10-MAIL: approved the same way on 2026-12-26 (pm_comments f0a33c97)
+    ['ai_disc_unconfirmed_mail', 'Keepr could not confirm this. Admins get an e-mail when it worked. If none comes, try again.'],
+    // The e-mails, CONN-X11 to CONN-X21 (pm_comments 705225e1)
+    ['disc_email_subject', 'All AI apps were disconnected in your brokerage'],
+    ['disc_email_subject_none', 'Someone used "Disconnect everyone\'s AI apps" in your brokerage'],
+    ['disc_email_admin', 'On {when}, {name} disconnected all AI apps for {brokerage}.'],
+    ['disc_email_admin_none', 'On {when}, {name} used "Disconnect everyone\'s AI apps" for {brokerage}.'],
+    ['disc_email_admin_no_name', 'On {when}, all AI apps were disconnected for {brokerage}.'],
+    ['disc_email_admin_none_no_name', 'On {when}, "Disconnect everyone\'s AI apps" was used for {brokerage}.'],
+    ['disc_email_counts', 'This ended {n} connections for {m} people.'],
+    ['disc_email_counts_one_person', 'This ended {n} connections for 1 person.'],
+    ['disc_email_nothing', 'No AI app was connected at that time.'],
+    ['disc_email_own', 'Your own AI apps were disconnected too.'],
+    ['disc_email_again', 'To use an AI app again, each person has to connect and approve it again. What the apps already received is not deleted.'],
+    ['disc_email_again_off', 'After AI app connections are turned back on, each person has to connect and approve again. What the apps already received is not deleted.'],
+    ['disc_email_subject_member', 'Your AI apps were disconnected from Keepr'],
+    ['disc_email_member', 'On {when}, an admin of {brokerage} disconnected everyone\'s AI apps, including yours.'],
+    ['disc_email_member_again', 'To use an AI app again, connect it and approve it again. What it already received is not deleted.'],
+    ['disc_email_member_again_off', 'After your brokerage turns AI app connections back on, you can connect an AI app again. What it already received is not deleted.'],
+    ['disc_email_member_questions', 'If you have questions, ask your brokerage admin.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
@@ -712,7 +750,7 @@ describe('the pending-wording registry', () => {
 
   it('the BACKLOG-4305 texts (CONN-X*) are approved; each is served from the one file its entry names', () => {
     const entries = ENTRIES.filter(([k]) => k.startsWith('ai_disc_'));
-    expect(entries).toHaveLength(14);
+    expect(entries).toHaveLength(15);
     for (const [k, e] of entries) {
       const place = `components/settings/${k === 'ai_disc_title' ? 'AiConnectionsCard' : 'AiDisconnectPart'}.tsx`;
       expect([k, e.approved, e.servedAt.startsWith(`${place};`), filesWith(`PENDING_WORDING.${k}.text`)]).toEqual([k, true, true, k === 'ai_disc_done' ? [] : [place]]);
@@ -720,6 +758,16 @@ describe('the pending-wording registry', () => {
     // read whole, for its form for exactly one
     expect(filesWith('PENDING_WORDING.ai_disc_done;')).toEqual(['components/settings/AiDisconnectPart.tsx']);
     expect(entries.filter(([, e]) => e.one !== undefined).map(([k, e]) => [k, e.one])).toEqual([['ai_disc_done', 'Disconnected 1 AI app for 1 person.']]);
+  });
+
+  it('the BACKLOG-4305 e-mail texts (CONN-X11 to X21) are approved; each is read by the one template', () => {
+    const entries = ENTRIES.filter(([k]) => k.startsWith('disc_email_'));
+    expect(entries).toHaveLength(17);
+    const place = 'lib/email/templates/ai-apps-disconnected.ts';
+    for (const [k, e] of entries) {
+      expect([k, e.approved, e.servedAt.startsWith(`${place};`), filesWith(`PENDING_WORDING.${k}${k === 'disc_email_counts' ? ';' : '.text'}`)]).toEqual([k, true, true, [place]]);
+    }
+    expect(entries.filter(([, e]) => e.one !== undefined).map(([k, e]) => [k, e.one])).toEqual([['disc_email_counts', 'This ended 1 connection for 1 person.']]);
   });
 
   it('TEAM-N1 (the agents\' notice) is not served anywhere yet: no notice queue or sender exists for it (a later PR)', () => {
