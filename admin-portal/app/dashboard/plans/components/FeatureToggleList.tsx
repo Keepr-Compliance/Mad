@@ -83,10 +83,7 @@ function getPlatformGroup(key: string): 'broker' | 'desktop' | null {
 }
 
 // BACKLOG-4275: a consequence of changing a value that the row must state (approved wording)
-const VALUE_NOTES: Record<string, string> = {
-  cloud_file_quota_mb:
-    'If you lower this, people over the new limit lose their oldest online copies after 24 hours. Files on their computers stay.',
-};
+const VALUE_NOTES: Record<string, string> = {};
 
 /**
  * Check if a feature is tier-locked for the given plan tier.
