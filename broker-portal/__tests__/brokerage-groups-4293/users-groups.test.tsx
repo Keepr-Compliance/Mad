@@ -222,6 +222,22 @@ describe('Edit Groups', () => {
     expect(rosterOf(GROUP.north).jordan).toBe('agent');
   });
 
+  it('"Add to a group" offers no group they are in, and no archived one; one they are taken out of is offered again', async () => {
+    const offered = async () => {
+      await user.click(screen.getByLabelText('Add to a group', { selector: 'button' }));
+      const names = screen.getAllByRole('option').map((o) => o.textContent);
+      await user.keyboard('{Escape}');
+      return names;
+    };
+    await openUsers();
+    await openEditGroups('Avery Agent');
+    expect(await offered()).toEqual(['South office']);
+    await removeFrom('North office');
+    expect(await offered()).toEqual(['North office', 'South office']);
+    await addGroup('South office');
+    expect(await offered()).toEqual(['North office']);
+  });
+
   it('a broker in no group: its own sentence, and a new group starts as Reviewer', async () => {
     await openUsers();
     const window_ = await openEditGroups('Riley Broker');
