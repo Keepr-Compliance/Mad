@@ -24,7 +24,6 @@ jest.mock('@/lib/org-settings-access', () => {
   return { ...actual, checkOrgSettingsAccess: () => mockAccess(), resolveOrgSettingsFeatures: async () => actual.impersonationFeatureView() };
 });
 jest.mock('@/lib/domain/claimView', () => ({ loadVerifiedDomains: async () => [] }));
-jest.mock('@/lib/groups/read', () => ({ readGroupsWithPeople: async () => ({ status: 'absent' }) }));
 jest.mock('@/components/settings/PeopleCard', () => ({ PeopleCard: () => null }));
 jest.mock('next/navigation', () => ({
   redirect: () => {

@@ -15,10 +15,12 @@ export function SharingAvatar({
   kind,
   name,
   tone = 'default',
+  className,
 }: {
   kind: 'person' | 'role' | 'group';
   name: string;
   tone?: 'default' | 'owner';
+  className?: string;
 }) {
   return (
     <span
@@ -30,7 +32,8 @@ export function SharingAvatar({
           ? 'bg-primary-100 text-primary-800'
           : tone === 'owner'
             ? 'bg-primary-700 text-white'
-            : 'bg-gray-100 text-gray-700'
+            : 'bg-gray-100 text-gray-700',
+        className
       )}
     >
       {kind === 'person' ? initialsOf(name) : <Users className="h-4 w-4" />}
