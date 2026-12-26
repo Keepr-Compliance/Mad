@@ -33,7 +33,14 @@ const ASK_TITLE = PENDING_WORDING.ai_conn_switch_off_title.text;
 const ASK_CONFIRM = PENDING_WORDING.ai_conn_switch_off_confirm.text;
 const NOT_IN_PLAN = PENDING_WORDING.ai_conn_switch_not_in_plan.text;
 
-export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) {
+export function AiConnectionsCard({
+  initial,
+  onEnabledChange,
+}: {
+  initial: AiConnectionsState;
+  /** Called with the switch's value each time a change answers with the state read from the database. */
+  onEnabledChange?: (enabled: boolean) => void;
+}) {
   const { isImpersonating } = useImpersonation();
   const [state, setState] = useState<AiConnectionsState>(initial);
   const [asking, setAsking] = useState(false);
@@ -53,7 +60,10 @@ export function AiConnectionsCard({ initial }: { initial: AiConnectionsState }) 
     setFailed(null);
     try {
       const res = await setAiConnectionsEnabled(enabled);
-      if (res.state) setState(res.state);
+      if (res.state) {
+        setState(res.state);
+        onEnabledChange?.(res.state.enabled);
+      }
       if (!res.ok) setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : res.error === 'not_in_plan' ? 'plan' : 'failed');
     } catch {
       setFailed('failed');

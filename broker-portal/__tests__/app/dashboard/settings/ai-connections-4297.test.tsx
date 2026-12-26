@@ -124,6 +124,41 @@ describe('the card', () => {
   });
 });
 
+describe('the note on the AI team tools card', () => {
+  const NOTE = 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.';
+  const TEAM = { enabled: true, planAllows: true, changedBy: null, changedAt: null };
+  const teamSwitch = () => screen.getByTestId('ai-team-tools-switch');
+
+  it('shown while connections are off; the team switch stays changeable', async () => {
+    render(<OrgSettingsClient features={FEATURES} aiConnections={OFF} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    expect(teamSwitch()).toBeEnabled();
+  });
+
+  it.each([
+    ['on', ON],
+    ['on, outside the plan (no master card)', { ...ON, planAllows: false }],
+    ['unknown', null],
+  ])('not shown when connections are %s', async (_w, connections) => {
+    render(<OrgSettingsClient features={FEATURES} aiConnections={connections} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    expect(await screen.findByTestId('ai-team-tools-switch')).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('appears when connections are turned off on the page, and goes when they are turned back on', async () => {
+    mockSet.mockResolvedValueOnce({ ok: true, state: OFF }).mockResolvedValueOnce({ ok: true, state: ON });
+    render(<OrgSettingsClient features={FEATURES} aiConnections={ON} aiTeamTools={TEAM} aiTeamToolsCanChange />);
+    await screen.findByTestId('ai-team-tools-switch');
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await userEvent.click(theSwitch());
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await userEvent.click(confirmButton());
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    await userEvent.click(theSwitch());
+    await waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
+  });
+});
+
 describe('the plan', () => {
   it('not included and on: no card', () => {
     const { container } = render(<AiConnectionsCard initial={{ ...ON, planAllows: false }} />);

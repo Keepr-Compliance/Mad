@@ -206,6 +206,7 @@ describe('the pending-wording registry', () => {
       ['ai_conn_switch_off_title', 'CONN-S3'], // BACKLOG-4297
       ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
       ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
+      ['ai_conn_team_tools_note', 'CONN-S7'], // BACKLOG-4297
       ['groups_title', 'G-1'], // BACKLOG-4293 phase 5
       ['groups_line', 'G-2'], // BACKLOG-4293 phase 5
       ['groups_empty', 'G-3'], // BACKLOG-4293 phase 5
@@ -451,6 +452,8 @@ describe('the pending-wording registry', () => {
     ['ai_conn_switch_off_confirm', 'Turn off AI connections'],
     // BACKLOG-4297 CONN-S6: approved on 2026-12-25 by the lane, under the owner's delegation of wording (pm_comments 6eec0ea9)
     ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
+    // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane
+    ['ai_conn_team_tools_note', 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
@@ -626,6 +629,7 @@ describe('the pending-wording registry', () => {
       ai_conn_switch_off_title: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_off_confirm: ['components/settings/AiConnectionsCard.tsx'],
       ai_conn_switch_not_in_plan: ['components/settings/AiConnectionsCard.tsx'],
+      ai_conn_team_tools_note: ['components/settings/AiTeamToolsCard.tsx'],
     };
     expect(Object.keys(PENDING_WORDING).filter((k) => k.startsWith('ai_conn_'))).toEqual(Object.keys(files));
     for (const [k, places] of Object.entries(files)) {

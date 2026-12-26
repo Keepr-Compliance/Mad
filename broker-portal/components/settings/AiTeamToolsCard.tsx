@@ -17,7 +17,7 @@
  */
 
 import { useState } from 'react';
-import { Card, CardContent, CardHeader } from '@keepr/design-system';
+import { Alert, Card, CardContent, CardHeader } from '@keepr/design-system';
 import { useImpersonation } from '@/components/providers/ImpersonationProvider';
 import { setAiTeamToolsEnabled } from '@/lib/actions/aiTeamTools';
 import { SWITCH_TEXT } from '@/lib/aiApps/switchTexts';
@@ -26,6 +26,7 @@ import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const TITLE = PENDING_WORDING.ai_team_switch_title.text;
 const LINE = PENDING_WORDING.ai_team_switch_line.text;
+const CONNECTIONS_OFF_NOTE = PENDING_WORDING.ai_conn_team_tools_note.text;
 const { lastChange: LAST_CHANGE, unconfirmed: UNCONFIRMED, failed: FAILED, saving: SAVING } = SWITCH_TEXT;
 
 /** Date only, in UTC, so the server render and the browser render match. */
@@ -33,7 +34,16 @@ function formatDay(at: string): string {
   return new Date(at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-export function AiTeamToolsCard({ initial, canChange = false }: { initial: AiTeamToolsState; canChange?: boolean }) {
+export function AiTeamToolsCard({
+  initial,
+  canChange = false,
+  connectionsOff = false,
+}: {
+  initial: AiTeamToolsState;
+  canChange?: boolean;
+  /** True only when the AI app connections switch is known to be off. Shows a note; changes nothing else. */
+  connectionsOff?: boolean;
+}) {
   const { isImpersonating } = useImpersonation();
   const [state, setState] = useState<AiTeamToolsState>(initial);
   const [saving, setSaving] = useState(false);
@@ -97,6 +107,11 @@ export function AiTeamToolsCard({ initial, canChange = false }: { initial: AiTea
           </div>
         </div>
         <p className="mt-1 text-sm text-gray-500">{LINE}</p>
+        {connectionsOff && (
+          <Alert variant="info" className="mt-3">
+            {CONNECTIONS_OFF_NOTE}
+          </Alert>
+        )}
       </CardHeader>
       {hasBody && (
         <CardContent>
