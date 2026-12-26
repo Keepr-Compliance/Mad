@@ -5,7 +5,9 @@ here, from `migration.py` (the texts) and `harness.py` (the calls and mutations)
 
 **State of the evidence.** The five calls ran on the hosted test database on 2026-12-26, 00:42 to 00:44 UTC, at commit a6cc169eb, each
 rolled back; the judge answered `BACKLOG-4294 phase 2 controls: OK` (tracker row 6e1a5d24 in pm_comments). The results are under "Two
-barriers". A first version (e9cd7b325, 2026-12-25) had four control lines that did not prove what they named. The migration is not
+barriers". The ledger ended at 20270105100000 then. 20270106100000 (deal history) has been applied there since: it replaces two functions the
+fixture calls (`cloud_upsert_deal`, `cloud_tombstone`), whose answers stay the same while its switch is off, and nothing that this
+migration replaces, pins or reads by name. Send the calls again on that state before the apply. A first version (e9cd7b325, 2026-12-25) had four control lines that did not prove what they named. The migration is not
 applied anywhere yet.
 
 ## What the migration does
