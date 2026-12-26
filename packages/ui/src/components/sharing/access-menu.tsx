@@ -18,8 +18,8 @@ import { cn } from '../../lib/cn';
  * A pointer-down outside both the menu and `containerRef` (the row holding the
  * trigger) closes it without moving focus; a click on the trigger toggles.
  *
- * The menu itself takes no layout space: the caller renders it in an overlay
- * layer (SharingDialog: an absolute layer above the dialog body), never in
+ * The menu itself takes no layout space: AccessList renders it in an overlay
+ * layer (AccessMenuLayer: an absolute layer above the dialog body), never in
  * the flow of the list, so opening it moves nothing.
  *
  * Disabled items stay in the menu with aria-disabled (so a screen reader
@@ -62,9 +62,11 @@ export interface AccessMenuProps {
    * sat right after it.
    */
   onTabOut?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  /** Items at least 44px high below md. Default false. */
+  phoneTargets?: boolean;
 }
 
-export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabOut }: AccessMenuProps) {
+export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabOut, phoneTargets = false }: AccessMenuProps) {
   const menuRef = React.useRef<HTMLDivElement>(null);
 
   const enabledButtons = React.useCallback((): HTMLButtonElement[] => {
@@ -156,6 +158,7 @@ export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabO
               onClick={activate}
               className={cn(
                 'flex items-start gap-2 rounded-md px-2.5 py-2 text-left focus:bg-gray-100 focus:outline-none',
+                phoneTargets && 'max-md:min-h-11 max-md:items-center',
                 item.checked && 'bg-gray-100',
                 disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-gray-100'
               )}
@@ -185,6 +188,7 @@ export function AccessMenu({ ariaLabel, items, onClose, id, containerRef, onTabO
             onClick={activate}
             className={cn(
               'flex flex-col gap-0.5 rounded-md py-2 pl-8 pr-2.5 text-left text-sm focus:bg-gray-100 focus:outline-none',
+              phoneTargets && 'max-md:min-h-11 max-md:justify-center',
               item.tone === 'danger' ? 'text-danger-700' : 'text-gray-900',
               disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-gray-100'
             )}
