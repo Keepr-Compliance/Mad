@@ -1740,17 +1740,17 @@ export const PENDING_WORDING: {
     approved: true,
   },
   // BACKLOG-4297: the second brokerage switch, whether AI apps can make changes. Approved by the lane under the owner's delegation of wording
-  // on 2026-12-27 (pm_comments ea441295), except CHG-E5 and CHG-E6: written with the code, to be approved.
+  // on 2026-12-27 (pm_comments ea441295); CHG-E1, E2, E5 and E6 in pm_comments 15703446.
   changes_email_subject_off: {
     id: 'CHG-E1',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the subject, turned off',
-    text: 'AI apps can no longer make changes for your brokerage',
+    text: 'Changes by AI apps were turned off for your brokerage',
     approved: true,
   },
   changes_email_subject_on: {
     id: 'CHG-E2',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the subject, turned on',
-    text: 'AI apps can make changes again for your brokerage',
+    text: 'Changes by AI apps were turned on for your brokerage',
     approved: true,
   },
   changes_email_off: {
@@ -1769,13 +1769,13 @@ export const PENDING_WORDING: {
     id: 'CHG-E5',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned off by a person whose account no longer exists',
     text: 'On {when}, changes by AI apps were turned off for {brokerage}.',
-    approved: false,
+    approved: true,
   },
   changes_email_on_no_name: {
     id: 'CHG-E6',
     servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned on by a person whose account no longer exists',
     text: 'On {when}, changes by AI apps were turned on for {brokerage}.',
-    approved: false,
+    approved: true,
   },
   changes_email_off_means: {
     id: 'CHG-E7',
