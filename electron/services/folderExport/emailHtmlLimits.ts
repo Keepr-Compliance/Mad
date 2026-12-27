@@ -15,16 +15,15 @@ export const MAX_NESTING = 3_000;
 const MAX_ATTRIBUTES = 200;
 /** Characters in one style attribute. */
 const MAX_STYLE_LENGTH = 10_000;
-/**
- * Total work, in steps. The costs below were fitted to measured cleaning times: on
- * an M1 Max the limit is about two seconds.
- */
+/** Total work, in steps. The costs below were fitted to measured cleaning times (BACKLOG-4317). */
 export const MAX_WORK = 5_000_000;
 
 const ELEMENT_COST = 35; // plus the cost of each level above it
-const LEVEL_COST = 1;
-const TABLE_LEVEL_COST = 2;
-const TABLE_TAGS = new Set(["table", "thead", "tbody", "tfoot", "tr", "td", "th"]);
+/** The cost of one level for the tags where it is not one. */
+const LEVEL_COST = new Map([
+  ...["table", "thead", "tbody", "tfoot", "tr", "td", "th"].map((name): [string, number] => [name, 2]),
+  ["nobr", 6],
+]);
 const ATTRIBUTE_COST = 15;
 const STYLE_CHARACTER_COST = 2;
 const VALUE_CHARACTER_COST = 0.1;
@@ -32,12 +31,18 @@ const TEXT_CHARACTER_COST = 0.5;
 /** Taking a node out of its parent, for each node in that parent. */
 const REMOVAL_COST = 0.15;
 const OPTION_REMOVAL_COST = 0.45;
+/** Moving a node out of a removed element around it, plus its depth at the rate below. */
+const MOVE_COST = 15;
+const MOVE_LEVEL_COST = 0.15;
+/** Moving the children of one removed element, for each pair of them. */
+const SIBLING_MOVE_COST = 0.4;
 /** Putting a node before others, for each node in that parent. */
 const INSERTION_COST = 0.3;
 const TAG_COST = 1;
 /** Looking for the element a closing tag belongs to, for each open element. */
 const OPEN_ELEMENT_COST = 0.25;
 
+/** Characters read between two looks at the attributes of an unfinished tag. */
 const CHUNK = 16_384;
 
 export class EmailHtmlTooLargeError extends Error {}
@@ -48,7 +53,7 @@ const refuse = (what: string): never => {
 type Attribute = { name: string; value: string };
 
 const elementCost = (name: string, depth: number): number =>
-  ELEMENT_COST + depth * (TABLE_TAGS.has(name) ? TABLE_LEVEL_COST : LEVEL_COST);
+  ELEMENT_COST + depth * (LEVEL_COST.get(name) ?? 1);
 
 function attributesCost(attributes: ArrayLike<Attribute>): number {
   if (attributes.length > MAX_ATTRIBUTES) refuse("attributes");
@@ -83,13 +88,16 @@ export interface TreeNode {
 export function checkParsedTree(root: TreeNode, kept: ReadonlySet<string>, rootDepth = 0): void {
   let work = 0;
   const parents: { children: number; removal: number }[] = [{ children: 0, removal: 0 }];
-  const stack: { node: TreeNode; depth: number; parent: number }[] = [{ node: root, depth: rootDepth, parent: 0 }];
+  /** `moves`: how many of the elements around the node are removed. */
+  const stack: { node: TreeNode; depth: number; parent: number; moves: number }[] = [
+    { node: root, depth: rootDepth, parent: 0, moves: 0 },
+  ];
   for (let item = stack.pop(); item; item = stack.pop()) {
     const { node, depth } = item;
     const name = node.nodeName.toLowerCase();
     const parent = parents[item.parent];
     parent.children++;
-    work += elementCost(name, depth);
+    work += elementCost(name, depth) + item.moves * (MOVE_COST + depth * MOVE_LEVEL_COST);
     if (name === "#text") {
       work += (node.value ?? node.data ?? "").length * TEXT_CHARACTER_COST;
     } else if (!name.startsWith("#")) {
@@ -98,13 +106,16 @@ export function checkParsedTree(root: TreeNode, kept: ReadonlySet<string>, rootD
     }
 
     let place = item.parent;
-    if (kept.has(name)) place = parents.push({ children: 0, removal: 0 }) - 1;
+    const isKept = kept.has(name) || name === "html" || name === "head";
+    const moves = item.moves + (isKept ? 0 : 1);
+    const children = node.childNodes ?? [];
+    if (!isKept) work += children.length * children.length * SIBLING_MOVE_COST;
+    if (isKept) place = parents.push({ children: 0, removal: 0 }) - 1;
     else if (name !== "#text") parent.removal += name === "option" ? OPTION_REMOVAL_COST : REMOVAL_COST;
     if (work > MAX_WORK) refuse("elements");
 
-    if (node.content?.childNodes) stack.push({ node: node.content, depth: depth + 1, parent: place });
-    const children = node.childNodes ?? [];
-    for (let i = children.length - 1; i >= 0; i--) stack.push({ node: children[i], depth: depth + 1, parent: place });
+    if (node.content?.childNodes) stack.push({ node: node.content, depth: depth + 1, parent: place, moves });
+    for (let i = children.length - 1; i >= 0; i--) stack.push({ node: children[i], depth: depth + 1, parent: place, moves });
   }
   for (const { children, removal } of parents) work += children * removal;
   if (work > MAX_WORK) refuse("removed elements");
@@ -137,7 +148,7 @@ class MeasuringParser extends Parser<DefaultTreeAdapterMap> {
 }
 
 /** The document the DOM library will build, as plain objects. Throws EmailHtmlTooLargeError above a limit. */
-export function readDocument(html: string): TreeNode {
+export function readDocument(html: string, chunk = CHUNK): TreeNode {
   const parser: MeasuringParser = new MeasuringParser({
     // As in the DOM library's DOMParser: the content of noscript is elements.
     scriptingEnabled: false,
@@ -164,8 +175,8 @@ export function readDocument(html: string): TreeNode {
       },
     },
   });
-  for (let at = 0; at < html.length; at += CHUNK) {
-    parser.tokenizer.write(html.slice(at, at + CHUNK), at + CHUNK >= html.length);
+  for (let at = 0; at < html.length; at += chunk) {
+    parser.tokenizer.write(html.slice(at, at + chunk), at + chunk >= html.length);
     if (parser.attributesInProgress() > MAX_ATTRIBUTES) refuse("attributes");
   }
   return parser.document as TreeNode;
@@ -175,4 +186,17 @@ export function readDocument(html: string): TreeNode {
 export function checkEmailHtml(html: string, kept: ReadonlySet<string>): void {
   const page = Array.from(readDocument(html).childNodes ?? []).find((node) => node.nodeName === "html");
   if (page) checkParsedTree(page, kept, -1);
+}
+
+const NOT_SHOWN = new Set(["head", "script", "style", "template", "title"]);
+
+/** True when the page has text that a reader would see. */
+export function hasVisibleText(html: string): boolean {
+  const stack: TreeNode[] = [readDocument(html)];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (node.nodeName === "#text" && node.value?.trim()) return true;
+    if (NOT_SHOWN.has(node.nodeName)) continue;
+    for (const child of Array.from(node.childNodes ?? [])) stack.push(child);
+  }
+  return false;
 }
