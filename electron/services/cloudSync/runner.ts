@@ -17,21 +17,8 @@
  * SAVEPOINT; a dirty mark is cleared only if its generation is unchanged (R4).
  */
 import type { CallResult, CloudClient } from "./cloudClient";
-import { HASH_VERSION, projectDeal, type ChildKind, type DealRow, type ProjectedChild } from "./projection";
-import {
-  batches,
-  CHILD_KINDS,
-  hasChildWork,
-  hasMessageWork,
-  MAX_TOMBSTONES_PER_CALL,
-  planChildren,
-  planMessages,
-  projectChildren,
-  type ChildPlan,
-  type ChildTombstone,
-  type MessagePlan,
-} from "./children";
-import { MESSAGE_HASH_VERSION, projectMessage } from "./messageProjection";
+import { HASH_VERSION, projectDeal, type DealRow } from "./projection";
+import { hasChildWork, hasMessageWork } from "./children";
 import * as messagesDb from "../db/cloudSyncMessagesDb";
 import { otherComputerActive, parseState, type ServerState } from "./stateReader";
 import type { SessionIdentity, SessionUser } from "./session";
@@ -43,9 +30,11 @@ import { sendTodos, type TodoSendSummary } from "./todos/sender";
 import { pullTodos, type TodoPullSummary } from "./todos/puller";
 import type { PageCounts } from "../db/cloudSyncTodoPullDb";
 import { FILE_STEP_STOP_CODES, FILES_RETRY_MS, syncFiles, type FileIo, type FileStepSummary } from "./files";
-import { SAVED_ROW_STATUSES, shortId, StopPass, TOMBSTONE_DONE_STATUSES } from "./passCommon";
+import { SAVED_ROW_STATUSES, shortId, StopPass } from "./passCommon";
 import { listOnline, reconcile, reconcileDue, restoredOnlineByOwner, type OnlineRow } from "./reconcileDeals";
 import { reconcileMessages } from "./reconcileMessages";
+import { freshMessagePass, planDealMessages, syncMessages, type MessagePassState } from "./uploadMessages";
+import { planDealChildren, syncChildren } from "./uploadPeople";
 
 export { SAVED_ROW_STATUSES, TOMBSTONE_DONE_STATUSES } from "./passCommon";
 export {
@@ -61,14 +50,11 @@ export {
   type OnlineRow,
   type ReconcileSummary,
 } from "./reconcileDeals";
+export { MESSAGE_BYTES_PER_PASS, MESSAGE_CALLS_PER_PASS, MESSAGE_ROWS_PER_PASS } from "./uploadMessages";
 
 /** SQLSTATE class 23 (integrity constraint violation). */
 export const INTEGRITY_SQLSTATE = /^23[0-9A-Z]{3}$/;
 export const DEALS_PER_PASS = 200;
-/** BACKLOG-4263 P5 (plan §11.7): at most this many cloud_upsert_messages calls, rows and row-JSON bytes per pass. */
-export const MESSAGE_CALLS_PER_PASS = 4;
-export const MESSAGE_ROWS_PER_PASS = 2_000;
-export const MESSAGE_BYTES_PER_PASS = 32 * 1024 * 1024;
 
 export type PassOutcome =
   | "done"
@@ -193,21 +179,7 @@ export function passSucceeded(s: PassSummary): boolean {
 
 const noLog: RunnerLog = { info: () => undefined, warn: () => undefined };
 
-type DealResult = "done" | "failed" | "kept";
-
-/** BACKLOG-4263 P5: what the emails and texts of this pass have spent so far, and why sending stopped. */
-interface MessagePassState {
-  /** The last state answer's switches.messages_upload. */
-  uploadOn: boolean;
-  /** The server answered feature_off during this pass: no more sends this pass. */
-  featureOff: boolean;
-  calls: number;
-  rows: number;
-  bytes: number;
-  budgetExhausted: boolean;
-}
-
-const freshMessagePass = (uploadOn: boolean): MessagePassState => ({ uploadOn, featureOff: false, calls: 0, rows: 0, bytes: 0, budgetExhausted: false });
+export type DealResult = "done" | "failed" | "kept";
 
 /**
  * The comparisons and the uploads of a pass, and its steps, are functions in their own files that take the runner as
@@ -225,7 +197,7 @@ export class CloudSyncRunner {
   private stopRequested = false;
   lastSummary: PassSummary | null = null;
   /** Server writes this pass that the server accepted (upsert saved, delete, mark synced). */
-  private sentThisPass = 0;
+  sentThisPass = 0;
   /** BACKLOG-4273: the running runPass's todo activity collector (null between passes). */
   private activity: { deals: Set<string>; localWrites: number; confirmed: number } | null = null;
   /** BACKLOG-4263 PR-4b: the user the running pass is pinned to (for the install_removed stop). */
@@ -238,7 +210,7 @@ export class CloudSyncRunner {
    */
   private serverHasOneComputer: boolean | null = null;
   /** BACKLOG-4263 P5: this pass's email and text sending state. */
-  private msgPass: MessagePassState = freshMessagePass(false);
+  msgPass: MessagePassState = freshMessagePass(false);
   /**
    * BACKLOG-4263 P2: users whose owed turn-off was dropped this launch because another computer became active (for
    * the screen's line). In memory only; cleared when Keepr Cloud is turned on or moved here again.
@@ -905,7 +877,7 @@ export class CloudSyncRunner {
     }
   }
 
-  private recordFailure(db: SqlDb, row: store.DirtyRow, res: CallResult): DealResult {
+  recordFailure(db: SqlDb, row: store.DirtyRow, res: CallResult): DealResult {
     if (res.kind === "transport" && INTEGRITY_SQLSTATE.test(res.code)) {
       // D-2: an integrity violation (SQLSTATE class 23) will not pass on retry: parked until the deal changes.
       store.recordNonRetryableFailure(db, row, res.code);
@@ -925,7 +897,7 @@ export class CloudSyncRunner {
   private clearMark(db: SqlDb, row: store.DirtyRow): void {
     store.clearMarkIfGeneration(db, row.transaction_id, row.generation);
   }
-  private park(db: SqlDb, row: store.DirtyRow, code: string): void {
+  park(db: SqlDb, row: store.DirtyRow, code: string): void {
     store.recordNonRetryableFailure(db, row, code);
   }
   private forgetDeal(db: SqlDb, userId: string, transactionId: string): void {
@@ -941,10 +913,10 @@ export class CloudSyncRunner {
   private forgetDeleted(...a: Parameters<typeof store.forgetDealDeletedOnline>): void {
     store.forgetDealDeletedOnline(...a);
   }
-  private recordRemoved(...a: Parameters<typeof store.recordChildrenRemoved>): void {
+  recordRemoved(...a: Parameters<typeof store.recordChildrenRemoved>): void {
     store.recordChildrenRemoved(...a);
   }
-  private recordSaved(...a: Parameters<typeof store.recordChildrenSaved>): void {
+  recordSaved(...a: Parameters<typeof store.recordChildrenSaved>): void {
     store.recordChildrenSaved(...a);
   }
 
@@ -1059,200 +1031,10 @@ export class CloudSyncRunner {
 
   readonly reconcileMessages = reconcileMessages;
 
-  private planDealChildren(db: SqlDb, userId: string, transactionId: string): ChildPlan {
-    const { projectRef } = this.deps;
-    const projectedChildren = projectChildren(store.readDealChildren(db, transactionId));
-    return planChildren(
-      transactionId,
-      projectedChildren,
-      store.getChildStatesOfDeal(db, projectRef, userId, transactionId),
-      (kind, localId) => store.getChildState(db, projectRef, userId, kind, localId),
-    );
-  }
-
-  /** BACKLOG-4263 P5: the deal's selected emails and texts against this database's records of them. */
-  private planDealMessages(db: SqlDb, userId: string, transactionId: string): MessagePlan {
-    const selected = messagesDb.selectDealMessages(db, transactionId).map(projectMessage);
-    const records = messagesDb.messageStatesOfDeal(db, this.deps.projectRef, userId, transactionId);
-    return planMessages(selected, records, this.msgPass.uploadOn);
-  }
-
-  /**
-   * Sends one deal's people: tombstones of rows that moved away, then people,
-   * then tombstones of people gone locally. (Checklists and items are todo
-   * changes since BACKLOG-4263 PR-4a: todos/sender.ts.) Each response's accepted rows are
-   * recorded in one transaction. Any rejected, missing or unknown row leaves the
-   * deal not saved (parked) and no mark call is made (R3).
-   */
-  private async syncChildren(
-    db: SqlDb,
-    pinned: SessionUser,
-    installId: string,
-    row: store.DirtyRow,
-    cloudDealId: string,
-    plan: ChildPlan,
-    msgPlan: MessagePlan,
-  ): Promise<{ kind: "ok" } | { kind: "not_found" } | { kind: "kept" } | { kind: "failed"; result: DealResult }> {
-    const { projectRef } = this.deps;
-    let allAccepted = true;
-
-    const tombstone = async (list: ChildTombstone[]): Promise<"ok" | DealResult> => {
-      for (const kind of [...new Set(list.map((t) => t.kind))]) {
-        const ofKind = list.filter((t) => t.kind === kind);
-        for (let i = 0; i < ofKind.length; i += MAX_TOMBSTONES_PER_CALL) {
-          const chunk = ofKind.slice(i, i + MAX_TOMBSTONES_PER_CALL);
-          this.guard(pinned);
-          const res = await this.deps.client.tombstone(pinned.userId, installId, kind, chunk.map((t) => t.cloudId));
-          this.stopOn(res);
-          if (res.kind !== "ok") return this.recordFailure(db, row, res);
-          const byCloud = new Map<string, Record<string, unknown>>();
-          for (const r of Array.isArray(res.body.results) ? (res.body.results as Array<Record<string, unknown>>) : []) {
-            if (r && typeof r === "object" && typeof r.cloud_id === "string") byCloud.set(r.cloud_id, r);
-          }
-          const gone: string[] = [];
-          for (const t of chunk) {
-            const st = byCloud.get(t.cloudId)?.status;
-            if (typeof st === "string" && (TOMBSTONE_DONE_STATUSES as readonly string[]).includes(st)) gone.push(t.localId);
-            else allAccepted = false;
-          }
-          if (gone.length > 0) {
-            this.recordRemoved(db, projectRef, pinned.userId, kind, gone, this.now());
-            this.sentThisPass++;
-          }
-        }
-      }
-      return "ok";
-    };
-
-    const upsert = async (kind: ChildKind, rows: ProjectedChild[]): Promise<"ok" | "not_found" | DealResult> => {
-      for (const batch of batches(rows)) {
-        this.guard(pinned);
-        const res = await this.deps.client.upsertChildren(kind, pinned.userId, installId, cloudDealId, batch.map((b) => b.payload));
-        this.stopOn(res);
-        if (res.kind === "refused" && res.code === "not_found") return "not_found";
-        if (res.kind !== "ok") return this.recordFailure(db, row, res);
-        const byLocal = new Map<string, Record<string, unknown>>();
-        for (const r of Array.isArray(res.body.results) ? (res.body.results as Array<Record<string, unknown>>) : []) {
-          if (r && typeof r === "object" && typeof r.local_id === "string") byLocal.set(r.local_id, r);
-        }
-        const accepted: store.AcceptedChild[] = [];
-        for (const sent of batch) {
-          const r = byLocal.get(sent.localId);
-          const status = typeof r?.status === "string" ? r.status : "";
-          if (
-            r &&
-            (SAVED_ROW_STATUSES as readonly string[]).includes(status) &&
-            r.content_hash === sent.hash &&
-            typeof r.cloud_id === "string"
-          ) {
-            accepted.push({ localId: sent.localId, cloudId: r.cloud_id, hash: sent.hash, version: typeof r.version === "number" ? r.version : null });
-          } else {
-            allAccepted = false;
-            this.log.warn("[CloudSync] Row not saved", { kind, code: status || "missing", deal: shortId(row.transaction_id) });
-          }
-        }
-        if (accepted.length > 0) {
-          this.recordSaved(db, projectRef, pinned.userId, kind, row.transaction_id, cloudDealId, accepted, HASH_VERSION, this.now());
-          this.sentThisPass++;
-        }
-      }
-      return "ok";
-    };
-
-    const moved = await tombstone(plan.moved);
-    if (moved !== "ok") return { kind: "failed", result: moved };
-    for (const kind of CHILD_KINDS) {
-      const r = await upsert(kind, plan.send[kind]);
-      if (r === "not_found") return { kind: "not_found" };
-      if (r !== "ok") return { kind: "failed", result: r };
-    }
-    // BACKLOG-4263 P5: emails and texts. Tombstones first (never gated by the switch or the budget), then sends.
-    for (let i = 0; i < msgPlan.tombstone.length; i += MAX_TOMBSTONES_PER_CALL) {
-      const chunk = msgPlan.tombstone.slice(i, i + MAX_TOMBSTONES_PER_CALL);
-      this.guard(pinned);
-      const res = await this.deps.client.tombstone(pinned.userId, installId, "message", chunk.map((t) => t.cloudId));
-      this.stopOn(res);
-      if (res.kind !== "ok") return { kind: "failed", result: this.recordFailure(db, row, res) };
-      const byCloud = new Map<string, Record<string, unknown>>();
-      for (const r of Array.isArray(res.body.results) ? (res.body.results as Array<Record<string, unknown>>) : []) {
-        if (r && typeof r === "object" && typeof r.cloud_id === "string") byCloud.set(r.cloud_id, r);
-      }
-      const gone: string[] = [];
-      for (const t of chunk) {
-        const st = byCloud.get(t.cloudId)?.status;
-        if (typeof st === "string" && (TOMBSTONE_DONE_STATUSES as readonly string[]).includes(st)) gone.push(t.key);
-        else allAccepted = false;
-      }
-      if (gone.length > 0) {
-        this.recordRemoved(db, projectRef, pinned.userId, "message", gone, this.now());
-        this.sentThisPass++;
-      }
-    }
-    let unsent = false;
-    const mp = this.msgPass;
-    for (const batch of batches(msgPlan.send)) {
-      if (mp.featureOff) {
-        unsent = true;
-        break;
-      }
-      const roomRows = MESSAGE_ROWS_PER_PASS - mp.rows;
-      const take = batch.slice(0, Math.max(0, roomRows));
-      const bytes = take.reduce((n, m) => n + Buffer.byteLength(JSON.stringify(m.payload), "utf8") + 1, 2);
-      if (mp.calls >= MESSAGE_CALLS_PER_PASS || take.length === 0 || (mp.calls > 0 && mp.bytes + bytes > MESSAGE_BYTES_PER_PASS)) {
-        mp.budgetExhausted = true;
-        unsent = true;
-        break;
-      }
-      mp.calls++;
-      mp.rows += take.length;
-      mp.bytes += bytes;
-      this.guard(pinned);
-      const res = await this.deps.client.upsertMessages(pinned.userId, installId, cloudDealId, take.map((m) => m.payload));
-      this.stopOn(res);
-      if (res.kind === "refused" && res.code === "feature_off") {
-        mp.featureOff = true;
-        unsent = true;
-        break;
-      }
-      if (res.kind === "refused" && res.code === "not_found") return { kind: "not_found" };
-      if (res.kind !== "ok") return { kind: "failed", result: this.recordFailure(db, row, res) };
-      const byLocal = new Map<string, Record<string, unknown>>();
-      for (const r of Array.isArray(res.body.results) ? (res.body.results as Array<Record<string, unknown>>) : []) {
-        if (r && typeof r === "object" && typeof r.local_id === "string") byLocal.set(r.local_id, r);
-      }
-      const accepted: store.AcceptedChild[] = [];
-      for (const sent of take) {
-        const r = byLocal.get(sent.localId);
-        const status = typeof r?.status === "string" ? r.status : "";
-        if (r && (SAVED_ROW_STATUSES as readonly string[]).includes(status) && r.content_hash === sent.hash && typeof r.cloud_id === "string") {
-          accepted.push({ localId: sent.key, cloudId: r.cloud_id, hash: sent.hash, version: typeof r.version === "number" ? r.version : null });
-        } else {
-          allAccepted = false;
-          this.log.warn("[CloudSync] Row not saved", { kind: "message", code: status || "missing", deal: shortId(row.transaction_id) });
-        }
-      }
-      if (accepted.length > 0) {
-        this.recordSaved(db, projectRef, pinned.userId, "message", row.transaction_id, cloudDealId, accepted, MESSAGE_HASH_VERSION, this.now());
-        this.sentThisPass++;
-      }
-      if (take.length < batch.length) {
-        mp.budgetExhausted = true;
-        unsent = true;
-        break;
-      }
-    }
-
-    const order: ChildKind[] = ["party"];
-    const removed = await tombstone(order.flatMap((k) => plan.tombstone.filter((t) => t.kind === k)));
-    if (removed !== "ok") return { kind: "failed", result: removed };
-
-    if (!allAccepted) {
-      this.park(db, row, "row_not_saved");
-      return { kind: "failed", result: "failed" };
-    }
-    if (unsent) return { kind: "kept" };
-    return { kind: "ok" };
-  }
+  readonly planDealChildren = planDealChildren;
+  readonly syncChildren = syncChildren;
+  readonly planDealMessages = planDealMessages;
+  readonly syncMessages = syncMessages;
 
   private async upsertHeader(
     db: SqlDb,
