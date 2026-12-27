@@ -195,6 +195,9 @@ export const M_C = {
   sessionEnded: 'Your session ended. Sign in again, then go back to the app and connect again.',
 } as const;
 
+/** BACKLOG-4297: the approval page, after the sentences about changes, while the brokerage lets AI apps read only. */
+export const CONSENT_CHANGES_OFF = PENDING_WORDING.changes_consent_read_only.text;
+
 /** The AI apps page (the account page's link and the sign-out confirmation's link). */
 export const AI_APPS_PATH = '/dashboard/account/ai-apps';
 

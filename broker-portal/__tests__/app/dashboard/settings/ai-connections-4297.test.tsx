@@ -7,8 +7,6 @@
  *     read after the write); saving, refused, failed and unconfirmed changes say so; never in a support session
  *   - the parser: only the exact answer of the contract (lib/aiApps/connectionsSwitch.ts) is a state. A missing function,
  *     a refusal and the getter of migration 20270101100000 (no plan_allows) are "not read": there is no switch card
- *
- * The contract's getter does not exist yet; ANSWER below follows the contract, it was not captured from a database.
  */
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';

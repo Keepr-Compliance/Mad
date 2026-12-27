@@ -70,7 +70,6 @@ beforeEach(() => {
   // before migration 20261123150000 the access function does not exist; the read log is empty
   mockAccess.mockResolvedValue({ data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } });
   mockReads.mockResolvedValue({ data: { ok: true, reads: [], next_cursor: null }, error: null });
-  // no database has this function yet
   mockAllowed.mockResolvedValue({ data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } });
   mockChanges.mockResolvedValue({ data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } });
   mockRpc.mockImplementation((fn: string, args?: unknown) =>
@@ -516,7 +515,6 @@ describe('BACKLOG-4263 P11: message permission per connection, and the read log'
 });
 
 // ------------------------------------------------------------------------------------------------- BACKLOG-4297
-// get_my_ai_connections_allowed exists in no database yet; its answers follow the plan (pm_comments daa133c3), not a capture.
 describe('BACKLOG-4297: the brokerage has turned AI app connections off', () => {
   const OFF_TEXT = 'Your brokerage has turned off AI app connections.';
   const EMPTY_OFF = 'You have no AI apps connected.';

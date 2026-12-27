@@ -1,8 +1,7 @@
 /**
  * The brokerage switch for AI app connections (BACKLOG-4297): read and write through the database functions only.
  *
- * THE CONTRACT, in this file only. No database answers it yet: today's getter (migration 20270101100000) has no
- * plan_allows, and a database without that migration has neither function. Both read as "no card".
+ * THE CONTRACT, in this file only:
  *
  *   get_org_ai_connections(p_org uuid) -> exactly these five keys:
  *     { ok: true, connections_enabled: boolean, plan_allows: boolean, updated_by: uuid | null, updated_at: timestamptz | null }

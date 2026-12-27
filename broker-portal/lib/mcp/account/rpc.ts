@@ -480,7 +480,7 @@ export async function listMyConnectionAccess(): Promise<AccessResult> {
 }
 
 // ---------------------------------------------------------------------------
-// BACKLOG-4297: get_my_ai_connections_allowed() (a later migration; no database has it yet)
+// BACKLOG-4297: get_my_ai_connections_allowed()
 //   -> {ok:true, allowed:boolean} | {ok:false, error}
 // allowed false: a brokerage this person belongs to has turned AI app connections off. Only exactly that answer is 'off'.
 // 'missing' is a database without the function; it, a refusal and any failure are 'unknown', and the page then shows what
