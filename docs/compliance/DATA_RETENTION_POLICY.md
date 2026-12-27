@@ -53,9 +53,7 @@ This policy applies to all data collected, processed, and stored by Keepr, inclu
 |-----------|------------------|-----------------|-------------|
 | User Profile (email, name, avatar) | Until account deletion request + 30 days | Secure wipe from Supabase | Contract performance |
 | Authentication Credentials | Until account deletion or credential reset | Immediate overwrite | Contract performance |
-| OAuth Tokens (Google, Microsoft) | Until token expiration or revocation | Secure deletion via OS keychain | Contract performance |
 | Subscription Status | Until account deletion + 7 years | Archived, then secure wipe | Legal requirement (financial records) |
-| Login History | 2 years rolling | Auto-purge | Legitimate interest (security) |
 | Device Registration | Until device deauthorization + 90 days | Soft delete, then purge | Contract performance |
 
 ### 2.2 Communication Data
@@ -86,7 +84,6 @@ This policy applies to all data collected, processed, and stored by Keepr, inclu
 | Contact Information (name, email, phone) | Until user deletion request | Secure wipe | Contract performance |
 | Contact Relationships | Until user deletion request | Secure wipe | Contract performance |
 | Professional Roles | Until user deletion request | Secure wipe | Contract performance |
-| Import Metadata | 2 years | Auto-purge | Legitimate interest |
 
 ### 2.5 Operational Data
 
@@ -94,8 +91,6 @@ This policy applies to all data collected, processed, and stored by Keepr, inclu
 |-----------|------------------|-----------------|-------------|
 | Application Logs (local) | 14 days rolling — the same desktop log files as the row below (BACKLOG-3819) | Entries older than 14 days are removed at app launch; size rotation at 8 MB | Legitimate interest (debugging) |
 | Desktop diagnostic logs (local, `main.log` / `main.old.log`) | 14 days rolling; email addresses and phone numbers are redacted before they are written (BACKLOG-3819) | Entries older than 14 days are removed at app launch; size rotation at 8 MB | Legitimate interest (support) |
-| Analytics Events (Supabase) | 90 days | Auto-purge | Legitimate interest (product improvement) |
-| API Usage Tracking | 90 days | Auto-purge | Legitimate interest (rate limiting) |
 | Audit Logs (Supabase) | 2 years | Append-only, then archive | Compliance requirement |
 
 ### 2.6 Legal and Compliance Data
@@ -126,8 +121,6 @@ This policy applies to all data collected, processed, and stored by Keepr, inclu
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                             │
 │  Session Data        ████ 30 days                                          │
-│  Analytics           ████████ 90 days                                       │
-│  Login History       ████████████████████████ 2 years                       │
 │  Audit Logs          ████████████████████████ 2 years                       │
 │  Support Tickets     ████████████████████████████████ 3 years               │
 │  Transaction Records ████████████████████████████████████████████ 7 years   │
@@ -147,7 +140,7 @@ Used for sensitive data requiring complete removal:
 - Overwrite data with random values before deletion
 - Remove from all replicas and backups within backup retention window
 - Verify deletion through audit process
-- Applied to: User profiles, OAuth tokens, financial data
+- Applied to: User profiles, financial data
 
 ### 4.2 Soft Delete
 
@@ -163,7 +156,7 @@ Used for time-series and operational data:
 - Automatic deletion based on timestamp
 - Configured via database policies or scheduled jobs
 - No recovery after deletion
-- Applied to: Logs, analytics, session data
+- Applied to: Logs, session data
 
 ### 4.4 Anonymization
 
@@ -190,7 +183,7 @@ Used for data with legal retention requirements:
 | Location | Data Types | Encryption |
 |----------|------------|------------|
 | SQLite Database | Communications, transactions, contacts | At-rest (OS-level) |
-| OS Keychain | OAuth tokens, credentials | OS keychain encryption |
+| OS Keychain | Credentials | OS keychain encryption |
 | Application Logs | Debug and error logs; email addresses and phone numbers are redacted before they are written (BACKLOG-3819) | Encrypted at rest (AES-256-GCM, per-file key from the device data key) and content redacted. Before the data key opens at launch, lines are held in memory; redacted plaintext reaches disk only if the app exits before then, more than 1 MB is logged first, or secure storage is unavailable — and is encrypted at the next launch where the key opens. A user-saved "diagnostic log" export is plain text by design |
 | Temporary Files | Processing cache | Deleted on application close |
 
@@ -225,7 +218,7 @@ Users may request a copy of their data:
 ### 6.2 Right to Deletion
 
 Users may request deletion of their data:
-- Request method: In-app account deletion or email request
+- Request method: Email request
 - Processing time: Within 30 days
 - Exceptions: Data required for legal compliance (transaction records for 7 years)
 - Confirmation: Written confirmation upon completion
@@ -339,7 +332,7 @@ When data is needed for dispute resolution:
 - Transaction records, financial data, legal acceptances
 
 **Legitimate Interest** (varies):
-- Desktop logs (14 days), audit trails (2 years), analytics (90 days)
+- Desktop logs (14 days), audit trails (2 years)
 
 **User Consent** (user controlled):
 - Communication archives, email content
@@ -347,7 +340,7 @@ When data is needed for dispute resolution:
 ### By Action Required
 
 **Automatic Deletion:**
-- Session data, logs, analytics, temporary files
+- Session data, logs, temporary files
 
 **Manual/Requested Deletion:**
 - User accounts, contacts, communications

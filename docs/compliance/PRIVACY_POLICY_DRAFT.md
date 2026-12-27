@@ -184,7 +184,6 @@ We implement appropriate technical and organizational measures to protect your i
 **Technical Controls**
 - Encryption in transit (TLS 1.2+)
 - Encryption at rest (AES-256 for cloud storage)
-- OAuth token encryption using OS-level keychain (macOS Keychain)
 - Parameterized database queries to prevent injection attacks
 - Access controls with user data isolation
 
@@ -244,7 +243,7 @@ You have the right to:
 - Request deletion of your entire account
 - Remove connected OAuth accounts
 
-To delete your account, use the account deletion feature in the application or contact privacy@keeprcompliance.com.
+To delete your account, contact privacy@keeprcompliance.com.
 
 **Note:** Some data may be retained for legal compliance (e.g., transaction records for 7 years).
 
