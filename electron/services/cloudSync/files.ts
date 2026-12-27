@@ -54,10 +54,8 @@
  *
  * ACID
  * - Atomic units: one server call (one transaction); one storage object write (all or nothing); one local transaction
- *   per cloud_upsert_files answer or per local decision (recordFileAnswer, recordHeldSize, noteHeldTry). No transaction
+ *   per cloud_upsert_files answer or per local decision (recordFileAnswer; heldFiles.ts). No transaction
  *   spans them; every gap is closed by a later pass or by the server's hourly job.
- * - A try of a held file is counted before the file is read: a crash in between costs a try, never an extra read. A size
- *   learned and not recorded is learned again by the next opening.
  * - A record that says SAVED is written only from a cloud_upsert_files answer applied|unchanged with the content_hash
  *   that was sent. Register, upload and confirm write nothing local. A crash or a lost answer anywhere leaves the record
  *   as it was, and the next pass does the same work again:
@@ -80,6 +78,7 @@ import { cutCodePoints } from "./messageProjection";
 import type { SqlDb } from "../db/cloudSyncSqlDb";
 import * as filesDb from "../db/cloudSyncFilesDb";
 import type { AttachmentMeta, FileAnswer, FileCandidate, FileKind } from "../db/cloudSyncFilesDb";
+import { takeFitting, tryHeld, type HeldStep, type Taken } from "./heldFiles";
 import type { StorageState } from "./stateReader";
 
 /**
@@ -281,8 +280,6 @@ export const MIME_MAX_CODE_POINTS = 255;
 export const FILE_ROWS_PER_CALL = 25;
 /** Under the server's 16 MB batch cap (CAP:bytes:files, :255). */
 export const FILE_CALL_MAX_BYTES = 12 * 1024 * 1024;
-/** Held files opened in one pass only to learn that they do not fit. */
-export const HELD_OPENS_PER_PASS = 25;
 /** After a gate refusal (FILE_STEP_STOP_CODES): no file step before this much time. */
 export const FILES_RETRY_MS = 15 * 60 * 1000;
 /** Refusals that end the step for this pass (and start the FILES_RETRY_MS wait). */
@@ -561,8 +558,8 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     return code === "size_mismatch" ? { reject: code } : { later: code };
   };
 
-  /** One file, up to its built row. "no_room": opened, larger than `fits`, not read. "stop": nothing more this pass. */
-  const takeFile = async (c: FileCandidate, fits: number | null): Promise<"done" | "no_room" | "stop"> => {
+  /** One file, up to its built row. */
+  const takeFile = async (c: FileCandidate, fits: number | null): Promise<Taken> => {
     // Fresh: the message is still on this deal, the deal eligible and unmarked, right before the file is read.
     if (!filesDb.stillEligible(db, deps.userId, c.transactionId, `${c.channelKind}|${c.wireId}`)) return "done";
     const body = filesDb.readAttachmentBody(db, c.attachment.id);
@@ -589,10 +586,7 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
       kind = want === "quota_exceeded" ? "blob" : want;
       if (kind === "blob") {
         const got = await putBytes(c, body.storage_path ?? "", fits);
-        if ("noRoom" in got) {
-          filesDb.recordHeldSize(db, deps.projectRef, deps.userId, c.attachment.id, got.noRoom);
-          return "no_room";
-        }
+        if ("noRoom" in got) return got;
         if ("later" in got) {
           if (got.later === null) return "stop"; // byte budget
           summary.considered++;
@@ -644,37 +638,9 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
       if (!placeLeft()) return;
       if ((await takeFile(c, null)) === "stop") return;
     }
-    const selection = new Map<string, Set<string>>();
-    const taken = new Set<string>();
-    let opens = 0;
-    for (const h of held) {
-      if (room === null || room <= 0) break;
-      const localSize = h.attachment.file_size_bytes;
-      const size = h.knownSize ?? localSize;
-      const seemsToFit = typeof size === "number" && size > 0 && size <= room;
-      // A size learned here is the file's own; the row's size, or none, is checked by opening the file.
-      if (!seemsToFit && (h.knownSize !== null || opens >= HELD_OPENS_PER_PASS)) continue;
-      if (!placeLeft()) return;
-      const c = filesDb.pickHeld(db, deps.userId, h, selection);
-      if (!c) continue;
-      const got = await takeFile(c, room);
-      if (got === "stop") return;
-      if (got === "no_room") opens++;
-      else taken.add(h.attachment.id);
-    }
-    let tries = filesDb.heldTriesLeft(db, deps.projectRef, deps.userId, deps.now());
-    const now = deps.now().getTime();
-    // Not tried for a day (a time that is not in the past day is unreadable or from a clock since set back).
-    const due = held.filter((h) => !taken.has(h.attachment.id) && !(now - h.lastAt >= 0 && now - h.lastAt < filesDb.HELD_TRY_INTERVAL_MS));
-    due.sort((x, y) => x.lastAt - y.lastAt || (x.attachment.id < y.attachment.id ? -1 : 1));
-    for (const h of due) {
-      if (tries <= 0 || !placeLeft()) return;
-      const c = filesDb.pickHeld(db, deps.userId, h, selection);
-      if (!c) continue;
-      tries--;
-      filesDb.noteHeldTry(db, deps.projectRef, deps.userId, h.attachment.id, deps.now());
-      if ((await takeFile(c, null)) === "stop") return;
-    }
+    const step: HeldStep = { db, projectRef: deps.projectRef, userId: deps.userId, now: deps.now, held, room: () => room, placeLeft, take: takeFile };
+    const taken = await takeFitting(step);
+    if (taken) await tryHeld(step, taken);
   };
 
   try {
