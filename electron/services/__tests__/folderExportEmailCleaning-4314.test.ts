@@ -166,6 +166,17 @@ const FORMATTED =
   '<img src="https://example.com/a.png" alt="remote"><img src="cid:part1@example" alt="inline"></div>';
 
 describe("email export HTML cleaning (BACKLOG-4314)", () => {
+  // The print window waits 500 ms per page before printing; no need to here.
+  beforeAll(() => {
+    const realSetTimeout = global.setTimeout;
+    jest
+      .spyOn(global, "setTimeout")
+      .mockImplementation(((fn: () => void) => realSetTimeout(fn, 0)) as unknown as typeof setTimeout);
+  });
+  afterAll(() => {
+    jest.restoreAllMocks();
+  });
+
   describe.each(PATHS)("%s", (exportPath) => {
     it("keeps only static content", async () => {
       const body = await exportedBody(
@@ -211,10 +222,106 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
         "Background: the roof is new.",
         "Price agreed; closing soon.",
       ]);
-      expect(paragraphs[0].getAttribute("style")).toBe("color: red;");
+      expect(paragraphs[0].getAttribute("style")).toBe("color: red");
       expect(paragraphs[1].hasAttribute("style")).toBe(false);
       expect(paragraphs[1].getAttribute("title")).toBe("><img src=x onerror=run()>");
       expect(activeParts(body)).toEqual([]);
+    });
+
+    it.each<[string, string, string | null]>([
+      ["url()", 'list-style-image: url(https://host.example/x)', "color: red"],
+      ["url() in a kept property", 'list-style: url(https://host.example/x)', "color: red"],
+      ["an escaped function name", 'list-style: u\\72l(https://host.example/x)', "color: red"],
+      ["image-set()", 'list-style: image-set("https://host.example/x" 1x)', "color: red"],
+      ["src()", 'list-style: src("https://host.example/x")', "color: red"],
+      ["expression()", 'width: expression(host.example)', "color: red"],
+      ["a semicolon inside quotes", `font-family: "a;list-style:url(https://host.example/x)"`, "color: red"],
+      ["a semicolon inside parentheses", 'width: calc(1px;list-style:url(https://host.example/x))', "color: red"],
+      ["an escaped quote", `font-family: "\\";list-style:url(https://host.example/x);x:"`, "color: red"],
+      ["a comment", 'width/* host.example */: 1px', null],
+      ["an unclosed parenthesis", 'width: calc(1px;list-style:url(https://host.example/x)', null],
+      ["an at-rule", '@import "https://host.example/x"', "color: red"],
+      ["a property outside the list", 'position: fixed; cursor: url(https://host.example/x)', "color: red"],
+      ["an escape in a plain value", "font-family: Ari\\61l", "color: red"],
+      ["an at sign in a plain value", "font-family: @host", "color: red"],
+    ])("drops a style declaration with %s", async (_name, style, kept) => {
+      const body = await exportedBody(
+        exportPath,
+        `<p style='color: red; ${style}'>one</p><p style="color: blue">two</p>`
+      );
+
+      const [one, two] = Array.from(body.querySelectorAll("p"));
+      expect(one.textContent).toBe("one");
+      expect(one.getAttribute("style")).toBe(kept);
+      expect(two.getAttribute("style")).toBe("color: blue");
+    });
+
+    it.each([
+      ["//host.example/x.png"],
+      ["\\\\host.example\\x.png"],
+      ["/\\host.example/x.png"],
+      ["&#9;/&#10;/host.example/x.png"],
+      ["file:///host.example/x.png"],
+      ["file://host.example/x.png"],
+      ["host.example/x.png"],
+      ["data:text/html,host.example"],
+      ["ht tp://host.example/x.png"],
+    ])("drops the address %s", async (address) => {
+      const body = await exportedBody(
+        exportPath,
+        `<div>text<img alt="pic" src="${address}"><a href="${address}">click</a></div>`
+      );
+
+      expect(body.querySelector("img")?.hasAttribute("src")).toBe(false);
+      expect(body.querySelector("a")?.hasAttribute("href")).toBe(false);
+      expect(body.innerHTML).not.toContain("host.example");
+      expect(body.textContent).toContain("click");
+    });
+
+    it("keeps http, https, mail, phone and embedded-image addresses", async () => {
+      const links = ["http://example.com/", "https://example.com/", "mailto:a@example.com", "tel:5550100"];
+      const images = ["http://example.com/a.png", "https://example.com/a.png", "data:image/png;base64,AAAA"];
+      const body = await exportedBody(
+        exportPath,
+        `<div>${links.map((l) => `<a href="${l}">l</a>`).join("")}${images.map((i) => `<img src="${i}">`).join("")}</div>`
+      );
+
+      expect(Array.from(body.querySelectorAll("a")).map((a) => a.getAttribute("href"))).toEqual(links);
+      expect(Array.from(body.querySelectorAll("img")).map((i) => i.getAttribute("src"))).toEqual(images);
+    });
+
+    it("keeps an address with spaces around it", async () => {
+      const body = await exportedBody(exportPath, '<a href=" https://example.com/ ">l</a>');
+
+      expect(body.querySelector("a")?.getAttribute("href")).toBe("https://example.com/");
+    });
+
+    it.each([
+      ["style", '<style>@import "https://host.example/x";</style>'],
+      ["link", '<link rel="stylesheet" href="https://host.example/x">'],
+      ["base", '<base href="https://host.example/">'],
+      ["meta", '<meta http-equiv="refresh" content="0;url=https://host.example/">'],
+      ["object", '<object data="https://host.example/x"></object>'],
+      ["embed", '<embed src="https://host.example/x">'],
+      ["svg", '<svg><image href="https://host.example/x"/><use href="https://host.example/x#a"/></svg>'],
+      ["video", '<video poster="https://host.example/x" src="https://host.example/x"></video>'],
+      ["background attribute", '<table background="https://host.example/x"><tr><td background="https://host.example/x">c</td></tr></table>'],
+      ["srcset", '<picture><source srcset="https://host.example/x"><img srcset="https://host.example/x 2x"></picture>'],
+    ])("removes: %s", async (_name, html) => {
+      const body = await exportedBody(exportPath, `<div>before</div>${html}<div>after</div>`);
+
+      expect(body.textContent).toContain("before");
+      expect(body.textContent).toContain("after");
+      expect(body.innerHTML).not.toContain("host.example");
+    });
+
+    it("keeps the formatting properties real emails use", async () => {
+      const style =
+        "margin: 0px; padding: 4px 8px; font-family: 'Segoe UI', Arial; font-size: 11pt; color: rgb(1, 2, 3); " +
+        "border: 1px solid #ccc; width: calc(100% - 10px); display: none; text-align: center; white-space: pre-wrap";
+      const body = await exportedBody(exportPath, `<p style="${style}">one</p>`);
+
+      expect(body.querySelector("p")?.getAttribute("style")).toBe(style);
     });
 
     it("keeps ordinary formatting", async () => {

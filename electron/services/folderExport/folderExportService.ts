@@ -25,8 +25,6 @@ import { devToolsPreference } from "../../bootstrap/appMenu";
 import path from "path";
 import fs from "fs/promises";
 import { app, BrowserWindow } from "electron";
-import { JSDOM } from "jsdom";
-import createDOMPurify, { type WindowLike } from "dompurify";
 import logService from "../logService";
 import { decryptStoredAttachmentTo } from "../atRest/attachmentReader";
 import databaseService from "../databaseService";
@@ -62,6 +60,7 @@ import {
   stripQuotedContent as _stripQuotedContent,
   stripSubjectPrefixes as _stripSubjectPrefixes,
 } from "./emailExportHelpers";
+import { sanitizeEmailBodyHtml } from "./emailBodyCleaner";
 import {
   getThreadKey,
   getThreadContact,
@@ -103,45 +102,6 @@ import {
 export interface CombinedRenderOptions {
   /** The transaction's local checklists. Absent = no checklist block. */
   checklist?: ChecklistExportData;
-}
-
-// DOMPurify instance for cleaning HTML email bodies in every email export: one
-// PDF per email, one PDF per thread, combined PDF (BACKLOG-1584, BACKLOG-4314).
-// Mirrors the allowlist used by pdfExportService.
-const domPurifyWindow = new JSDOM("").window;
-const emailDOMPurify = createDOMPurify(domPurifyWindow as unknown as WindowLike);
-
-// Background colors could bleed onto the PDF page, so their declarations are
-// dropped from style attributes. Done on the parsed element, before the HTML is
-// written out: body text and other attributes that say "background:" stay as is.
-emailDOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  const style = node.getAttribute("style");
-  if (!style) return;
-  const kept = style.replace(/background(-color)?\s*:\s*[^;]+;?/gi, "").trim();
-  if (kept === style) return;
-  if (kept) node.setAttribute("style", kept);
-  else node.removeAttribute("style");
-});
-
-function sanitizeEmailBodyHtml(html: string | null | undefined): string {
-  if (!html) return "";
-  return emailDOMPurify.sanitize(html, {
-    ALLOWED_TAGS: [
-      "a", "b", "blockquote", "br", "caption", "cite", "code",
-      "col", "colgroup", "dd", "div", "dl", "dt", "em", "h1",
-      "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li",
-      "ol", "p", "pre", "small", "span", "strong", "sub", "sup",
-      "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul",
-    ],
-    ALLOWED_ATTR: [
-      "href", "src", "alt", "title", "width", "height", "style",
-      "class", "colspan", "rowspan", "align", "valign", "border",
-      "cellpadding", "cellspacing", "dir", "lang",
-    ],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
-    FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "meta", "link", "base"],
-    WHOLE_DOCUMENT: false,
-  });
 }
 
 export interface FolderExportOptions {
