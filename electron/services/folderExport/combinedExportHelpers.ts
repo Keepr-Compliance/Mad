@@ -39,14 +39,15 @@ export const textIndexRowId = (i: number): string => `text-idx-${i}`;
 /**
  * Extract the inner content of the first `<style>...</style>` block and the
  * inner content of the `<body>...</body>` from a full HTML document produced
- * by one of the section renderers.
+ * by one of the section renderers. The body ends at the LAST `</body>`, the
+ * renderer's own; the same text earlier in the page belongs to the content.
  *
  * Falls back gracefully: if a `<style>`/`<body>` is missing, returns empty
  * string / the original html respectively.
  */
 export function extractStyleAndBody(fullHtml: string): { style: string; body: string } {
   const styleMatch = fullHtml.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
-  const bodyMatch = fullHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const bodyMatch = fullHtml.match(/<body[^>]*>([\s\S]*)<\/body>/i);
   return {
     style: styleMatch ? styleMatch[1] : "",
     body: bodyMatch ? bodyMatch[1] : fullHtml,
