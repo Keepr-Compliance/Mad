@@ -141,17 +141,21 @@ export function clearDealsForUser(db: SqlDb, projectRef: string, userId: string)
 /** The online copy is new or was given up (turned off and on elsewhere, "save again"): shadow and outbox start afresh. */
 export function restartDealsForUser(db: SqlDb, projectRef: string, userId: string, now: Date): void {
   if (!hasTables(db) || !getDealCursor(db, projectRef, userId)) return;
-  for (const t of ["cloud_sync_deal_outbox", "cloud_sync_deal_state"]) {
-    db.prepare(`DELETE FROM ${t} WHERE project_ref = ? AND owner_user_id = ?`).run(projectRef, userId);
-  }
-  oweFullPull(db, projectRef, userId, now);
+  db.transaction(() => {
+    for (const t of ["cloud_sync_deal_outbox", "cloud_sync_deal_state"]) {
+      db.prepare(`DELETE FROM ${t} WHERE project_ref = ? AND owner_user_id = ?`).run(projectRef, userId);
+    }
+    oweFullPull(db, projectRef, userId, now);
+  })();
 }
 
 /** This database moved to another computer (a new install id): every account's rows go, and nothing was announced yet. */
 export function clearDealsEverywhere(db: SqlDb): void {
   if (!hasTables(db)) return;
-  for (const t of DEAL_USER_TABLES) db.exec(`DELETE FROM ${t}`);
-  db.exec("UPDATE cloud_sync_deal_account SET announced_at = NULL");
+  db.transaction(() => {
+    for (const t of DEAL_USER_TABLES) db.exec(`DELETE FROM ${t}`);
+    db.exec("UPDATE cloud_sync_deal_account SET announced_at = NULL");
+  })();
 }
 
 export function forgetDealsOtherProjects(db: SqlDb, projectRef: string): void {
@@ -184,26 +188,30 @@ export function resetDealIfOtherCloudDeal(db: SqlDb, projectRef: string, userId:
  * by the edit counter, which the deals raise before it.
  */
 export function restartDealsAfterReplacement(db: SqlDb, projectRef: string, userId: string, now: Date): void {
-  db.prepare(
-    `DELETE FROM cloud_sync_deal_outbox WHERE project_ref = ? AND owner_user_id = ? AND (
-       EXISTS (SELECT 1 FROM cloud_sync_deal_state st WHERE st.project_ref = cloud_sync_deal_outbox.project_ref AND st.owner_user_id = cloud_sync_deal_outbox.owner_user_id
-                  AND st.transaction_id = cloud_sync_deal_outbox.transaction_id AND st.cloud_id IS NOT NULL)
-       OR EXISTS (SELECT 1 FROM cloud_sync_state ds WHERE ds.project_ref = cloud_sync_deal_outbox.project_ref AND ds.owner_user_id = cloud_sync_deal_outbox.owner_user_id
-                  AND ds.entity = 'deal' AND ds.local_id = cloud_sync_deal_outbox.transaction_id AND ds.cloud_id IS NOT NULL))`,
-  ).run(projectRef, userId);
-  oweFullPull(db, projectRef, userId, now, "restore");
-  db.prepare(
-    "UPDATE cloud_sync_todo_cursor SET full_pull_kind = 'behind' WHERE project_ref = ? AND owner_user_id = ? AND full_pull_owed = 1 AND full_pull_kind IS NULL AND last_seq = 0",
-  ).run(projectRef, userId);
+  db.transaction(() => {
+    db.prepare(
+      `DELETE FROM cloud_sync_deal_outbox WHERE project_ref = ? AND owner_user_id = ? AND (
+         EXISTS (SELECT 1 FROM cloud_sync_deal_state st WHERE st.project_ref = cloud_sync_deal_outbox.project_ref AND st.owner_user_id = cloud_sync_deal_outbox.owner_user_id
+                    AND st.transaction_id = cloud_sync_deal_outbox.transaction_id AND st.cloud_id IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM cloud_sync_state ds WHERE ds.project_ref = cloud_sync_deal_outbox.project_ref AND ds.owner_user_id = cloud_sync_deal_outbox.owner_user_id
+                    AND ds.entity = 'deal' AND ds.local_id = cloud_sync_deal_outbox.transaction_id AND ds.cloud_id IS NOT NULL))`,
+    ).run(projectRef, userId);
+    oweFullPull(db, projectRef, userId, now, "restore");
+    db.prepare(
+      "UPDATE cloud_sync_todo_cursor SET full_pull_kind = 'behind' WHERE project_ref = ? AND owner_user_id = ? AND full_pull_owed = 1 AND full_pull_kind IS NULL AND last_seq = 0",
+    ).run(projectRef, userId);
+  })();
 }
 
 /** After a backup was restored (inside resetSyncStateAfterRestore's transaction): every account with Keepr Cloud on. */
 export function resetDealsAfterRestore(db: SqlDb, now: Date): void {
   if (!hasTables(db)) return;
-  for (const s of db.prepare("SELECT project_ref, user_id FROM cloud_sync_settings WHERE enabled = 1").all() as Array<{ project_ref: string; user_id: string }>) {
-    if (getDealCursor(db, s.project_ref, s.user_id)) restartDealsAfterReplacement(db, s.project_ref, s.user_id, now);
-    else setAccount(db, s.project_ref, s.user_id, "restored_at", now.toISOString());
-  }
+  db.transaction(() => {
+    for (const s of db.prepare("SELECT project_ref, user_id FROM cloud_sync_settings WHERE enabled = 1").all() as Array<{ project_ref: string; user_id: string }>) {
+      if (getDealCursor(db, s.project_ref, s.user_id)) restartDealsAfterReplacement(db, s.project_ref, s.user_id, now);
+      else setAccount(db, s.project_ref, s.user_id, "restored_at", now.toISOString());
+    }
+  })();
 }
 
 // ================================================================ rows
@@ -270,10 +278,12 @@ class Tracked {
   }
 
   guarded<T>(fn: () => T): T {
-    this.db.prepare("INSERT OR REPLACE INTO cloud_sync_applying (id, started_at) VALUES (1, ?)").run(this.at);
-    const out = fn();
-    this.db.exec("DELETE FROM cloud_sync_applying");
-    return out;
+    return this.db.transaction(() => {
+      this.db.prepare("INSERT OR REPLACE INTO cloud_sync_applying (id, started_at) VALUES (1, ?)").run(this.at);
+      const out = fn();
+      this.db.exec("DELETE FROM cloud_sync_applying");
+      return out;
+    })();
   }
 
   shadows(localId: string): Map<string, Shadow> {
@@ -347,14 +357,16 @@ class Tracked {
 
   /** An edit this module queues itself: `held` keeps this computer's value on a deal it has locked. Its time is unknown. */
   queue(localId: string, part: DealPart, baseRev: number | null, held: boolean): number {
-    const r = this.db
-      .prepare(
-        `INSERT INTO cloud_sync_deal_outbox (project_ref, owner_user_id, entity, local_id, part, transaction_id, value_json, base_rev, edit_seq, edited_at, clock_epoch, op_id, generation, held_locked)
-         VALUES (?, ?, 'deal', ?, ?, ?, NULL, ?, ?, ?, ?, lower(hex(randomblob(16))), 1, ?)
-         ON CONFLICT (project_ref, owner_user_id, entity, local_id, part) DO NOTHING`,
-      )
-      .run(this.projectRef, this.userId, localId, part, localId, baseRev, nextEditSeq(this.db, this.projectRef), this.at, SCAN_EPOCH, held ? 1 : 0) as { changes?: number | bigint };
-    return Number(r?.changes ?? 0);
+    return this.db.transaction(() => {
+      const r = this.db
+        .prepare(
+          `INSERT INTO cloud_sync_deal_outbox (project_ref, owner_user_id, entity, local_id, part, transaction_id, value_json, base_rev, edit_seq, edited_at, clock_epoch, op_id, generation, held_locked)
+           VALUES (?, ?, 'deal', ?, ?, ?, NULL, ?, ?, ?, ?, lower(hex(randomblob(16))), 1, ?)
+           ON CONFLICT (project_ref, owner_user_id, entity, local_id, part) DO NOTHING`,
+        )
+        .run(this.projectRef, this.userId, localId, part, localId, baseRev, nextEditSeq(this.db, this.projectRef), this.at, SCAN_EPOCH, held ? 1 : 0) as { changes?: number | bigint };
+      return Number(r?.changes ?? 0);
+    })();
   }
 }
 
@@ -579,6 +591,8 @@ export interface DealPage {
 }
 
 export interface DealPageResult {
+  /** Nothing was applied, the feed is read from 0: the server asked for it, or this database is an older copy of itself. */
+  again?: "resync" | "older";
   /** The last page of this pull. */
   complete: boolean;
   /** This page ended a full pull; the scan ran in its transaction. */
@@ -598,7 +612,7 @@ function pruneNotices(db: SqlDb, projectRef: string, userId: string, now: Date):
 }
 
 /** The edit numbers of this computer online are above its own counter: this file is older than its own history. */
-export function dealsBehind(db: SqlDb, projectRef: string, installMax: number | null): boolean {
+function dealsBehind(db: SqlDb, projectRef: string, installMax: number | null): boolean {
   const install = currentInstallId(db, projectRef);
   if (installMax === null || !install) return false;
   const k = db.prepare("SELECT edit_seq, rewound_at FROM cloud_sync_todo_counter WHERE project_ref = ? AND install_id = ?").get(projectRef, install) as
@@ -615,7 +629,7 @@ export function dealsBehind(db: SqlDb, projectRef: string, installMax: number | 
  *    pulled one: an edit nobody recorded. It stays and is queued on the pulled revision.
  * In a full pull after an older database came back the online value always wins.
  */
-export function applyDealPage(db: SqlDb, ctx: { projectRef: string; userId: string; audit: DealEditAudit; now: Date }, page: DealPage): DealPageResult {
+function applyDealPage(db: SqlDb, ctx: { projectRef: string; userId: string; audit: DealEditAudit; now: Date }, page: DealPage): DealPageResult {
   const { projectRef, userId } = ctx;
   const t = new Tracked(db, projectRef, userId, ctx.now, ctx.audit);
   return db.transaction(() => {
@@ -728,5 +742,25 @@ export function applyDealPage(db: SqlDb, ctx: { projectRef: string; userId: stri
     if (complete && full) queued += scanDeals(t);
     else if (firstSeen.size > 0) queued += scanDeals(t, firstSeen);
     return { complete, fullPullDone: complete && full, queued, written };
+  })();
+}
+
+/**
+ * What an answer of cloud_deal_pull does here, in one transaction: a page is applied; null (the server asks to start
+ * again), or a page that shows this database to be an older copy of itself, starts the feed from 0 and applies nothing.
+ */
+export function takeDealPage(db: SqlDb, ctx: { projectRef: string; userId: string; audit: DealEditAudit; now: Date }, page: DealPage | null): DealPageResult {
+  const { projectRef, userId, now } = ctx;
+  return db.transaction((): DealPageResult => {
+    const none = { complete: false, fullPullDone: false, queued: 0, written: 0 };
+    if (!page) {
+      oweFullPull(db, projectRef, userId, now);
+      return { ...none, again: "resync" };
+    }
+    if (getDealCursor(db, projectRef, userId)?.full_pull_kind !== "restore" && dealsBehind(db, projectRef, page.install_max_edit_seq)) {
+      restartDealsAfterReplacement(db, projectRef, userId, now);
+      return { ...none, again: "older" };
+    }
+    return applyDealPage(db, ctx, page);
   })();
 }

@@ -79,7 +79,8 @@ const AUDIT_SERVICE_FILE = "electron/services/auditService.ts";
  * update this number on purpose.
  */
 // BACKLOG-4263 PR-4c: +1, recordDealRestoreAuditSync (a deal restored from its archive, TRANSACTION_CREATE).
-const AUDITED_SITES_TOTAL = 34;
+// BACKLOG-4294: +1, recordDealEditAuditSync (values from another computer written to a deal, TRANSACTION_UPDATE).
+const AUDITED_SITES_TOTAL = 35;
 
 type Reason = string;
 const R_REMOTE =

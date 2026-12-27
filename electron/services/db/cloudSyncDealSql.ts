@@ -99,10 +99,12 @@ export const CLOUD_SYNC_DEAL_TABLES = ["cloud_sync_deal_account", ...DEAL_USER_T
  */
 export function eraseDealRows(db: SqlDb, transactionId: string, of?: { projectRef: string; userId: string }): void {
   if (tableColumns(db, "cloud_sync_deal_notices").size === 0) return;
-  for (const t of ["cloud_sync_deal_outbox", "cloud_sync_deal_state", "cloud_sync_deal_notices"]) {
-    if (of) db.prepare(`DELETE FROM ${t} WHERE transaction_id = ? AND project_ref = ? AND owner_user_id = ?`).run(transactionId, of.projectRef, of.userId);
-    else db.prepare(`DELETE FROM ${t} WHERE transaction_id = ?`).run(transactionId);
-  }
+  db.transaction(() => {
+    for (const t of ["cloud_sync_deal_outbox", "cloud_sync_deal_state", "cloud_sync_deal_notices"]) {
+      if (of) db.prepare(`DELETE FROM ${t} WHERE transaction_id = ? AND project_ref = ? AND owner_user_id = ?`).run(transactionId, of.projectRef, of.userId);
+      else db.prepare(`DELETE FROM ${t} WHERE transaction_id = ?`).run(transactionId);
+    }
+  })();
 }
 
 const changed = (cols: readonly string[]) => `(${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(" OR ")})`;

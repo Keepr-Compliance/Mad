@@ -85,8 +85,11 @@ function encode(row: DealOutboxRow, epoch: number): WireOp {
 export async function sendDealEdits(deps: DealStepDeps, fresh = false): Promise<DealSendSummary> {
   const { db, projectRef, userId } = deps;
   const summary: DealSendSummary = { outcome: "idle", calls: 0, answered: 0, settled: 0, written: 0 };
-  seedTodoCounter(db, projectRef);
-  let queue = readDealOutbox(db, projectRef, userId, fresh);
+  let queue = db.transaction(() => {
+    seedTodoCounter(db, projectRef);
+    return readDealOutbox(db, projectRef, userId, fresh);
+  })();
+  // From here one local write per answer, each its own transaction: they are separated by the calls.
   if (queue.length === 0) return summary;
   let most = MAX_EDITS_PER_CALL;
   while (queue.length > 0) {

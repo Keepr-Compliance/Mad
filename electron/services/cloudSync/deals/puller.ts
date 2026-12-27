@@ -1,17 +1,11 @@
 /**
  * Reads the deal feed: cloud_deal_pull (BACKLOG-4294, wire contract part 3 section 7). One page is one local
- * transaction with its place in the feed (applyDealPage), so a crash repeats at most one page, and a repeated page
+ * transaction with its place in the feed (takeDealPage), so a crash repeats at most one page, and a repeated page
  * writes nothing twice.
  *
  * The last page is the one whose next_after has reached the head: a page can be short because of its size.
  */
-import {
-  applyDealPage,
-  dealsBehind,
-  getDealCursor,
-  oweFullPull,
-  restartDealsAfterReplacement,
-} from "../../db/cloudSyncDealDbService";
+import { getDealCursor, takeDealPage, type DealPage } from "../../db/cloudSyncDealDbService";
 import { stepOutcome, type DealStepDeps, type DealStepOutcome } from "./sender";
 
 export const DEAL_PAGE_SIZE = 500;
@@ -25,7 +19,7 @@ export interface DealPullSummary {
   pages: number;
   restarts: number;
   fullPullDone: boolean;
-  /** Edits the pages queued (applyDealPage). */
+  /** Edits the pages queued. */
   queued: number;
   /** Parts written to deals on this computer. */
   written: number;
@@ -33,6 +27,15 @@ export interface DealPullSummary {
 }
 
 const int = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) ? v : null);
+
+function readPage(body: Record<string, unknown>): DealPage | null {
+  const head = int(body.head);
+  const nextAfter = int(body.next_after);
+  const horizon = int(body.horizon);
+  if (head === null || nextAfter === null || horizon === null || !Array.isArray(body.rows)) return null;
+  const rows = (body.rows as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x));
+  return { rows, head, next_after: nextAfter, horizon, install_max_edit_seq: int(body.install_max_edit_seq) };
+}
 
 /** `sayNotReady`: tells the server that this computer starts again, before anything else is sent. */
 export async function pullDeals(deps: DealStepDeps & { sayNotReady: () => Promise<void>; pageSize?: number }): Promise<DealPullSummary> {
@@ -47,35 +50,26 @@ export async function pullDeals(deps: DealStepDeps & { sayNotReady: () => Promis
     deps.stopOn(res);
     // the answer can arrive after a turn-off or a sign-out: nothing of it is applied then
     deps.guard();
-    const again = res.kind === "ok" ? res.body.resync_required === true : res.kind === "refused" && res.code === "horizon_required";
-    if (again) {
+    const resync = res.kind === "ok" ? res.body.resync_required === true : res.kind === "refused" && res.code === "horizon_required";
+    let answer: DealPage | null = null;
+    if (!resync) {
+      if (res.kind !== "ok") {
+        deps.log.warn("[CloudSync] Changes of deals not fetched (will retry)", { code: res.code });
+        return end(stepOutcome(res), res.code);
+      }
+      answer = readPage(res.body);
+      // a page that neither ends the feed nor moves on would be asked for for ever
+      if (!answer || (answer.next_after < answer.head && answer.next_after <= at.last_seq)) return end("failed", "bad_page");
+    }
+    const r = takeDealPage(db, { projectRef, userId, audit: deps.audit, now: deps.now() }, answer);
+    if (r.again) {
+      if (r.again === "older") {
+        deps.log.warn("[CloudSync] This database is older than what it saved online; the online values are read again", {});
+        await deps.sayNotReady();
+      }
       if (++summary.restarts > DEAL_MAX_RESTARTS) return end("failed", "resync_loop");
-      oweFullPull(db, projectRef, userId, deps.now());
       continue;
     }
-    if (res.kind !== "ok") {
-      deps.log.warn("[CloudSync] Changes of deals not fetched (will retry)", { code: res.code });
-      return end(stepOutcome(res), res.code);
-    }
-    const head = int(res.body.head);
-    const nextAfter = int(res.body.next_after);
-    const horizon = int(res.body.horizon);
-    if (head === null || nextAfter === null || horizon === null || !Array.isArray(res.body.rows)) return end("failed", "bad_page");
-    const installMax = int(res.body.install_max_edit_seq);
-    if (at.full_pull_kind !== "restore" && dealsBehind(db, projectRef, installMax)) {
-      if (++summary.restarts > DEAL_MAX_RESTARTS) return end("failed", "resync_loop");
-      deps.log.warn("[CloudSync] This database is older than what it saved online; the online values are read again", {});
-      restartDealsAfterReplacement(db, projectRef, userId, deps.now());
-      await deps.sayNotReady();
-      continue;
-    }
-    // a page that neither ends the feed nor moves on would be asked for for ever
-    if (nextAfter < head && nextAfter <= at.last_seq) return end("failed", "bad_page");
-    const r = applyDealPage(
-      db,
-      { projectRef, userId, audit: deps.audit, now: deps.now() },
-      { rows: (res.body.rows as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x)), head, next_after: nextAfter, horizon, install_max_edit_seq: installMax },
-    );
     summary.pages++;
     summary.queued += r.queued;
     summary.written += r.written;
