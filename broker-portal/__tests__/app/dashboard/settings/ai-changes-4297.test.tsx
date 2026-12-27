@@ -133,6 +133,34 @@ describe('where it is shown', () => {
   });
 });
 
+describe('the note while connections are off', () => {
+  const NOTE = 'AI app connections are off, so AI apps cannot make changes right now.';
+
+  it.each([
+    ['on', 'on', MASTER_ON, ON, false],
+    ['on', 'off', MASTER_ON, OFF, false],
+    ['off', 'on', MASTER_OFF, ON, true],
+    ['off', 'off', MASTER_OFF, OFF, true],
+  ])('connections %s, changes %s: the note follows the connections only, and the switch can be used', (_c, _s, connections, changes, shown) => {
+    show(changes, connections);
+    const note = within(row()!).queryByText(NOTE);
+    expect(note !== null).toBe(shown);
+    expect(theSwitch()).toBeEnabled();
+    expect(theSwitch()).toHaveAttribute('aria-checked', String(changes.enabled));
+  });
+
+  it('comes and goes with the connections switch on the page', async () => {
+    mockMaster.mockResolvedValueOnce({ ok: true, state: MASTER_OFF }).mockResolvedValueOnce({ ok: true, state: MASTER_ON });
+    show(ON);
+    await userEvent.click(master());
+    await userEvent.click(within(question()!).getByRole('button', { name: 'Turn off AI connections' }));
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    expect(theSwitch()).toBeEnabled();
+    await userEvent.click(master());
+    await waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
+  });
+});
+
 describe('the plan', () => {
   const NO_PLAN = { planAllows: false };
 
@@ -303,6 +331,15 @@ describe('the database answers', () => {
   ];
   it.each(NOT_READ)('%s is not read', async (_w, data, error) => {
     expect(await readAiChangesState({ rpc: async () => ({ data, error }) }, 'org-1')).toBeNull();
+  });
+
+  it('a write whose read-back fails logs one line', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const rpc = async (fn: string) => (fn === 'set_org_ai_changes' ? { data: { ok: true, changes_enabled: false }, error: null } : { data: null, error: { code: '57014' } });
+    expect(await writeAiChanges({ rpc }, 'org-1', false)).toEqual({ ok: false, error: SAVED_UNCONFIRMED });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('"outcome":"changes_transport"');
+    warn.mockRestore();
   });
 
   /** A client that records its calls; `get` answers the getter. */

@@ -32,20 +32,21 @@ import {
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { createClient } from '@/lib/supabase/server';
 import { loadVerifiedDomains } from '@/lib/domain/claimView';
-import { readAiChangesState } from '@/lib/aiApps/changesSwitch';
+import { logChangesNotRead, readAiChangesState } from '@/lib/aiApps/changesSwitch';
 import { readAiConnectionsState, type AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import { readAiTeamToolsState, type AiTeamToolsState, type SwitchClient } from '@/lib/aiApps/teamToolsSwitch';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import OrgSettingsClient from './OrgSettingsClient';
 
 /**
- * BACKLOG-4297: one of the two brokerage switches for AI apps, connections or changes. Any failure, refusal or unknown answer, a database without the
- * function included, is null (the card then does not have that switch, BACKLOG-4305); it never rejects and never takes Settings down.
+ * BACKLOG-4297: one of the two brokerage switches for AI apps, connections or changes. When the read returns no usable answer
+ * it is null (the card then does not have that switch, BACKLOG-4305); it never rejects and never takes Settings down.
  */
-async function readAiSwitch(read: typeof readAiConnectionsState, organizationId: string): Promise<AiConnectionsState | null> {
+async function readAiSwitch(read: typeof readAiConnectionsState, organizationId: string, onThrow?: (_thrown: unknown) => void): Promise<AiConnectionsState | null> {
   try {
     return await read((await createClient()) as unknown as SwitchClient, organizationId);
-  } catch {
+  } catch (thrown) {
+    onThrow?.(thrown);
     return null;
   }
 }
@@ -95,7 +96,10 @@ export default async function SettingsPage() {
   // BACKLOG-4297: for an admin and an IT admin, who both change it (a broker returned above).
   // Anybody else: undefined, no card at all. Null would be the card with the disconnect button. Read beside the next switch.
   const aiSwitchesRead = seesOrgPolicy(access.role)
-    ? Promise.all([readAiSwitch(readAiConnectionsState, access.organizationId), readAiSwitch(readAiChangesState, access.organizationId)])
+    ? Promise.all([
+        readAiSwitch(readAiConnectionsState, access.organizationId),
+        readAiSwitch(readAiChangesState, access.organizationId, (thrown) => logChangesNotRead('transport', Date.now(), thrown)),
+      ])
     : Promise.resolve([undefined, undefined] as const);
 
   // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins change it; IT admins see it read-only (q27: the

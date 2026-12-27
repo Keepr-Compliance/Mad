@@ -17,7 +17,7 @@
  *   - the switch card is there also while changes are off, so a brokerage that turned them off and then lost the plan can
  *     always turn them back on
  *   - its question has the normal buttons
- *   - it can be changed while connections are off
+ *   - while connections are off it says so in a note, like AiTeamToolsCard, and can still be changed
  * While one of the two switches or the disconnect card is at work the others wait.
  *
  * No optimistic flip: a change disables the switch until the action answers, and the card then shows the database's read
@@ -26,7 +26,7 @@
  */
 
 import { useState } from 'react';
-import { Card, CardContent, CardHeader } from '@keepr/design-system';
+import { Alert, Card, CardContent, CardHeader } from '@keepr/design-system';
 import { ConfirmationDialog } from '@keepr/ui';
 import { useImpersonation } from '@/components/providers/ImpersonationProvider';
 import { setAiChangesEnabled, setAiConnectionsEnabled } from '@/lib/actions/aiConnections';
@@ -52,6 +52,7 @@ const CHANGES_TITLE = PENDING_WORDING.changes_switch_title.text;
 const CHANGES_LINE = PENDING_WORDING.changes_switch_line.text;
 const CHANGES_ASK_TITLE = PENDING_WORDING.changes_switch_off_title.text;
 const CHANGES_ASK_CONFIRM = PENDING_WORDING.changes_switch_off_confirm.text;
+const CHANGES_CONNECTIONS_OFF_NOTE = PENDING_WORDING.changes_switch_connections_off.text;
 const CHANGES_NOT_IN_PLAN = PENDING_WORDING.changes_switch_not_in_plan.text;
 
 export function AiConnectionsCard({
@@ -194,7 +195,7 @@ function SwitchCard({
             {status && <Status of={connections} id="ai-connections" notInPlan={NOT_IN_PLAN} />}
             {changes && (
               <div className={status ? 'mt-4 border-t border-gray-200 pt-4' : ''} data-testid="ai-changes-row">
-                <ChangesRow initial={changes} blocked={connections.saving || ending} onBusyChange={setChanging} />
+                <ChangesRow initial={changes} connectionsOff={!connections.state.enabled} blocked={connections.saving || ending} onBusyChange={setChanging} />
               </div>
             )}
           </CardContent>
@@ -215,12 +216,28 @@ function SwitchCard({
 }
 
 /** The second switch: whether AI apps can make changes. */
-function ChangesRow({ initial, blocked, onBusyChange }: { initial: AiChangesState; blocked: boolean; onBusyChange: (_busy: boolean) => void }) {
+function ChangesRow({
+  initial,
+  connectionsOff,
+  blocked,
+  onBusyChange,
+}: {
+  initial: AiChangesState;
+  /** Shows a note; changes nothing else. */
+  connectionsOff: boolean;
+  blocked: boolean;
+  onBusyChange: (_busy: boolean) => void;
+}) {
   const changes = useBrokerageSwitch(initial, setAiChangesEnabled, { onBusyChange });
   return (
     <>
       <TitleRow of={changes} id="ai-changes" title={CHANGES_TITLE} heading="h3" disabled={blocked} />
       <p className="mt-1 text-sm text-gray-500">{CHANGES_LINE}</p>
+      {connectionsOff && (
+        <Alert variant="info" className="mt-3">
+          {CHANGES_CONNECTIONS_OFF_NOTE}
+        </Alert>
+      )}
       {hasStatus(changes) && (
         <div className="mt-2">
           <Status of={changes} id="ai-changes" notInPlan={CHANGES_NOT_IN_PLAN} />

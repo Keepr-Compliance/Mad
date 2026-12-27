@@ -311,6 +311,7 @@ describe('the pending-wording registry', () => {
       ['changes_switch_off_title', 'CHG-S3'], // BACKLOG-4297, the changes switch
       ['changes_switch_off_confirm', 'CHG-S4'], // BACKLOG-4297, the changes switch
       ['changes_switch_not_in_plan', 'CHG-S5'], // BACKLOG-4297, the changes switch
+      ['changes_switch_connections_off', 'CHG-S6'], // BACKLOG-4297, the changes switch
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // So is the card's one-word saving text.
@@ -594,6 +595,8 @@ describe('the pending-wording registry', () => {
     ['changes_switch_off_title', 'Stop AI apps from making changes?'],
     ['changes_switch_off_confirm', 'Turn off changes'],
     ['changes_switch_not_in_plan', 'Your plan does not include turning this off.'],
+    // CHG-S6: pm_comments 8477d502
+    ['changes_switch_connections_off', 'AI app connections are off, so AI apps cannot make changes right now.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {

@@ -87,7 +87,9 @@ describe('the settings page', () => {
   ])('%s: the page renders without the switch, and nothing is logged', async (_w, answer) => {
     const logs = (['error', 'warn', 'log'] as const).map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
     mockAccess.mockResolvedValue(as('admin'));
-    mockRpc.mockImplementation(async (fn: string) => (fn === 'get_org_ai_connections' ? answer() : { data: null, error: null }));
+    // the second switch is not found: that is never logged
+    const missing = { data: null, error: { code: 'PGRST202', message: 'not found' } };
+    mockRpc.mockImplementation(async (fn: string) => (fn === 'get_org_ai_connections' ? answer() : fn === 'get_org_ai_changes' ? missing : { data: null, error: null }));
     const el = await page();
     expect(el.type).toBe(OrgSettingsClient);
     expect(el.props.aiConnections).toBeNull();
@@ -167,20 +169,43 @@ describe('the second switch: changes by AI apps', () => {
     expect(calls('get_org_ai_changes')).toEqual([]);
   });
 
-  it.each<[string, () => Promise<unknown>]>([
-    ['the function is missing', async () => ({ data: null, error: { code: 'PGRST202', message: 'not found' } })],
-    ['the call throws', async () => { throw new Error('network'); }],
-    ['a refusal', async () => ({ data: { ok: false, error: 'not_allowed' }, error: null })],
-  ])('%s: the page renders with the connections switch as before, and nothing is logged', async (_w, answer) => {
+  // [what, the answer, the line logged without its duration; null: nothing is logged]
+  const LINE = { route: 'settings', status: 200 };
+  it.each<[string, () => Promise<unknown>, Record<string, unknown> | null]>([
+    ['the function is missing', async () => ({ data: null, error: { code: 'PGRST202', message: 'not found' } }), null],
+    ['no permission', async () => ({ data: null, error: { code: '42501', message: 'raw database text' } }), { ...LINE, outcome: 'changes_transport', error: '42501' }],
+    ['a timeout', async () => ({ data: null, error: { code: '57014', message: 'raw database text' } }), { ...LINE, outcome: 'changes_transport', error: '57014' }],
+    ['a failure without a code', async () => ({ data: null, error: { message: 'raw database text' } }), { ...LINE, outcome: 'changes_transport', error: 'none' }],
+    ['the call throws', async () => { throw new Error('raw database text'); }, { ...LINE, outcome: 'changes_transport', error: 'none' }],
+    ['a refusal', async () => ({ data: { ok: false, error: 'not_allowed' }, error: null }), { ...LINE, outcome: 'changes_refused' }],
+    ['an extra key', async () => ({ data: { ...CHANGES, name: 'raw database text' }, error: null }), { ...LINE, outcome: 'changes_shape' }],
+    ['no answer', async () => ({ data: null, error: null }), { ...LINE, outcome: 'changes_shape' }],
+  ])('%s: no second switch, the connections switch as before, and one fixed line at most', async (_w, answer, line) => {
     const logs = (['error', 'warn', 'log'] as const).map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
     mockAccess.mockResolvedValue(as('admin'));
     answers(answer);
     const p = await props();
     expect([p.aiConnections, p.aiChanges]).toEqual([STATE, null]);
-    for (const l of logs) {
-      expect(l).not.toHaveBeenCalled();
-      l.mockRestore();
+    const lines = logs.flatMap((l) => l.mock.calls.map(([text]) => String(text)));
+    for (const l of logs) l.mockRestore();
+    expect(lines).toHaveLength(line === null ? 0 : 1);
+    for (const text of lines) {
+      const { ms, ...rest } = JSON.parse(text.replace('[mcp-oauth] ', ''));
+      expect(typeof ms).toBe('number');
+      expect(rest).toEqual(line);
     }
+  });
+
+  it('no client for the second read: the page still renders, and one line is logged', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockAccess.mockResolvedValue(as('admin'));
+    // the page makes three clients before the later switch: the domains read, then the two switches
+    const client = { rpc: mockRpc };
+    mockCreateClient.mockReset().mockResolvedValue(client).mockResolvedValueOnce(client).mockResolvedValueOnce(client).mockRejectedValueOnce(new Error('no session store'));
+    const p = await props();
+    expect([p.aiConnections, p.aiChanges]).toEqual([STATE, null]);
+    expect(warn.mock.calls.map(([l]) => /"outcome":"(\w+)"/.exec(String(l))?.[1])).toEqual(['changes_transport']);
+    warn.mockRestore();
   });
 
   it.each(['admin', 'it_admin'])('%s: the action sets the server-side organization and ignores one from the browser', async (role) => {

@@ -13,10 +13,12 @@
  * Reachability: app/dashboard/settings/page.tsx -> readAiChangesState;
  * components/settings/AiConnectionsCard.tsx -> lib/actions/aiConnections.ts setAiChangesEnabled -> writeAiChanges.
  *
- * Fail closed: an answer that is not exactly the getter's shape, a database without the function included, is "no second switch".
+ * Fail closed: anything that is not exactly the getter's answer is "no second switch". Why it could not be read is logged with a
+ * fixed code (changes_transport, changes_refused, changes_shape), except for PGRST202, which is not logged.
  */
 
 import { auditName, resolveAuditNames } from '@/lib/checklists/audit';
+import { logAccount } from '@/lib/mcp/account/logging';
 import { parseConnectionsAnswer, type AiConnectionsState, type WriteResult } from './connectionsSwitch';
 import { SAVED_UNCONFIRMED, type SwitchClient } from './teamToolsSwitch';
 
@@ -33,21 +35,32 @@ export function parseChangesAnswer(v: unknown): ReturnType<typeof parseConnectio
   return parseConnectionsAnswer({ ...rest, connections_enabled: changes_enabled });
 }
 
-/** The state for the row, or null (function missing, refused, failed, or not the getter's shape: no row). */
-export async function readAiChangesState(supabase: SwitchClient, organizationId: string): Promise<AiChangesState | null> {
-  const { data, error } = await supabase.rpc(GET_FN, { p_org: organizationId });
-  if (error) return null;
-  const raw = parseChangesAnswer(data);
-  if (!raw) return null;
-  const names = raw.updatedBy ? await resolveAuditNames(supabase, [raw.updatedBy]) : new Map<string, string>();
-  return { enabled: raw.enabled, planAllows: raw.planAllows, changedBy: auditName(raw.updatedBy, names), changedAt: raw.updatedAt };
+const NOT_LOGGED = 'PGRST202';
+
+/** One log line: a fixed reason, and for a failed call its error code (logAccount keeps only the shape of one). Nothing else. */
+export function logChangesNotRead(reason: 'transport' | 'refused' | 'shape', started: number, error?: unknown): void {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  logAccount('settings', `changes_${reason}`, 200, started, reason === 'transport' ? { code } : undefined);
 }
 
-/** The read after a write attempt: null for a failure, thrown or returned. */
-async function readAgain(supabase: SwitchClient, organizationId: string): Promise<AiChangesState | null> {
+/** The state for the row, or null when the read returns no usable answer: the row is then not shown. Never throws. */
+export async function readAiChangesState(supabase: SwitchClient, organizationId: string): Promise<AiChangesState | null> {
+  const started = Date.now();
   try {
-    return await readAiChangesState(supabase, organizationId);
-  } catch {
+    const { data, error } = await supabase.rpc(GET_FN, { p_org: organizationId });
+    if (error) {
+      if ((error as { code?: unknown }).code !== NOT_LOGGED) logChangesNotRead('transport', started, error);
+      return null;
+    }
+    const raw = parseChangesAnswer(data);
+    if (!raw) {
+      logChangesNotRead((data as { ok?: unknown } | null)?.ok === false ? 'refused' : 'shape', started);
+      return null;
+    }
+    const names = raw.updatedBy ? await resolveAuditNames(supabase, [raw.updatedBy]) : new Map<string, string>();
+    return { enabled: raw.enabled, planAllows: raw.planAllows, changedBy: auditName(raw.updatedBy, names), changedAt: raw.updatedAt };
+  } catch (thrown) {
+    logChangesNotRead('transport', started, thrown);
     return null;
   }
 }
@@ -58,10 +71,10 @@ export async function writeAiChanges(supabase: SwitchClient, organizationId: str
   const answer = (data ?? null) as { ok?: unknown; error?: unknown } | null;
   if (error || !answer || answer.ok !== true) {
     const code = typeof answer?.error === 'string' ? answer.error : 'failed';
-    const now = !error && code === 'not_in_plan' ? await readAgain(supabase, organizationId) : null;
+    const now = !error && code === 'not_in_plan' ? await readAiChangesState(supabase, organizationId) : null;
     return now ? { ok: false, error: code, state: now } : { ok: false, error: code };
   }
   // the setter answered ok, so the change is saved: a failed read-back says so, never 'failed'
-  const state = await readAgain(supabase, organizationId);
+  const state = await readAiChangesState(supabase, organizationId);
   return state ? { ok: true, state } : { ok: false, error: SAVED_UNCONFIRMED };
 }

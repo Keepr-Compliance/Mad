@@ -302,6 +302,7 @@ export const PENDING_WORDING: {
   readonly changes_switch_off_title: PendingText;
   readonly changes_switch_off_confirm: PendingText;
   readonly changes_switch_not_in_plan: PendingText;
+  readonly changes_switch_connections_off: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -1835,6 +1836,13 @@ export const PENDING_WORDING: {
     id: 'CHG-S5',
     servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: turning it off was refused because the plan does not include it (database code not_in_plan)',
     text: 'Your plan does not include turning this off.',
+    approved: true,
+  },
+  // CHG-S6: approved the same way (pm_comments 8477d502)
+  changes_switch_connections_off: {
+    id: 'CHG-S6',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: the note under the line while AI app connections are off',
+    text: 'AI app connections are off, so AI apps cannot make changes right now.',
     approved: true,
   },
 };
