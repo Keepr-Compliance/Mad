@@ -26,7 +26,6 @@ This policy applies to all records stored in the `public.admin_audit_logs` table
 - Administrative user actions (user management, role changes)
 - Authentication events (admin portal login, login denied to an account without an internal role, logout).
 - Configuration changes (organization settings, feature toggles)
-- Data access events (exports, bulk operations)
 - Security-related actions (permission changes, API key management)
 
 ## 3. Retention Rules
@@ -89,7 +88,6 @@ When the `admin_audit_logs` table exceeds a growth threshold to be determined ba
 Access to audit logs is governed by Row Level Security (RLS) policies on the `admin_audit_logs` table and the admin portal's role-based access controls:
 
 - **Read access:** Restricted to authenticated admin users via the admin portal
-- **Write access:** Application service role only (logs are generated programmatically)
 - **Export access:** Admin users can export logs via the admin portal's export feature
 - **Direct database access:** Restricted to the `postgres` role for emergency maintenance
 
