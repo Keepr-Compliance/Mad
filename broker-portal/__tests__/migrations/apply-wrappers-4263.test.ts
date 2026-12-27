@@ -251,6 +251,14 @@ const CASES: Array<{
     name: 'backlog_4305_disconnect_org_ai_apps',
     statementTimeout: "SET LOCAL statement_timeout = '10s';",
   },
+  {
+    // BACKLOG-4306: version 20270111100000 (claimed on the tracker, pm_comments 624611b6)
+    migration: 'supabase/migrations/20270111100000_backlog_4306_member_left_ends_ai_apps.sql',
+    apply: 'supabase/tests/backlog-4306/apply-20270111100000.sql',
+    version: '20270111100000',
+    name: 'backlog_4306_member_left_ends_ai_apps',
+    statementTimeout: "SET LOCAL statement_timeout = '10s';",
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, statementTimeout, appliedWithout, headerAsSent }) => {

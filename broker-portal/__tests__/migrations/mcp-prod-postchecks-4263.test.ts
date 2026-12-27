@@ -185,6 +185,8 @@ const ALLOWED_FUNCTIONS = new Set<string>([
   'replace', 'regexp_replace',
   // BACKLOG-4294 phase 2 (postcheck-20270108100000.sql on): whether mcp_reader may create in public (catalogue only)
   'has_schema_privilege',
+  // BACKLOG-4306 (postcheck-20270111100000.sql on): a trigger's whole definition as the catalogue prints it (catalogue only)
+  'pg_get_triggerdef',
 ]);
 const ALLOWED_KEYWORDS = new Set<string>(['all', 'and', 'as', 'else', 'exists', 'filter', 'from', 'in', 'lateral', 'select', 'then', 'values', 'where']);
 /**
@@ -295,7 +297,7 @@ describe('BACKLOG-4263 production post-checks', () => {
   // BACKLOG-4276: which plans include ai_team_tools is a setting. Written out here, independently of gen.py's boundary.
   it('every named final through 20261221100000 or later pins the default of ai_team_tools and reads no plan row', () => {
     const later = NAMED.filter((f) => f.last >= '20261221100000');
-    expect(later.map((f) => f.name)).toEqual(expect.arrayContaining(['final-4275f1', 'final-4275f2', 'final-4275f3', 'final-4276t6', 'final-4295w1', 'final-4297p1', 'final-4293p2b', 'final-4275trim', 'final-4297p2', 'final-4294p1', 'final-4294p2', 'final-4297n', 'final-4305']));
+    expect(later.map((f) => f.name)).toEqual(expect.arrayContaining(['final-4275f1', 'final-4275f2', 'final-4275f3', 'final-4276t6', 'final-4295w1', 'final-4297p1', 'final-4293p2b', 'final-4275trim', 'final-4297p2', 'final-4294p1', 'final-4294p2', 'final-4297n', 'final-4305', 'final-4306']));
     for (const f of later) {
       const pc = read(FILE(f.name));
       expect(`${f.name} ${pc.includes('plan_features')}`).toBe(`${f.name} false`);

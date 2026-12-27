@@ -777,9 +777,9 @@ def static_problems():
     a, b = readme.find(BEGIN_LINE), readme.find(END_LINE)
     if a < 0 or readme[a:b + len(END_LINE) + 1] != readme_section(base):
         bad.append('README.md: the gen_4297s5 section differs from what gen_4297s5.py makes')
-    order = [x[:14] for x in rt(f'{PROD}/apply-order.txt').split('\n') if re.match(r'\d{14} \|', x) and x[:14] > PREV]
+    order = [x[:14] for x in rt(f'{PROD}/apply-order.txt').split('\n') if re.match(r'\d{14} \|', x) and PREV < x[:14] <= DISC]
     if order != list(VERSIONS):
-        bad.append(f'apply-order.txt: the versions after {PREV} are {order}')
+        bad.append(f'apply-order.txt: the versions after {PREV} through {DISC} are {order}')
     return bad
 
 

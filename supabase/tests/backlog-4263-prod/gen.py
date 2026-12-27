@@ -74,6 +74,12 @@ PRE_LANE_TRIGGER_TABLES = {m.group(1) for f in PRE_LANE for m in re.finditer(
     r'CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER \w+ [^;]*?\bON (?:public\.)?"?(\w+)"?',
     re.sub(r'\s+', ' ', re.sub(r'--[^\n]*', '', open(os.path.join(MIGDIR, f), encoding='utf-8').read())), re.I)}
 assert PRE_LANE_TRIGGER_TABLES, 'the pre-lane trigger scan found nothing: its pattern no longer matches'
+# RULE for a trigger on a table older than the lane (first: 20270111100000 on organization_members). The list of the table's trigger names
+# is replayed from EVERY migration (older_table_triggers), and the replay through the version given here must give the number given here:
+# another number stops the generator. To add a table: write table -> (the number of its triggers that are not internal, the version).
+TRIGGERS_COUNTED = {'organization_members': (23, '20270110100000')}   # BACKLOG-4306
+# from this version on a file reads the name list and the WHEN of every trigger it pins, also of one with a single event
+TRIGGER_LIST_FROM = '20270111100000'
 
 
 # ------------------------------------------------------------------------------------------------ statement splitter
@@ -662,7 +668,10 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20270110100000 (BACKLOG-4305 disconnect everyone, :35-66 and :440-488): pre-check (20270105100000 and 20270109100000 in the
            # ledger, no version from this one on, the columns it reads, five pinned bodies, the log's nine events, none of its
            # objects), post-check
-           '20270110100000': ('$pre4305$', '$post4305$')}
+           '20270110100000': ('$pre4305$', '$post4305$'),
+           # 20270111100000 (BACKLOG-4306 a member who left): pre-check (20270110100000 in the ledger, no version from this one on, the columns
+           # and rules it relies on, two pinned bodies, none of its objects), the job, post-check
+           '20270111100000': ('$pre4306$', '$cron4306$', '$post4306$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -685,7 +694,15 @@ DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             '20270108100000': [('role mcp_reader', 'skips row security false, superuser false, creates in public false'),
                                ('row level security on cloud_deals', 'true')],
             # BACKLOG-4305: an event written without a kind is one of 'everyone' (20270110100000:72)
-            '20270110100000': [('default of org_ai_disconnect_events.kind', "'everyone'::text")]}
+            '20270110100000': [('default of org_ai_disconnect_events.kind', "'everyone'::text")],
+            # BACKLOG-4306: the two triggers of organization_members with their conditions, as the migration's own post-check requires them
+            # word for word (read out of its text below), and the one that must run last after a change
+            '20270111100000': [('last after trigger of organization_members', 'zz_end_ai_apps_of_deactivated_member')]}
+_MIG4306 = rd('supabase/migrations/20270111100000_backlog_4306_member_left_ends_ai_apps.sql')
+TRIGGER_DEFS = {m.group(1): m.group(2).replace("''", "'") for m in re.finditer(
+    r"^    \('the trigger (\w+)', \(SELECT replace\(pg_catalog\.pg_get_triggerdef\(t\.oid\), 'public\.', ''\) FROM .* = '(CREATE TRIGGER (?:[^']|'')*)'\),$", _MIG4306, re.M)}
+assert C(TRIGGER_DEFS) == ['end_ai_apps_of_removed_member', 'zz_end_ai_apps_of_deactivated_member'], TRIGGER_DEFS
+DATA_SET['20270111100000'] += [(f'definition of trigger {n}', d) for n, d in TRIGGER_DEFS.items()]
 _PROVIDER_CHECK = lambda t: (f"(SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) "
                              f"FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.{t}'::regclass AND k.contype = 'c' "
                              f"AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[])")
@@ -699,6 +716,11 @@ DATA_EXPR = {'mcp_settings.notice_version': '(SELECT s.notice_version::text FROM
              'default of org_ai_disconnect_events.kind': ("coalesce((SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d JOIN pg_catalog.pg_attribute a "
                                                           "ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = pg_catalog.to_regclass('public.org_ai_disconnect_events') "
                                                           "AND a.attname = 'kind'), '(none)')"),
+             # tgtype: 2 before, 64 instead of; triggers of one kind run in the byte order of their names
+             'last after trigger of organization_members': ("coalesce((SELECT t.tgname::text FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.organization_members') "
+                                                            "AND NOT t.tgisinternal AND t.tgtype::int & 66 = 0 ORDER BY t.tgname::text COLLATE \"C\" DESC LIMIT 1), '(none)')"),
+             **{f'definition of trigger {n}': (f"coalesce((SELECT replace(pg_catalog.pg_get_triggerdef(t.oid), 'public.', '') FROM pg_catalog.pg_trigger t WHERE t.tgrelid = "
+                                               f"pg_catalog.to_regclass('public.organization_members') AND t.tgname = '{n}' AND NOT t.tgisinternal), '(absent)')") for n in TRIGGER_DEFS},
              'row level security on cloud_deals': "(SELECT c.relrowsecurity::text FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deals'))",
              'turn-off byte threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p "
                                              "WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'))"),
@@ -766,7 +788,9 @@ RELIED_BODIES = {'20261230100000': ('can_review_submission(uuid)', 'broker_repor
                  '20270105100000': ('_mcp_impersonating(uuid)', '_mcp_refuse(text)', '_org_feature_allowed(uuid,text)', 'member_status_is_deactivated(text)'),
                  '20270109100000': ('member_status_grants_access(text)',),
                  # _mcp_bump: the counter of the action's hourly limit; pinned nowhere before (only its variant _mcp_bump_n)
-                 '20270110100000': ('_mcp_bump(text,interval,integer)', '_mcp_impersonating(uuid)', 'member_status_grants_access(text)')}
+                 '20270110100000': ('_mcp_bump(text,interval,integer)', '_mcp_impersonating(uuid)', 'member_status_grants_access(text)'),
+                 # _activity_actor: who is written down as the one who did it
+                 '20270111100000': ('member_status_is_deactivated(text)', '_activity_actor()')}
 KIT_POSTCHECKS = {'20261230100000': 'supabase/tests/backlog-4293/postcheck-20261230100000.sql',
                   '20261230110000': 'supabase/tests/backlog-4293/postcheck-20261230110000.sql',
                   '20270102100000': 'supabase/tests/backlog-4293-p2b/postcheck-20270102100000.sql',
@@ -775,7 +799,8 @@ KIT_POSTCHECKS = {'20261230100000': 'supabase/tests/backlog-4293/postcheck-20261
                   '20270106100000': 'supabase/tests/backlog-4294/postcheck-20270106100000.sql',
                   '20270108100000': 'supabase/tests/backlog-4294-p2/postcheck-20270108100000.sql',
                   '20270109100000': 'supabase/tests/backlog-4297-notices/postcheck-20270109100000.sql',
-                  '20270110100000': 'supabase/tests/backlog-4305/postcheck-20270110100000.sql'}
+                  '20270110100000': 'supabase/tests/backlog-4305/postcheck-20270110100000.sql',
+                  '20270111100000': 'supabase/tests/backlog-4306/postcheck-20270111100000.sql'}
 
 
 def last_body(name, upto):
@@ -882,19 +907,71 @@ def single_reader_reads(value):
     return re.match(r'\w+ (?:before|after) update (?:row|statement) ', value) is not None
 
 
-def full_trigger_facts(trg, whens, names):
+def older_table_triggers(t, last, files=None):
+    """{name: timing} of the triggers of a table after migration `last`: every top-level CREATE and DROP TRIGGER on it, in version order"""
+    out = {}
+    for f in sorted(x for x in os.listdir(MIGDIR) if x.endswith('.sql') and x[:14] <= last) if files is None else files:
+        for _, code, _ in split(files[f] if files else open(os.path.join(MIGDIR, f), encoding='utf-8').read()):
+            st = ws(code.rstrip().rstrip(';'))
+            m = re.match(r'CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER "?(\w+)"? (BEFORE|AFTER) .+? ON (?:public\.)?"?(\w+)"?(?= )', st, re.I)
+            if m and m.group(3) == t:
+                out[m.group(1)] = m.group(2).lower()
+            m = re.match(r'DROP TRIGGER (?:IF EXISTS )?"?(\w+)"? ON (?:public\.)?"?(\w+)"?', st, re.I)
+            if m and m.group(2) == t:
+                out.pop(m.group(1), None)
+            assert not re.match(r'(ALTER|DROP) TABLE (IF EXISTS )?(ONLY )?(public\.)?"?' + t + r'"?( CASCADE$|$| .*(RENAME TO|TRIGGER))|ALTER TRIGGER \w+ ON (public\.)?' + t, st, re.I), \
+                ('a change of the table or its triggers the replay does not model', t, f, st[:90])
+    return out
+
+
+def older_trigger_list(t, last, counted=None, files=None):
+    counted = TRIGGERS_COUNTED if counted is None else counted
+    assert t in counted, ('a migration before the lane creates a trigger on', t, 'add it to TRIGGERS_COUNTED')
+    n, at = counted[t]
+    got = len(older_table_triggers(t, at, files))
+    assert got == n, ('the replay does not give the counted number of triggers', t, got, n)
+    return ','.join(C(older_table_triggers(t, last, files)))
+
+
+def full_trigger_facts(trg, whens, names, last=''):
     """For a file that pins a trigger read with every event: the full list of trigger names on each table of a pinned
     trigger (a second trigger on the table turns it red), and per pinned trigger whether it has a WHEN condition. These
     are separate from the trigger value, so the files that read single events keep their bytes."""
     out = {}
-    if not any(reads_every_event(trg.get(n, '')) for n in names):
+    if not any(reads_every_event(trg.get(n, '')) for n in names) and not (names and last >= TRIGGER_LIST_FROM):
         return out
     for t in sorted({trg[n].split(' ')[0] for n in names if n in trg}):
-        assert t not in PRE_LANE_TRIGGER_TABLES, ('a migration before the lane creates a trigger on', t)
-        out[f'trigger list {t}'] = ('trigger list', ','.join(C(n for n, v in trg.items() if v.split(' ')[0] == t)))
+        own = C(n for n, v in trg.items() if v.split(' ')[0] == t)
+        out[f'trigger list {t}'] = ('trigger list', older_trigger_list(t, last) if t in PRE_LANE_TRIGGER_TABLES else ','.join(own))
+        assert set(own) <= set(out[f'trigger list {t}'][1].split(',')), ('a pinned trigger is not in the list of its table', t, own)
     for n in names:
         out[f'trigger when {n}'] = ('trigger when', whens.get(n, '(absent)'))
     return out
+
+
+def named_in_grants(t):
+    """whether any migration grants or revokes something on this table by its name"""
+    pat = re.compile(r'^(GRANT|REVOKE) .*\bON (TABLE )?[^;]*\b' + re.escape(t) + r'\b[^;]* (TO|FROM) ', re.I)
+    return [f for f in sorted(os.listdir(MIGDIR)) if f.endswith('.sql') and any(pat.match(ws(code)) for _, code, _ in split(open(os.path.join(MIGDIR, f), encoding='utf-8').read()))]
+
+
+def default_grants_withheld(t, files=None):
+    """RULE for a table older than the lane that no migration grants or revokes anything on by name (first: organization_members). Pinned is what the
+    migrations say: what a REVOKE ... ON ALL TABLES IN SCHEMA public after its CREATE TABLE took from a role (returned here: {role: privileges}); and
+    that PUBLIC and mcp_reader hold nothing of their own, because no migration grants on all tables or by default to them."""
+    made, out = None, {}
+    for f in PRE_LANE if files is None else files:
+        for _, code, _ in split(files[f] if files else open(os.path.join(MIGDIR, f), encoding='utf-8').read()):
+            st = ws(code.rstrip().rstrip(';'))
+            if re.match(r'CREATE TABLE (IF NOT EXISTS )?(public\.)?' + re.escape(t) + r' ?\(', st, re.I):
+                made, out = f, {}
+            m = re.match(r'(GRANT|REVOKE) (.+?) ON ALL TABLES IN SCHEMA public (?:TO|FROM) (.+)$', st, re.I)
+            assert not re.match(r'ALTER DEFAULT PRIVILEGES .*\bGRANT .* ON TABLES\b', st, re.I) and not (m and m.group(1).upper() == 'GRANT'), ('a grant on all tables is not modelled', f, st[:90])
+            if m and made:
+                for r_ in m.group(3).split(','):
+                    out.setdefault(r_.strip(), set()).update(p.strip().upper() for p in m.group(2).split(','))
+    assert made and out and set(out) <= {'PUBLIC', 'anon', 'authenticated', 'service_role'}, ('no migration creates the table, or none revokes anything from it', t, made, out)
+    return {r_: C(p) for r_, p in out.items()}
 
 
 def trigger_selftest(green_ok=False):
@@ -970,6 +1047,23 @@ def trigger_selftest(green_ok=False):
          'EXECUTE FUNCTION public.f()'])['trigger when part_app'], ('trigger when', 'present'))
     case('a single-event file gets neither pin', lambda: full_trigger_facts(
         {'n': 'x after update row f() enabled'}, {'n': 'present'}, ['n']), {})
+    # a trigger on a table older than the lane (20270111100000)
+    old = {'20250101000000_a.sql': 'CREATE TABLE public.m (id int);\nCREATE TRIGGER t_a BEFORE UPDATE ON public.m FOR EACH ROW EXECUTE FUNCTION public.f();\n'
+                                   'CREATE TRIGGER "t_b" AFTER INSERT OR UPDATE OF x, y ON m FOR EACH ROW EXECUTE FUNCTION f();\nCREATE TRIGGER t_c AFTER DELETE ON public.other FOR EACH ROW EXECUTE FUNCTION public.f();',
+           '20250102000000_b.sql': 'DROP TRIGGER IF EXISTS t_a ON public.m;\nCREATE TRIGGER z_d AFTER DELETE ON public.m FOR EACH ROW EXECUTE FUNCTION public.f();'}
+    case('older table: the replay follows CREATE and DROP and leaves other tables out', lambda: older_table_triggers('m', '', old), {'t_b': 'after', 'z_d': 'after'})
+    case('older table: the list, when the count is right', lambda: older_trigger_list('m', '', {'m': (2, '')}, old), 't_b,z_d')
+    case('older table: a wrong count stops', lambda: older_trigger_list('m', '', {'m': (3, '')}, old), ('AssertionError', 'the replay does not give the counted number of triggers'))
+    case('older table: a table nobody counted stops', lambda: older_trigger_list('m', '', {}, old), ('AssertionError', 'a migration before the lane creates a trigger on'))
+    case('older table: a switched-off trigger stops', lambda: older_table_triggers('m', '', {'20250103000000_c.sql': 'ALTER TABLE public.m DISABLE TRIGGER t_b;'}),
+         ('AssertionError', 'a change of the table or its triggers the replay does not model'))
+    case('a single-event trigger gets the list and WHEN pins from TRIGGER_LIST_FROM on', lambda: full_trigger_facts(
+        {'e': 'items after delete row f() enabled'}, {'e': 'present'}, ['e'], TRIGGER_LIST_FROM), {'trigger list items': ('trigger list', 'e'), 'trigger when e': ('trigger when', 'present')})
+    # the grants of a table no migration grants anything on by name
+    made, off = 'CREATE TABLE IF NOT EXISTS m (id int);', 'REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated;'
+    case('default grants: what was taken after the table was made', lambda: default_grants_withheld('m', {'1': made, '2': off}), {'anon': ['TRUNCATE'], 'authenticated': ['TRUNCATE']})
+    case('default grants: a REVOKE before the table was made does not count', lambda: default_grants_withheld('m', {'1': off, '2': made}), ('AssertionError', 'no migration creates the table, or none revokes anything from it'))
+    case('default grants: a GRANT on all tables stops', lambda: default_grants_withheld('m', {'1': made, '2': 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;'}), ('AssertionError', 'a grant on all tables is not modelled'))
     case('a dropped pinned trigger reads absent', lambda: full_facts(
         ['DROP TRIGGER part_app ON public.items', part_app.replace('part_app', 'other')], names=('part_app', 'other'))['trigger when part_app'],
          ('trigger when', '(absent)'))
@@ -1693,7 +1787,10 @@ def pre_lane_table_grants(t):
             for r in (x.strip() for x in m.group(4).split(',')):
                 if r in g:
                     g[r] = (g[r] | privs) if m.group(1) == 'GRANT' else (set() if 'ALL' in privs else g[r] - privs)
-    assert seen, ('no pre-lane grant statement for', t)
+    if not seen:
+        assert not named_in_grants(t), ('a grant statement on the table that this replay does not read', t, named_in_grants(t))
+        default_grants_withheld(t)
+        return {'PUBLIC': '', 'mcp_reader': ''}
     for r, p in g.items():
         assert 'ALL' not in p, ('pre-lane table keeps a default grant to an API role', t, r)
     return {r: ','.join(C(p)) for r, p in g.items()}
@@ -1807,7 +1904,11 @@ def facts(st, keys):
     for t in keys['pretables']:
         g = PRE_GRANTS[t]
         for r in API_ROLES:
-            if r == 'service_role':
+            if r not in g and 'PUBLIC' in g and 'anon' not in g:
+                # default_grants_withheld: what the migrations took away
+                for priv in C(set(PRE_WITHHELD[t].get(r, ())) | set(st.get('pre_revoked', {}).get(t, {}).get(r, ()))):
+                    out[f'table {t} {priv} {r}'] = ('pre-lane table privilege withheld', 'false')
+            elif r == 'service_role':
                 out[f'table {t} grants service_role'] = (('pre-lane table grants api role' if t in st['sr_revoked'] else SERVICE_ROLE_EXCEPTION), '')
             else:
                 out[f'table {t} grants {r}'] = ('pre-lane table grants api role', pre_grant_after(g[r], st.get('pre_revoked', {}).get(t, {}).get(r, ())))
@@ -1842,7 +1943,7 @@ def facts(st, keys):
         out[f'ledger row {v}'] = ('ledger row', 'true')
     for name in keys.get('trg', []):
         out[f'trigger {name}'] = ('trigger', st['trg'].get(name, '(absent)'))
-    out.update(full_trigger_facts(st['trg'], st.get('trg_when', {}), keys.get('trg', [])))
+    out.update(full_trigger_facts(st['trg'], st.get('trg_when', {}), keys.get('trg', []), max(st['ledger'])))
     for name in keys.get('data', []):
         out[f'data {name}'] = ('data value', st['data'][name])
     out[ANON_ID] = ('anon-callable list', ', '.join(anon_list(st)))
@@ -1869,6 +1970,7 @@ colgrant_tables = lambda st, tables, last: [t for t in tables if st['tables'][t]
 
 FINAL = per[LAST]['state']
 PRE_GRANTS = {t: pre_lane_table_grants(t) for v in VERSIONS for t in per[v]['pretables']}
+PRE_WITHHELD = {t: default_grants_withheld(t) for t, g in PRE_GRANTS.items() if 'anon' not in g}
 
 
 def final_keys(versions, st):
@@ -1909,7 +2011,7 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4297p1', '20270101100000'), ('final-4293p2b', '20270102100000'),
                 ('final-4275trim', '20270103100000'), ('final-4297p2', '20270105100000'),
                 ('final-4294p1', '20270106100000'), ('final-4294p2', '20270108100000'),
-                ('final-4297n', '20270109100000'), ('final-4305', '20270110100000')]
+                ('final-4297n', '20270109100000'), ('final-4305', '20270110100000'), ('final-4306', '20270111100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
@@ -1925,7 +2027,8 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4295w1': 'b7bd455d295f977c04b737151ccf8ae1', 'final-4297p1': 'b65d9afe83ffc0d86ec7964acf72fefc',
           'final-4293p2b': 'c0f8be9fed74b8769393ab2b60e8065e', 'final-4275trim': 'c74a4a8def212ed493885ef489acabd8',
           'final-4297p2': '2720f4b7547fcc6430562a3b34fa5c3f', 'final-4294p1': 'fe5f076ba57edcb955c6f5689d111fa0',
-          'final-4294p2': '0f48335510d6f847b3398124ae184411', 'final-4297n': 'f37d79a98821d02be4a845d11754bfc3'}
+          'final-4294p2': '0f48335510d6f847b3398124ae184411', 'final-4297n': 'f37d79a98821d02be4a845d11754bfc3',
+          'final-4305': '7bfcb4de2f9a3b24d1a07ce24c1039b5'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -1942,7 +2045,8 @@ FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final
               'final-4297p1': 'the named final final-4297p1.', 'final-4293p2b': 'the named final final-4293p2b.',
               'final-4275trim': 'the named final final-4275trim.', 'final-4297p2': 'the named final final-4297p2.',
               'final-4294p1': 'the named final final-4294p1.', 'final-4294p2': 'the named final final-4294p2.',
-              'final-4297n': 'the named final final-4297n.', 'final-4305': 'the named final final-4305.'}
+              'final-4297n': 'the named final final-4297n.', 'final-4305': 'the named final final-4305.',
+              'final-4306': 'the named final final-4306.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1992,7 +2096,7 @@ for _v, _p in KIT_POSTCHECKS.items():
         _have = _st['fn'][_sig]['md5'] if _sig in _st['fn'] else _st['data'].get(f'body md5 of {_sig}')
         assert _have == m.group(2), ('a body the kit holds as unchanged is not in the finals: add it to RELIED_BODIES', _v, _sig, _have)
         _unchanged += 1
-assert _unchanged == 35, ('the unchanged terms of the kit post-checks no longer read as expected', _unchanged)
+assert _unchanged == 37, ('the unchanged terms of the kit post-checks no longer read as expected', _unchanged)
 # BACKLOG-4293: the EXECUTE and table grants of the model against what the groups kits' own post-checks require (their
 # answers on the test database were green): a wrong grant replay is red here, before any database sees the file
 # a signature as the model spells it (timestamptz -> timestamp with time zone)
@@ -2054,6 +2158,24 @@ for _v, _p in KIT_POSTCHECKS.items():
             assert list(got) == [m.group(1)] and 'after insert' in got[m.group(1)] and m.group(2) in got[m.group(1)] and _LAST_ST['trg_when'][m.group(1)] == 'none', \
                 ("the trigger of the model differs from the kit's post-check", _v, got)
             _kit['other'] += 1
+        # the kit of 20270111100000: each trigger's definition starts and ends as the model's trigger does; the last one after a change; the job
+        m = re.match(r"\s*\('the trigger (\w+)', \(SELECT replace\(pg_catalog\.pg_get_triggerdef\(t\.oid\).* AND t\.tgenabled = 'O'\) = '((?:[^']|'')*)'\)", _l)
+        if m:
+            t_, timing_, *ev_, level_, fn_, on_ = _LAST_ST['trg'][m.group(1)].split(' ')
+            assert m.group(2).replace("''", "'") == TRIGGER_DEFS[m.group(1)] == _LAST_ST['data'][f'definition of trigger {m.group(1)}'] and on_ == 'enabled' and re.fullmatch(
+                re.escape(f"CREATE TRIGGER {m.group(1)} {timing_.upper()} {' '.join(ev_).upper()} ON {t_} FOR EACH {level_.upper()} ") + r'WHEN \(\(.+\)\) ' + re.escape(f'EXECUTE FUNCTION {fn_}'),
+                TRIGGER_DEFS[m.group(1)]) and _LAST_ST['trg_when'][m.group(1)] == 'present', ("the trigger of the model differs from the kit's post-check", _v, m.group(1), _LAST_ST['trg'][m.group(1)])
+            _kit['other'] += 1
+        m = re.match(r"\s*\('the deactivation trigger is the last one after an update', .*to_regclass\('public\.(\w+)'\).* >= '(\w+)'\)", _l)
+        if m:
+            _after = [n for n, x in older_table_triggers(m.group(1), _v).items() if x == 'after']
+            assert C(_after)[-1] == m.group(2) == _LAST_ST['data'][f'last after trigger of {m.group(1)}'], ('the last trigger after a change', _v, C(_after))
+            _kit['other'] += 1
+        m = re.match(r"\s*\('the job', .*j\.schedule = '([^']+)' AND j\.command = '([^']+)' AND j\.active\) FROM cron\.job j WHERE j\.jobname = '([\w-]+)'", _l)
+        if m:
+            x = _LAST_ST['cron'][m.group(3)]
+            assert (x['schedule'], x['command']) == m.groups()[:2], ("the job of the model differs from the kit's post-check", _v, m.group(3), x)
+            _kit['other'] += 1
         # the kit of 20270106100000: EXECUTE per function and role; no privilege on the table and its sequence; the job; the outcomes
         m = re.match(r"\s*\('\w+ execute (\w+)', has_function_privilege\('\w+', pg_catalog\.to_regprocedure\('public\.([^']+)'\)::oid, 'EXECUTE'\) = (true|false)\)", _l)
         if m:
@@ -2086,7 +2208,7 @@ for _v, _p in KIT_POSTCHECKS.items():
             if m:
                 assert _LAST_ST['fn'][nsig(m.group('sig'))]['md5'] == m.group('md5'), ("a body of the model differs from the kit's post-check", _v, m.group('sig'))
                 _kit['body'] += 1
-assert _kit == {'exact': 33, 'table': 2, 'mode': 5, 'execute': 52, 'body': 47, 'no privilege': 7, 'other': 6, 'owner': 36, 'settings': 36}, ('the kit post-checks no longer read as expected', _kit)
+assert _kit == {'exact': 40, 'table': 2, 'mode': 5, 'execute': 52, 'body': 54, 'no privilege': 7, 'other': 11, 'owner': 43, 'settings': 43}, ('the kit post-checks no longer read as expected', _kit)
 for k, x in MEASURED_POLICY_DRYRUN.items():
     # the transcription matches the migration: the USING text the parser read is the text the catalogue deparsed, and
     # that deparse is the measured text (whitespace collapsed; both PostgreSQL 17)
@@ -2194,7 +2316,7 @@ def render(k):
             rx_rows.append(row(t, 'relation', r, want[f'relation {t} grants {r}'], 'relation grants api role'))
         rx_rows.append(row(t, 'relation', '*', want[f'relation {t} grants other roles'], 'grants to other roles'))
     for t in keys['pretables']:
-        for r in API_ROLES:
+        for r in (x for x in API_ROLES if f'table {t} grants {x}' in WANT[k]):
             rx_rows.append(row(t, 'table', r, WANT[k][f'table {t} grants {r}'][1], WANT[k][f'table {t} grants {r}'][0]))
         rx_rows.append(row(t, 'table', '*', '', 'grants to other roles'))
     col_rows = [row(c.split('.')[0], c.split('.')[1], want['column ' + c]) for c in keys['cols']]
@@ -2252,7 +2374,7 @@ def render(k):
         case = 'CASE d.name ' + ' '.join(f'WHEN {lit(n)} THEN {DATA_EXPR[n]}' for n in names) + ' END' if names else 'NULL::text'
         # a file that pins a trigger with several events or UPDATE OF columns reads every event back (EVENTS_FULL);
         # the others keep the single-event reading they were applied with (their bytes are on record)
-        full = any(reads_every_event(want['trigger ' + n]) for n in keys.get('trg', []))
+        full = any(i.startswith('trigger list ') for i in want)
         # one other event than UPDATE needs the full reading too, without the list and WHEN rows; from EVENTS_FULL_FROM on every file
         # has it, also one that pins no trigger (the earlier files keep their bytes)
         full_events = full or k not in FINALS and k >= EVENTS_FULL_FROM or not all(single_reader_reads(want['trigger ' + n]) for n in keys.get('trg', []))
@@ -2287,6 +2409,10 @@ def render(k):
     fku = [i[len('constraint '):-len(' on update')] for i in want if i.startswith('constraint ') and i.endswith(' on update')]
     if fku:
         new += FKUPD_CHECKS.replace('@@FKUPD@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} on update']) for c in fku))
+    held = [(t, r, i[len(f'table {t} '):-len(' ' + r)], want[i]) for t in keys['pretables'] for r in API_ROLES
+            for i, (kind, _) in WANT[k].items() if kind == 'pre-lane table privilege withheld' and i.startswith(f'table {t} ') and i.endswith(' ' + r)]
+    if held:
+        new += WITHHELD_CHECKS.replace('@@WITHHELD@@', ',\n            '.join(row(*x) for x in held))
     colg = [i[len('relation '):-len(' column grants')] for i in want if i.endswith(' column grants')]
     if colg:
         new += COLGRANT_CHECKS.replace('@@COLG@@', ',\n            '.join(row(t, want[f'relation {t} column grants']) for t in colg))
@@ -2449,7 +2575,9 @@ NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when', 'check def
              # 20261210100000 on (RESULT_FROM): only in the files that pin a function last (re)defined from then on
              'function result',
              # 20261230100000 on (BACKLOG-4293): policies pinned by md5, and a foreign key's ON UPDATE action
-             'policy qual md5', 'policy with check md5', 'foreign key update action')
+             'policy qual md5', 'policy with check md5', 'foreign key update action',
+             # 20270111100000 on (BACKLOG-4306): a privilege the migrations took from a role on a table older than the lane
+             'pre-lane table privilege withheld')
 # the four kinds' readings, appended to the checks of a file that pins one of them
 POLICY_CHECKS = """  UNION ALL
   SELECT 'policy ' || x.tbl || '.' || x.name, 'policy', x.want,
@@ -2482,6 +2610,12 @@ POLICY_MD5_CHECKS = """  UNION ALL
          (SELECT """ + _POLMD5('polwithcheck') + """ FROM pg_catalog.pg_policy y
            WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
     FROM (VALUES @@WCHKS@@) x(tbl, name, want)
+"""
+WITHHELD_CHECKS = """  UNION ALL
+  SELECT 'table ' || x.tbl || ' ' || x.priv || ' ' || x.role, 'pre-lane table privilege withheld', x.want,
+         (SELECT EXISTS (SELECT 1 FROM """ + REL_ACL + """ a WHERE a.privilege_type = x.priv AND a.grantee = """ + ROLE_OID.format(r='x.role') + """)::text
+            FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.' || x.tbl))
+    FROM (VALUES @@WITHHELD@@) x(tbl, role, priv, want)
 """
 FKUPD_CHECKS = """  UNION ALL
   SELECT 'constraint ' || x.tbl || '.' || x.name || ' on update', 'foreign key update action', x.want,
@@ -2684,7 +2818,38 @@ for _k in RUN_ORDER:
         assert _old[0] and not _old[2], ('a file before QUALIFIED_FROM lost the old returns reader', _k)
         _dotted = [i for i, (kind, w) in WANT[_k].items() if kind in ('function returns', 'function result') and '.' in w]
         assert not _dotted, ('a file before QUALIFIED_FROM pins a schema-qualified result; move the boundary', _k, _dotted)
-assert len(QUALIFIED_FILES) == 40, QUALIFIED_FILES
+assert len(QUALIFIED_FILES) == 42, QUALIFIED_FILES
+
+
+# The two new readings of 20270111100000, taken out of the finished files and run in SQLite over planted rows: a privilege that was taken
+# from a role by all-tables REVOKE, and the last trigger after a change. The access list and the catalogue names are stand-ins.
+def planted(sql, acl=(), trg=()):
+    db = sqlite3.connect(':memory:')
+    db.executescript('CREATE TABLE acl (grantee, privilege_type); CREATE TABLE pg_class (oid); CREATE TABLE pg_trigger (tgrelid, tgname, tgisinternal, tgtype); INSERT INTO pg_class VALUES (\'public.organization_members\');')
+    db.executemany('INSERT INTO acl VALUES (?, ?)', acl)
+    db.executemany("INSERT INTO pg_trigger VALUES ('public.organization_members', ?, ?, ?)", trg)
+    for old, new_ in ((REL_ACL, 'acl'), (ROLE_OID.format(r='x.role'), 'x.role'), ('pg_catalog.', ''), ('::text', ''), ('::int', ''), (' COLLATE "C"', '')):
+        sql = sql.replace(old, new_)
+    return db.execute(re.sub(r"to_regclass\(('[^']+'(?: \|\| x\.tbl)?)\)", r'(\1)', sql)).fetchall()
+
+
+_LAST_TRG = DATA_EXPR['last after trigger of organization_members']
+for _k in ('20270111100000', 'final-4306'):
+    _i = FILES[_k].index("  SELECT 'table ' || x.tbl || ' ' || x.priv")
+    _j = FILES[_k].index(' x(tbl, role, priv, want)\n', _i)
+    _w = FILES[_k][_i:_j]
+    _a, _b = _w.split('FROM (VALUES ')
+    _w = _a.replace('SELECT ', 'WITH x(tbl, role, priv, want) AS (VALUES ' + _b + ' SELECT ', 1) + 'FROM x'
+    _ids = [f'table organization_members TRUNCATE {r}' for r in ('anon', 'authenticated')]
+    _full = [(r, p) for r in ('anon', 'authenticated', 'service_role') for p in ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REFERENCES', 'TRIGGER')]
+    assert [(x[0], x[2] == str(bool(x[3])).lower()) for x in planted(_w, _full + [('service_role', 'TRUNCATE')])] == [(i, True) for i in _ids], (_k, 'the withheld reading, right state')
+    for _n, _r in enumerate(('anon', 'authenticated')):
+        assert [x[2] == str(bool(x[3])).lower() for x in planted(_w, _full + [(_r, 'TRUNCATE')])] == [_n != 0, _n != 1], (_k, 'the withheld reading does not see TRUNCATE for', _r)
+    assert FILES[_k].count(_LAST_TRG) == 1, _k
+_zz = 'zz_end_ai_apps_of_deactivated_member'
+_rows = [('org_member_change_log', 0, 29), ('zzz_before', 0, 19), ('zzz_internal', 1, 17), (_zz, 0, 17)]
+for _more, _got in (((), _zz), ((('zzz_after', 0, 17),), 'zzz_after'), ((('zzz_after_insert', 0, 5),), 'zzz_after_insert')):
+    assert planted('SELECT ' + _LAST_TRG, trg=_rows + list(_more)) == [(_got,)], ('the last trigger after a change', _more)
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files
@@ -2910,6 +3075,8 @@ expected = {
     'superseded_bodies_required_by_later_pre_checks': SUPERSEDED,
     'pre_lane_prefixed_functions_revoked_before_the_lane': PRE_LANE_PREFIXED,
     'pre_lane_table_grants_from_pre_lane_migrations': PRE_GRANTS,
+    'older_tables_with_default_grants_withheld': PRE_WITHHELD,
+    'older_tables_triggers_counted': {t: {'number': n, 'after': v} for t, (n, v) in TRIGGERS_COUNTED.items()},
 }
 assert not predicted_diffs('final', 'final')
 for _n, _ in NAMED_FINALS:
@@ -2982,6 +3149,18 @@ role) and six functions, and lets the log take three more events. The words of t
 an event row, the log's events) are MUST HOLD here too, as is the default of `kind`. The body of `_mcp_bump` (the counter of the
 action's hourly limit) is pinned for the first time. The kit's own post-check is `../backlog-4305/postcheck-20270110100000.sql`; the
 foreign keys that point at `mcp_connections` are only there.
+A member who left (`20270111100000`): it creates `ai_member_disconnects_due` (closed to every API role), seven functions, the job
+`ai-member-disconnects` and two triggers on `organization_members`, a table older than the lane. Its files pin the full name list of that
+table's triggers, each new trigger with its whole definition, and that `zz_end_ai_apps_of_deactivated_member` is the last of the triggers after a
+change. The body of `_activity_actor` is pinned for the first time. The kit's own post-check is `../backlog-4306/postcheck-20270111100000.sql`.
+
+### Tables older than the lane
+
+- **Triggers.** The name list is replayed from every migration, and the replay must give the number in `gen.py` (`TRIGGERS_COUNTED`: """ + '; '.join(f'`{t}`: {n} after `{v}`' for t, (n, v) in TRIGGERS_COUNTED.items()) + f""").
+  A table that is not there stops the generator.
+- **Grants, when a migration names the table:** replayed, every role pinned, as before.
+- **Grants, when no migration names it** (`organization_members`): pinned is what the migrations say: `PUBLIC` and `mcp_reader` hold nothing of their
+  own; `anon` and `authenticated` do not hold what a `REVOKE ... ON ALL TABLES` took from them (`TRUNCATE`).
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 
@@ -3057,7 +3236,7 @@ strict, leakproof, parallel; whether each of `PUBLIC`, `anon`, `authenticated`, 
 `EXECUTE`; and the list of other grantees (report only). For every function it drops: absent.
 For every table or sequence it creates: kind, owner, the privileges of each of the five roles (none), other grantees
 (report only), row level security, FORCE row level security (off), triggers (none), policies (none), columns with
-types and `not null`. For tables created before the lane that it alters: the privileges of `PUBLIC`, `anon`,
+types and `not null`. For tables created before the lane that it alters (see also "Tables older than the lane"): the privileges of `PUBLIC`, `anon`,
 `authenticated`, `mcp_reader` (as the pre-lane migrations left them) and `service_role` (report only).
 Added columns; constraints (type, columns, CHECK literal set, foreign key target and delete action) plus the full CHECK
 text (report only); indexes (table, unique, columns, partial) plus the predicate text (report only); cron jobs it
