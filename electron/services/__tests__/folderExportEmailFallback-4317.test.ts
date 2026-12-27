@@ -173,8 +173,11 @@ describe.each(MODES)("%s", (mode) => {
   );
 
   it("shows the line alone when the email has no plain text", async () => {
-    const { bodies } = await exportEmails(mode, [emailRow(1, nested(3_001), null)]);
-    expect(bodies[0].textContent?.trim()).toBe(LINE);
+    const { bodies } = await exportEmails(mode, [
+      emailRow(1, nested(3_001), null),
+      emailRow(2, "<!-- <p> --><svg><text>Text two</text></svg>", null),
+    ]);
+    expect(bodies.map((body) => body.textContent?.trim())).toEqual([LINE, LINE]);
   });
 
   it("shows the plain text when nothing is left of the HTML", async () => {
