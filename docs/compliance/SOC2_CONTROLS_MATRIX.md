@@ -69,7 +69,6 @@ This document maps Keepr's security controls to the SOC 2 Trust Service Criteria
 
 | ID | Criteria | Keepr Control | Implementation | Status | Evidence |
 |----|----------|---------------------|----------------|--------|----------|
-| CC3.1 | Risk objectives specified | Security review documentation | SECURITY_REVIEW.md, threat modeling | Implemented | Security review document |
 | CC3.2 | Risk identification and analysis | Security assessment, code review | Parameterized queries, input validation | Implemented | Security review, code audit |
 | CC3.3 | Fraud risk consideration | Authentication controls, access logging | OAuth tokens, session management, audit trails | Implemented | Auth implementation |
 | CC3.4 | Change impact analysis | PR reviews, testing requirements | Code review process, test coverage | Implemented | PR process |
@@ -94,8 +93,7 @@ This document maps Keepr's security controls to the SOC 2 Trust Service Criteria
 | ID | Criteria | Keepr Control | Implementation | Status | Evidence |
 |----|----------|---------------------|----------------|--------|----------|
 | CC6.1 | Logical access security | OAuth authentication, session management | Google/Microsoft OAuth, Supabase Auth | Implemented | Auth implementation |
-| CC6.2 | Access credentials management | Token encryption, credential storage | OS keychain (safeStorage API), token refresh | Implemented | `tokenEncryptionService.ts` |
-| CC6.3 | Access removal upon termination | Account deletion, token revocation | Account deletion feature, OAuth revocation | Implemented | Account management |
+| CC6.3 | Access removal upon termination | Token revocation | OAuth revocation | Implemented | Account management |
 | CC6.4 | Access review | Access logging, periodic review | Supabase access logs, device management | Partial | Audit logs |
 | CC6.5 | Physical access restrictions | N/A (SaaS/Desktop) | Supabase physical security | N/A | Vendor SOC 2 |
 | CC6.6 | System boundary protection | Context isolation, IPC controls | Electron contextBridge, preload scripts | Implemented | Electron security config |
@@ -183,10 +181,8 @@ This document maps Keepr's security controls to the SOC 2 Trust Service Criteria
 
 | Control | Implementation File | Description |
 |---------|---------------------|-------------|
-| OAuth Token Management | `electron/services/tokenEncryptionService.ts` | Encrypts tokens using OS keychain |
 | User Session Management | `electron/services/authService.ts` | Session handling, token refresh |
 | Context Isolation | `electron/preload.ts` | Electron security boundary |
-| IPC Access Control | `electron/ipcHandlers.ts` | Method whitelisting |
 
 ### 7.2 Data Protection
 
@@ -297,8 +293,6 @@ This document maps Keepr's security controls to the SOC 2 Trust Service Criteria
 - [Data Retention Policy](./DATA_RETENTION_POLICY.md)
 - [Privacy Policy](./PRIVACY_POLICY_DRAFT.md)
 - [Vendor Inventory](./VENDOR_INVENTORY.md)
-- [Security Review](../SECURITY_REVIEW.md)
-- [Production Readiness](../PRODUCTION_READINESS.md)
 
 ---
 
