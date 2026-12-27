@@ -263,4 +263,29 @@ describe(`Keepr Cloud pass order [${DRIVER}]`, () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM cloud_sync_state WHERE entity = 'message' AND content_hash IS NOT NULL").get()).toEqual({ n: 0 });
     expect(server.callsTo("cloud_mark_deal_synced")).toHaveLength(0);
   });
+
+  it("an email call that failed, or a deal the server no longer has, ends the deal's upload there: nothing after it is sent as if it were saved", async () => {
+    const { db, e, server, ids } = rig(1);
+    addEmail(db, fz(1, 1));
+    linkEmail(db, fz(2, 1), ids[0], fz(1, 1));
+    const prev = server.override;
+    server.override = (fn, args) => (fn === "cloud_upsert_messages" ? new Error("network") : prev?.(fn, args));
+    expect(await startAndPass(e)).toMatchObject({ outcome: "done", done: 0, failed: 1 });
+    expect(server.callsTo("cloud_mark_deal_synced")).toHaveLength(0);
+    // not_found once: the header goes again, then the email, then the mark
+    let asked = 0;
+    server.override = (fn, args) => (fn === "cloud_upsert_messages" && ++asked === 1 ? { data: { ok: false, error: "not_found" }, error: null, status: 200 } : prev?.(fn, args));
+    db.prepare("UPDATE transactions SET property_city = 'Shelby'").run();
+    e.clock.now = new Date(e.clock.now.getTime() + DAY_MS / 2);
+    const before = server.calls.length;
+    expect(await pass(e)).toMatchObject({ outcome: "done", done: 1, failed: 0 });
+    const own = ["cloud_upsert_deal", "cloud_upsert_messages", "cloud_mark_deal_synced"];
+    expect(server.calls.slice(before).map((c) => c.fn).filter((fn) => own.includes(fn))).toEqual([
+      "cloud_upsert_deal",
+      "cloud_upsert_messages",
+      "cloud_upsert_deal",
+      "cloud_upsert_messages",
+      "cloud_mark_deal_synced",
+    ]);
+  });
 });
