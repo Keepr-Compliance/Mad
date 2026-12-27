@@ -354,13 +354,16 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
     expect(new Set(bodies).size).toBe(1);
   });
 
-  it.each(["one PDF per email", "one PDF per thread"] as const)("%s prints in a sandboxed window with scripts off", async (exportPath) => {
+  it.each<[ExportPath, number]>([
+    ["one PDF per email", 2], // summary report + the email file
+    ["one PDF per thread", 2],
+    ["combined PDF", 1],
+  ])("%s prints in a sandboxed window with scripts off", async (exportPath, windows) => {
     const windowMock = BrowserWindow as unknown as jest.Mock;
     windowMock.mockClear();
     await exportedBody(exportPath, "<p>Hello</p>");
 
-    // Summary report + the email file.
-    expect(windowMock).toHaveBeenCalledTimes(2);
+    expect(windowMock).toHaveBeenCalledTimes(windows);
     for (const [options] of windowMock.mock.calls) {
       expect(options.webPreferences).toMatchObject({
         nodeIntegration: false,
