@@ -677,3 +677,56 @@ describe('BACKLOG-4276 PR-3: approval page version 4 (team wording)', () => {
     for (const k of ['consent_v4_team_lead', 'consent_v4_team_scope', 'consent_v4_team_agreement'] as const) expect(PENDING_WORDING[k].approved).toBe(true);
   });
 });
+
+describe('BACKLOG-4297: the brokerage lets AI apps read only', () => {
+  const LINE = 'Your brokerage allows AI apps to read only. This app can make changes only if your brokerage turns changes back on.';
+  // the two keys get_my_ai_connections_allowed answers (20270105100000, MY:answer), as the plan gives them for get_my_ai_changes_allowed (pm_comments 5c0777d3, d)
+  const READ_ONLY = { data: { ok: true, allowed: false }, error: null };
+  const ON = { data: { ok: true, allowed: true }, error: null };
+  const MISSING = { data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } };
+  const asked = () => mockRpc.mock.calls.filter(([fn]) => fn === 'get_my_ai_changes_allowed');
+  const line = () => screen.queryByTestId('consent-changes-off');
+  /** The page's markup; `changes` answers the second question. */
+  const pageWith = async (scope: string, changes: () => Promise<unknown>) => {
+    mockRpc.mockImplementation((fn: string) => (fn === 'get_my_ai_changes_allowed' ? changes() : Promise.resolve({ data: viewOk({ scope }), error: null })));
+    return (await renderPage()).container;
+  };
+
+  it('an app that asks to make changes: the line, right after what the page says about changes; Allow stays', async () => {
+    await pageWith('mcp:todos', async () => READ_ONLY);
+    expect(line()!.textContent).toBe(LINE);
+    expect(line()!.previousElementSibling!.textContent).toBe(CONSENT.write.changes);
+    expect(screen.getByText(CONSENT.write.scope)).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+    expect(asked()).toEqual([['get_my_ai_changes_allowed']]);
+  });
+
+  it('an app that only reads: not asked, no line', async () => {
+    await pageWith('mcp:read', async () => READ_ONLY);
+    expect(line()).toBeNull();
+    expect(asked()).toEqual([]);
+  });
+
+  // [label, the answer, the outcome logged; null: nothing is logged]
+  it.each<[string, () => Promise<unknown>, string | null]>([
+    ['the function is missing', async () => MISSING, null],
+    ['a transport error', async () => ({ data: null, error: { name: 'PostgrestError', code: 'XX000', message: 'raw database text' } }), 'changes_transport'],
+    ['a refusal', async () => ({ data: refused('impersonating'), error: null }), 'changes_refused'],
+    ['allowed false with an extra key', async () => ({ data: { ok: true, allowed: false, x: 1 }, error: null }), 'changes_transport'],
+    ['allowed as text', async () => ({ data: { ok: true, allowed: 'false' }, error: null }), 'changes_transport'],
+    ['a call that throws', async () => { throw new Error('network'); }, 'changes_transport'],
+  ])('%s: exactly the page shown when changes are on', async (_l, answer, outcome) => {
+    const logs = captureConsole();
+    try {
+      const on = (await pageWith('mcp:todos', async () => ON)).innerHTML;
+      expect(on).not.toContain('consent-changes-off');
+      expect((await pageWith('mcp:todos', answer)).innerHTML).toBe(on);
+      const lines = logs.lines();
+      expect(lines).toHaveLength(outcome === null ? 0 : 1);
+      for (const l of lines) expect(l).toContain(`"outcome":"${outcome}"`);
+      expect(lines.join('')).not.toContain('raw database text');
+    } finally {
+      logs.restore();
+    }
+  });
+});

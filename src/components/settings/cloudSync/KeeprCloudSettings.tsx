@@ -37,6 +37,7 @@ function shortDate(iso: string): string {
 function statusLine(view: CloudSyncView): string | null {
   switch (view.status) {
     case "on": {
+      if (view.tooOld) return C.tooOld;
       if (view.pendingDeals > 0) return C.statusSaving(view.pendingDeals);
       const ago = minutesAgo(view.lastSavedAt);
       return ago ? C.statusSaved(ago) : C.statusOn;

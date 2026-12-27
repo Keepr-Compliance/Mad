@@ -13,6 +13,8 @@
  * BACKLOG-4297: while the person's brokerage has AI app connections turned off (get_my_ai_connections_allowed answers
  * exactly allowed false), the page says so first and nothing on it suggests connecting an app: connecting is refused.
  * The rows and Disconnect stay. A missing function, a refusal or a failure is never shown as off.
+ * While the brokerage lets AI apps read only (get_my_ai_changes_allowed, the same rule), the page says that instead, and a
+ * row approved for changes says what the app may do now: read.
  */
 
 import { notFound, redirect } from 'next/navigation';
@@ -25,7 +27,7 @@ import { AI_APPS, CONSENT, M_A, PROVIDER_LABELS } from '@/lib/mcp/account/messag
 import { readLines } from '@/lib/mcp/account/readLines';
 import { logAccount } from '@/lib/mcp/account/logging';
 import { readAccountRequest } from '@/lib/mcp/account/request';
-import { listMyConnectionAccess, listMyConnections, listMyMessageReads, myConnectionsAllowed } from '@/lib/mcp/account/rpc';
+import { listMyConnectionAccess, listMyConnections, listMyMessageReads, myChangesAllowed, myConnectionsAllowed } from '@/lib/mcp/account/rpc';
 import { formatDate, formatDateTime } from '@/lib/mcp/account/format';
 import { ReplayOff } from '@/components/sentry/ReplayOff';
 import { AiAppsList, type AiAppRow } from './AiAppsList';
@@ -81,14 +83,19 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
   }
   const sp = (await searchParams) ?? {};
   const cursor = typeof sp.reads === 'string' ? sp.reads : null;
-  const [access, reads, allowedNow] = await Promise.all([
+  const [access, reads, allowedNow, changesNow] = await Promise.all([
     list.connections.length > 0 ? listMyConnectionAccess() : Promise.resolve(null),
     listMyMessageReads(cursor),
     myConnectionsAllowed(),
+    myChangesAllowed(),
   ]);
   const off = allowedNow.kind === 'off';
+  const readOnly = changesNow.kind === 'off';
   if (allowedNow.kind === 'unknown' && allowedNow.reason !== 'missing') {
     logAccount('ai-apps', `allowed_${allowedNow.reason}`, 200, started);
+  }
+  if (changesNow.kind === 'unknown' && changesNow.reason !== 'missing') {
+    logAccount('ai-apps', `changes_${changesNow.reason}`, 200, started);
   }
   if (access !== null && access.kind === 'unknown' && access.reason !== 'missing') {
     logAccount('ai-apps', `access_${access.reason}`, 200, started);
@@ -107,6 +114,10 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
   const offLine = off ? (
     <p role="status" className="font-semibold text-gray-900" data-testid="ai-apps-brokerage-off">
       {AI_APPS.brokerageOff}
+    </p>
+  ) : readOnly ? (
+    <p role="status" className="font-semibold text-gray-900" data-testid="ai-apps-brokerage-read-only">
+      {AI_APPS.brokerageReadOnly}
     </p>
   ) : null;
 
@@ -128,14 +139,15 @@ export default async function AiAppsPage({ searchParams }: { searchParams: Promi
     const messages = known !== null && !c.teamOnly ? known.messages.get(c.id) : undefined;
     const team = known?.team.get(c.id);
     const hasTeam = known !== null && (c.teamOnly ? team !== false : team === true);
+    const mayChange = c.canChangeTodos === true && !readOnly;
     const allowed =
       known === null || c.canChangeTodos === null
         ? null
         : messages === true
-          ? c.canChangeTodos
+          ? mayChange
             ? AI_APPS.allowedTodosMessages
             : AI_APPS.allowedReadMessages
-          : c.canChangeTodos
+          : mayChange
             ? AI_APPS.allowedTodos
             : AI_APPS.allowedRead;
     return {

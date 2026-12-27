@@ -14,6 +14,7 @@
  * Only codes are kept: never an error message, detail or hint (R7).
  */
 import type { JsonValue } from "./jcs";
+import { PROTOCOL } from "./protocol";
 
 /**
  * Client timeout for one RPC. Must be longer than the server's statement
@@ -51,11 +52,18 @@ export const KNOWN_ENVELOPE_ERRORS = [
   "feature_off",
   // BACKLOG-4271 S3-D-1 (migration 20261209100000): turn-on while a batched turn-off delete runs, /*SET:purge_pending*/.
   "purge_pending",
+  // BACKLOG-4294 (wire contract part 3 section 1): the calls for desktop apps.
+  "update_required",
+  "not_registered",
+  "notice_pending",
+  "notice_failed",
+  "too_many_computers",
 ] as const;
 
 export type CallResult =
   | { kind: "ok"; body: Record<string, unknown> }
-  | { kind: "refused"; code: string; known: boolean }
+  /** `index`: the row or operation the server named (detail.index), when it named one. */
+  | { kind: "refused"; code: string; known: boolean; index?: number }
   | { kind: "transport"; code: string };
 
 export interface RpcResponse {
@@ -85,7 +93,13 @@ export function classifyResponse(res: RpcResponse): CallResult {
   if (flag === true) return { kind: "ok", body: env };
   if (flag === false) {
     const code = codeOf(env.error) ?? "no_code";
-    return { kind: "refused", code, known: (KNOWN_ENVELOPE_ERRORS as readonly string[]).includes(code) };
+    const index = (env.detail as { index?: unknown } | null | undefined)?.index;
+    return {
+      kind: "refused",
+      code,
+      known: (KNOWN_ENVELOPE_ERRORS as readonly string[]).includes(code),
+      ...(typeof index === "number" ? { index } : {}),
+    };
   }
   return { kind: "transport", code: "no_envelope" };
 }
@@ -95,6 +109,18 @@ export class CloudClient {
     private readonly transport: RpcTransport,
     private readonly timeoutMs: number = CLIENT_RPC_TIMEOUT_MS,
   ) {}
+
+  /**
+   * BACKLOG-4294 (wire contract part 2 section 1): true while a pass runs whose state answer carried `desktop`. Every
+   * row of deals, emails, texts and files then carries this build's number, whatever else the server takes. It is in no
+   * content hash. Set by the runner; false between passes.
+   * People rows get the key with the first build that sends operations on persons.
+   */
+  rowsCarryProtocol = false;
+
+  private keyed(rows: JsonValue[]): JsonValue[] {
+    return this.rowsCarryProtocol ? rows.map((r) => ({ ...(r as { [key: string]: JsonValue }), protocol: PROTOCOL })) : rows;
+  }
 
   /** `timeoutMs`: a shorter limit for this one call; the request is aborted when it passes. */
   async call(fn: string, args: Record<string, JsonValue>, timeoutMs: number = this.timeoutMs): Promise<CallResult> {
@@ -165,7 +191,7 @@ export class CloudClient {
   }
 
   upsertDeal(expectedUserId: string, deal: { [key: string]: JsonValue }): Promise<CallResult> {
-    return this.call("cloud_upsert_deal", { p_expected_user_id: expectedUserId, p_deal: deal });
+    return this.call("cloud_upsert_deal", { p_expected_user_id: expectedUserId, p_deal: this.keyed([deal])[0] });
   }
 
   deleteDeal(expectedUserId: string, cloudDealId: string): Promise<CallResult> {
@@ -201,7 +227,7 @@ export class CloudClient {
       p_expected_user_id: expectedUserId,
       p_source_install_id: installId,
       p_cloud_deal_id: cloudDealId,
-      p_rows: rows,
+      p_rows: this.keyed(rows),
     });
   }
 
@@ -310,6 +336,62 @@ export class CloudClient {
     });
   }
 
+  // ---- BACKLOG-4294: the calls for desktop apps (migration 20270113100000; wire contract parts 2, 3 and 5)
+
+  /**
+   * cloud_desktop_state: {ok, state: <the old state answer>, desktop: {...}}, or {ok, state} from a server that was
+   * rolled back; refused not_authorized, wrong_account, invalid_input. A server without it: PGRST202.
+   */
+  desktopState(expectedUserId: string, installId: string): Promise<CallResult> {
+    return this.call("cloud_desktop_state", { p_expected_user_id: expectedUserId, p_source_install_id: installId, p_protocol: PROTOCOL });
+  }
+
+  /** cloud_install_announce: {ok, protocol_required, update_needed, install}; own refusal too_many_computers. */
+  announceInstall(expectedUserId: string, installId: string, appVersion: string, platform: string): Promise<CallResult> {
+    return this.call("cloud_install_announce", {
+      p_expected_user_id: expectedUserId,
+      p_source_install_id: installId,
+      p_protocol: PROTOCOL,
+      p_app_version: appVersion,
+      p_platform: platform,
+    });
+  }
+
+  /** cloud_install_ready for the feed of deals: {ok, feed, ready, taken}; `taken` false when it was not stored. */
+  installReady(expectedUserId: string, installId: string, ready: boolean, seq: number): Promise<CallResult> {
+    return this.call("cloud_install_ready", {
+      p_expected_user_id: expectedUserId,
+      p_source_install_id: installId,
+      p_protocol: PROTOCOL,
+      p_feed: "deals",
+      p_ready: ready,
+      p_seq: seq,
+    });
+  }
+
+  /** cloud_deal_push: {ok, results: [one per operation, never a value]}; at most 200 operations and 1 MB. */
+  dealPush(expectedUserId: string, installId: string, sentAt: string, ops: JsonValue[]): Promise<CallResult> {
+    return this.call("cloud_deal_push", {
+      p_expected_user_id: expectedUserId,
+      p_source_install_id: installId,
+      p_protocol: PROTOCOL,
+      p_sent_at: sentAt,
+      p_ops: ops,
+    });
+  }
+
+  /** cloud_deal_pull: {ok, head, rows, next_after, horizon, install_max_edit_seq, resync_required}. */
+  dealPull(expectedUserId: string, installId: string, afterSeq: number, limit: number, horizon: number | null): Promise<CallResult> {
+    return this.call("cloud_deal_pull", {
+      p_expected_user_id: expectedUserId,
+      p_source_install_id: installId,
+      p_protocol: PROTOCOL,
+      p_after_seq: afterSeq,
+      p_limit: limit,
+      p_horizon: horizon,
+    });
+  }
+
   // ==================================================================== BACKLOG-4275 PR-5: attachment files (begin)
   // The three calls of the Mac attachment uploader (files.ts). Shapes transcribed from the migration text; codes only.
 
@@ -348,7 +430,7 @@ export class CloudClient {
       p_expected_user_id: expectedUserId,
       p_source_install_id: installId,
       p_cloud_deal_id: cloudDealId,
-      p_rows: rows,
+      p_rows: this.keyed(rows),
     });
   }
   // ==================================================================== BACKLOG-4275 PR-5: attachment files (end)

@@ -201,7 +201,9 @@ describe("v81 todo due date, install_removed_at and todo tables", () => {
     expect(versions.indexOf(85)).toBe(versions.indexOf(84) + 1);
     // BACKLOG-4271 S3-C: v86 (the "all" upload level's local tables) follows v85.
     expect(versions.indexOf(86)).toBe(versions.indexOf(85) + 1);
-    expect(Math.max(...versions)).toBe(86);
+    // BACKLOG-4294: v87 (edits of deals between computers, local tables) follows v86.
+    expect(versions.indexOf(87)).toBe(versions.indexOf(86) + 1);
+    expect(Math.max(...versions)).toBe(87);
     expect(() => cls.validateNoVersionGaps(cls.MIGRATIONS)).not.toThrow();
   });
 });

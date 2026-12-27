@@ -286,6 +286,23 @@ export const PENDING_WORDING: {
   readonly disc_email_member_again: PendingText;
   readonly disc_email_member_again_off: PendingText;
   readonly disc_email_member_questions: PendingText;
+  // BACKLOG-4297: the second brokerage switch, whether AI apps can make changes
+  readonly changes_email_subject_off: PendingText;
+  readonly changes_email_subject_on: PendingText;
+  readonly changes_email_off: PendingText;
+  readonly changes_email_on: PendingText;
+  readonly changes_email_off_no_name: PendingText;
+  readonly changes_email_on_no_name: PendingText;
+  readonly changes_email_off_means: PendingText;
+  readonly changes_email_on_means: PendingText;
+  readonly changes_apps_read_only: PendingText;
+  readonly changes_consent_read_only: PendingText;
+  readonly changes_switch_title: PendingText;
+  readonly changes_switch_line: PendingText;
+  readonly changes_switch_off_title: PendingText;
+  readonly changes_switch_off_confirm: PendingText;
+  readonly changes_switch_not_in_plan: PendingText;
+  readonly changes_switch_connections_off: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -1727,6 +1744,105 @@ export const PENDING_WORDING: {
     id: 'CONN-X21',
     servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the last line for that person',
     text: 'If you have questions, ask your brokerage admin.',
+    approved: true,
+  },
+  // BACKLOG-4297: the second brokerage switch, whether AI apps can make changes. Approved by the lane under the owner's delegation of wording
+  // on 2026-12-27 (pm_comments ea441295); CHG-E1, E2, E5 and E6 in pm_comments 15703446.
+  changes_email_subject_off: {
+    id: 'CHG-E1',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the subject, turned off',
+    text: 'Changes by AI apps were turned off for your brokerage',
+    approved: true,
+  },
+  changes_email_subject_on: {
+    id: 'CHG-E2',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the subject, turned on',
+    text: 'Changes by AI apps were turned on for your brokerage',
+    approved: true,
+  },
+  changes_email_off: {
+    id: 'CHG-E3',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned off',
+    text: 'On {when}, {name} turned off changes by AI apps for {brokerage}.',
+    approved: true,
+  },
+  changes_email_on: {
+    id: 'CHG-E4',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned on',
+    text: 'On {when}, {name} turned on changes by AI apps for {brokerage}.',
+    approved: true,
+  },
+  changes_email_off_no_name: {
+    id: 'CHG-E5',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned off by a person whose account no longer exists',
+    text: 'On {when}, changes by AI apps were turned off for {brokerage}.',
+    approved: true,
+  },
+  changes_email_on_no_name: {
+    id: 'CHG-E6',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned on by a person whose account no longer exists',
+    text: 'On {when}, changes by AI apps were turned on for {brokerage}.',
+    approved: true,
+  },
+  changes_email_off_means: {
+    id: 'CHG-E7',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, what it means, turned off',
+    text: 'This does not change what AI apps can read. Nobody was disconnected.',
+    approved: true,
+  },
+  changes_email_on_means: {
+    id: 'CHG-E8',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, what it means, turned on',
+    text: 'While AI app connections are on, apps that people approved for changes can make them again.',
+    approved: true,
+  },
+  changes_apps_read_only: {
+    id: 'CHG-P1',
+    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal, above the list, while the brokerage lets AI apps read only',
+    text: 'Your brokerage allows AI apps to read only.',
+    approved: true,
+  },
+  changes_consent_read_only: {
+    id: 'CHG-C1',
+    servedAt: 'lib/mcp/account/messages.ts; the approval page of an app that asks to make changes, while the brokerage lets AI apps read only',
+    text: 'Your brokerage allows AI apps to read only. This app can make changes only if your brokerage turns changes back on.',
+    approved: true,
+  },
+  changes_switch_title: {
+    id: 'CHG-S1',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: its title and label',
+    text: 'Let AI apps make changes',
+    approved: true,
+  },
+  changes_switch_line: {
+    id: 'CHG-S2',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: the line under the title and the body of the question before turning it off',
+    text: 'When this is off, AI apps cannot change todos or add checklists. Reading stays as it is. Nobody is disconnected.',
+    approved: true,
+  },
+  changes_switch_off_title: {
+    id: 'CHG-S3',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: title of that question',
+    text: 'Stop AI apps from making changes?',
+    approved: true,
+  },
+  changes_switch_off_confirm: {
+    id: 'CHG-S4',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: the confirm button of that question',
+    text: 'Turn off changes',
+    approved: true,
+  },
+  changes_switch_not_in_plan: {
+    id: 'CHG-S5',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: turning it off was refused because the plan does not include it (database code not_in_plan)',
+    text: 'Your plan does not include turning this off.',
+    approved: true,
+  },
+  // CHG-S6: approved the same way (pm_comments 8477d502)
+  changes_switch_connections_off: {
+    id: 'CHG-S6',
+    servedAt: 'components/settings/AiConnectionsCard.tsx; the second switch: the note under the line while AI app connections are off',
+    text: 'AI app connections are off, so AI apps cannot make changes right now.',
     approved: true,
   },
 };

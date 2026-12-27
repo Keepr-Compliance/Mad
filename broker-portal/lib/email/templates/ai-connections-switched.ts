@@ -1,7 +1,8 @@
 /**
  * The e-mail about a change of the AI app connections switch (BACKLOG-4297): sent a few minutes after somebody
- * changes it, to every active admin and IT admin of that brokerage. Every sentence is approved
- * wording, read from lib/wording/pendingWording.ts (CONN-E1 to CONN-E9); the button is the approved "Contact support".
+ * changes it, to every active admin and IT admin of that brokerage. Every sentence is read from
+ * lib/wording/pendingWording.ts (CONN-E1 to CONN-E9); the button is the approved "Contact support".
+ * buildAiChangesSwitchedEmail is the same e-mail about the second switch, changes by AI apps (CHG-E1 to CHG-E8, and CONN-E9).
  *
  * Two inputs were typed by people: the changer's name and the brokerage's name. Both are cleaned and cut here, stand
  * only in the first body line, never in the subject, and buildSimpleNotice escapes them. The changer is always shown
@@ -24,6 +25,7 @@ export interface SwitchChanger {
   name: string | null;
 }
 
+/** What both e-mails are built from. */
 export interface AiConnectionsSwitchedParams {
   /** The value after the change. */
   enabled: boolean;
@@ -66,28 +68,66 @@ export function notExpectedLine(): string {
   return PENDING_WORDING.switch_email_unexpected.text;
 }
 
-export function aiConnectionsSwitchedSubject(enabled: boolean): string {
-  return enabled ? PENDING_WORDING.switch_email_subject_on.text : PENDING_WORDING.switch_email_subject_off.text;
+/** The texts of one direction of one switch. */
+interface SwitchTexts {
+  subject: string;
+  /** The first line. */
+  named: string;
+  /** The first line when the person's account no longer exists. */
+  unnamed: string;
+  means: string;
 }
 
-export function aiConnectionsSwitchedLines(params: AiConnectionsSwitchedParams): string[] {
+const connectionsTexts = (enabled: boolean): SwitchTexts =>
+  enabled
+    ? {
+        subject: PENDING_WORDING.switch_email_subject_on.text,
+        named: PENDING_WORDING.switch_email_on.text,
+        unnamed: PENDING_WORDING.switch_email_on_no_name.text,
+        means: PENDING_WORDING.switch_email_on_means.text,
+      }
+    : {
+        subject: PENDING_WORDING.switch_email_subject_off.text,
+        named: PENDING_WORDING.switch_email_off.text,
+        unnamed: PENDING_WORDING.switch_email_off_no_name.text,
+        means: PENDING_WORDING.switch_email_off_means.text,
+      };
+
+const changesTexts = (enabled: boolean): SwitchTexts =>
+  enabled
+    ? {
+        subject: PENDING_WORDING.changes_email_subject_on.text,
+        named: PENDING_WORDING.changes_email_on.text,
+        unnamed: PENDING_WORDING.changes_email_on_no_name.text,
+        means: PENDING_WORDING.changes_email_on_means.text,
+      }
+    : {
+        subject: PENDING_WORDING.changes_email_subject_off.text,
+        named: PENDING_WORDING.changes_email_off.text,
+        unnamed: PENDING_WORDING.changes_email_off_no_name.text,
+        means: PENDING_WORDING.changes_email_off_means.text,
+      };
+
+function buildSwitchEmail(texts: SwitchTexts, params: AiConnectionsSwitchedParams): EmailContent {
+  const origin = params.portalOrigin.replace(/\/+$/, '');
   const name = changerLabel(params.changedBy);
-  const named = params.enabled ? PENDING_WORDING.switch_email_on.text : PENDING_WORDING.switch_email_off.text;
-  const unnamed = params.enabled ? PENDING_WORDING.switch_email_on_no_name.text : PENDING_WORDING.switch_email_off_no_name.text;
-  return [
-    fill(name === null ? unnamed : named, {
+  const lines = [
+    fill(name === null ? texts.unnamed : texts.named, {
       when: formatConnectedAt(params.changedAt),
       name: name ?? '',
       brokerage: cleanName(params.brokerage) || 'your brokerage',
     }),
-    params.enabled ? PENDING_WORDING.switch_email_on_means.text : PENDING_WORDING.switch_email_off_means.text,
+    texts.means,
     notExpectedLine(),
   ];
+  return buildSimpleNotice(texts.subject, withLateLine(lines, params.late), [{ label: CONTACT_SUPPORT_BUTTON_LABEL, url: `${origin}${SUPPORT_FORM_PATH}` }]);
 }
 
 export function buildAiConnectionsSwitchedEmail(params: AiConnectionsSwitchedParams): EmailContent {
-  const origin = params.portalOrigin.replace(/\/+$/, '');
-  return buildSimpleNotice(aiConnectionsSwitchedSubject(params.enabled), withLateLine(aiConnectionsSwitchedLines(params), params.late), [
-    { label: CONTACT_SUPPORT_BUTTON_LABEL, url: `${origin}${SUPPORT_FORM_PATH}` },
-  ]);
+  return buildSwitchEmail(connectionsTexts(params.enabled), params);
+}
+
+/** The e-mail about the changes switch. `enabled` is whether AI apps may make changes after the change. */
+export function buildAiChangesSwitchedEmail(params: AiConnectionsSwitchedParams): EmailContent {
+  return buildSwitchEmail(changesTexts(params.enabled), params);
 }

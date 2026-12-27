@@ -1159,8 +1159,8 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
  * Force logout - clears all sessions without requiring a session token
  * Used when the user is stuck (e.g., license blocked during login, can't switch accounts)
  *
- * Security note: This only clears LOCAL sessions on this device.
- * It cannot be used to log out other users or affect other devices.
+ * Ends this computer's session only: `supabaseService.signOut()` passes
+ * scope 'local'. Signing out of every device is `handleSignOutAllDevices`.
  */
 async function handleForceLogout(): Promise<AuthResponse> {
   try {

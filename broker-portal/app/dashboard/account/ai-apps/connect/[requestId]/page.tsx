@@ -4,6 +4,9 @@
  * /oauth/authorize sends the browser here with the request id in the path and
  * the binding cookie set. One mcp_authorize_view call per render returns what
  * is shown and this render's nonce; the buttons send both back.
+ *
+ * BACKLOG-4297: a page about changes also asks whether the brokerage lets AI apps make them (get_my_ai_changes_allowed). Only
+ * exactly "no" adds one line; the approval is stored as shown, and starts to count when the brokerage allows changes again.
  */
 
 import { notFound, redirect } from 'next/navigation';
@@ -15,10 +18,10 @@ import { mcpEnabled } from '@/lib/mcp/config';
 import { oauthConfig } from '@/lib/mcp/oauth/config';
 import { bindingDigest } from '@/lib/mcp/oauth/crypto';
 import { isRequestId } from '@/lib/mcp/oauth/validate';
-import { M_C, NOTICE_TEXT, PROVIDER_LABELS } from '@/lib/mcp/account/messages';
+import { CONSENT_CHANGES_OFF, M_C, NOTICE_TEXT, PROVIDER_LABELS } from '@/lib/mcp/account/messages';
 import { logAccount } from '@/lib/mcp/account/logging';
 import { readAccountRequest } from '@/lib/mcp/account/request';
-import { viewRequest } from '@/lib/mcp/account/rpc';
+import { myChangesAllowed, viewRequest } from '@/lib/mcp/account/rpc';
 import { ReplayOff } from '@/components/sentry/ReplayOff';
 import { ConsentForm } from './ConsentForm';
 
@@ -124,6 +127,10 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
       </Shell>
     );
   }
+  const changesNow = view.canChangeTodos ? await myChangesAllowed() : null;
+  if (changesNow?.kind === 'unknown' && changesNow.reason !== 'missing') {
+    logAccount('consent', `changes_${changesNow.reason}`, 200, started);
+  }
   // personal access; with `team` set, approving grants both, and the page states the team part beside the personal one
   const lead =
     team !== undefined
@@ -149,6 +156,11 @@ export default async function ConnectAiAppPage({ params }: { params: Promise<{ r
       {view.ageSeconds !== undefined && <p className="text-gray-600">{copy.startedAgo(view.ageSeconds)}</p>}
       <p>{view.canChangeTodos ? copy.write.scope : copy.scope}</p>
       {view.canChangeTodos && <p>{copy.write.changes}</p>}
+      {changesNow?.kind === 'off' && (
+        <p role="note" className="font-semibold text-gray-900" data-testid="consent-changes-off">
+          {CONSENT_CHANGES_OFF}
+        </p>
+      )}
       {team !== undefined && <p data-testid="consent-team-scope">{team.both.scope}</p>}
       <p>{copy.agreement(provider)}</p>
       {team !== undefined && <p>{team.agreement(provider)}</p>}

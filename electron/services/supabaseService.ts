@@ -355,14 +355,15 @@ class SupabaseService {
   }
 
   /**
-   * Sign out from Supabase Auth
-   * Clears the auth session (service key still works for admin operations)
+   * End this computer's Supabase session only (BACKLOG-4316).
+   * The scope is passed explicitly because the SDK default is 'global'.
+   * Signing out of every device is `signOutGlobal()`.
    */
   async signOut(): Promise<void> {
     const client = this._ensureClient();
 
     try {
-      const { error } = await client.auth.signOut();
+      const { error } = await client.auth.signOut({ scope: 'local' });
       if (error) {
         logService.warn(
           `[Supabase] signOut failed: ${error.message}`,

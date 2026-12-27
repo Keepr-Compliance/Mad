@@ -284,8 +284,8 @@ const PINNED_TRIGGERS = [
   "trg_cloud_sync_tx_insert",
   "trg_cloud_sync_tx_update",
 ];
-/** The latest local schema version this build ships (BACKLOG-4271 S3-C: v86). */
-const LATEST_VERSION = 86;
+/** The latest local schema version this build ships (BACKLOG-4294: v87). */
+const LATEST_VERSION = 87;
 /** BACKLOG-4263 PR-11c: the eight columns v85 appends to transaction_checklist_items, in order. */
 const AUTHOR_COLUMNS = ["done_by_kind", "done_by_app", "done_by_at", "done_by_stamp", "note_by_kind", "note_by_app", "note_by_at", "note_by_digest"];
 const versionOf = (db: DatabaseType) => (db.prepare("SELECT version FROM schema_version WHERE id = 1").get() as { version: number }).version;
@@ -387,7 +387,8 @@ const V84_SCHEMA_SQL = (() => {
   const all = fs.readFileSync(path.join(__dirname, "..", "..", "database", "schema.sql"), "utf8").split("\n");
   // BACKLOG-4271 S3-C: the v86 block (its comment lines through its END line) is not in b5fdc730c's file either.
   const s86 = all.findIndex((l) => l.includes("BACKLOG-4271 S3-C (migration v86"));
-  const e86 = all.findIndex((l) => l.includes("BACKLOG-4271 S3-C END"));
+  // BACKLOG-4294: nor is the v87 block that follows it.
+  const e86 = all.findIndex((l) => l.includes("BACKLOG-4294 D1 END"));
   const lines = s86 < 0 || e86 < s86 ? all : [...all.slice(0, s86), ...all.slice(e86 + 1)];
   const start = lines.findIndex((l) => l.includes("BACKLOG-4263 PR-11c (migration v85"));
   return start < 0 ? "" : [...lines.slice(0, start), ...lines.slice(start + 10)].join("\n");
@@ -395,7 +396,9 @@ const V84_SCHEMA_SQL = (() => {
 async function openWithV84Build(): Promise<{ svc: AnyService; db: DatabaseType }> {
   const svc = loadService();
   const chain = (svc.constructor as { MIGRATIONS: Array<{ version: number }> }).MIGRATIONS;
-  // BACKLOG-4271 S3-C: b5fdc730c's list has neither v86 nor v85.
+  // BACKLOG-4271 S3-C, BACKLOG-4294: b5fdc730c's list has neither v87, v86 nor v85.
+  expect(chain[chain.length - 1].version).toBe(87);
+  chain.pop();
   expect(chain[chain.length - 1].version).toBe(86);
   chain.pop();
   expect(chain[chain.length - 1].version).toBe(85);

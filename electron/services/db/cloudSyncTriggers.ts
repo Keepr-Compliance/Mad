@@ -26,6 +26,8 @@ import {
   RESET_STATE_AFTER_RESTORE_SQL,
 } from "./cloudSyncSql";
 import { tableColumns, type SqlDb } from "./cloudSyncSqlDb";
+import { DEAL_EDIT_TRIGGER } from "./cloudSyncDealSql";
+import { oweFullPullEverywhere, resetDealsAfterRestore } from "./cloudSyncDealDbService";
 import { clearApplyGuard, resetTodosAfterRestore, scanTodosAllEnabled } from "./cloudSyncTodoDbService";
 import { deleteDealArchiveForExistingDeals, purgeExpiredDealArchive } from "./cloudSyncDealArchive";
 import { DELETE_ALL_RECONCILE_MARKERS_SQL } from "./cloudSyncMessagesDb";
@@ -78,6 +80,15 @@ function triggerCanBeCreated(t: (typeof CLOUD_SYNC_TRIGGERS)[number], cols: (tab
   });
 }
 
+/**
+ * The triggers this profile has to have: CLOUD_SYNC_TRIGGERS, and the one that records edits of deals only while an
+ * account's deals are tracked (BACKLOG-4294: a cursor row exists).
+ */
+export function wantedCloudSyncTriggers(db: SqlDb): ReadonlyArray<(typeof CLOUD_SYNC_TRIGGERS)[number]> {
+  const tracked = tableColumns(db, "cloud_sync_deal_cursor").size > 0 && !!db.prepare("SELECT 1 FROM cloud_sync_deal_cursor LIMIT 1").get();
+  return tracked ? [...CLOUD_SYNC_TRIGGERS, DEAL_EDIT_TRIGGER] : CLOUD_SYNC_TRIGGERS;
+}
+
 export interface EnsureResult {
   ok: boolean;
   /** Triggers created or replaced by this call. */
@@ -86,7 +97,7 @@ export interface EnsureResult {
 }
 
 /**
- * Makes the Keepr Cloud triggers exactly CLOUD_SYNC_TRIGGERS: a missing or
+ * Makes the Keepr Cloud triggers exactly wantedCloudSyncTriggers: a missing or
  * changed trigger is (re)created, an unknown one dropped, an identical one left
  * alone (no DDL on a normal launch). A trigger whose tables or columns are
  * missing is dropped and not created.
@@ -105,11 +116,12 @@ export function ensureCloudSyncTriggers(db: SqlDb, log: TriggerLog = silentLog):
       return c;
     };
     const existing = existingTriggers(db);
-    const wanted = new Set(CLOUD_SYNC_TRIGGERS.map((t) => t.name));
+    const list = wantedCloudSyncTriggers(db);
+    const wanted = new Set(list.map((t) => t.name));
     for (const name of existing.keys()) {
       if (!wanted.has(name)) db.prepare(`DROP TRIGGER IF EXISTS ${name}`).run();
     }
-    for (const t of CLOUD_SYNC_TRIGGERS) {
+    for (const t of list) {
       const ready = triggerCanBeCreated(t, cols);
       const stored = existing.get(t.name);
       if (!ready) {
@@ -120,6 +132,8 @@ export function ensureCloudSyncTriggers(db: SqlDb, log: TriggerLog = silentLog):
       if (stored !== undefined && sameBody(stored, t.sql)) continue;
       if (stored !== undefined) db.prepare(`DROP TRIGGER IF EXISTS ${t.name}`).run();
       db.prepare(t.sql).run();
+      // Edits of deals may have gone unrecorded without it: the feed is read from 0, and the scan after it finds them.
+      if (t === DEAL_EDIT_TRIGGER) oweFullPullEverywhere(db);
       created++;
     }
     if (skipped.length > 0) log.warn("[CloudSync] Some triggers not created", { skipped: skipped.length });
@@ -199,7 +213,7 @@ export function repairCloudSyncTriggersIfMissing(db: SqlDb, log: TriggerLog = si
   try {
     if (!cloudSyncTriggersWanted(db)) return 0;
     const existing = existingTriggers(db);
-    const notExact = CLOUD_SYNC_TRIGGERS.filter((t) => {
+    const notExact = wantedCloudSyncTriggers(db).filter((t) => {
       const stored = existing.get(t.name);
       return stored === undefined || !sameBody(stored, t.sql);
     });
@@ -260,6 +274,8 @@ export function resetSyncStateAfterRestore(db: SqlDb, now: Date = new Date()): b
     db.prepare(MARK_ALL_ELIGIBLE_ENABLED_SQL).run();
     // BACKLOG-4263 plan §3.4 / E4: the cloud's todos win; waiting ops of online todos go, a full pull is owed.
     resetTodosAfterRestore(db, now);
+    // BACKLOG-4294: the same for edits of deals.
+    resetDealsAfterRestore(db, now);
     // BACKLOG-4263 PR-4c (plan §14 F6): an archived deal the restored file holds is no longer restorable from the
     // archive; the 30-day purge still applies to the rest.
     deleteDealArchiveForExistingDeals(db);

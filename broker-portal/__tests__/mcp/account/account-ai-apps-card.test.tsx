@@ -126,7 +126,6 @@ describe('connected apps on the card', () => {
 });
 
 // ------------------------------------------------------------------------------------------------- BACKLOG-4297
-// get_my_ai_connections_allowed exists in no database yet; its answers follow the plan (pm_comments daa133c3), not a capture.
 describe('BACKLOG-4297: the brokerage has turned AI app connections off', () => {
   const OFF_TEXT = 'Your brokerage has turned off AI app connections.';
   const EMPTY_OFF = 'You have no AI apps connected.';

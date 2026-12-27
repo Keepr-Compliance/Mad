@@ -127,6 +127,7 @@ export function outcomeEffect(e: PassOutcomeEvent): OutcomeEffect {
     case "not_enabled":
       return "reevaluate";
     case "other_computer":
+    case "update_needed":
     case "paused":
     case "unknown_state":
     case "install_removed":

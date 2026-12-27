@@ -61,7 +61,11 @@ function v85Schema(): string {
   const start = lines.findIndex((l) => l.includes("BACKLOG-4271 S3-C (migration v86"));
   const end = lines.findIndex((l) => l.includes("BACKLOG-4271 S3-C END"));
   if (start < 0 || end < start) throw new Error("v86 block not found in schema.sql");
-  return [...lines.slice(0, start), ...lines.slice(end + 1)].join("\n");
+  // BACKLOG-4294: the v87 block follows it and is not in that file either
+  const s87 = lines.findIndex((l) => l.includes("BACKLOG-4294 D1 (migration v87"));
+  const e87 = lines.findIndex((l) => l.includes("BACKLOG-4294 D1 END"));
+  if (s87 !== end + 1 || e87 < s87) throw new Error("v87 block not found after the v86 block in schema.sql");
+  return [...lines.slice(0, start), ...lines.slice(e87 + 1)].join("\n");
 }
 
 interface MigrationEntry {
@@ -117,6 +121,14 @@ function v85Profile(): TestDb {
 }
 
 describe(`migration v86: the "all" upload level's local tables (${DRIVER})`, () => {
+  // BACKLOG-4294: the list as v86 shipped, without v87 (which only adds tables of its own: migration-v87-4294.test.ts)
+  let later: MigrationEntry[] = [];
+  beforeAll(() => {
+    later = migrations().splice(migrations().findIndex((m) => m.version === 87));
+    expect(later.map((m) => m.version)).toEqual([87]);
+  });
+  afterAll(() => void migrations().push(...later));
+
   it("V86-FIXTURE: this build's schema.sql without the v86 block is c67c4664d's schema.sql byte-for-byte", () => {
     // compared with LF line ends, as git stores the file (a Windows checkout may convert them)
     expect(crypto.createHash("sha256").update(v85Schema().replace(/\r\n/g, "\n")).digest("hex")).toBe(V85_SCHEMA_SHA256);

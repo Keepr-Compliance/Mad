@@ -33,6 +33,8 @@ export interface Engine {
   clock: { now: Date };
   /** BACKLOG-4263 PR-4c: every restore audit entry recorded (inside the restore's transaction); `fail` makes it throw. */
   audits: Array<{ userId: string; transactionId: string; archivedAt: string; via: string }> & { fail?: boolean };
+  /** BACKLOG-4294: every audit entry of values from another computer; `fail` makes it throw. */
+  dealAudits: Array<{ userId: string; transactionId: string; parts: string[] }> & { fail?: boolean };
   /** BACKLOG-4263 PR-6: the client the service uses, and how many times a pass reported todos changed here. */
   client: CloudClient;
   todosChanged: { count: number };
@@ -77,6 +79,7 @@ export function makeEngine(
   const blocked = { reason: null as string | null };
   const clock = { now: new Date("2026-11-14T12:00:00.000Z") };
   const audits: Engine["audits"] = [];
+  const dealAudits: Engine["dealAudits"] = [];
   const client = new CloudClient(server.transport, 5_000);
   const todosChanged = { count: 0 };
   const todoDeals: string[][] = [];
@@ -136,6 +139,11 @@ export function makeEngine(
       if (audits.fail) throw new Error("audit insert failed");
       audits.push(e);
     },
+    auditDealEdit: (e) => {
+      if (dealAudits.fail) throw new Error("audit insert failed");
+      dealAudits.push(e);
+    },
+    appInfo: () => ({ version: "2.54.0", platform: "darwin" }),
   });
   return {
     service,
@@ -154,6 +162,7 @@ export function makeEngine(
     blocked,
     clock,
     audits,
+    dealAudits,
     client,
     todosChanged,
     todoDeals,

@@ -1,5 +1,5 @@
 /**
- * The e-mail about a change of a brokerage's AI app connections switch (BACKLOG-4297): its configuration of the shared
+ * The e-mail about a change of one of a brokerage's two AI app switches (BACKLOG-4297), connections or changes: its configuration of the shared
  * notice sender (lib/aiApps/noticeDriver.ts), which has the steps, the retry and give-up rules and the time budget.
  *
  * Reachability: broker-portal/vercel.json cron (every 5 minutes, production only) ->
@@ -11,7 +11,7 @@
  * e-mail went to the same person. The claim takes turns between brokerages, and rows are sent in the order it answers. The address is looked up when the e-mail is sent.
  */
 
-import { buildAiConnectionsSwitchedEmail, type SwitchChanger } from '@/lib/email/templates/ai-connections-switched';
+import { buildAiChangesSwitchedEmail, buildAiConnectionsSwitchedEmail, type SwitchChanger } from '@/lib/email/templates/ai-connections-switched';
 import { UUID_RE, runNoticeJob, type DrainSummary, type NoticeSenderConfig } from './noticeDriver';
 import type { GiveUpGroup } from './noticeAlert';
 
@@ -33,9 +33,14 @@ export interface ClaimedSwitchNotice {
   organization_name: string;
   /** Copied into the row when it was queued; null when that person's account no longer existed. */
   changed_by: SwitchChanger | null;
+  /** Which switch changed. Only a change of the changes switch has this key; without it, it is the connections switch. */
+  switch?: 'changes';
 }
 
+/** The keys of a notice about the connections switch. */
 export const CLAIM_KEYS = ['attempts', 'changed_at', 'changed_by', 'enabled', 'id', 'organization_name', 'user_id'];
+/** The keys of a notice about the changes switch: the same, and `switch`, which is then exactly 'changes'. */
+export const CHANGES_CLAIM_KEYS = [...CLAIM_KEYS, 'switch'].sort();
 export const CHANGER_KEYS = ['email', 'name'];
 
 /** The object when it has exactly these keys (sorted), else null. */
@@ -53,7 +58,8 @@ function isChanger(v: unknown): boolean {
 }
 
 function isClaimedSwitchNotice(v: unknown): v is ClaimedSwitchNotice {
-  const r = exactly(v, CLAIM_KEYS);
+  const changes = exactly(v, CHANGES_CLAIM_KEYS);
+  const r = changes?.switch === 'changes' ? changes : exactly(v, CLAIM_KEYS);
   return (
     r !== null &&
     isId(r.id) &&
@@ -111,7 +117,7 @@ export const SWITCH_NOTICE_CONFIG: NoticeSenderConfig<ClaimedSwitchNotice> = {
   },
   eventTime: (row) => row.changed_at,
   build: (row, { origin, late }) =>
-    buildAiConnectionsSwitchedEmail({
+    (row.switch === 'changes' ? buildAiChangesSwitchedEmail : buildAiConnectionsSwitchedEmail)({
       enabled: row.enabled,
       changedAt: row.changed_at,
       changedBy: row.changed_by,

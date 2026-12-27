@@ -480,17 +480,29 @@ export async function listMyConnectionAccess(): Promise<AccessResult> {
 }
 
 // ---------------------------------------------------------------------------
-// BACKLOG-4297: get_my_ai_connections_allowed() (a later migration; no database has it yet)
+// BACKLOG-4297: get_my_ai_connections_allowed()
 //   -> {ok:true, allowed:boolean} | {ok:false, error}
 // allowed false: a brokerage this person belongs to has turned AI app connections off. Only exactly that answer is 'off'.
 // 'missing' is a database without the function; it, a refusal and any failure are 'unknown', and the page then shows what
 // it showed before.
 // ---------------------------------------------------------------------------
 
-type ConnectionsAllowed = { kind: 'on' } | { kind: 'off' } | { kind: 'unknown'; reason: 'missing' | 'refused' | 'transport' };
+type Allowed = { kind: 'on' } | { kind: 'off' } | { kind: 'unknown'; reason: 'missing' | 'refused' | 'transport' };
 
-export async function myConnectionsAllowed(): Promise<ConnectionsAllowed> {
-  const res = await call('get_my_ai_connections_allowed');
+export async function myConnectionsAllowed(): Promise<Allowed> {
+  return askAllowed('get_my_ai_connections_allowed');
+}
+
+/**
+ * BACKLOG-4297: get_my_ai_changes_allowed(), the same two answers. allowed false: a brokerage this person belongs to lets AI apps
+ * read but not change anything. Same rule: only exactly that answer is 'off', and 'unknown' shows the page as before.
+ */
+export async function myChangesAllowed(): Promise<Allowed> {
+  return askAllowed('get_my_ai_changes_allowed');
+}
+
+async function askAllowed(fn: string): Promise<Allowed> {
+  const res = await call(fn);
   if ('kind' in res) return { kind: 'unknown', reason: res.code === FUNCTION_NOT_FOUND ? 'missing' : 'transport' };
   const v = res.data;
   if (isObject(v) && v.ok === true && hasExactKeys(v, ['ok', 'allowed']) && typeof v.allowed === 'boolean') {

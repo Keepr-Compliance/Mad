@@ -341,6 +341,16 @@ describe("SupabaseService", () => {
     });
   });
 
+  describe("Sign-out on this computer (BACKLOG-4316)", () => {
+    it("calls the client once with exactly { scope: 'local' }", async () => {
+      supabaseService.initialize();
+
+      await supabaseService.signOut();
+
+      expect(mockSupabaseClient.auth.signOut.mock.calls).toEqual([[{ scope: "local" }]]);
+    });
+  });
+
   describe("User Operations", () => {
     beforeEach(() => {
       supabaseService.initialize();
