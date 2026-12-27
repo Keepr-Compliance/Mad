@@ -423,7 +423,7 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
       cc: markup("cc"),
     } as unknown as Communication;
     const attachments = [{ filename: markup("filename"), file_size_bytes: 1 }];
-    const pages: Array<[string, () => string, Record<string, string>]> = [
+    const pages: Array<[string, () => string | Promise<string>, Record<string, string>]> = [
       [
         "one PDF per email",
         () => generateEmailHTML(email, attachments, true, sanitizeEmailBodyHtml),
@@ -452,8 +452,8 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
       Object.entries(fields).map(([field, selector]) => ({ page, render, field, selector }))
     );
 
-    it.each(cases)("$page: $field", ({ render, field, selector }) => {
-      const element = new JSDOM(render()).window.document.querySelector(selector);
+    it.each(cases)("$page: $field", async ({ render, field, selector }) => {
+      const element = new JSDOM(await render()).window.document.querySelector(selector);
 
       expect(element?.textContent).toContain(markup(field === "title" ? "subject" : field));
       expect(element?.querySelector("i")).toBeNull();
