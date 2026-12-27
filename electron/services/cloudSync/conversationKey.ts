@@ -6,6 +6,8 @@
  *   cloud:<key>       not hashed: the key that stands in it (a downloaded conversation on a computer that took over)
  *   any other thread  c1: + SHA-256 of <install id, lower case>|<thread id>|<generation>
  *   an email, or a text without a thread: no key
+ * This version makes only c1. A key with another number is a name made by a later version: it is stored, compared and
+ * sent on unchanged, never made again and never hashed (amendment 3).
  * `threadId` is messages.thread_id, never the wire's thread_key (cut, and `msg:<id>` without a thread).
  * Vectors: __tests__/fixtures/syncIdentityVectors.json. Main process only. No caller yet (D7a).
  */
@@ -24,13 +26,16 @@ export interface ConversationSource {
   generation: number;
 }
 
+/** Any key form, also of a later version: c, one to three digits, a colon, 64 lower-case hex digits. */
+const KEY_FORM = /^c[0-9]{1,3}:[0-9a-f]{64}$/;
+
 /** Throws SyncIdentityError when something else than a key stands after `cloud:`, or a part of the hashed value is broken. */
 export function conversationKeyOf(c: ConversationSource): string | null {
   if (c.kind === "email" || c.threadId === null || c.threadId.length === 0) return null;
   if (c.threadId.startsWith(SHARED_THREAD_PREFIX)) return `c1:${sha256Hex(c.threadId)}`;
   if (c.threadId.startsWith(NEUTRAL_THREAD_PREFIX)) {
     const key = c.threadId.slice(NEUTRAL_THREAD_PREFIX.length);
-    if (!/^c1:[0-9a-f]{64}$/.test(key)) throw new SyncIdentityError("neutral_thread_id_malformed");
+    if (!KEY_FORM.test(key)) throw new SyncIdentityError("neutral_thread_id_malformed");
     return key;
   }
   if (c.installId.length === 0) throw new SyncIdentityError("install_id_missing");
