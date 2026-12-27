@@ -155,8 +155,8 @@ describe('two switches, one job', () => {
     expect(await run()).toEqual({ claimed: 3, sent: 3, queued: 0, skipped: 0, failed: 0, backstopQueued: 0, changesWithoutNotices: 0 });
     expect(sends().map((s) => s.subject)).toEqual([
       'AI app connections were turned off for your brokerage',
-      'AI apps can no longer make changes for your brokerage',
-      'AI apps can make changes again for your brokerage',
+      'Changes by AI apps were turned off for your brokerage',
+      'Changes by AI apps were turned on for your brokerage',
     ]);
     expect(sends()[1].text).toContain(', Avery Example (avery@example.test) turned off changes by AI apps for Example realty.');
     expect(mockSentry.events).toEqual([]);

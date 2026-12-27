@@ -111,18 +111,18 @@ describe('the changes switch', () => {
 
   it('turned off', () => {
     expect(lines(changes().text)).toEqual([
-      'AI apps can no longer make changes for your brokerage',
+      'Changes by AI apps were turned off for your brokerage',
       'On 9 January 2027 at 14:05 UTC, Avery Example (avery@example.test) turned off changes by AI apps for Example realty.',
       'This does not change what AI apps can read. Nobody was disconnected.',
       NOT_EXPECTED,
       BUTTON,
     ]);
-    expect(changes().subject).toBe('AI apps can no longer make changes for your brokerage');
+    expect(changes().subject).toBe('Changes by AI apps were turned off for your brokerage');
   });
 
   it('turned on', () => {
     expect(lines(changes({ enabled: true }).text)).toEqual([
-      'AI apps can make changes again for your brokerage',
+      'Changes by AI apps were turned on for your brokerage',
       'On 9 January 2027 at 14:05 UTC, Avery Example (avery@example.test) turned on changes by AI apps for Example realty.',
       'While AI app connections are on, apps that people approved for changes can make them again.',
       NOT_EXPECTED,

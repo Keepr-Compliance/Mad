@@ -571,11 +571,13 @@ describe('the pending-wording registry', () => {
     ['disc_email_member_again', 'To use an AI app again, connect it and approve it again. What it already received is not deleted.'],
     ['disc_email_member_again_off', 'After your brokerage turns AI app connections back on, you can connect an AI app again. What it already received is not deleted.'],
     ['disc_email_member_questions', 'If you have questions, ask your brokerage admin.'],
-    // BACKLOG-4297, the changes switch: approved by the lane under the owner's delegation of wording on 2026-12-27 (pm_comments ea441295)
-    ['changes_email_subject_off', 'AI apps can no longer make changes for your brokerage'],
-    ['changes_email_subject_on', 'AI apps can make changes again for your brokerage'],
+    // BACKLOG-4297, the changes switch: approved by the lane under the owner's delegation of wording on 2026-12-27 (pm_comments ea441295; CHG-E1, E2, E5, E6: 15703446)
+    ['changes_email_subject_off', 'Changes by AI apps were turned off for your brokerage'],
+    ['changes_email_subject_on', 'Changes by AI apps were turned on for your brokerage'],
     ['changes_email_off', 'On {when}, {name} turned off changes by AI apps for {brokerage}.'],
     ['changes_email_on', 'On {when}, {name} turned on changes by AI apps for {brokerage}.'],
+    ['changes_email_off_no_name', 'On {when}, changes by AI apps were turned off for {brokerage}.'],
+    ['changes_email_on_no_name', 'On {when}, changes by AI apps were turned on for {brokerage}.'],
     ['changes_email_off_means', 'This does not change what AI apps can read. Nobody was disconnected.'],
     ['changes_email_on_means', 'While AI app connections are on, apps that people approved for changes can make them again.'],
     ['changes_apps_read_only', 'Your brokerage allows AI apps to read only.'],
@@ -773,16 +775,12 @@ describe('the pending-wording registry', () => {
     }
   });
 
-  it('the BACKLOG-4297 texts of the changes switch (CHG-*): each is served from the one file its entry names; CHG-E5 and E6 wait for approval', () => {
+  it('the BACKLOG-4297 texts of the changes switch (CHG-*) are approved; each is served from the one file its entry names', () => {
     const entries = ENTRIES.filter(([k]) => k.startsWith('changes_'));
     const place = (k: string) => (k.startsWith('changes_email_') ? 'lib/email/templates/ai-connections-switched.ts' : 'lib/mcp/account/messages.ts');
     for (const [k, e] of entries) {
-      expect([k, e.servedAt.startsWith(`${place(k)};`), filesWith(`PENDING_WORDING.${k}.text`)]).toEqual([k, true, [place(k)]]);
+      expect([k, e.approved, e.servedAt.startsWith(`${place(k)};`), filesWith(`PENDING_WORDING.${k}.text`)]).toEqual([k, true, true, [place(k)]]);
     }
-    expect(entries.filter(([, e]) => !e.approved).map(([, e]) => [e.id, e.text])).toEqual([
-      ['CHG-E5', 'On {when}, changes by AI apps were turned off for {brokerage}.'],
-      ['CHG-E6', 'On {when}, changes by AI apps were turned on for {brokerage}.'],
-    ]);
   });
 
   it('the BACKLOG-4259 texts (SUSP-*) are approved; each is served from the one file its entry names', () => {
