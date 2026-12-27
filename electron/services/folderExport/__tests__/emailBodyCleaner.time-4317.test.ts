@@ -28,7 +28,10 @@ beforeAll(() => {
     `const cleaner = require("./emailBodyCleaner.js");
      const [name, head, unit, count] = JSON.parse(process.argv[2]);
      cleaner.sanitizeEmailBodyHtml("<p>first use</p>");
-     const text = head + unit.repeat(count) + "x";
+     const numbers = unit.includes("#");
+     let text = numbers ? head : head + unit.repeat(count);
+     for (let i = 0; numbers && i < count; i++) text += unit.replace(/#/g, i);
+     text += "x";
      const start = performance.now();
      let result;
      try { result = String(cleaner[name](text)).length; } catch (error) { result = error.message; }
@@ -62,6 +65,9 @@ it.each<[string, string, string, string, number, number]>([
 
 it.each<[string, string, string, number]>([
   ["deep nesting", "", "<div>", 1_000_000],
+  ["deep nesting in a short body", "", "<div>", 10_000],
+  ["attributes on the body", "", "<body a#=1>", 40_000],
+  ["attributes on the html element", "", "<html a#=1>", 40_000],
   ["many elements", "", "<br>", 1_000_000],
   ["comments after the body", "x</body>", "<!--x-->", 1_000_000],
   ["many styles", "", '<p style="color:red">', 1_000_000],

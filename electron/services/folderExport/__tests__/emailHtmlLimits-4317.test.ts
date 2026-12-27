@@ -86,25 +86,31 @@ describe("cleaning at the nesting limit", () => {
 
 describe("total work", () => {
   it.each<[string, string, string]>([
-    ["many elements", "<br>".repeat(200_000), "elements"],
+    ["many elements", "<br>".repeat(700_000), "elements"],
     ["formatting tags repeated in every paragraph", numbered(500, (i) => `<p><b title=${i}>x</p>`), "elements"],
     ["formatting tags repeated in every block", numbered(500, (i) => `<div><font size=${i}>x</div>`), "elements"],
-    ["many elements deep down", "<div>".repeat(2_000) + "<br>".repeat(5_000), "elements"],
+    ["many elements deep down", "<div>".repeat(2_000) + "<br>".repeat(20_000), "elements"],
     ["closing tags that match nothing", "<span>".repeat(2_000) + "</div>".repeat(20_000), "elements"],
     ["text put before a table", "<table><p>x".repeat(20_000), "elements"],
     ["comments before the page", "<!-- x -->".repeat(20_000), "elements"],
     ["many removed elements in one place", "<section>x</section>".repeat(20_000), "removed elements"],
+    ["many long styles", `<p style="font:${"a ".repeat(24_000)}">x`.repeat(20), "elements"],
+    ["attributes added to the body", numbered(40_000, (i) => `<body a${i}=1>`), "attributes"],
+    ["attributes added to the html element", numbered(40_000, (i) => `<html a${i}=1>`), "attributes"],
+    ["repeated body tags", "<body a=1>".repeat(3_000_000), "elements"],
     ["one tag with many attributes", `<p ${numbered(300, (i) => `a${i} `)}>`, "attributes"],
     ["one unfinished tag with many attributes", `<p ${numbered(200_000, (i) => `a${i} `)}`, "attributes"],
     ["removed elements around each other", "<section><div>".repeat(1_000) + "x", "elements"],
-    ["many children of a removed element", `<section>${"<p>x</p>".repeat(6_000)}</section>`, "elements"],
-    ["a long style", `<p style="font:${"a ".repeat(6_000)}">x`, "style"],
+    ["many children of a removed element", `<section>${"<p>x</p>".repeat(10_000)}</section>`, "elements"],
+    ["a long style", `<p style="font:${"a ".repeat(26_000)}">x`, "style"],
   ])("refuses %s", (_name, html, reason) => {
     expect(refusalOf(html)).toBe(reason);
   });
 
   it.each<[string, string]>([
-    ["a long newsletter", '<table><tr><td style="color:red;padding:4px"><a href="https://example.com/">Sale</a></td></tr></table>'.repeat(3_000)],
+    ["a long newsletter", '<table><tr><td style="color:red;padding:4px"><a href="https://example.com/">Sale</a></td></tr></table>'.repeat(40_000)],
+    ["a long Outlook message", `<p class=MsoNormal style='margin:0in;font-size:11.0pt;font-family:"Calibri",sans-serif'>Friday at 10 works.<o:p></o:p></p>`.repeat(35_000)],
+    ["a picture inside a style", `<div style="background:url(data:image/png;base64,${"Ab1+".repeat(10_000)})">x</div>`],
     ["a large embedded picture", `<img src="data:image/png;base64,${"Ab1+".repeat(2_000_000)}">`],
     ["a long text", `<p>${"word ".repeat(1_000_000)}</p>`],
   ])("accepts %s", (_name, html) => {

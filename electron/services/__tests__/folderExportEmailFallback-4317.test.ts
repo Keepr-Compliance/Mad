@@ -56,6 +56,8 @@ import type { TransactionWithDetails } from "../transactionService/types";
 import folderExportService from "../folderExportService";
 import { generateEmailHTML, generateEmailThreadHTML } from "../folderExport/emailExportHelpers";
 import { sanitizeEmailBodyHtml } from "../folderExport/emailBodyCleaner";
+import * as cleaner from "../folderExport/emailBodyCleaner";
+import * as turns from "../folderExport/nextTurn";
 import { testExportPlan } from "./helpers/exportPlanFixture";
 
 const LINE = "This email's formatting could not be shown.";
@@ -185,11 +187,15 @@ describe.each(MODES)("%s", (mode) => {
       emailRow(1, "<html><frameset><frame src='https://example.com'></frameset></html>", "Text one"),
       emailRow(2, "<style>p{}</style><meta name=a>", "Text two"),
       emailRow(3, "<!-- <p> --><svg><text>Text three</text></svg>", "Text three"),
+      emailRow(4, "<div><svg><text>Text four</text></svg></div>", "Text four"),
+      emailRow(5, "<div><p>&nbsp;</p></div>", "Text five"),
     ]);
     expect(bodies.map((body) => body.textContent?.replace(/\s+/g, " ").trim())).toEqual([
       `${LINE}Text one`,
       `${LINE}Text two`,
       `${LINE}Text three`,
+      `${LINE}Text four`,
+      `${LINE}Text five`,
     ]);
   });
 
@@ -206,15 +212,63 @@ describe.each(MODES)("%s", (mode) => {
   });
 });
 
+describe("waits for the next turn once after each HTML email", () => {
+  const COUNT = 300;
+  /** 300 HTML emails and 5 plain ones, in threads of 10 where a thread is exported at once. */
+  const rows = [
+    ...Array.from({ length: COUNT }, (_, i) => ({
+      ...emailRow(1, `<p>Email ${i}</p>`, `Email ${i}`),
+      id: `html-${i}`,
+      email_id: `html-${i}`,
+      subject: `Subject ${Math.floor(i / 10)}`,
+      thread_id: `thread-${Math.floor(i / 10)}`,
+    })),
+    ...Array.from({ length: 5 }, (_, i) => ({ ...emailRow(2, null, `Plain ${i}`), id: `plain-${i}`, email_id: `plain-${i}` })),
+  ] as unknown as Communication[];
+
+  it.each(MODES)("%s", async (mode) => {
+    const waits = jest.spyOn(turns, "nextTurn");
+    const cleanedPerTurn: number[] = [];
+    let cleaned = 0;
+    waits.mockImplementation(async () => {
+      cleanedPerTurn.push(cleaned);
+      cleaned = 0;
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    const clean = jest.spyOn(cleaner, "sanitizeEmailBodyHtml").mockImplementation((html) => {
+      cleaned++;
+      return html ?? "";
+    });
+    try {
+      const { bodies } = await exportEmails(mode, rows);
+      expect(bodies).toHaveLength(COUNT + 5);
+      expect(clean).toHaveBeenCalledTimes(COUNT);
+      expect(cleanedPerTurn).toEqual(Array.from({ length: COUNT }, () => 1));
+    } finally {
+      waits.mockRestore();
+      clean.mockRestore();
+    }
+  }, 60_000);
+
+  it("lets waiting work run", async () => {
+    let ran = false;
+    setImmediate(() => {
+      ran = true;
+    });
+    await turns.nextTurn();
+    expect(ran).toBe(true);
+  });
+});
+
 describe("an email that is only a quote", () => {
-  it("stays empty, without the line", () => {
+  it("stays empty, without the line", async () => {
     const html =
       "<html><head><title>Title</title><style>p{}</style></head><body>" +
       '<div id="divRplyFwdMsg">From: Alex</div><div>Earlier message</div></body></html>';
     const email = emailRow(1, html, "From: Alex\nEarlier message");
     for (const page of [
       generateEmailHTML(email, [], true, sanitizeEmailBodyHtml),
-      generateEmailThreadHTML([email], () => [], sanitizeEmailBodyHtml),
+      await generateEmailThreadHTML([email], () => [], sanitizeEmailBodyHtml),
     ]) {
       expect(page).not.toContain(LINE);
       expect(page).not.toContain("Earlier message");
@@ -232,8 +286,11 @@ describe("any error of the cleaner", () => {
     ["an error", failing],
     ["an empty result", () => ""],
     ["a blank result", () => " \n"],
-  ])("shows the plain text after %s", (_name, clean) => {
-    for (const page of [generateEmailHTML(email, [], true, clean), generateEmailThreadHTML([email], () => [], clean)]) {
+    ["a result without text or picture", () => '<div title="a>b"><p>&nbsp;</p><br></div>'],
+  ])("shows the plain text after %s", async (_name, clean) => {
+    const single = generateEmailHTML(email, [], true, clean);
+    const thread = await generateEmailThreadHTML([email], () => [], clean);
+    for (const page of [single, thread]) {
       expect(page).toContain(LINE);
       expect(page).toContain('<div class="email-body-text">Plain text</div>');
       expect(page).not.toContain("Formatted");
@@ -242,8 +299,8 @@ describe("any error of the cleaner", () => {
     }
   });
 
-  it("keeps the other messages of the same thread", () => {
-    const page = generateEmailThreadHTML(
+  it("keeps the other messages of the same thread", async () => {
+    const page = await generateEmailThreadHTML(
       [email, emailRow(2, "<p>Second <b>message</b></p>", "Second message")],
       () => [],
       (html) => (html.includes("Formatted") ? failing() : sanitizeEmailBodyHtml(html)),

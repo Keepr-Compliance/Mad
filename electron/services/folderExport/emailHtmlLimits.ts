@@ -14,9 +14,9 @@ export const MAX_NESTING = 3_000;
 /** Attributes on one tag. */
 const MAX_ATTRIBUTES = 200;
 /** Characters in one style attribute. */
-const MAX_STYLE_LENGTH = 10_000;
+const MAX_STYLE_LENGTH = 50_000;
 /** Total work, in steps. The costs below were fitted to measured cleaning times (BACKLOG-4317). */
-export const MAX_WORK = 5_000_000;
+export const MAX_WORK = 20_000_000;
 
 const ELEMENT_COST = 35; // plus the cost of each level above it
 /** The cost of one level for the tags where it is not one. */
@@ -25,7 +25,7 @@ const LEVEL_COST = new Map([
   ["nobr", 6],
 ]);
 const ATTRIBUTE_COST = 15;
-const STYLE_CHARACTER_COST = 2;
+const styleCost = (length: number): number => 2 * length + (length * length) / 2_000;
 const VALUE_CHARACTER_COST = 0.1;
 const TEXT_CHARACTER_COST = 0.5;
 /** Taking a node out of its parent, for each node in that parent. */
@@ -62,7 +62,7 @@ function attributesCost(attributes: ArrayLike<Attribute>): number {
     const { name, value } = attributes[i];
     const isStyle = name.toLowerCase() === "style";
     if (isStyle && value.length > MAX_STYLE_LENGTH) refuse("style");
-    cost += ATTRIBUTE_COST + value.length * (isStyle ? STYLE_CHARACTER_COST : VALUE_CHARACTER_COST);
+    cost += ATTRIBUTE_COST + (isStyle ? styleCost(value.length) : value.length * VALUE_CHARACTER_COST);
   }
   return cost;
 }
@@ -160,6 +160,12 @@ export function readDocument(html: string, chunk = CHUNK): TreeNode {
         if (depth > MAX_NESTING) refuse("nesting");
         parser.spend(elementCost(tagName, depth));
         return defaultTreeAdapter.createElement(tagName, namespace, attributes);
+      },
+      // A later body or html tag gives its attributes to the first one.
+      adoptAttributes(recipient, attributes) {
+        parser.spend(recipient.attrs.length);
+        defaultTreeAdapter.adoptAttributes(recipient, attributes);
+        if (recipient.attrs.length > MAX_ATTRIBUTES) refuse("attributes");
       },
       appendChild(parent, node) {
         if (parent.nodeName === "#document") parser.spend(parent.childNodes.length * INSERTION_COST);
