@@ -28,10 +28,8 @@ Nothing of 20270110100000 is changed, and nobody is told of these endings: its n
 - **The cut-off** of a due row is the clock time at which it is written. The job ends only what was approved up to it: an old connection ends also after a reactivation, a new one stays.
 - **The job** also ends connections of people who are deactivated and were approved before their `deactivated_at`. The pre-check reports how many (`deactivated_with_an_older_connection`): the number goes
   into the before-note of the apply. A run takes at most 50 people, least recently tried first. A failed person stays due, with the number of tries and the error code.
-- **Removing somebody who is already deactivated** also ends a connection they approved afterwards with a Keepr Cloud licence of their own.
 - **A person in two brokerages** (refused for new rows) loses all connections when removed from, or deactivated in, one of them.
 - **Left out:** personal organizations (joining a brokerage and a reactivation delete that membership) and people whose account is gone.
-- **Can they connect again?** Not through the brokerage. With a Keepr Cloud licence of their own they can, for their own deals.
 
 ### Stop, start again, roll back
 

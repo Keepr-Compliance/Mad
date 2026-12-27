@@ -246,7 +246,7 @@ For the before-note, in plain words:
 - **`mcp_call_log` is fully locked while a unit runs** (ACCESS EXCLUSIVE, for the CHECK), until the unit is undone. Every AI app call on that database writes there, so **every AI app call waits for
   the unit**; so does anything that reads the log.
 - **Writes to `organizations` wait too** (SHARE ROW EXCLUSIVE, for a foreign key): creating or changing a brokerage. Reading goes on.
-- Between two units of a file both are free for a moment. A unit took about 0.06 s (a mutation) to 0.13 s (the clean unit) on the local database. **h7 is the long
+- Between two units of a file both are free for a moment. **h7 is the long
   one: two units of about 5.3 and 7.9 s**, because they sleep on purpose. L1 took 0.5 s, of it only the part after its fixture under the locks.
 - **Held to the end of the whole call:** the one `mcp_settings` row (changing the AI apps settings waits; reading does not), the `mcp_rate_counters` row of app registrations (another registration
   waits), and the invented rows in the account and member tables, which nobody else sees.

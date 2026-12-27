@@ -372,8 +372,8 @@ change. The body of `_activity_actor` is pinned for the first time. The kit's ow
 
 ### Tables older than the lane
 
-- **Triggers.** The name list is replayed from every migration, and the replay must give the number counted on both hosted databases (`gen.py`,
-  `TRIGGERS_COUNTED`: `organization_members`: 23 after `20270110100000`). A table that is not there stops the generator.
+- **Triggers.** The name list is replayed from every migration, and the replay must give the number in `gen.py` (`TRIGGERS_COUNTED`: `organization_members`: 23 after `20270110100000`).
+  A table that is not there stops the generator.
 - **Grants, when a migration names the table:** replayed, every role pinned, as before.
 - **Grants, when no migration names it** (`organization_members`): pinned is what the migrations say: `PUBLIC` and `mcp_reader` hold nothing of their
   own; `anon` and `authenticated` do not hold what a `REVOKE ... ON ALL TABLES` took from them (`TRUNCATE`).

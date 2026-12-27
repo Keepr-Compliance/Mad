@@ -75,10 +75,9 @@ PRE_LANE_TRIGGER_TABLES = {m.group(1) for f in PRE_LANE for m in re.finditer(
     re.sub(r'\s+', ' ', re.sub(r'--[^\n]*', '', open(os.path.join(MIGDIR, f), encoding='utf-8').read())), re.I)}
 assert PRE_LANE_TRIGGER_TABLES, 'the pre-lane trigger scan found nothing: its pattern no longer matches'
 # RULE for a trigger on a table older than the lane (first: 20270111100000 on organization_members). The list of the table's trigger names
-# is replayed from EVERY migration (older_table_triggers), and the replay must give the number that was counted in the catalogue of both hosted
-# databases: a trigger made by hand, or inside a DO block, is seen as a wrong number and stops the generator. To add a table: count its
-# triggers that are not internal on both databases and write table -> (number, the highest version applied when it was counted).
-TRIGGERS_COUNTED = {'organization_members': (23, '20270110100000')}   # 2026-12-26, BACKLOG-4306
+# is replayed from EVERY migration (older_table_triggers), and the replay through the version given here must give the number given here:
+# another number stops the generator. To add a table: write table -> (the number of its triggers that are not internal, the version).
+TRIGGERS_COUNTED = {'organization_members': (23, '20270110100000')}   # BACKLOG-4306
 # from this version on a file reads the name list and the WHEN of every trigger it pins, also of one with a single event
 TRIGGER_LIST_FROM = '20270111100000'
 
@@ -927,7 +926,7 @@ def older_table_triggers(t, last, files=None):
 
 def older_trigger_list(t, last, counted=None, files=None):
     counted = TRIGGERS_COUNTED if counted is None else counted
-    assert t in counted, ('a migration before the lane creates a trigger on', t, 'count its triggers on both hosted databases and add it to TRIGGERS_COUNTED')
+    assert t in counted, ('a migration before the lane creates a trigger on', t, 'add it to TRIGGERS_COUNTED')
     n, at = counted[t]
     got = len(older_table_triggers(t, at, files))
     assert got == n, ('the replay does not give the counted number of triggers', t, got, n)
@@ -3157,8 +3156,8 @@ change. The body of `_activity_actor` is pinned for the first time. The kit's ow
 
 ### Tables older than the lane
 
-- **Triggers.** The name list is replayed from every migration, and the replay must give the number counted on both hosted databases (`gen.py`,
-  `TRIGGERS_COUNTED`: """ + '; '.join(f'`{t}`: {n} after `{v}`' for t, (n, v) in TRIGGERS_COUNTED.items()) + f"""). A table that is not there stops the generator.
+- **Triggers.** The name list is replayed from every migration, and the replay must give the number in `gen.py` (`TRIGGERS_COUNTED`: """ + '; '.join(f'`{t}`: {n} after `{v}`' for t, (n, v) in TRIGGERS_COUNTED.items()) + f""").
+  A table that is not there stops the generator.
 - **Grants, when a migration names the table:** replayed, every role pinned, as before.
 - **Grants, when no migration names it** (`organization_members`): pinned is what the migrations say: `PUBLIC` and `mcp_reader` hold nothing of their
   own; `anon` and `authenticated` do not hold what a `REVOKE ... ON ALL TABLES` took from them (`TRUNCATE`).
