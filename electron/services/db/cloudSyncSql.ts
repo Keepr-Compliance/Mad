@@ -28,6 +28,7 @@ import {
   PARTY_ROW_COLUMNS,
   PARTY_SOURCE_LINK_COLUMNS,
 } from "../cloudSync/projection";
+import { CLOUD_SYNC_DEAL_DDL, CLOUD_SYNC_DEAL_TABLES } from "./cloudSyncDealSql";
 import { CLOUD_SYNC_TODO_TABLES, CLOUD_SYNC_TODO_TABLES_DDL, CLOUD_SYNC_TODO_TRIGGERS } from "./cloudSyncTodoSql";
 import { DEAL_ARCHIVE_DDL, DEAL_ARCHIVE_TABLE } from "./cloudSyncDealArchive";
 import { buildScopeTriggers, CLOUD_SYNC_SCOPE_DDL, CLOUD_SYNC_SCOPE_TABLES } from "./cloudSyncScopeSql";
@@ -89,7 +90,8 @@ CREATE TABLE IF NOT EXISTS cloud_sync_runs (
 );
 ${CLOUD_SYNC_TODO_TABLES_DDL}
 ${DEAL_ARCHIVE_DDL}
-${CLOUD_SYNC_SCOPE_DDL}`;
+${CLOUD_SYNC_SCOPE_DDL}
+${CLOUD_SYNC_DEAL_DDL}`;
 
 export const CLOUD_SYNC_TABLES = [
   "cloud_sync_install",
@@ -100,6 +102,7 @@ export const CLOUD_SYNC_TABLES = [
   ...CLOUD_SYNC_TODO_TABLES,
   DEAL_ARCHIVE_TABLE,
   ...CLOUD_SYNC_SCOPE_TABLES,
+  ...CLOUD_SYNC_DEAL_TABLES,
 ] as const;
 
 // ---------------------------------------------------------------- triggers

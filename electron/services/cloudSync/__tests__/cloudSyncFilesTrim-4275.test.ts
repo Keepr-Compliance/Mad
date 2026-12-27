@@ -146,6 +146,24 @@ describe(`Keepr Cloud files and the storage limit [${DRIVER}]`, () => {
     expect(online(r)).toEqual([1, 2, 3]);
   });
 
+  it("T-1b: the same room when the state comes with cloud_desktop_state: a held file is not read while it does not fit, and is back in the first pass with room", async () => {
+    const r = setup();
+    r.ff.server.desktop.serverStep = 1;
+    r.ff.quotaBytes = 25;
+    mails(r, 1, 3);
+    await startAndPass(r.e);
+    await pass(r.e);
+    const [held] = [1, 2, 3].filter((n) => !online(r).includes(n));
+    expect(online(r)).toHaveLength(2);
+    const reads = r.disk.reads.length;
+    for (let i = 0; i < 3; i++) await pass(r.e);
+    expect([r.disk.reads.length, onlineRow(r, held)!.row.not_saved_reason]).toEqual([reads, "quota_exceeded"]);
+    r.ff.quotaBytes = 30;
+    await pass(r.e);
+    expect(online(r)).toEqual([1, 2, 3]);
+    expect([calls(r, "get_my_cloud_autosave_state"), calls(r, "cloud_desktop_state")]).toEqual([0, 6]);
+  });
+
   it("T-2: the online row only carries another hash: the bytes stay online, nothing is read, registered or fenced", async () => {
     const r = await savedOnline(2);
     onlineRow(r, 1)!.hash = "e".repeat(64);

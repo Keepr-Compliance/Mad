@@ -4,10 +4,14 @@
  *
  * A step is a function that takes the runner as `this` and the pass's PassRun.
  * - An opening step may end the pass by returning its summary; undefined goes on. Anything it throws leaves the pass.
- * - A pass step returns nothing. A StopPass it throws (guard, stopOn) ends the pass with what the steps before it
+ * - A pass step returns nothing, or no promise at all when it has nothing to do. A StopPass it throws (guard, stopOn) ends the pass with what the steps before it
  *   left in the PassRun.
  */
 import type { CallResult } from "./cloudClient";
+import { announceComputer, isMissing, pullDealEdits, pushDealEdits, withdrawReady } from "./deals/dealSteps";
+import type { DealPullSummary } from "./deals/puller";
+import type { DealSendSummary } from "./deals/sender";
+import { parseDesktop, STEP_DEAL_EDITS, type DesktopState } from "./desktopState";
 import type { FileStepSummary } from "./files";
 import { StopPass } from "./passCommon";
 import type { CloudSyncRunner, PassSummary } from "./runner";
@@ -18,9 +22,11 @@ import { sendTodos, type TodoSendDeps, type TodoSendSummary } from "./todos/send
 import { freshMessagePass } from "./uploadMessages";
 import type { SqlDb } from "../db/cloudSyncSqlDb";
 import * as store from "../db/cloudSyncDbService";
+import { clearRestoredMark, getDealAccount, markDesktopSeen, startDealTracking } from "../db/cloudSyncDealDbService";
 import * as messagesDb from "../db/cloudSyncMessagesDb";
 import * as todoStore from "../db/cloudSyncTodoDbService";
 import type { PageCounts } from "../db/cloudSyncTodoPullDb";
+import { applyCloudSyncTriggerRule } from "../db/cloudSyncTriggers";
 
 export const DEALS_PER_PASS = 200;
 
@@ -38,18 +44,23 @@ export class PassRun {
   pinned!: SessionUser;
   /** readState */
   otherActive!: boolean;
+  /** readState (BACKLOG-4294): what this server takes from desktop apps; null: a server without cloud_desktop_state */
+  desktop: DesktopState | null = null;
   done = 0;
   failed = 0;
   todoSummary: TodoSendSummary | undefined;
   pullSummary: TodoPullSummary | undefined;
   afterPull: TodoSendSummary | undefined;
   filesSummary: FileStepSummary | undefined;
+  dealEdits: DealSendSummary | undefined;
+  dealPull: DealPullSummary | undefined;
+  dealEditsAfterPull: DealSendSummary | undefined;
 
   constructor(readonly db: SqlDb) {}
 }
 
 type OpeningStep = (this: CloudSyncRunner, run: PassRun) => Promise<PassSummary | undefined> | PassSummary | undefined;
-type PassStep = (this: CloudSyncRunner, run: PassRun) => Promise<void>;
+type PassStep = (this: CloudSyncRunner, run: PassRun) => Promise<void> | undefined;
 
 // ================================================================ opening steps
 
@@ -106,11 +117,50 @@ async function checkInstallRemoved(this: CloudSyncRunner, run: PassRun): Promise
   return undefined;
 }
 
+/** How long a server without cloud_desktop_state is not asked for it again. */
+export const DESKTOP_ASK_EVERY_MS = 60 * 60 * 1000;
+
+/**
+ * BACKLOG-4294 (wire contract part 2 section 3): cloud_desktop_state, before the state call of 2.53.0.
+ *  - undefined: this server has nothing for desktop apps (the function is missing, or answers without a usable
+ *    `desktop`): the pass goes on exactly as 2.53.0;
+ *  - once this account has seen `desktop`, a missing function is a fault of the moment: the pass ends, nothing is
+ *    parked, the next pass asks again. An answer without `desktop` is a server that was rolled back.
+ */
+async function askDesktopState(this: CloudSyncRunner, run: PassRun): Promise<{ state: CallResult; desktop: DesktopState } | { end: PassSummary } | undefined> {
+  const { deps } = this;
+  const { db, session, installId } = run;
+  const res = await deps.client.desktopState(session.userId, installId);
+  const seen = getDealAccount(db, deps.projectRef, session.userId).desktop_seen_at !== null;
+  const wait = () => void this.desktopAskAfter.set(session.userId, this.now().getTime() + DESKTOP_ASK_EVERY_MS);
+  // the signed-in user of the call is not the session's: what the old state answer shows as another user_id
+  if (res.kind === "refused" && res.code === "wrong_account") return { end: this.finish({ outcome: "identity_mismatch", done: 0, failed: 0 }) };
+  if (res.kind === "refused" && res.code === "not_authorized") return { end: this.finish({ outcome: "paused", done: 0, failed: 0 }) };
+  if (isMissing(res) && !seen) return void wait();
+  if (res.kind !== "ok") return { end: this.finish({ outcome: "unknown_state", done: 0, failed: 0 }) };
+  const desktop = parseDesktop(res.body.desktop);
+  if (!desktop) return seen ? undefined : void wait();
+  const { state } = res.body;
+  if (!state || typeof state !== "object" || Array.isArray(state)) return { end: this.finish({ outcome: "unknown_state", done: 0, failed: 0 }) };
+  if (!seen) markDesktopSeen(db, deps.projectRef, session.userId, this.now());
+  return { state: { kind: "ok", body: state as Record<string, unknown> }, desktop };
+}
+
 /** The server's state answer, checked against the session user; settles a move left unfinished. */
 async function readState(this: CloudSyncRunner, run: PassRun): Promise<PassSummary | undefined> {
   const { deps } = this;
   const { db, session, installId } = run;
-  const read = parseState(await deps.client.getState());
+  let answer: CallResult | null = null;
+  if (this.desktopStateDue(session.userId)) {
+    const asked = await askDesktopState.call(this, run);
+    if (asked && "end" in asked) return asked.end;
+    if (asked) {
+      answer = asked.state;
+      run.desktop = asked.desktop;
+      deps.client.rowsCarryProtocol = true;
+    }
+  }
+  const read = parseState(answer ?? (await deps.client.getState()));
   if (read.kind !== "state") return this.finish({ outcome: "unknown_state", done: 0, failed: 0 });
   const state = read.state;
   if (state.userId !== session.userId) return this.finish({ outcome: "identity_mismatch", done: 0, failed: 0, state });
@@ -147,6 +197,11 @@ async function settleTurnOff(this: CloudSyncRunner, run: PassRun): Promise<PassS
     return this.finish({ outcome: "not_enabled", done: 0, failed: 0, state });
   }
   return undefined;
+}
+
+/** BACKLOG-4294: this build is too old for an account with more than one computer. Turning off stays possible. */
+function checkUpdateNeeded(this: CloudSyncRunner, run: PassRun): PassSummary | undefined {
+  return run.desktop?.updateNeeded ? this.finish({ outcome: "update_needed", done: 0, failed: 0, state: run.state }) : undefined;
 }
 
 /** Another computer is active, the account is turned off or paused, or this computer was never confirmed. */
@@ -187,6 +242,7 @@ async function claimComputer(this: CloudSyncRunner, run: PassRun): Promise<PassS
     if (claim.kind === "refused" && (claim.code === "not_entitled" || claim.code === "not_authorized")) {
       return this.finish({ outcome: "paused", done: 0, failed: 0, state });
     }
+    if (claim.kind === "refused" && claim.code === "update_required") return this.finish({ outcome: "update_needed", done: 0, failed: 0, state });
     if (claim.kind !== "ok") return this.finish({ outcome: "unknown_state", done: 0, failed: 0, state });
   }
   return undefined;
@@ -197,6 +253,13 @@ function prepareLocal(this: CloudSyncRunner, run: PassRun): undefined {
   const { deps } = this;
   const { db, state, pinned } = run;
   store.preparePass(db, deps.projectRef, pinned.userId, state.acceptedAt, this.log, this.now());
+  // BACKLOG-4294: deals are tracked from the first pass whose server takes edits of them, before anything is uploaded
+  // with the protocol key (the server ignores the editable parts of such a row). One transaction with the trigger.
+  if (run.desktop && run.desktop.serverStep >= STEP_DEAL_EDITS && run.desktop.dealEdits) {
+    db.transaction(() => {
+      if (startDealTracking(db, deps.projectRef, pinned.userId, this.now())) applyCloudSyncTriggerRule(db, this.log);
+    })();
+  } else clearRestoredMark(db, deps.projectRef, pinned.userId);
   // BACKLOG-4263 P5 (plan §11.6, §12.2): the last-seen messages_upload value; off → on marks every eligible deal once.
   const uploadOn = state.switches?.messagesUpload === true;
   if (state.switches) messagesDb.applyMessagesUploadSwitch(db, deps.projectRef, pinned.userId, uploadOn, this.now());
@@ -211,6 +274,8 @@ export const OPENING_STEPS: readonly OpeningStep[] = [
   checkInstallRemoved,
   readState,
   settleTurnOff,
+  checkUpdateNeeded,
+  announceComputer,
   checkAccount,
   claimComputer,
   prepareLocal,
@@ -292,6 +357,8 @@ async function uploadAttachments(this: CloudSyncRunner, run: PassRun): Promise<v
 
 /** The work of a pass, in order. */
 export const PASS_STEPS: readonly PassStep[] = [
+  // BACKLOG-4294: an older copy of this database says so before it uploads anything.
+  withdrawReady,
   compareDeals,
   // BACKLOG-4263 P5: the email and text reconcile, its own step with its own due marker (C-5h, delta MF-1).
   compareMessages,
@@ -299,8 +366,12 @@ export const PASS_STEPS: readonly PassStep[] = [
   // BACKLOG-4263 P5 (plan DM-1): a deal upload in this pass that un-removed a deal online made the email and text
   // reconcile due; it runs now (a no-op when not due), so its marks are in place for the next pass.
   compareMessages,
+  // BACKLOG-4294: edits of deals after the whole rows, which carry everything else.
+  pushDealEdits,
   // BACKLOG-4263 PR-4c (Q8): Delete for good still owed, after the deals (their removals went first).
   finishPurges,
+  // BACKLOG-4294: the deal feed, the scan after a full pull, what it queued, and the ready mark.
+  pullDealEdits,
   // BACKLOG-4263 PR-4a: todo changes, after the deals (an op names its deal by cloud id).
   pushTodos,
   // BACKLOG-4263 PR-4b: push, then pull (plan W26). After a full pull its last page scanned (cloudSyncTodoPullDb):

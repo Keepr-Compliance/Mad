@@ -124,6 +124,7 @@ import {
 } from "./db/migrationV85Sql";
 // BACKLOG-4271 S3-C: migration v86 (the "all" upload level: three local tables).
 import { V86_SCOPE_TABLES_DDL } from "./db/migrationV86Sql";
+import { V87_DEAL_TABLES_DDL } from "./db/migrationV87Sql";
 import {
   V76_BROKEN_TEXT_IDS_SQL,
   V76_CLEAR_DANGLING_SQL,
@@ -2456,6 +2457,15 @@ class DatabaseService implements IDatabaseService {
       // lifecycle after the chain (cloudSyncTriggers.ts). Re-runnable.
       migrate: (d) => {
         d.exec(V86_SCOPE_TABLES_DDL);
+      },
+    },
+    {
+      version: 87,
+      description: "BACKLOG-4294 edits of deals between computers: the account, cursor, outbox, shadow and notice tables",
+      // As v86: CREATE ... IF NOT EXISTS, empty, nothing altered, no row written, re-runnable. The trigger follows the
+      // Keepr Cloud trigger rule after the chain (cloudSyncTriggers.ts).
+      migrate: (d) => {
+        d.exec(V87_DEAL_TABLES_DDL);
       },
     },
   ];

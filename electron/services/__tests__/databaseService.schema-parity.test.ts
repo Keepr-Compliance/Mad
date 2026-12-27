@@ -1084,6 +1084,61 @@ const ALLOWED_EVOLUTION: AllowedEvolution[] = [
     why: "BACKLOG-4271: produced by the PRIMARY KEY; not declared separately.",
     ref: "BACKLOG-4271",
   },
+  // BACKLOG-4294: migration v87 (edits of deals between computers, local tables).
+  {
+    key: "TABLE:cloud_sync_deal_account",
+    what: "New table: per account, when a server first answered for desktop apps, the last announcement, and a restored copy.",
+    why: "BACKLOG-4294: edits of deals between computers, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v87 too; its trigger is created in code after the chain, never here.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "TABLE:cloud_sync_deal_cursor",
+    what: "New table: the place in the deal feed; a row exists only while an account's deals are tracked.",
+    why: "BACKLOG-4294: edits of deals between computers, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v87 too; its trigger is created in code after the chain, never here.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "TABLE:cloud_sync_deal_outbox",
+    what: "New table: edits of deals still to be sent, one row per deal and part.",
+    why: "BACKLOG-4294: edits of deals between computers, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v87 too; its trigger is created in code after the chain, never here.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "TABLE:cloud_sync_deal_state",
+    what: "New table: per part of a deal, the value and revision last seen online.",
+    why: "BACKLOG-4294: edits of deals between computers, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v87 too; its trigger is created in code after the chain, never here.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "TABLE:cloud_sync_deal_notices",
+    what: "New table: edits that did not win or were refused.",
+    why: "BACKLOG-4294: edits of deals between computers, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v87 too; its trigger is created in code after the chain, never here.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_deal_account_1",
+    what: "SQLite's automatic index for cloud_sync_deal_account' primary key.",
+    why: "BACKLOG-4294: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_deal_cursor_1",
+    what: "SQLite's automatic index for cloud_sync_deal_cursor' primary key.",
+    why: "BACKLOG-4294: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_deal_outbox_1",
+    what: "SQLite's automatic index for cloud_sync_deal_outbox' primary key.",
+    why: "BACKLOG-4294: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4294",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_deal_state_1",
+    what: "SQLite's automatic index for cloud_sync_deal_state' primary key.",
+    why: "BACKLOG-4294: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4294",
+  },
 ];
 
 const ALLOWED_KEYS = new Set(ALLOWED_EVOLUTION.map((d) => d.key));

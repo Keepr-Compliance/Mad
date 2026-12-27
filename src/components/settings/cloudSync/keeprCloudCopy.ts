@@ -41,6 +41,8 @@ export const KEEPR_CLOUD_COPY = {
   errorLine: "Some changes could not be saved.",
   tryAgain: "Try again",
   updateNeeded: "Update Keepr to keep saving",
+  // BACKLOG-4294: working text (pm_comments ed420d3b, 4a).
+  tooOld: "Update Keepr to keep saving to Keepr Cloud. Until then, your changes stay on this computer.",
   turnOff: "Turn off and delete online copy",
   turnOffConfirmTitle: "Turn off Keepr Cloud?",
   turnOffConfirm:

@@ -436,7 +436,7 @@ describe(`BACKLOG-4274: Sync now [${DRIVER}]`, () => {
       done: "synced", queued: "failed", unknown_state: "failed", stopped: "stopped",
       idle: "off", not_enabled: "off", signed_out: "signed_out", identity_mismatch: "other_account", wrong_account: "other_account",
       paused: "paused", blocked: "paused", needs_confirmation: "needs_confirmation", offline: "offline",
-      other_project: "other_project", install_removed: "install_removed", other_computer: "other_computer",
+      other_project: "other_project", install_removed: "install_removed", other_computer: "other_computer", update_needed: "update_needed",
     };
     for (const [outcome, want] of Object.entries(WANT)) {
       const a = syncNowAnswer({ outcome: outcome as PassOutcome, done: 0, failed: 0 });

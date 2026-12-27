@@ -77,6 +77,9 @@ export interface CloudSyncServiceDeps {
   reportFailure?: (code: string) => void;
   /** BACKLOG-4263 PR-4c: the restore's audit entry (RunnerDeps.auditRestore). */
   auditRestore?: RunnerDeps["auditRestore"];
+  /** BACKLOG-4294: RunnerDeps.auditDealEdit and appInfo. */
+  auditDealEdit?: RunnerDeps["auditDealEdit"];
+  appInfo?: RunnerDeps["appInfo"];
   /**
    * BACKLOG-4263 PR-6: a pass changed todos on this computer, or the server answered this computer's todo changes
    * (main -> renderer `cloud-todos:changed`).
@@ -136,6 +139,7 @@ export function syncNowAnswer(summary: PassSummary): CloudSyncNowResult {
     case "other_project":
     case "install_removed":
     case "other_computer":
+    case "update_needed":
       return cannotRun(outcome);
     default: {
       const never: never = outcome;
@@ -185,6 +189,8 @@ export class CloudSyncService {
           log: deps.log,
           reportFailure: deps.reportFailure,
           auditRestore: deps.auditRestore,
+          auditDealEdit: deps.auditDealEdit,
+          appInfo: deps.appInfo,
           onTodoActivity: (a) => this.todoActivity(a),
           files: deps.files,
           launchFacts: () => ({
@@ -641,6 +647,9 @@ export class CloudSyncService {
     const view = this.viewFor(base, state, locallyOn, !!settings?.local_confirmed_at, mine);
     if (view.status === "other_computer" && this.runner?.turnOffDropped.has(session.userId)) view.turnOffDropped = true;
     if (view.status === "on" || view.status === "error") {
+      // BACKLOG-4294: the last pass was refused because this build is too old. The switch stays, so turning off does too.
+      const last = this.runner?.lastSummary;
+      if (last?.outcome === "update_needed" && last.state?.userId === session.userId) view.tooOld = true;
       view.onlineNotHereDeals = this.onlineNotHere(db, ref, session.userId);
       const restored = this.restoredOnlineOnly(db, ref, session.userId);
       if (restored > 0) view.restoredOnlineOnly = restored;

@@ -82,6 +82,12 @@ export class FakeFiles {
         if (!data || typeof data !== "object") return prev?.(fn, args);
         return { data: { ...data, storage: this.storage((this.server as unknown as { tokenUser: string }).tokenUser) }, error: null, status: 200 };
       }
+      if (fn === "cloud_desktop_state" && this.server.desktop.serverStep >= 1) {
+        // the desktop's state hands the same answer on under "state" (BACKLOG-4294)
+        const data = this.server.respond(fn, args) as { state?: object };
+        if (!data.state) return prev?.(fn, args);
+        return { data: { ...data, state: { ...data.state, storage: this.storage((this.server as unknown as { tokenUser: string }).tokenUser) } } as never, error: null, status: 200 };
+      }
       if (fn === "cloud_tombstone" && args.p_kind === "message") {
         // The message tombstone, then _cloud_message_orphans for messages no live link holds (20261221110000:466-467
         // -> 20261203100000:325-334): their file rows are removed (blob_id NULL) and the blobs no row holds are fenced.

@@ -3,7 +3,8 @@
  *
  * BACKLOG-4275 — while attachments are off, the attachments step makes the calls it always made. Each case runs the same
  * passes over more than two days and pins, literally, every server call, every opened and read file, and the records the
- * step leaves. The literals were recorded before the daily file comparison existed.
+ * step leaves. The literals were recorded before the daily file comparison existed; `desktop_state`, the question a
+ * server without that function is asked once an hour (BACKLOG-4294), was added to them.
  */
 import { DRIVER, type TestDb } from "./helpers/sqlite";
 import { dealId, enableUser, freshDb, insertDeal, USER_A } from "./helpers/fixtures";
@@ -81,12 +82,13 @@ async function run(off: (s: { server: FakeServer; ff: FakeFiles }) => void): Pro
   return { log, rows };
 }
 
-const FIRST = "get_my_cloud_autosave_state claim_install upsert_deal upsert_messages[3] mark_deal_synced list_install_rows(message) todo_pull";
+const ASK = "desktop_state ";
+const FIRST = ASK + "get_my_cloud_autosave_state claim_install upsert_deal upsert_messages[3] mark_deal_synced list_install_rows(message) todo_pull";
 const QUIET = "get_my_cloud_autosave_state todo_pull";
 const DAILY = "get_my_cloud_autosave_state list_install_rows(deal) list_install_rows(party) list_install_rows(message) todo_pull";
 /** The one file the step opens before the first refusal; the next try waits 15 minutes. */
 const TRY = " open:1 read:1 register_blob";
-const REFUSED = [FIRST + TRY, QUIET, QUIET, QUIET + TRY, QUIET + TRY, QUIET + TRY, DAILY + TRY, QUIET, DAILY + TRY];
+const REFUSED = [FIRST + TRY, QUIET, QUIET, QUIET + TRY, ASK + QUIET + TRY, ASK + QUIET + TRY, ASK + DAILY + TRY, QUIET, ASK + DAILY + TRY];
 const SWITCHES = [
   { entity: "switch", local_id: "message_reconcile", last_status: "ok", cloud_version: 0 },
   { entity: "switch", local_id: "messages_upload", last_status: null, cloud_version: 1 },

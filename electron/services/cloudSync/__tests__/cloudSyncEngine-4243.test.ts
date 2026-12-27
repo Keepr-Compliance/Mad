@@ -267,7 +267,8 @@ describe(`Keepr Cloud engine [${DRIVER}]`, () => {
       insertDeal(db, id2);
       // The SDK keeps reporting A to every check, but the server's token is B from the first write on.
       e.server.override = (fn) => {
-        if (fn !== "get_my_cloud_autosave_state") e.server.tokenUser = USER_B;
+        // (the two state reads are not writes)
+        if (fn !== "get_my_cloud_autosave_state" && fn !== "cloud_desktop_state") e.server.tokenUser = USER_B;
         return undefined;
       };
       // The SDK reports A to the three reads a correct pass makes before its first write

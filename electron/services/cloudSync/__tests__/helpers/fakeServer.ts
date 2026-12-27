@@ -117,6 +117,7 @@
  */
 import type { RpcTransport, RpcResponse } from "../../cloudClient";
 import type { JsonValue } from "../../jcs";
+import { FakeDesktop } from "./fakeDesktop";
 
 /** Contract field_types (cloud-todo-change-v1.json @ 00bd934db: fa0d63778's list plus checklist_id). base_rev / edit_seq: integers only. */
 export const TODO_FIELD_TYPES: Record<string, readonly string[]> = {
@@ -346,7 +347,7 @@ export interface FakeChild {
 }
 
 export const DROPPED_FUNCTIONS = ["cloud_upsert_checklists", "cloud_upsert_checklist_items"];
-export const READ_FUNCTIONS = ["get_my_cloud_autosave_state", "cloud_list_install_rows", "cloud_list_installs", "cloud_todo_pull", "cloud_install_status"];
+export const READ_FUNCTIONS = ["get_my_cloud_autosave_state", "cloud_list_install_rows", "cloud_list_installs", "cloud_todo_pull", "cloud_install_status", "cloud_desktop_state"];
 
 export type Override = (fn: string, args: Record<string, JsonValue>) => RpcResponse | Error | undefined;
 
@@ -405,6 +406,13 @@ export class FakeServer {
   /** cloud_computer_moves rows (only while the switch is on). */
   moves: Array<{ from: string | null; to: string; at: number }> = [];
 
+  /** BACKLOG-4294: the calls for desktop apps; at its serverStep 0 this is the server of 2.53.0. */
+  readonly desktop = new FakeDesktop(this);
+
+  isEntitled(): boolean {
+    return this.entitled();
+  }
+
   /** _cloud_install_inactive (:146-152). */
   installInactive(install: unknown): boolean {
     return this.s1 && this.oneComputer && this.activeInstall !== install;
@@ -450,7 +458,12 @@ export class FakeServer {
     // BACKLOG-4263 P5: PostgREST hands the arguments to Postgres as jsonb; NUL or a lone surrogate fails the call
     // (SQLSTATE 22P05, untranslatable_character; UNOBSERVED on the test database).
     if (fn === "cloud_upsert_messages" && jsonbUnstorable(args.p_rows)) return { data: null, error: { code: "22P05", status: 400 }, status: 400 };
-    return { data: this.handle(fn, args), error: null, status: 200 };
+    const absent = this.desktop.absent(fn, args);
+    if (absent) return absent;
+    const answer = (): RpcResponse => ({ data: this.handle(fn, args), error: null, status: 200 });
+    const faulty = this.desktop.faulty(fn, answer);
+    if (faulty) return faulty;
+    return answer();
   };
 
   /** The response the contract would give, without recording a call. */
@@ -458,7 +471,27 @@ export class FakeServer {
     return this.handle(fn, a);
   }
 
+  /** BACKLOG-4294: what a call does to the parts, the feed and the register of computers; nothing at serverStep 0. */
   private handle(fn: string, a: Record<string, JsonValue>): unknown {
+    if (this.desktop.handles(fn)) return this.desktop.answer(fn, a);
+    if (this.desktop.serverStep === 0 || this.desktop.rolledBack) return this.handleCall(fn, a);
+    const uid = this.tokenUser ?? "";
+    if (fn === "cloud_upsert_deal" && this.isEntitled() && a.p_expected_user_id === uid && this.desktop.refusesRow(uid, a.p_deal as Record<string, JsonValue>)) return { ok: false, error: "update_required" };
+    const out = this.handleCall(fn, a) as Record<string, JsonValue>;
+    if (out.ok !== true && out.success !== true) return out;
+    if (fn === "cloud_upsert_deal") {
+      const p = a.p_deal as Record<string, JsonValue>;
+      const r = (out.results as Array<Record<string, JsonValue>>)[0];
+      this.desktop.noticeRemovals(uid);
+      this.desktop.saved(uid, this.deals.find((d) => d.id === r.cloud_id) as FakeDeal, p, r.status as string);
+      this.desktop.sawRows(uid, fn, p.source_install_id, [p]);
+    } else if (Array.isArray(a.p_rows)) this.desktop.sawRows(uid, fn, a.p_source_install_id, a.p_rows as Array<Record<string, JsonValue>>);
+    else if (fn === "cloud_delete_deal" || fn === "cloud_delete_install" || fn === "cloud_todo_restore") this.desktop.noticeRemovals(uid);
+    else if (fn === "set_my_cloud_autosave" && a.p_enabled === false) this.desktop.turnOff(uid);
+    return out;
+  }
+
+  private handleCall(fn: string, a: Record<string, JsonValue>): unknown {
     const uid = this.tokenUser;
     if (fn === "get_my_cloud_autosave_state") {
       const entitled = this.entitled();

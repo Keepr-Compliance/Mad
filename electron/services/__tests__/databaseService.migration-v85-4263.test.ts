@@ -62,7 +62,9 @@ function withoutV86(text: string): string {
   const lines = text.split("\n");
   const start = lines.findIndex((l) => l.includes("BACKLOG-4271 S3-C (migration v86"));
   const end = lines.findIndex((l) => l.includes("BACKLOG-4271 S3-C END"));
-  return start < 0 || end < start ? text : [...lines.slice(0, start), ...lines.slice(end + 1)].join("\n");
+  // BACKLOG-4294: and the v87 block after it
+  const last = lines.findIndex((l) => l.includes("BACKLOG-4294 D1 END"));
+  return start < 0 || end < start ? text : [...lines.slice(0, start), ...lines.slice(Math.max(end, last) + 1)].join("\n");
 }
 
 /** This build's schema.sql without the v85 block (two comment lines and the eight columns) and the v86 block. */
@@ -194,6 +196,8 @@ describe(`migration v85: item author columns (${DRIVER})`, () => {
     expect(versions.indexOf(85)).toBe(versions.indexOf(84) + 1);
     // BACKLOG-4271 S3-C: v86 follows v85.
     expect(versions.indexOf(86)).toBe(versions.indexOf(85) + 1);
-    expect(Math.max(...versions)).toBe(86);
+    // BACKLOG-4294: v87 follows v86.
+    expect(versions.indexOf(87)).toBe(versions.indexOf(86) + 1);
+    expect(Math.max(...versions)).toBe(87);
   });
 });

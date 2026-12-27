@@ -2384,6 +2384,76 @@ CREATE TABLE IF NOT EXISTS cloud_sync_scope_seen (
   PRIMARY KEY (project_ref, owner_user_id)
 );
 -- BACKLOG-4271 S3-C END
+-- BACKLOG-4294 D1 (migration v87 creates them on existing databases): edits of deals between computers, local side. The
+-- trigger is created in code (cloudSyncDealSql.ts), never here, and only while an account's deals are tracked. Mirror:
+-- CLOUD_SYNC_DEAL_DDL in electron/services/db/cloudSyncDealSql.ts.
+CREATE TABLE IF NOT EXISTS cloud_sync_deal_account (
+  project_ref     TEXT NOT NULL,
+  owner_user_id   TEXT NOT NULL,
+  desktop_seen_at TEXT,
+  announced_at    TEXT,
+  restored_at     TEXT,
+  PRIMARY KEY (project_ref, owner_user_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_deal_cursor (
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  last_seq       INTEGER NOT NULL DEFAULT 0,
+  horizon        INTEGER,
+  full_pull_owed INTEGER NOT NULL DEFAULT 1,
+  full_pull_kind TEXT,
+  updated_at     TEXT,
+  PRIMARY KEY (project_ref, owner_user_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_deal_outbox (
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  entity         TEXT NOT NULL,
+  local_id       TEXT NOT NULL,
+  part           TEXT NOT NULL,
+  transaction_id TEXT,
+  value_json     TEXT,
+  base_rev       INTEGER,
+  edit_seq       INTEGER,
+  edited_at      TEXT NOT NULL,
+  clock_epoch    INTEGER,
+  op_id          TEXT NOT NULL,
+  generation     INTEGER NOT NULL DEFAULT 1,
+  held_locked    INTEGER NOT NULL DEFAULT 0,
+  last_answer    TEXT,
+  PRIMARY KEY (project_ref, owner_user_id, entity, local_id, part)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_deal_state (
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  entity         TEXT NOT NULL,
+  local_id       TEXT NOT NULL,
+  part           TEXT NOT NULL,
+  transaction_id TEXT,
+  cloud_id       TEXT,
+  rev            INTEGER,
+  value_json     TEXT,
+  changed_by     TEXT,
+  flag           TEXT,
+  await_rev      INTEGER,
+  updated_at     TEXT NOT NULL,
+  PRIMARY KEY (project_ref, owner_user_id, entity, local_id, part)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_deal_notices (
+  id             INTEGER PRIMARY KEY,
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  entity         TEXT NOT NULL,
+  local_id       TEXT NOT NULL,
+  part           TEXT,
+  kind           TEXT NOT NULL,
+  transaction_id TEXT,
+  detail_json    TEXT,
+  seq            INTEGER,
+  created_at     TEXT NOT NULL,
+  dismissed_at   TEXT
+);
+-- BACKLOG-4294 D1 END
 -- BACKLOG-4243 END
 
 -- Initialize schema version if not exists.

@@ -30,6 +30,7 @@
  * Its copy of `pending_review_communications` rows is a byte copy for the restore; it reads no review state
  * (reviewStateService remains the only reader of that table).
  */
+import { eraseDealRows } from "./cloudSyncDealSql";
 import type { SqlDb } from "./cloudSyncSqlDb";
 import { REPOINT_MESSAGE_TRANSACTION_SQL } from "./messageDbService";
 
@@ -201,6 +202,7 @@ export function archiveDealBeforeDelete(db: SqlDb, transactionId: string, archiv
   const project = archive && deal ? enabledProject(db, String(deal.user_id)) : null;
   if (!deal || !project) {
     db.prepare(`DELETE FROM ${DEAL_ARCHIVE_TABLE} WHERE transaction_id = ?`).run(transactionId);
+    eraseDealRows(db, transactionId);
     return false;
   }
   const owner = String(deal.user_id);
@@ -558,14 +560,17 @@ export function listOwedDealPurges(db: SqlDb, userId: string): OwedPurge[] {
 }
 
 /**
- * Step 3 of Delete for good, after the server step, one statement:
- * - "done" (purged, not_found, or nothing online): the row goes. Idempotent.
+ * Step 3 of Delete for good, after the server step, one transaction:
+ * - "done" (purged, not_found, or nothing online): the row goes, and what was kept about edits of the deal. Idempotent.
  * - "restored_elsewhere" (not_removed after this computer's confirmed removal): the owed mark is cleared.
  */
 export function settleDealPurge(db: SqlDb, userId: string, transactionId: string, outcome: "done" | "restored_elsewhere"): void {
   if (!hasTable(db, DEAL_ARCHIVE_TABLE)) return;
   if (outcome === "done") {
-    db.prepare(`DELETE FROM ${DEAL_ARCHIVE_TABLE} WHERE transaction_id = ? AND owner_user_id = ? AND purge_owed_at IS NOT NULL`).run(transactionId, userId);
+    db.transaction(() => {
+      const r = db.prepare(`DELETE FROM ${DEAL_ARCHIVE_TABLE} WHERE transaction_id = ? AND owner_user_id = ? AND purge_owed_at IS NOT NULL`).run(transactionId, userId) as { changes?: number | bigint } | undefined;
+      if (Number(r?.changes ?? 0) > 0) eraseDealRows(db, transactionId);
+    })();
     return;
   }
   db.prepare(`UPDATE ${DEAL_ARCHIVE_TABLE} SET purge_owed_at = NULL WHERE transaction_id = ? AND owner_user_id = ?`).run(transactionId, userId);
@@ -585,8 +590,15 @@ export function clearDealPurgeOwed(db: SqlDb, userId: string, transactionId: str
 export function purgeExpiredDealArchive(db: SqlDb, now: Date): number {
   if (!hasTable(db, DEAL_ARCHIVE_TABLE)) return 0;
   const cutoff = new Date(now.getTime() - DEAL_RESTORE_DAYS * DAY_MS).toISOString();
-  const r = db.prepare(`DELETE FROM ${DEAL_ARCHIVE_TABLE} WHERE archived_at <= ?`).run(cutoff) as { changes?: number } | undefined;
-  return Number(r?.changes ?? 0);
+  return db.transaction(() => {
+    const expired = db.prepare(`SELECT transaction_id FROM ${DEAL_ARCHIVE_TABLE} WHERE archived_at <= ?`).all(cutoff) as Array<{ transaction_id: string }>;
+    if (expired.length === 0) return 0;
+    // a row whose deal is on this computer again is an old copy only: the live deal keeps what belongs to it
+    const live = db.prepare("SELECT 1 FROM transactions WHERE id = ?");
+    for (const { transaction_id: id } of expired) if (!live.get(id)) eraseDealRows(db, id);
+    const r = db.prepare(`DELETE FROM ${DEAL_ARCHIVE_TABLE} WHERE archived_at <= ?`).run(cutoff) as { changes?: number } | undefined;
+    return Number(r?.changes ?? 0);
+  })();
 }
 
 /** Turning Keepr Cloud off: that user's rows go, in the caller's transaction. */
