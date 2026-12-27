@@ -3,10 +3,6 @@
 `gen.py` writes `supabase/migrations/20270110100000_backlog_4305_disconnect_org_ai_apps.sql` and every `.sql` file here, from `migration.py` (the migration's texts), `harness.py` (rolled-back
 calls, mutations), `side_reds.py` (what else a mutation turns red, and why) and `race.py` (two sessions). Do not hand-edit them.
 
-**Nothing here has run on the hosted test database.** Everything has run on a local PostgreSQL 18 replayed from the migrations through
-20270109100000, with stubs for the tables and helpers no migration creates: all 41 calls (the 96 mutations red on the checks that name them, the clean unit
-green in every call and 12 times in a row) and both two-session sittings. The hosted database runs PostgreSQL 17.
-
 ## What it adds
 
 | Object | |
@@ -250,7 +246,7 @@ For the before-note, in plain words:
 - **`mcp_call_log` is fully locked while a unit runs** (ACCESS EXCLUSIVE, for the CHECK), until the unit is undone. Every AI app call on that database writes there, so **every AI app call waits for
   the unit**; so does anything that reads the log.
 - **Writes to `organizations` wait too** (SHARE ROW EXCLUSIVE, for a foreign key): creating or changing a brokerage. Reading goes on.
-- Between two units of a file both are free for a moment. A unit took about 0.06 s (a mutation) to 0.13 s (the clean unit) on the local database; the hosted one is not measured. **h7 is the long
+- Between two units of a file both are free for a moment. A unit took about 0.06 s (a mutation) to 0.13 s (the clean unit) on the local database. **h7 is the long
   one: two units of about 5.3 and 7.9 s**, because they sleep on purpose. L1 took 0.5 s, of it only the part after its fixture under the locks.
 - **Held to the end of the whole call:** the one `mcp_settings` row (changing the AI apps settings waits; reading does not), the `mcp_rate_counters` row of app registrations (another registration
   waits), and the invented rows in the account and member tables, which nobody else sees.
@@ -416,3 +412,6 @@ teardown, state read, and the sitting again in another hour.
 
 `rollback-20270110100000.sql` removes everything, but only while the action was never used: afterwards the event and log rows are the record of it. To stop the action then:
 `REVOKE EXECUTE ON FUNCTION public.disconnect_org_ai_apps(uuid) FROM authenticated;`
+
+**After 20270111100000 (BACKLOG-4306)** a membership that is deleted or deactivated ends that person's AI app connections. The files here change memberships and connections: do not send them on a
+database that has that version without a new look at each.

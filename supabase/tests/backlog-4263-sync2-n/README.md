@@ -104,3 +104,6 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` (through
 | `harness-n-structure.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `apply-20261123150000.sql` | commits | the migration text, then its ledger row |
 | `rollback-20261123150000.sql` | commits | on its own, to roll the migration back |
+
+**After 20270111100000 (BACKLOG-4306)** a membership that is deleted or deactivated ends that person's AI app connections. The files here change memberships and connections: do not send them on a
+database that has that version without a new look at each.
