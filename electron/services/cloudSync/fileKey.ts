@@ -10,6 +10,7 @@
  * Vectors: __tests__/fixtures/syncIdentityVectors.json. Main process only. No caller yet (D7a).
  */
 import { sha256Hex } from "./jcs";
+import { SyncIdentityError } from "./syncIdentityError";
 
 export interface MessageFile {
   attachmentId: string;
@@ -21,10 +22,10 @@ export interface MessageFile {
 
 function keyBase(f: MessageFile): { prefix: "f0:" | "f1:"; base: string } {
   if (f.sha256 !== null) {
-    if (!/^[0-9a-f]{64}$/.test(f.sha256)) throw new RangeError("fileKeysOf: sha256 is not 64 lower-case hex digits");
+    if (!/^[0-9a-f]{64}$/.test(f.sha256)) throw new SyncIdentityError("file_sha256_invalid");
     return { prefix: "f1:", base: `${f.sha256}|${f.fileName}` };
   }
-  if (f.size !== null && (!Number.isSafeInteger(f.size) || f.size < 0)) throw new RangeError("fileKeysOf: size is not a whole number");
+  if (f.size !== null && (!Number.isSafeInteger(f.size) || f.size < 0)) throw new SyncIdentityError("file_size_invalid");
   return { prefix: "f0:", base: `none|${f.fileName}|${f.size ?? ""}` };
 }
 
@@ -33,7 +34,7 @@ export function fileKeysOf(files: readonly MessageFile[]): Map<string, string> {
   const out = new Map<string, string>();
   const counts = new Map<string, number>();
   for (const f of files) {
-    if (out.has(f.attachmentId)) throw new RangeError("fileKeysOf: the same attachment twice");
+    if (out.has(f.attachmentId)) throw new SyncIdentityError("attachment_repeated");
     const { prefix, base } = keyBase(f);
     const n = (counts.get(base) ?? 0) + 1;
     counts.set(base, n);

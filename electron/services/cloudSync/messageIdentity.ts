@@ -1,9 +1,10 @@
 /**
  * Keepr Cloud: by what the same email or text is recognised on every computer — BACKLOG-4294 (wire contract part 7
- * section 2, amendment 1 E7).
+ * section 2, amendment 1 E7, amendment 2).
  *
  * An identity is `<kind>:` + lower-case hex SHA-256 of the UTF-8 bytes of a value:
- *   mid  the Message-ID header: outer spaces off, one pair of outer angle brackets off, case kept (emails)
+ *   mid  the Message-ID header: space, tab, CR and LF at its two ends off, then one pair of outer
+ *        angle brackets off, case kept (emails)
  *   pid  the provider's message id as stored (emails, also old ones kept in the table `messages`)
  *   xid  messages.external_id, whole (texts)
  * The computer that read the message makes them; the server only stores and compares.
@@ -11,6 +12,7 @@
  */
 import { compareBytes } from "./digests";
 import { sha256Hex } from "./jcs";
+import { SyncIdentityError } from "./syncIdentityError";
 
 /** A row carries at most this many; the rest stays in the local union. */
 export const MAX_IDENTITIES_SENT = 8;
@@ -37,9 +39,15 @@ export interface StoredIdentity {
   firstSeen: number;
 }
 
-/** Spaces are U+0020 only: `trim()` would also take tabs, line breaks and no-break spaces. */
+/** The folding white space of a mail header. `trim()` would also take, for example, a no-break space, which is content. */
+const FOLDING_WHITE_SPACE = " \t\r\n";
+
 function normaliseHeader(header: string): string {
-  const s = header.replace(/^ +/, "").replace(/ +$/, "");
+  let from = 0;
+  let to = header.length;
+  while (from < to && FOLDING_WHITE_SPACE.includes(header[from])) from++;
+  while (to > from && FOLDING_WHITE_SPACE.includes(header[to - 1])) to--;
+  const s = header.slice(from, to);
   return s.length >= 2 && s.startsWith("<") && s.endsWith(">") ? s.slice(1, -1) : s;
 }
 
@@ -64,7 +72,7 @@ export function addToUnion(
   origin: IdentityOrigin,
   nextNumber: number,
 ): StoredIdentity[] {
-  if (!Number.isSafeInteger(nextNumber) || nextNumber < 0) throw new RangeError("addToUnion: nextNumber is not a whole number");
+  if (!Number.isSafeInteger(nextNumber) || nextNumber < 0) throw new SyncIdentityError("number_invalid");
   const foundSet = new Set(found);
   const known = new Set(stored.map((e) => e.identity));
   const out = stored.map((e) => (origin === "own" && foundSet.has(e.identity) ? { ...e, origin } : { ...e }));

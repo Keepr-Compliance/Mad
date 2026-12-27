@@ -7,6 +7,7 @@
  * Vectors: __tests__/fixtures/syncIdentityVectors.json. Main process only. No caller yet (D7a).
  */
 import { sha256Hex } from "./jcs";
+import { SyncIdentityError } from "./syncIdentityError";
 
 export interface IdDigest {
   /** How many DIFFERENT ids. */
@@ -24,11 +25,11 @@ function lowerAscii(s: string): string {
   return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
-/** Throws on an id that is empty or holds a line feed: joined, it could not be told from another list. */
+/** Throws SyncIdentityError on an id that is empty or holds a line feed: joined, it could not be told from another list. */
 export function digestOf(ids: readonly string[]): IdDigest {
   const unique = new Set<string>();
   for (const id of ids) {
-    if (id.length === 0 || id.includes("\n")) throw new RangeError("digestOf: an id is empty or holds a line feed");
+    if (id.length === 0 || id.includes("\n")) throw new SyncIdentityError("digest_id_invalid");
     unique.add(lowerAscii(id));
   }
   const sorted = [...unique].sort(compareBytes);

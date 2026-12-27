@@ -5,6 +5,7 @@
  */
 import { conversationKeyOf, needsNewGeneration, neutralThreadIdOf, SHARED_THREAD_PREFIX, type ConversationSource } from "../conversationKey";
 import { RCS_THREAD_PREFIX } from "../../rcsImportStore";
+import { SyncIdentityError, type SyncIdentityErrorCode } from "../syncIdentityError";
 import vectors from "./fixtures/syncIdentityVectors.json";
 
 const BASE: ConversationSource = { kind: "text", installId: "install-a", threadId: "macos-chat-57", generation: 0 };
@@ -32,11 +33,27 @@ describe("conversationKeyOf", () => {
     expect(SHARED_THREAD_PREFIX).toBe(RCS_THREAD_PREFIX);
   });
 
-  it("refuses a conversation that already has a key, no install id, and a broken generation", () => {
-    const key = conversationKeyOf(BASE) as string;
-    expect(() => conversationKeyOf({ ...BASE, threadId: neutralThreadIdOf(key, "macos-chat-57") })).toThrow(RangeError);
-    expect(() => conversationKeyOf({ ...BASE, installId: "" })).toThrow(RangeError);
-    for (const generation of [-1, 0.5, Number.NaN, 2 ** 60]) expect(() => conversationKeyOf({ ...BASE, generation })).toThrow(RangeError);
+  it.each(vectors.conversation_key_refused.map((v) => [v.name, v] as const))("refused vector: %s", (_name, v) => {
+    const { install_id: installId, thread_id: threadId, generation } = v.input;
+    expect(() => conversationKeyOf({ kind: "text", installId, threadId, generation })).toThrow(new SyncIdentityError(v.error as SyncIdentityErrorCode));
+  });
+
+  it("round trip: a downloaded conversation has its key on every computer and in every generation", () => {
+    for (const threadId of ["macos-chat-57", "ios-chat-57", "gmweb-chat-9f8e", "gmweb2-9f8e", " a|b"]) {
+      const key = conversationKeyOf({ ...BASE, threadId }) as string;
+      const local = neutralThreadIdOf(key, threadId);
+      for (const installId of ["install-a", "install-b", ""]) {
+        for (const generation of [0, 1, -1]) expect(conversationKeyOf({ kind: "text", installId, threadId: local, generation })).toBe(key);
+      }
+      expect(neutralThreadIdOf(key, local)).toBe(local);
+    }
+  });
+
+  it("refuses no install id and a broken generation", () => {
+    expect(() => conversationKeyOf({ ...BASE, installId: "" })).toThrow(new SyncIdentityError("install_id_missing"));
+    for (const generation of [-1, 0.5, Number.NaN, 2 ** 60]) {
+      expect(() => conversationKeyOf({ ...BASE, generation })).toThrow(new SyncIdentityError("generation_invalid"));
+    }
   });
 });
 
@@ -62,5 +79,16 @@ describe("needsNewGeneration", () => {
     const raised = conversationKeyOf({ ...BASE, generation: 1 }) as string;
     expect(needsNewGeneration(old, [raised])).toBe(true);
     expect(needsNewGeneration(raised, [raised])).toBe(false);
+  });
+
+  it("after raising it stays yes until a message carries the raised key, so the caller must not ask before", () => {
+    const [old, raised] = [0, 1].map((generation) => conversationKeyOf({ ...BASE, generation }) as string);
+    expect(needsNewGeneration(raised, [old, old])).toBe(true);
+    expect(needsNewGeneration(raised, [old, old, raised])).toBe(false);
+  });
+
+  it("limit: while old messages of the thread still carry the remembered key the answer is no", () => {
+    const [old, other] = ["macos-chat-57", "macos-chat-58"].map((threadId) => conversationKeyOf({ ...BASE, threadId }) as string);
+    expect(needsNewGeneration(old, [old, other])).toBe(false);
   });
 });

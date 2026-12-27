@@ -13,6 +13,7 @@ import {
   type IdentityOrigin,
   type StoredIdentity,
 } from "../messageIdentity";
+import { SyncIdentityError } from "../syncIdentityError";
 import vectors from "./fixtures/syncIdentityVectors.json";
 
 const pid = (id: string) => identitiesOf({ kind: "email", externalId: id, messageIdHeader: null })[0];
@@ -53,6 +54,16 @@ describe("identitiesOf", () => {
     const same = ["<Ab-1@mail.example>", "Ab-1@mail.example", " <Ab-1@mail.example>  "];
     expect(new Set(same.map(mid)).size).toBe(1);
     expect(mid("<ab-1@mail.example>")).not.toBe(mid(same[0]));
+  });
+
+  it("each of space, tab, CR and LF goes at the ends and stays inside", () => {
+    const clean = mid("<Ab-1@mail.example>");
+    for (const c of [" ", "\t", "\r", "\n"]) {
+      expect([mid(`${c}<Ab-1@mail.example>`), mid(`<Ab-1@mail.example>${c}${c}`), mid(`${c}Ab-1@mail.example${c}`)]).toEqual([clean, clean, clean]);
+      expect(mid(`<Ab-1${c}@mail.example>`)).not.toBe(clean);
+      expect(mid(`<${c}Ab-1@mail.example>`)).not.toBe(clean);
+    }
+    for (const c of ["\v", "\f", "\u00a0", "\ufeff", "\u2003"]) expect(mid(`${c}<Ab-1@mail.example>`)).not.toBe(clean);
   });
 
   it("a very long id is hashed whole", () => {
@@ -98,7 +109,7 @@ describe("addToUnion", () => {
   });
 
   it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("refuses the number %p", (n) => {
-    expect(() => addToUnion([], [pid("a")], "own", n)).toThrow(RangeError);
+    expect(() => addToUnion([], [pid("a")], "own", n)).toThrow(new SyncIdentityError("number_invalid"));
   });
 });
 

@@ -5,6 +5,7 @@
  */
 import { fileKeysOf, type MessageFile } from "../fileKey";
 import { buildRow } from "../files";
+import { SyncIdentityError } from "../syncIdentityError";
 import vectors from "./fixtures/syncIdentityVectors.json";
 
 const A = "a".repeat(64);
@@ -45,8 +46,8 @@ describe("fileKeysOf", () => {
 
   it("refuses what no row can hold", () => {
     const f: MessageFile = { attachmentId: "att-1", sha256: null, fileName: "a.jpg", size: 5 };
-    for (const sha256 of ["", "a", "A".repeat(64), `${A}\n`]) expect(() => fileKeysOf([{ ...f, sha256 }])).toThrow(RangeError);
-    for (const size of [-1, 1.5, Number.NaN]) expect(() => fileKeysOf([{ ...f, size }])).toThrow(RangeError);
-    expect(() => fileKeysOf([f, f])).toThrow(RangeError);
+    for (const sha256 of ["", "a", "A".repeat(64), `${A}\n`]) expect(() => fileKeysOf([{ ...f, sha256 }])).toThrow(new SyncIdentityError("file_sha256_invalid"));
+    for (const size of [-1, 1.5, Number.NaN]) expect(() => fileKeysOf([{ ...f, size }])).toThrow(new SyncIdentityError("file_size_invalid"));
+    expect(() => fileKeysOf([f, f])).toThrow(new SyncIdentityError("attachment_repeated"));
   });
 });
