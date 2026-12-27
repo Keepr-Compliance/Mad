@@ -225,6 +225,8 @@ export const AI_APPS = {
   allDevicesNote: 'This does not disconnect AI apps.',
   // BACKLOG-4297: shown first when the person's brokerage has turned AI app connections off
   brokerageOff: PENDING_WORDING.ai_conn_desktop_off.text,
+  // BACKLOG-4297: shown first when the brokerage lets AI apps read but not change anything (and connections are not off)
+  brokerageReadOnly: PENDING_WORDING.changes_apps_read_only.text,
   // BACKLOG-4263: shown above the list when at least one connection is listed
   disconnectHere: 'Disconnecting in the AI app does not disconnect it here. To disconnect here, use Disconnect on this page.',
 } as const;

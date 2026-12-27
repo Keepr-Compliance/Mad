@@ -286,6 +286,16 @@ export const PENDING_WORDING: {
   readonly disc_email_member_again: PendingText;
   readonly disc_email_member_again_off: PendingText;
   readonly disc_email_member_questions: PendingText;
+  // BACKLOG-4297: the second brokerage switch, whether AI apps can make changes
+  readonly changes_email_subject_off: PendingText;
+  readonly changes_email_subject_on: PendingText;
+  readonly changes_email_off: PendingText;
+  readonly changes_email_on: PendingText;
+  readonly changes_email_off_no_name: PendingText;
+  readonly changes_email_on_no_name: PendingText;
+  readonly changes_email_off_means: PendingText;
+  readonly changes_email_on_means: PendingText;
+  readonly changes_apps_read_only: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -1727,6 +1737,62 @@ export const PENDING_WORDING: {
     id: 'CONN-X21',
     servedAt: 'lib/email/templates/ai-apps-disconnected.ts; the last line for that person',
     text: 'If you have questions, ask your brokerage admin.',
+    approved: true,
+  },
+  // BACKLOG-4297: the second brokerage switch, whether AI apps can make changes. Approved by the lane under the owner's delegation of wording
+  // on 2026-12-27 (pm_comments ea441295), except CHG-E5 and CHG-E6: written with the code, to be approved.
+  changes_email_subject_off: {
+    id: 'CHG-E1',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the subject, turned off',
+    text: 'AI apps can no longer make changes for your brokerage',
+    approved: true,
+  },
+  changes_email_subject_on: {
+    id: 'CHG-E2',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the subject, turned on',
+    text: 'AI apps can make changes again for your brokerage',
+    approved: true,
+  },
+  changes_email_off: {
+    id: 'CHG-E3',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned off',
+    text: 'On {when}, {name} turned off changes by AI apps for {brokerage}.',
+    approved: true,
+  },
+  changes_email_on: {
+    id: 'CHG-E4',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned on',
+    text: 'On {when}, {name} turned on changes by AI apps for {brokerage}.',
+    approved: true,
+  },
+  changes_email_off_no_name: {
+    id: 'CHG-E5',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned off by a person whose account no longer exists',
+    text: 'On {when}, changes by AI apps were turned off for {brokerage}.',
+    approved: false,
+  },
+  changes_email_on_no_name: {
+    id: 'CHG-E6',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, the first line, turned on by a person whose account no longer exists',
+    text: 'On {when}, changes by AI apps were turned on for {brokerage}.',
+    approved: false,
+  },
+  changes_email_off_means: {
+    id: 'CHG-E7',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, what it means, turned off',
+    text: 'This does not change what AI apps can read. Nobody was disconnected.',
+    approved: true,
+  },
+  changes_email_on_means: {
+    id: 'CHG-E8',
+    servedAt: 'lib/email/templates/ai-connections-switched.ts; the changes switch, what it means, turned on',
+    text: 'While AI app connections are on, apps that people approved for changes can make them again.',
+    approved: true,
+  },
+  changes_apps_read_only: {
+    id: 'CHG-P1',
+    servedAt: 'lib/mcp/account/messages.ts; the AI apps page of the portal, above the list, while the brokerage lets AI apps read only',
+    text: 'Your brokerage allows AI apps to read only.',
     approved: true,
   },
 };

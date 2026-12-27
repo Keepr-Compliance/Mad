@@ -28,6 +28,7 @@ jest.mock('@sentry/nextjs', () => {
 
 import { GET } from '@/app/api/cron/ai-connection-notices/route';
 import {
+  CHANGES_CLAIM_KEYS,
   CHANGER_KEYS,
   CLAIM_KEYS,
   CLAIM_LIMIT,
@@ -48,11 +49,20 @@ type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<{ data: unkno
 let late = 0;
 let missing = 0;
 /** What each fake notice is about, by notice id. */
-let about: Record<string, { enabled: boolean; organization_name: string; changed_by: Record<string, string | null> | null }>;
+let about: Record<string, { enabled: boolean; organization_name: string; changed_by: Record<string, string | null> | null; switch?: 'changes' }>;
 const BY = { email: 'avery@example.test', name: 'Avery Example' };
 const change = (id: string, user: string, enabled: boolean, at = BASE - MIN, by: typeof BY | null = BY) => {
   about[id] = { enabled, organization_name: 'Example realty', changed_by: by };
   return db.add('connect', id, user, at);
+};
+
+/**
+ * The same about the changes switch. Its extra key is transcribed from the reviewed claim text (BACKLOG-4297, pm_comments 523651c8, M3):
+ *   || CASE WHEN a.switch_kind = 'changes' THEN jsonb_build_object('switch', 'changes') ELSE '{}'::jsonb END
+ */
+const changesChange = (id: string, user: string, enabled: boolean, at = BASE - MIN) => {
+  change(id, user, enabled, at);
+  about[id].switch = 'changes';
 };
 
 const run = async () => (await GET(new Request('https://x/api/cron/ai-connection-notices', { headers: { authorization: `Bearer ${SECRET}` } }))).json();
@@ -134,6 +144,22 @@ describe('one e-mail per change and person', () => {
     db.now += 24 * HOUR;
     expect(await run()).toEqual({ claimed: 0, sent: 0, queued: 0, skipped: 0, failed: 0, backstopQueued: 0, changesWithoutNotices: 0 });
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('two switches, one job', () => {
+  it('a batch with both kinds, off and on -> each e-mail is about its own switch', async () => {
+    change(ID.c1, USER_A, false, BASE - 4000);
+    changesChange(ID.c2, USER_A, false, BASE - 3000);
+    changesChange(ID.c3, USER_A, true, BASE - 2000);
+    expect(await run()).toEqual({ claimed: 3, sent: 3, queued: 0, skipped: 0, failed: 0, backstopQueued: 0, changesWithoutNotices: 0 });
+    expect(sends().map((s) => s.subject)).toEqual([
+      'AI app connections were turned off for your brokerage',
+      'AI apps can no longer make changes for your brokerage',
+      'AI apps can make changes again for your brokerage',
+    ]);
+    expect(sends()[1].text).toContain(', Avery Example (avery@example.test) turned off changes by AI apps for Example realty.');
+    expect(mockSentry.events).toEqual([]);
   });
 });
 
@@ -257,7 +283,7 @@ describe('the contract with migration 20270109100000', () => {
     }
   });
 
-  it.each([
+  it.each<[string, unknown, boolean]>([
     ['the shape', SHAPE, true],
     ['no changer', { ...SHAPE, changed_by: null }, true],
     ['a changer without a name or address', { ...SHAPE, changed_by: { email: null, name: null } }, true],
@@ -267,7 +293,15 @@ describe('the contract with migration 20270109100000', () => {
     ['enabled as text', { ...SHAPE, enabled: 'false' }, false],
     ['an unreadable time', { ...SHAPE, changed_at: 'x' }, false],
     ['attempts 0', { ...SHAPE, attempts: 0 }, false],
+    ['the changes switch', { ...SHAPE, switch: 'changes' }, true],
+    ['the changes switch, one more key', { ...SHAPE, switch: 'changes', organization_id: USER_A }, false],
+    ['the changes switch, one key missing', { ...SHAPE, switch: 'changes', enabled: undefined }, false],
+    ...['connections', 'Changes', 'changes ', '', null, true].map((v): [string, unknown, boolean] => [`switch ${JSON.stringify(v)}`, { ...SHAPE, switch: v }, false]),
   ])('claim answer: %s', (_l, row, ok) => expect(parseSwitchClaimAnswer(answer([row])) !== null).toBe(ok));
+
+  it('the keys of a changes notice are the seven of the migration and `switch`', () => {
+    expect(CHANGES_CLAIM_KEYS).toEqual(['attempts', 'changed_at', 'changed_by', 'enabled', 'id', 'organization_name', 'switch', 'user_id']);
+  });
 
   it('the answer around the rows: exactly the three keys the migration writes, counts of 0 or more', () => {
     const end = MIGRATION.indexOf('/*KEYS:answer*/');

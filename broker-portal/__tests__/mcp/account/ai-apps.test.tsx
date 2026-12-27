@@ -14,6 +14,8 @@ const mockAccess = jest.fn();
 const mockReads = jest.fn();
 /** BACKLOG-4297: the page also asks get_my_ai_connections_allowed. */
 const mockAllowed = jest.fn();
+/** BACKLOG-4297: and get_my_ai_changes_allowed. */
+const mockChanges = jest.fn();
 const mockGetUser = jest.fn();
 let mockCookieHeader: string | null = null;
 const mockDisconnect = jest.fn();
@@ -64,13 +66,15 @@ beforeEach(() => {
   mockAccess.mockReset();
   mockReads.mockReset();
   mockAllowed.mockReset();
+  mockChanges.mockReset();
   // before migration 20261123150000 the access function does not exist; the read log is empty
   mockAccess.mockResolvedValue({ data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } });
   mockReads.mockResolvedValue({ data: { ok: true, reads: [], next_cursor: null }, error: null });
   // no database has this function yet
   mockAllowed.mockResolvedValue({ data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } });
+  mockChanges.mockResolvedValue({ data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } });
   mockRpc.mockImplementation((fn: string, args?: unknown) =>
-    fn === 'mcp_list_my_connection_access' ? mockAccess(fn) : fn === 'mcp_list_my_message_reads' ? mockReads(fn, args) : fn === 'get_my_ai_connections_allowed' ? mockAllowed(fn, args) : mockList(fn, ...(args === undefined ? [] : [args])),
+    fn === 'get_my_ai_changes_allowed' ? mockChanges(fn, args) : fn === 'mcp_list_my_connection_access' ? mockAccess(fn) : fn === 'mcp_list_my_message_reads' ? mockReads(fn, args) : fn === 'get_my_ai_connections_allowed' ? mockAllowed(fn, args) : mockList(fn, ...(args === undefined ? [] : [args])),
   );
   mockGetUser.mockReset();
   mockDisconnect.mockReset();
@@ -620,5 +624,113 @@ describe('BACKLOG-4297: the brokerage has turned AI app connections off', () => 
     await renderPage();
     expect(screen.queryByTestId('ai-apps-brokerage-off')).toBeNull();
     expect(hintCount()).toEqual([1, 1, 1]);
+  });
+});
+
+describe('BACKLOG-4297: the brokerage lets AI apps read only', () => {
+  const LINE = 'Your brokerage allows AI apps to read only.';
+  // the two keys: get_my_ai_changes_allowed answers what get_my_ai_connections_allowed does (20270105100000, MY:answer; BACKLOG-4297, pm_comments 5c0777d3, d)
+  const READ_ONLY = { data: { ok: true, allowed: false }, error: null };
+  const ON = { data: { ok: true, allowed: true }, error: null };
+  const MISSING = { data: null, error: { name: 'PostgrestError', code: 'PGRST202', message: 'not found' } };
+  const line = () => screen.queryByTestId('ai-apps-brokerage-read-only');
+  const TODOS = 'Allowed: read your deals and change your todos.';
+  const READ = 'Allowed: read your deals.';
+  /** One app approved for changes, one for reading. */
+  const twoApps = (messages = false) => {
+    mockList.mockResolvedValue(listOk([connectionRow({ scope: 'mcp:todos' }), connectionRow({ id: CONNECTION_ID_2, scope: 'mcp:read' })]));
+    mockAccess.mockResolvedValue({ data: { ok: true, connections: [{ id: CONNECTION_ID, messages }, { id: CONNECTION_ID_2, messages }] }, error: null });
+  };
+  const allowedTexts = () => screen.getAllByTestId('ai-app-allowed').map((e) => e.textContent);
+  const pageWith = async (answer: unknown) => {
+    mockChanges.mockResolvedValue(answer);
+    const { container, unmount } = await renderPage();
+    const html = container.innerHTML;
+    unmount();
+    return html;
+  };
+
+  it('asks once, with no arguments', async () => {
+    twoApps();
+    await renderPage();
+    expect(mockChanges.mock.calls).toEqual([['get_my_ai_changes_allowed', undefined]]);
+  });
+
+  it('says so above the rows; an app approved for changes says read; every Disconnect stays', async () => {
+    twoApps();
+    mockChanges.mockResolvedValue(READ_ONLY);
+    await renderPage();
+    expect(line()).toHaveTextContent(LINE);
+    expect(line()!.compareDocumentPosition(rows()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(allowedTexts()).toEqual([READ, READ]);
+    for (const r of rows()) expect(within(r).getByRole('button', { name: AI_APPS.disconnect })).toBeEnabled();
+    expect(screen.getByRole('button', { name: AI_APPS.disconnectAll })).toBeEnabled();
+  });
+
+  it('with access to emails and texts: the reading form of that text', async () => {
+    twoApps(true);
+    mockChanges.mockResolvedValue(READ_ONLY);
+    await renderPage();
+    expect(allowedTexts()).toEqual([AI_APPS.allowedReadMessages, AI_APPS.allowedReadMessages]);
+  });
+
+  it('on: no line, and each row says what was approved', async () => {
+    twoApps();
+    mockChanges.mockResolvedValue(ON);
+    await renderPage();
+    expect(line()).toBeNull();
+    expect(allowedTexts()).toEqual([TODOS, READ]);
+  });
+
+  it('connections are off too: only the line about that', async () => {
+    twoApps();
+    mockAllowed.mockResolvedValue({ data: { ok: true, allowed: false }, error: null });
+    mockChanges.mockResolvedValue(READ_ONLY);
+    await renderPage();
+    expect(line()).toBeNull();
+    expect(screen.getByTestId('ai-apps-brokerage-off')).toBeInTheDocument();
+  });
+
+  it('no app connected: the line, and how to connect one stays (connecting is allowed)', async () => {
+    mockList.mockResolvedValue(listOk([]));
+    mockChanges.mockResolvedValue(READ_ONLY);
+    await renderPage();
+    expect(line()).toHaveTextContent(LINE);
+    expect(screen.getByText(M_A.empty)).toBeInTheDocument();
+  });
+
+  // [label, the database's answer, the outcome logged; null: nothing is logged]
+  it.each<[string, unknown, string | null]>([
+    ['the function is missing', MISSING, null],
+    ['a transport error', { data: null, error: { name: 'PostgrestError', code: 'XX000', message: 'raw database text' } }, 'changes_transport'],
+    ['not_signed_in', { data: refused('not_signed_in'), error: null }, 'changes_refused'],
+    ['impersonating', { data: refused('impersonating'), error: null }, 'changes_refused'],
+    ['allowed false with ok false', { data: { ok: false, allowed: false }, error: null }, 'changes_transport'],
+    ['allowed false with an extra key', { data: { ok: true, allowed: false, x: 1 }, error: null }, 'changes_transport'],
+    ['allowed null', { data: { ok: true, allowed: null }, error: null }, 'changes_transport'],
+    ['allowed as text', { data: { ok: true, allowed: 'false' }, error: null }, 'changes_transport'],
+    ['no answer', { data: null, error: null }, 'changes_transport'],
+  ])('%s: exactly the page shown when changes are on', async (_l, answer, outcome) => {
+    const logs = captureConsole();
+    try {
+      twoApps();
+      const on = await pageWith(ON);
+      expect(on).toContain(TODOS);
+      expect(await pageWith(answer)).toBe(on);
+      const logged = logs.lines().filter((l) => l.includes('"outcome":"changes_'));
+      expect(logged).toHaveLength(outcome === null ? 0 : 1);
+      for (const l of logged) expect(l).toContain(`"outcome":"${outcome}"`);
+      expect(logs.lines().join('')).not.toContain('raw database text');
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('a call that throws is not read-only', async () => {
+    twoApps();
+    mockChanges.mockRejectedValue(new Error('network'));
+    await renderPage();
+    expect(line()).toBeNull();
+    expect(allowedTexts()).toEqual([TODOS, READ]);
   });
 });
