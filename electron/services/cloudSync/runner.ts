@@ -20,17 +20,17 @@ import type { CallResult, CloudClient } from "./cloudClient";
 import { HASH_VERSION, projectDeal, type DealRow } from "./projection";
 import { hasChildWork, hasMessageWork } from "./children";
 import * as messagesDb from "../db/cloudSyncMessagesDb";
-import { otherComputerActive, parseState, type ServerState } from "./stateReader";
+import type { ServerState } from "./stateReader";
 import type { SessionIdentity, SessionUser } from "./session";
 import type { SqlDb } from "../db/cloudSyncSqlDb";
 import * as store from "../db/cloudSyncDbService";
 import * as todoStore from "../db/cloudSyncTodoDbService";
 import * as archive from "../db/cloudSyncDealArchive";
-import { sendTodos, type TodoSendSummary } from "./todos/sender";
-import { pullTodos, type TodoPullSummary } from "./todos/puller";
-import type { PageCounts } from "../db/cloudSyncTodoPullDb";
+import type { TodoSendSummary } from "./todos/sender";
+import type { TodoPullSummary } from "./todos/puller";
 import { FILE_STEP_STOP_CODES, FILES_RETRY_MS, syncFiles, type FileIo, type FileStepSummary } from "./files";
 import { SAVED_ROW_STATUSES, shortId, StopPass } from "./passCommon";
+import { OPENING_STEPS, PASS_STEPS, PassRun } from "./passSteps";
 import { listOnline, reconcile, reconcileDue, restoredOnlineByOwner, type OnlineRow } from "./reconcileDeals";
 import { reconcileMessages } from "./reconcileMessages";
 import { freshMessagePass, planDealMessages, syncMessages, type MessagePassState } from "./uploadMessages";
@@ -50,11 +50,11 @@ export {
   type OnlineRow,
   type ReconcileSummary,
 } from "./reconcileDeals";
+export { DEALS_PER_PASS } from "./passSteps";
 export { MESSAGE_BYTES_PER_PASS, MESSAGE_CALLS_PER_PASS, MESSAGE_ROWS_PER_PASS } from "./uploadMessages";
 
 /** SQLSTATE class 23 (integrity constraint violation). */
 export const INTEGRITY_SQLSTATE = /^23[0-9A-Z]{3}$/;
-export const DEALS_PER_PASS = 200;
 
 export type PassOutcome =
   | "done"
@@ -203,12 +203,12 @@ export class CloudSyncRunner {
   /** BACKLOG-4263 PR-4b: the user the running pass is pinned to (for the install_removed stop). */
   private passUser: string | null = null;
   /** BACKLOG-4263 PR-4b (D2): users whose install_removed stop was checked online this launch (once each). */
-  private readonly installStatusChecked = new Set<string>();
+  readonly installStatusChecked = new Set<string>();
   /**
    * BACKLOG-4263 P2: whether the last state answer carried `switches` (a server with migration 20261123100000);
    * null before any state read this launch. Decides whether a turn-off sends this computer's install id.
    */
-  private serverHasOneComputer: boolean | null = null;
+  serverHasOneComputer: boolean | null = null;
   /** BACKLOG-4263 P5: this pass's email and text sending state. */
   msgPass: MessagePassState = freshMessagePass(false);
   /**
@@ -449,7 +449,7 @@ export class CloudSyncRunner {
    * - purged / not_found: the row goes; not_removed after a confirmed removal: restored elsewhere, the mark is
    *   cleared; anything else: kept.
    */
-  private async finishOwedPurges(db: SqlDb, pinned: SessionUser, installId: string, only?: string): Promise<Map<string, DealPurgeStatus>> {
+  async finishOwedPurges(db: SqlDb, pinned: SessionUser, installId: string, only?: string): Promise<Map<string, DealPurgeStatus>> {
     const out = new Map<string, DealPurgeStatus>();
     const online: { rows?: Map<string, OnlineRow> | null } = {};
     for (const owed of archive.listOwedDealPurges(db, pinned.userId)) {
@@ -540,166 +540,19 @@ export class CloudSyncRunner {
   }
 
   private async passOnce(): Promise<PassSummary> {
-    const { deps } = this;
-    const db = deps.db();
-    const blocked = deps.blockedReason();
-    if (blocked) return this.finish({ outcome: "blocked", done: 0, failed: 0 });
-    if (store.otherProjectInUse(db, deps.projectRef)) return this.finish({ outcome: "other_project", done: 0, failed: 0 });
-
-    const session = await deps.identity.current();
-    if (!session) return this.finish({ outcome: "signed_out", done: 0, failed: 0 });
-    if (deps.getAuthUserId() !== session.userId) return this.finish({ outcome: "identity_mismatch", done: 0, failed: 0 });
-
-    const settings = store.getSettings(db, deps.projectRef, session.userId);
-    const owed = !!settings?.turn_off_owed_at;
-    if (!owed && (!settings || settings.enabled !== 1)) {
-      return this.finish({ outcome: "idle", done: 0, failed: 0 });
+    const run = new PassRun(this.deps.db());
+    for (const step of OPENING_STEPS) {
+      // A step that waits for nothing goes straight on to the next one.
+      const ending = step.call(this, run);
+      const ended = ending instanceof Promise ? await ending : ending;
+      if (ended) return ended;
     }
-    if (!deps.isOnline()) return this.finish({ outcome: "offline", done: 0, failed: 0 });
-
-    const installId = deps.installId();
-    // The install step may have reset this computer (N1): re-read.
-    const fresh = store.getSettings(db, deps.projectRef, session.userId);
-    if (!fresh || (fresh.enabled !== 1 && !fresh.turn_off_owed_at)) {
-      return this.finish({ outcome: "needs_confirmation", done: 0, failed: 0 });
-    }
-
-    // BACKLOG-4263 PR-4b (R8, D2): a user stopped by install_removed makes no server call, except one
-    // read-only status check per launch (the copy may have been restored elsewhere).
-    if (todoStore.installRemovedAt(db, deps.projectRef, session.userId)) {
-      if (this.installStatusChecked.has(session.userId)) return this.finish({ outcome: "install_removed", done: 0, failed: 0 });
-      const st = await deps.client.installStatus(session.userId, installId);
-      // Spent only on an answer: a failed call (offline, timeout) is tried again on the next pass.
-      if (st.kind === "ok") this.installStatusChecked.add(session.userId);
-      if (!(st.kind === "ok" && st.body.removed === false)) return this.finish({ outcome: "install_removed", done: 0, failed: 0 });
-      todoStore.clearInstallRemoved(db, deps.projectRef, session.userId);
-    }
-
-    const read = parseState(await deps.client.getState());
-    if (read.kind !== "state") return this.finish({ outcome: "unknown_state", done: 0, failed: 0 });
-    const state = read.state;
-    if (state.userId !== session.userId) return this.finish({ outcome: "identity_mismatch", done: 0, failed: 0, state });
-
-    const pinned: SessionUser = { userId: session.userId, epoch: session.epoch };
-    this.serverHasOneComputer = state.switches !== null;
-
-    // BACKLOG-4263 P2 (plan §13.1): a move whose local transaction did not run (a crash after the claim, or the
-    // claim's answer was lost). This computer is active now: run it. Anything else: the claim did not land.
-    this.healMovePending(db, pinned.userId, state.activeInstallId === installId);
-
-    // BACKLOG-4263 P2 (plan §2.5): another computer is active. Checked BEFORE the owed turn-off, which would
-    // otherwise delete the active computer's online copy, and before any write or local preparation.
-    // Only while licensed, mirroring the server's turn-off check (migration 20261123100000 marker SET:active:licence):
-    // without a licence every writer refuses not_entitled anyway, and the turn-off must go through from any computer
-    // (plan §12.3) — the pass falls to the licence branch (paused, no write) or settles the owed turn-off.
-    const otherActive = otherComputerActive(state, installId) && state.licensed;
-
-    // A turn-off made offline is still owed (plan §8.8).
-    if (fresh.turn_off_owed_at) {
-      if (otherActive) return this.finishTurnOffDropped(pinned.userId, state);
-      this.guard(pinned);
-      const res = await this.settleOwedTurnOff(pinned.userId);
-      if (res.kind === "refused" && res.code === "wrong_account") return this.wrongAccount(state);
-      // The server's own check (a move committed after the state read): the newer choice wins here too.
-      if (res.kind === "refused" && res.code === "computer_not_active") return this.finishTurnOffDropped(pinned.userId, state);
-      return this.finish({ outcome: "not_enabled", done: 0, failed: 0, state });
-    }
-
-    if (otherActive) return this.finish({ outcome: "other_computer", done: 0, failed: 0, state });
-
-    switch (state.reasonClass) {
-      case "entitled":
-        break;
-      case "not_enabled":
-        // Turned off for the account elsewhere: local off, this user's state and marks cleared.
-        this.applyTurnedOffElsewhere(db, pinned.userId);
-        return this.finish({ outcome: "not_enabled", done: 0, failed: 0, state });
-      default:
-        // notice_outdated, a licence reason, or an unknown reason: paused. Nothing cleared.
-        return this.finish({ outcome: "paused", done: 0, failed: 0, state });
-    }
-    if (!fresh.local_confirmed_at) return this.finish({ outcome: "needs_confirmation", done: 0, failed: 0, state });
-
-    // BACKLOG-4263 P2 (plan §2.5): no computer is active yet on a server with the rule: claim before any write
-    // (the server refuses every write until one is active). Any answer but ok ends the pass with no write.
-    if (state.switches !== null && state.activeInstallId === null) {
-      try {
-        this.guard(pinned);
-      } catch (error) {
-        if (error instanceof StopPass) return this.finish({ outcome: error.outcome, done: 0, failed: 0, state });
-        throw error;
-      }
-      const claim = await deps.client.claimInstall(pinned.userId, installId, false);
-      if (claim.kind === "refused" && claim.code === "wrong_account") return this.wrongAccount(state);
-      if (claim.kind === "refused" && claim.code === "computer_not_active") return this.finish({ outcome: "other_computer", done: 0, failed: 0, state });
-      if (claim.kind === "refused" && (claim.code === "not_entitled" || claim.code === "not_authorized")) {
-        return this.finish({ outcome: "paused", done: 0, failed: 0, state });
-      }
-      if (claim.kind !== "ok") return this.finish({ outcome: "unknown_state", done: 0, failed: 0, state });
-    }
-
-    store.preparePass(db, deps.projectRef, pinned.userId, state.acceptedAt, this.log, this.now());
-    // BACKLOG-4263 P5 (plan §11.6, §12.2): the last-seen messages_upload value; off → on marks every eligible deal once.
-    const uploadOn = state.switches?.messagesUpload === true;
-    if (state.switches) messagesDb.applyMessagesUploadSwitch(db, deps.projectRef, pinned.userId, uploadOn, this.now());
-    this.msgPass = freshMessagePass(uploadOn);
-
-    let done = 0;
-    let failed = 0;
-    let todoSummary: TodoSendSummary | undefined;
-    let pullSummary: TodoPullSummary | undefined;
-    let afterPull: TodoSendSummary | undefined;
-    let filesSummary: FileStepSummary | undefined;
+    const { db, state, pinned } = run;
     this.passUser = pinned.userId;
     try {
-      if (this.reconcileDue(db, pinned.userId)) await this.reconcile(db, pinned, installId);
-      // BACKLOG-4263 P5: the email and text reconcile, its own step with its own due marker (C-5h, delta MF-1).
-      await this.reconcileMessages(db, pinned, installId);
-      const due = store.selectDueDirty(db, pinned.userId, this.now(), DEALS_PER_PASS);
-      for (const row of due) {
-        this.guard(pinned);
-        const r = await this.processDeal(db, pinned, installId, row);
-        if (r === "done") done++;
-        else if (r === "failed") failed++;
-      }
-      // BACKLOG-4263 P5 (plan DM-1): a deal upload in this pass that un-removed a deal online made the email and text
-      // reconcile due; it runs now (a no-op when not due), so its marks are in place for the next pass.
-      await this.reconcileMessages(db, pinned, installId);
-      // BACKLOG-4263 PR-4c (Q8): Delete for good still owed, after the deals (their removals went first).
-      await this.finishOwedPurges(db, pinned, installId);
-      // BACKLOG-4263 PR-4a: todo changes, after the deals (an op names its deal by cloud id).
-      const todoDeps = {
-        db,
-        client: deps.client,
-        projectRef: deps.projectRef,
-        userId: pinned.userId,
-        installId,
-        now: () => this.now(),
-        guard: () => this.guard(pinned),
-        stopOn: (res: CallResult) => this.stopOn(res),
-        log: this.log,
-        auditRestore: deps.auditRestore,
-        // BACKLOG-4273 (C1): each pull page's deals as soon as its transaction committed.
-        onPage: (c: PageCounts) => this.collectTodoActivity(c.deals, c.localWrites, 0),
-        // BACKLOG-4273: each confirmed answer's deal, as it is applied (a later call may stop the pass).
-        onDeal: (tx: string) => this.collectTodoActivity([tx], 0, 0),
-      };
-      todoSummary = await sendTodos(todoDeps);
-      this.collectTodoActivity(todoSummary.deals, 0, todoSummary.confirmed);
-      if (todoSummary.confirmed > 0) this.sentThisPass++;
-      // BACKLOG-4263 PR-4b: push, then pull (plan W26). After a full pull its last page scanned (cloudSyncTodoPullDb):
-      // what the scan queued goes in this same pass.
-      if (todoSummary.outcome === "done" || todoSummary.outcome === "idle") {
-        pullSummary = await pullTodos(todoDeps);
-        if (pullSummary.scanned > 0 || pullSummary.held > 0) {
-          afterPull = await sendTodos(todoDeps);
-          this.collectTodoActivity(afterPull.deals, 0, afterPull.confirmed);
-          if (afterPull.confirmed > 0) this.sentThisPass++;
-        }
-      }
-      // BACKLOG-4275 PR-5: the attachments of the emails and texts the server holds, last in the pass.
-      filesSummary = await this.syncAttachments(db, pinned, installId, state);
+      for (const step of PASS_STEPS) await step.call(this, run);
     } catch (error) {
+      const { done, failed, todoSummary, pullSummary } = run;
       if (error instanceof StopPass) {
         if (error.outcome === "wrong_account") return this.wrongAccount(state, done, failed);
         return this.finish({ outcome: error.outcome, done, failed, state, todos: todoSummary, pull: pullSummary });
@@ -708,6 +561,7 @@ export class CloudSyncRunner {
     } finally {
       this.passUser = null;
     }
+    const { done, failed, todoSummary, pullSummary, afterPull, filesSummary } = run;
     return this.finish({
       outcome: "done",
       done,
@@ -727,7 +581,7 @@ export class CloudSyncRunner {
    * and no gate refusal is being waited out. A gate refusal (feature_off, files_off, too_many_pending) starts a
    * FILES_RETRY_MS wait; it does not set budgetExhausted (the watcher does not ask for another pass for it).
    */
-  private async syncAttachments(db: SqlDb, pinned: SessionUser, installId: string, state: ServerState): Promise<FileStepSummary | undefined> {
+  async syncAttachments(db: SqlDb, pinned: SessionUser, installId: string, state: ServerState): Promise<FileStepSummary | undefined> {
     const io = this.deps.files;
     if (!io || !this.msgPass.uploadOn || this.msgPass.featureOff) return undefined;
     if (this.now().getTime() < this.filesRetryAfter) return undefined;
@@ -770,7 +624,7 @@ export class CloudSyncRunner {
     }
   }
 
-  private wrongAccount(state: ServerState, done = 0, failed = 0): PassSummary {
+  wrongAccount(state: ServerState, done = 0, failed = 0): PassSummary {
     this.deps.identity.invalidate();
     this.log.warn("[CloudSync] Pass stopped: account changed", {});
     this.deps.reportFailure?.("wrong_account");
@@ -791,7 +645,7 @@ export class CloudSyncRunner {
   }
 
   /** BACKLOG-4263 P2 (plan §13.1): settles a move marker left by a crash or a lost claim answer, if there is one. */
-  private healMovePending(db: SqlDb, userId: string, activeHere: boolean): void {
+  healMovePending(db: SqlDb, userId: string, activeHere: boolean): void {
     const pendingMove = store.movePending(db, this.deps.projectRef, userId);
     if (pendingMove) store.settleMovePending(db, this.deps.projectRef, userId, activeHere, this.now(), pendingMove.reclaim);
   }
@@ -801,7 +655,7 @@ export class CloudSyncRunner {
    * server. The newer choice (the move) wins: the owed turn-off is dropped here, nothing online is deleted, and
    * this computer stays off.
    */
-  private finishTurnOffDropped(userId: string, state: ServerState): PassSummary {
+  finishTurnOffDropped(userId: string, state: ServerState): PassSummary {
     store.dropOwedTurnOff(this.deps.db(), this.deps.projectRef, userId);
     this.turnOffDropped.add(userId);
     this.log.warn("[CloudSync] Turn-off dropped: another computer is active", {});
@@ -809,7 +663,7 @@ export class CloudSyncRunner {
   }
 
   /** Turned off for the account on another computer: off here, this user's state and marks cleared. */
-  private applyTurnedOffElsewhere(db: SqlDb, userId: string): void {
+  applyTurnedOffElsewhere(db: SqlDb, userId: string): void {
     store.disableForUser(db, this.deps.projectRef, userId, false, this.now());
   }
 
@@ -821,7 +675,7 @@ export class CloudSyncRunner {
   }
 
   /** BACKLOG-4273: a committed pull page's or a send's local changes, into this runPass's collector. */
-  private collectTodoActivity(deals: readonly string[], localWrites: number, confirmed: number): void {
+  collectTodoActivity(deals: readonly string[], localWrites: number, confirmed: number): void {
     const a = this.activity;
     if (!a) return;
     for (const d of deals) a.deals.add(d);
@@ -838,7 +692,7 @@ export class CloudSyncRunner {
     }
   }
 
-  private finish(summary: PassSummary): PassSummary {
+  finish(summary: PassSummary): PassSummary {
     this.lastSummary = summary;
     if (summary.state?.userId && passSucceeded(summary)) this.succeededAt.set(summary.state.userId, this.now().toISOString());
     // "Last saved" moves only when the server accepted a write in this pass.
@@ -920,7 +774,7 @@ export class CloudSyncRunner {
     store.recordChildrenSaved(...a);
   }
 
-  private async processDeal(db: SqlDb, pinned: SessionUser, installId: string, row: store.DirtyRow): Promise<DealResult> {
+  async processDeal(db: SqlDb, pinned: SessionUser, installId: string, row: store.DirtyRow): Promise<DealResult> {
     const { projectRef } = this.deps;
     const deal = store.readDealRow(db, row.transaction_id);
     const state = store.getDealState(db, projectRef, pinned.userId, row.transaction_id);
