@@ -245,12 +245,10 @@ describe(`Keepr Cloud, the state for desktop apps [${DRIVER}]`, () => {
     });
   });
 
-  it("the key: every row of deals, people, emails and files of a pass whose state had desktop, whatever the switches say; the number stays", async () => {
+  it("the key: every row of deals, emails and files, and no row of people, of a pass whose state had desktop, whatever the switches say; the number stays", async () => {
     const r = rig(6);
     r.desktop.dealEdits = false;
     r.desktop.messageIdentity = false;
-    // a server that would take the number back for one row without the key
-    r.desktop.protocolRequired = PROTOCOL;
     r.server.messagesUpload = true;
     const disk = new FakeDisk(new FakeFiles(r.server));
     r.e = makeEngine(r.db, { server: r.server, files: disk });
@@ -263,9 +261,9 @@ describe(`Keepr Cloud, the state for desktop apps [${DRIVER}]`, () => {
     disk.files.set("/fake/a.bin", bytes);
     expect((await startAndPass(r.e))?.outcome).toBe("done");
     expect((r.server.callsTo("cloud_upsert_deal")[0].args.p_deal as Row).protocol).toBe(PROTOCOL);
-    for (const fn of ["cloud_upsert_parties", "cloud_upsert_messages", "cloud_upsert_files"]) {
+    for (const [fn, keyed] of [["cloud_upsert_parties", false], ["cloud_upsert_messages", true], ["cloud_upsert_files", true]] as const) {
       const rows = r.server.callsTo(fn).flatMap((c) => c.args.p_rows as Row[]);
-      expect([fn, rows.length > 0, rows.every((x) => x.protocol === PROTOCOL)]).toEqual([fn, true, true]);
+      expect([fn, rows.length > 0, rows.every((x) => (keyed ? x.protocol === PROTOCOL : !("protocol" in x)))]).toEqual([fn, true, true]);
     }
     expect(r.desktop.install(USER_A, r.me())!.protocol).toBe(PROTOCOL);
     // in no content hash: a deal saved without the key is not sent again
@@ -273,6 +271,48 @@ describe(`Keepr Cloud, the state for desktop apps [${DRIVER}]`, () => {
     // the switch is off: nothing of the deal feed is asked for, nothing is tracked
     for (const n of ["cloud_deal_push", "cloud_deal_pull", "cloud_install_ready"]) expect(r.server.callsTo(n)).toHaveLength(0);
     expect(r.cursor()).toBeUndefined();
+  });
+
+  it("an edit of a person arrives at a server that keeps the stored parts of a row with the key; people rows have no key", async () => {
+    const r = rig(2);
+    const EDITABLE = ["role", "role_category", "specific_role", "is_primary", "notes", "display_name", "company", "emails", "phones"];
+    r.server.override = (fn, a) => {
+      if (fn !== "cloud_upsert_parties") return undefined;
+      const was = new Map(r.server.children.map((c) => [c.localId, { ...c.row }]));
+      const data = r.server.respond(fn, a) as Row;
+      for (const x of a.p_rows as Row[]) {
+        const c = r.server.children.find((y) => y.localId === x.local_id)!;
+        const old = was.get(c.localId);
+        if (old && x.protocol !== undefined) for (const k of EDITABLE) c.row[k] = old[k];
+      }
+      return { data, error: null, status: 200 };
+    };
+    insertContact(r.db, "c-1");
+    insertParty(r.db, "tc-1", r.id, "c-1");
+    await startAndPass(r.e);
+    r.db.prepare("UPDATE transaction_contacts SET notes = 'call first', role = 'seller' WHERE id = 'tc-1'").run();
+    r.db.prepare("UPDATE contacts SET display_name = 'New Name' WHERE id = 'c-1'").run();
+    await r.next();
+    const row = r.server.children.find((c) => c.localId === "tc-1")!.row;
+    expect([row.notes, row.role, row.display_name]).toEqual(["call first", "seller", "New Name"]);
+    const sent = r.server.callsTo("cloud_upsert_parties").flatMap((c) => c.args.p_rows as Row[]);
+    expect([sent.length, sent.filter((x) => "protocol" in x).length]).toEqual([2, 0]);
+  });
+
+  it("a server that requires no more than this build's number takes it back with a row of people; the next pass brings number and ready mark back", async () => {
+    const r = rig(2);
+    r.desktop.protocolRequired = PROTOCOL;
+    insertContact(r.db, "c-1");
+    insertParty(r.db, "tc-1", r.id, "c-1");
+    await startAndPass(r.e);
+    await r.next();
+    const state = () => [r.desktop.install(USER_A, r.me())!.protocol, r.desktop.ready(USER_A, r.me())];
+    expect(state()).toEqual([PROTOCOL, true]);
+    r.db.prepare("UPDATE transaction_contacts SET notes = 'call first' WHERE id = 'tc-1'").run();
+    await r.next();
+    await r.next();
+    expect(state()).toEqual([PROTOCOL, true]);
+    expect(r.server.callsTo("cloud_install_announce").length).toBeGreaterThan(1);
   });
 
   it("no call outside a pass carries the key", () => {

@@ -112,8 +112,9 @@ export class CloudClient {
 
   /**
    * BACKLOG-4294 (wire contract part 2 section 1): true while a pass runs whose state answer carried `desktop`. Every
-   * row of deals, people, emails, texts and files then carries this build's number, whatever else the server takes. It
-   * is in no content hash. Set by the runner; false between passes.
+   * row of deals, emails, texts and files then carries this build's number, whatever else the server takes. It is in no
+   * content hash. Set by the runner; false between passes.
+   * People rows get the key with the first build that sends operations on persons.
    */
   rowsCarryProtocol = false;
 
@@ -216,7 +217,7 @@ export class CloudClient {
       p_expected_user_id: expectedUserId,
       p_source_install_id: installId,
       p_cloud_deal_id: cloudDealId,
-      p_rows: this.keyed(rows),
+      p_rows: rows,
     });
   }
 

@@ -158,7 +158,7 @@ export class FakeDesktop {
   unknownEntity = false;
   /** The next operation gets this status instead of being applied. */
   nextStatus: string | null = null;
-  /** Answers "exported" to the computer the deal comes from as well, like the first migration; not from the second on (Amendment 6). */
+  /** Answers "exported" to the computer the deal comes from as well. The app is tested with either answer. */
   refusesOwnExported = false;
 
   readonly installs = new Map<string, Install>();

@@ -82,7 +82,7 @@ describe("the fake server answers like the functions of the migration", () => {
     expect(s.desktop.ledger.size).toBe(c.kept_in_ledger ? 1 : 0);
   });
 
-  // Amendment 6: these four of the list end differently from the second migration on
+  // Amendment 6: the other answer the app is tested with; these four of the list end differently
   const own = (CASES.cases as unknown as Case[]).filter((c) => c.caller === "A" && c.answer.status === "exported");
   it("four cases of the list say exported to the computer the deal comes from", () => {
     expect(own.map((c) => [c.op.part, c.deal.export_status])).toEqual([["address", "exported"], ["address", "re_export_needed"], ["transaction_type", "exported"], ["started_at", "exported"]]);

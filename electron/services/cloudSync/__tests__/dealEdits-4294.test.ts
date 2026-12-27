@@ -554,8 +554,8 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
     }
 
     describe.each([
-      ["a server that refuses its own computer (the first migration)", true],
-      ["a server that does not (from the second on)", false],
+      ["a server that refuses these parts to the deal's own computer", true],
+      ["a server that takes them from it", false],
     ])("%s", (_name, refuses) => {
       /** What was exported stays here. Refused, it is not online, marked and told once; else it is online. */
       async function stays(r: Rig, part: string, column: string, here: string, there: string) {
@@ -643,6 +643,42 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
       expect([r.local("property_street"), r.e.dealAudits]).toEqual(["1 New St", []]);
       expect(r.outbox()).toEqual(waits.map((w) => expect.objectContaining(w)));
       expect([r.shadow("address")?.flag, r.notices().length]).toEqual([flag, notices]);
+    });
+
+    it("changed elsewhere, exported here, and an ordinary full pull is owed: the exported value stays and goes online", async () => {
+      const r = await settled();
+      elsewhere(r, "address", wire(r, "address", "property_street", "1 New St"));
+      exportHere(r);
+      r.db.exec("UPDATE cloud_sync_deal_cursor SET full_pull_owed = 1, last_seq = 0, horizon = NULL");
+      await r.next();
+      await r.next();
+      expect([r.local("property_street"), online(r, "address", "property_street"), r.outbox(), r.notices()]).toEqual(["12 Main St", "12 Main St", [], []]);
+    });
+
+    it("held and answered locked in every pass: one operation, its value stays, nothing is told", async () => {
+      const r = await settled();
+      r.edit("property_street", "1 New St");
+      exportHere(r);
+      r.server.override = (fn, a) => (fn === "cloud_deal_push" ? { data: { ok: true, results: (a.p_ops as Row[]).map((o) => ({ op_id: o.op_id, status: "locked" })) }, error: null, status: 200 } : undefined);
+      const before = r.ops().length;
+      for (let i = 0; i < 5; i++) await r.next();
+      const ids = r.ops().slice(before).map((o) => o.op_id);
+      expect([ids.length, new Set(ids).size]).toEqual([5, 1]);
+      expect([r.outbox().map((o) => o.last_answer), r.local("property_street"), r.notices()]).toEqual([["locked"], "1 New St", []]);
+    });
+
+    it.each([[false, null], [true, "not_saved"]])("waits while locked online, then exported here with the online value, then unlocked (refused to its own computer: %s): the exported value on both sides", async (refuses, flag) => {
+      const r = await settled();
+      r.desktop.refusesOwnExported = refuses;
+      const { s } = r.desktop.deal(r.id);
+      s.submitted = true;
+      r.edit("property_street", "1 New St");
+      await r.next();
+      exportHere(r);
+      await r.next();
+      s.submitted = false;
+      for (let i = 0; i < 3; i++) await r.next();
+      expect([r.local("property_street"), online(r, "address", "property_street"), r.outbox().length, r.shadow("address")?.flag]).toEqual(["12 Main St", "12 Main St", 0, flag]);
     });
 
     it("an older copy of the database came back: the online address is written over the exported one, as over a submitted deal", async () => {
@@ -782,6 +818,26 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
       await r.next();
       expect([rows("cloud_sync_deal_outbox"), rows("cloud_sync_deal_state")]).toEqual([0, 0]);
       expect(r.desktop.ready(USER_A, r.me())).toBe(true);
+    });
+
+    it("a deal that is not here and not removed online keeps its waiting edit", async () => {
+      const r = await settled();
+      const id = dealId();
+      insertDeal(r.db, id, USER_A, { sale_price: 1 });
+      await r.next();
+      r.db.prepare("UPDATE transactions SET sale_price = 2 WHERE id = ?").run(id);
+      r.desktop.failBefore("cloud_deal_push");
+      r.desktop.failBefore("cloud_deal_pull");
+      await r.next();
+      r.db.exec(`DROP TRIGGER ${TRIGGER}`);
+      r.db.prepare("DELETE FROM transactions WHERE id = ?").run(id);
+      r.db.prepare("DELETE FROM cloud_sync_dirty WHERE transaction_id = ?").run(id);
+      const waiting = () => r.outbox().filter((o) => o.local_id === id).length;
+      expect(waiting()).toBe(1);
+      r.server.override = (fn) => (fn === "cloud_delete_deal" ? { data: null, error: { code: "" } } : undefined);
+      r.db.exec("UPDATE cloud_sync_deal_cursor SET full_pull_owed = 1, last_seq = 0, horizon = NULL");
+      await r.next();
+      expect([waiting(), r.cursor()?.full_pull_owed]).toEqual([1, 0]);
     });
 
     it("not while an edit was never answered, nor while the feed is not read to its end; this computer's own edits are taken meanwhile", async () => {
