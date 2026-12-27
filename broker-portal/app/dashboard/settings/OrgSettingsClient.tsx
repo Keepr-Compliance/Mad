@@ -44,6 +44,7 @@ import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import { AiConnectionsCard } from '@/components/settings/AiConnectionsCard';
 import { AiTeamToolsCard } from '@/components/settings/AiTeamToolsCard';
+import type { AiChangesState } from '@/lib/aiApps/changesSwitch';
 import type { AiConnectionsState } from '@/lib/aiApps/connectionsSwitch';
 import type { AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
 
@@ -88,6 +89,8 @@ export interface OrgSettingsClientProps {
    * not be read; the card then has its disconnect part only. Absent: no card (a support session).
    */
   aiConnections?: AiConnectionsState | null;
+  /** BACKLOG-4297: the second switch of that card, changes by AI apps, read the same way. null or absent: the card does not have it. */
+  aiChanges?: AiChangesState | null;
 }
 
 export default function OrgSettingsClient({
@@ -97,6 +100,7 @@ export default function OrgSettingsClient({
   aiTeamTools = null,
   aiTeamToolsCanChange = false,
   aiConnections,
+  aiChanges = null,
 }: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
   const [consent, setConsent] = useState<ConsentInfo | null>(null);
@@ -459,7 +463,7 @@ export default function OrgSettingsClient({
       )}
 
       {/* AI app connections — BACKLOG-4297, and the disconnect card below it, BACKLOG-4305. For an admin and an IT admin, in every plan; never in a support session. */}
-      {aiConnections !== undefined && !isImpersonating && <AiConnectionsCard initial={aiConnections} onEnabledChange={setConnectionsEnabled} />}
+      {aiConnections !== undefined && !isImpersonating && <AiConnectionsCard initial={aiConnections} changes={aiChanges} onEnabledChange={setConnectionsEnabled} />}
 
       {/* AI team tools — BACKLOG-4276 PR-4. The page reads it for an admin (can change it) and an IT admin (read-only,
           q27); never during a support session (the switch's functions refuse one, and the action blocks writes). */}
