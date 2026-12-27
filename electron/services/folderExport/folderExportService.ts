@@ -25,8 +25,6 @@ import { devToolsPreference } from "../../bootstrap/appMenu";
 import path from "path";
 import fs from "fs/promises";
 import { app, BrowserWindow } from "electron";
-import { JSDOM } from "jsdom";
-import createDOMPurify, { type WindowLike } from "dompurify";
 import logService from "../logService";
 import { decryptStoredAttachmentTo } from "../atRest/attachmentReader";
 import databaseService from "../databaseService";
@@ -62,6 +60,7 @@ import {
   stripQuotedContent as _stripQuotedContent,
   stripSubjectPrefixes as _stripSubjectPrefixes,
 } from "./emailExportHelpers";
+import { sanitizeEmailBodyHtml } from "./emailBodyCleaner";
 import {
   getThreadKey,
   getThreadContact,
@@ -103,35 +102,6 @@ import {
 export interface CombinedRenderOptions {
   /** The transaction's local checklists. Absent = no checklist block. */
   checklist?: ChecklistExportData;
-}
-
-// DOMPurify instance for sanitizing rich HTML email bodies in the combined PDF
-// (BACKLOG-1584). Everything renders in one BrowserWindow, so bodies are
-// sanitized before injection. Mirrors the allowlist used by pdfExportService.
-const domPurifyWindow = new JSDOM("").window;
-const combinedDOMPurify = createDOMPurify(domPurifyWindow as unknown as WindowLike);
-
-function sanitizeEmailBodyHtml(html: string | null | undefined): string {
-  if (!html) return "";
-  const sanitized = combinedDOMPurify.sanitize(html, {
-    ALLOWED_TAGS: [
-      "a", "b", "blockquote", "br", "caption", "cite", "code",
-      "col", "colgroup", "dd", "div", "dl", "dt", "em", "h1",
-      "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li",
-      "ol", "p", "pre", "small", "span", "strong", "sub", "sup",
-      "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul",
-    ],
-    ALLOWED_ATTR: [
-      "href", "src", "alt", "title", "width", "height", "style",
-      "class", "colspan", "rowspan", "align", "valign", "border",
-      "cellpadding", "cellspacing", "dir", "lang",
-    ],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
-    FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "meta", "link", "base"],
-    WHOLE_DOCUMENT: false,
-  });
-  // Remove background-color styles that could bleed onto the PDF page.
-  return sanitized.replace(/background(-color)?\s*:\s*[^;"}]+[;"]?/gi, "");
 }
 
 export interface FolderExportOptions {
@@ -514,7 +484,7 @@ class FolderExportService {
     stripQuotes: boolean = false
   ): Promise<void> {
     const attachments = email.id ? getAttachmentsForEmail(email.id) : [];
-    const html = generateEmailHTML(email, attachments, stripQuotes);
+    const html = generateEmailHTML(email, attachments, stripQuotes, sanitizeEmailBodyHtml);
     const pdfBuffer = await this.htmlToPdf(html);
 
     const date = new Date(email.sent_at as string);
@@ -557,7 +527,7 @@ class FolderExportService {
     // Export each thread as a single PDF
     let threadIndex = 0;
     for (const [, msgs] of threads) {
-      const html = generateEmailThreadHTML(msgs, getAttachmentsForEmail);
+      const html = generateEmailThreadHTML(msgs, getAttachmentsForEmail, sanitizeEmailBodyHtml);
       const pdfBuffer = await this.htmlToPdf(html);
 
       const firstDate = msgs[0].sent_at
@@ -999,6 +969,8 @@ class FolderExportService {
           devTools: devToolsPreference(), // BACKLOG-3830
           nodeIntegration: false,
           contextIsolation: true,
+          sandbox: true,
+          javascript: false, // BACKLOG-4314: the export pages are static HTML
         },
       });
 
@@ -1049,6 +1021,7 @@ class FolderExportService {
           nodeIntegration: false,
           contextIsolation: true,
           sandbox: true,
+          javascript: false, // BACKLOG-4314: the combined page is static HTML
         },
       });
 
