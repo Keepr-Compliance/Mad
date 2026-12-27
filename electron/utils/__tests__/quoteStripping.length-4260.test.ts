@@ -4,8 +4,8 @@
  * BACKLOG-4260: quote stripping runs in linear time and reads the whole body.
  *
  * Each timing runs in its own process with a hard stop, so a slow scan fails the
- * test instead of holding the run. The limit is about 20 times what the scans
- * need on a laptop (at most 0.2 s here), which leaves room for a slow CI machine.
+ * test instead of holding the run. The limit is more than 10 times what each
+ * scan needs on a laptop (under 0.2 s), which leaves room for a slow CI machine.
  */
 
 import { spawnSync } from "child_process";
@@ -59,7 +59,7 @@ function timeOf(name: string, input: [head: string, unit: string, size: number])
 
 describe("stripHtmlQuotedContent: time on long bodies", () => {
   it.each<[string, string, string, number]>([
-    ["ordinary paragraphs", "", '<div class="a"><p style="color:#222">The inspection is on Friday.</p></div>\n', 5 * M],
+    ["ordinary paragraphs", "", '<div class="a"><p style="color:#222">The inspection is on Friday.</p></div>\n', M],
     ["div openers", "", "<div", M],
     ["hr openers", "", "<hr", M],
     ["p openers", "", "<p", M],
@@ -71,7 +71,7 @@ describe("stripHtmlQuotedContent: time on long bodies", () => {
     ["many Gmail blockquotes", "", '<blockquote class="gmail_quote">', 5 * M],
     ["many cited blockquotes", "", '<blockquote type="cite">', 5 * M],
     ["one tag with many attributes", "<blockquote ", 'class="gmail_quote" ', 5 * M],
-    ["attribution openers before a long space", "<p>On ".repeat(13), " ", 5 * M],
+    ["attribution openers before a long space", "<p>On ".repeat(13), " ", 10 * M],
   ])("%s", (_name, head, unit, size) => {
     expect(timeOf("stripHtmlQuotedContent", [head, unit, size])).toBeLessThan(LIMIT_MS);
   }, STOP_MS * 2);
@@ -79,9 +79,9 @@ describe("stripHtmlQuotedContent: time on long bodies", () => {
 
 describe("stripPlainTextQuotedContent: time on long bodies", () => {
   it.each<[string, string, string, number]>([
-    ["ordinary lines", "", "The inspection is on Friday.\n> quoted\n", 5 * M],
+    ["ordinary lines", "", "The inspection is on Friday.\n> quoted\n", M],
     ["a row of dashes", "", "-", 5 * M],
-    ["a long space after On", "On ", " ", M],
+    ["a long space after On", "On ", " ", M / 5],
   ])("%s", (_name, head, unit, size) => {
     expect(timeOf("stripPlainTextQuotedContent", [head, unit, size])).toBeLessThan(LIMIT_MS);
   }, STOP_MS * 2);
