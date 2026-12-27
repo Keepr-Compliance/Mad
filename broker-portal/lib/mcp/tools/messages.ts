@@ -75,6 +75,7 @@ export function fromMessageDatabase(res: DataToolResult, tool: MessageTool): Cal
       case 'not_connected':
       case 'disabled':
       case 'org_off':
+      case 'account_suspended':
       case 'rate_limited':
         return toolError(TOOL_MESSAGES[res.error]);
       case 'not_entitled':

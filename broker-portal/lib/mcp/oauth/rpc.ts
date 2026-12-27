@@ -288,6 +288,7 @@ export async function refreshTokens(cfg: ClientConfig, a: RefreshArgs): Promise<
 //       | {ok:false, error: not_connected|disabled|rate_limited|busy|timeout|error}
 // (migration :734-775).
 // BACKLOG-4297: also org_off, once the database sends it: the person's brokerage has turned AI app connections off.
+// BACKLOG-4259: account_suspended: the person's Keepr account is suspended.
 // ---------------------------------------------------------------------------
 
 /** Arguments of the per-request MCP functions. `atDigest` is the access token digest in bytea text form. */
@@ -322,7 +323,7 @@ export async function checkAccess(cfg: ClientConfig, a: AccessArgs): Promise<Acc
   return checkAccessEnvelope(res.data);
 }
 
-const GET_STATUS_ERRORS = ['not_connected', 'disabled', 'org_off', 'rate_limited', 'busy', 'timeout', 'error'] as const;
+const GET_STATUS_ERRORS = ['not_connected', 'disabled', 'org_off', 'account_suspended', 'rate_limited', 'busy', 'timeout', 'error'] as const;
 type GetStatusError = (typeof GET_STATUS_ERRORS)[number];
 
 interface StatusFromDb {
@@ -402,6 +403,8 @@ export const DATA_TOOL_ERRORS = [
   // BACKLOG-4297: the person's brokerage has turned AI app connections off (a later migration's _mcp_enter, every tool).
   // The connection is kept and works again once the brokerage turns them back on.
   'org_off',
+  // BACKLOG-4259: the person's Keepr account is suspended
+  'account_suspended',
 ] as const;
 export type DataToolError = (typeof DATA_TOOL_ERRORS)[number];
 
@@ -844,8 +847,9 @@ export const TEAM_TOOL_ERRORS = [
   'error',
   // a connection approved on an approval-page version before the team wording (_mcp_conn_team; logged 'refused')
   'reconnect_needed',
-  // BACKLOG-4297: as in DATA_TOOL_ERRORS
+  // BACKLOG-4297, BACKLOG-4259: as in DATA_TOOL_ERRORS
   'org_off',
+  'account_suspended',
 ] as const;
 export type TeamToolError = (typeof TEAM_TOOL_ERRORS)[number];
 

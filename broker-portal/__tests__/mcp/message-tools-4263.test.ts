@@ -395,6 +395,7 @@ describe('refusals with message access', () => {
       case 'not_connected':
       case 'disabled':
       case 'org_off': // BACKLOG-4297
+      case 'account_suspended': // BACKLOG-4259
       case 'rate_limited':
         return TOOL_MESSAGES[code];
       case 'not_entitled':

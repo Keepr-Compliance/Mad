@@ -266,6 +266,8 @@ export const TOOL_MESSAGES = {
   reconnect_needed: PENDING_WORDING.reconnect_needed.text,
   // BACKLOG-4297: the person's brokerage has turned AI app connections off (lib/wording/pendingWording.ts, CONN-R1)
   org_off: PENDING_WORDING.ai_conn_refused_tool.text,
+  // BACKLOG-4259: the person's Keepr account is suspended (lib/wording/pendingWording.ts, SUSP-R1)
+  account_suspended: PENDING_WORDING.suspended_refused_tool.text,
   unknown_tool: 'Unknown tool.',
   // find_people only (BACKLOG-4263 PR-8): the database's per-day cap on people searches
   day_limit: 'This Keepr account has searched for people too many times today. Try again after midnight UTC.',

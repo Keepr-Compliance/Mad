@@ -183,6 +183,8 @@ export const M_C = {
   disabled: 'AI app connections are turned off right now.',
   // BACKLOG-4297: the person's brokerage has turned AI app connections off; shown on opening the page and after Allow
   orgOff: PENDING_WORDING.ai_conn_refused_connect.text,
+  // BACKLOG-4259: the person's Keepr account is suspended; shown on opening the page and after Allow
+  accountSuspended: PENDING_WORDING.suspended_refused_connect.text,
   failed: 'Keepr could not complete this request. Try again in a minute.',
   notEntitled: 'Connecting an AI app needs Keepr Cloud on your account.',
   // BACKLOG-4276: the app asked for access this person does not have (says nothing about which), or lost all that was shown

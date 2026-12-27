@@ -209,6 +209,8 @@ describe('the pending-wording registry', () => {
       ['ai_conn_switch_off_confirm', 'CONN-S5'], // BACKLOG-4297
       ['ai_conn_switch_not_in_plan', 'CONN-S6'], // BACKLOG-4297
       ['ai_conn_team_tools_note', 'CONN-S7'], // BACKLOG-4297
+      ['suspended_refused_tool', 'SUSP-R1'], // BACKLOG-4259
+      ['suspended_refused_connect', 'SUSP-R2'], // BACKLOG-4259
       ['ai_disc_title', 'CONN-X1'], // BACKLOG-4305
       ['ai_disc_card_title', 'CONN-X1-CARD'], // BACKLOG-4305
       ['ai_disc_line', 'CONN-X2'], // BACKLOG-4305
@@ -520,6 +522,9 @@ describe('the pending-wording registry', () => {
     ['ai_conn_switch_not_in_plan', 'Your plan does not include turning AI app connections off.'],
     // BACKLOG-4297 CONN-S7: approved under the owner's wording delegation, 2026-12-26, MCP lane (pm_comments 5d9aa9fe)
     ['ai_conn_team_tools_note', 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.'],
+    // BACKLOG-4259 SUSP-R1 and SUSP-R2: approved by the lane, under the owner's delegation of wording (pm_comments fda6a21f)
+    ['suspended_refused_tool', 'This Keepr account is suspended, so AI apps cannot use it. Contact Keepr support.'],
+    ['suspended_refused_connect', 'Your Keepr account is suspended, so you cannot connect an AI app right now. Contact Keepr support.'],
     // BACKLOG-4305 CONN-X*: approved on 2026-12-26 by the lane, under the owner's delegation of wording (pm_comments 705225e1)
     ['ai_disc_title', 'AI app connections'],
     // CONN-X1-CARD: approved the same way on 2026-12-26
@@ -748,6 +753,18 @@ describe('the pending-wording registry', () => {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
       const says = e.servedAt.startsWith(`${places[0]};`);
       expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
+    }
+  });
+
+  it('the BACKLOG-4259 texts (SUSP-*) are approved; each is served from the one file its entry names', () => {
+    const files: Record<string, string> = {
+      suspended_refused_tool: 'lib/mcp/tools/text.ts',
+      suspended_refused_connect: 'lib/mcp/account/messages.ts',
+    };
+    expect(Object.keys(PENDING_WORDING).filter((k) => k.startsWith('suspended_'))).toEqual(Object.keys(files));
+    for (const [k, place] of Object.entries(files)) {
+      const e = (PENDING_WORDING as Record<string, PendingText>)[k];
+      expect([k, e.approved, e.servedAt.startsWith(`${place};`), filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, [place]]);
     }
   });
 

@@ -223,6 +223,7 @@ describe('refusal codes map to fixed messages; no database text is returned', ()
     ['impersonating', M_C.supportSession],
     ['disabled', M_C.disabled],
     ['org_off', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'], // BACKLOG-4297
+    ['account_suspended', 'Your Keepr account is suspended, so you cannot connect an AI app right now. Contact Keepr support.'], // BACKLOG-4259
     ['not_entitled', M_C.notEntitled],
     ['invalid_request', M_C.failed],
   ])('approve %s', async (code, message) => {
@@ -241,7 +242,7 @@ describe('refusal codes map to fixed messages; no database text is returned', ()
     expect(await denyAiApp(REQUEST_ID, NONCE)).toEqual({ kind: 'refused', message });
   });
 
-  it.each(['disabled', 'not_entitled', 'org_off'])('deny does not accept the approve-only code %s', async (code) => {
+  it.each(['disabled', 'not_entitled', 'org_off', 'account_suspended'])('deny does not accept the approve-only code %s', async (code) => {
     mockRpc.mockResolvedValue({ data: refused(code), error: null });
     expect(await denyAiApp(REQUEST_ID, NONCE)).toEqual({ kind: 'refused', message: M_C.failed });
   });

@@ -37,6 +37,7 @@ const APPROVE_MESSAGES: Record<string, string> = {
   impersonating: M_C.supportSession,
   disabled: M_C.disabled,
   org_off: M_C.orgOff,
+  account_suspended: M_C.accountSuspended,
   not_entitled: M_C.notEntitled,
   invalid_request: M_C.failed,
 };

@@ -15,6 +15,8 @@
  * CONN-S2 and TEAM-S1 were reworded and approved under the owner's wording delegation on 2026-12-26 (pm_comments
  * 0e195738), and so was CONN-S7 (pm_comments 5d9aa9fe). CONN-S2's last sentence came from the SR review (pm_comments
  * 50d3a3ff). CONN-S4 is retired.
+ * The BACKLOG-4259 entries (SUSP-R1, SUSP-R2: the answers for a suspended Keepr account) were approved by the lane under the
+ * same delegation (pm_comments fda6a21f).
  * The BACKLOG-4305 entries (CONN-X*: ending every AI app connection of the brokerage) were approved by the lane under the same
  * delegation on 2026-12-26 (pm_comments 705225e1).
  *
@@ -192,6 +194,10 @@ export const PENDING_WORDING: {
   readonly ai_conn_switch_off_confirm: PendingText;
   readonly ai_conn_switch_not_in_plan: PendingText;
   readonly ai_conn_team_tools_note: PendingText;
+  // BACKLOG-4259: the answers for a suspended Keepr account. Approved by the lane under the owner's delegation of wording
+  // (pm_comments fda6a21f)
+  readonly suspended_refused_tool: PendingText;
+  readonly suspended_refused_connect: PendingText;
   // BACKLOG-4305: ending every AI app connection of the brokerage, the last part of the same card. Approved by the lane
   // under the owner's delegation of wording on 2026-12-26 (pm_comments 705225e1)
   readonly ai_disc_title: PendingText;
@@ -1185,6 +1191,19 @@ export const PENDING_WORDING: {
     id: 'CONN-S7',
     servedAt: 'components/settings/AiTeamToolsCard.tsx; the note under the line while the AI app connections switch is off',
     text: 'AI app connections are off for your brokerage. This setting takes effect when they are turned back on.',
+    approved: true,
+  },
+  // BACKLOG-4259: SUSP-R1 and R2 approved by the lane under the owner's delegation of wording (pm_comments fda6a21f)
+  suspended_refused_tool: {
+    id: 'SUSP-R1',
+    servedAt: 'lib/mcp/tools/text.ts; the answer an AI app gets to a tool call for a suspended Keepr account (database code account_suspended)',
+    text: 'This Keepr account is suspended, so AI apps cannot use it. Contact Keepr support.',
+    approved: true,
+  },
+  suspended_refused_connect: {
+    id: 'SUSP-R2',
+    servedAt: 'lib/mcp/account/messages.ts; the approval page, on opening it and after Allow, for a suspended Keepr account (database code account_suspended)',
+    text: 'Your Keepr account is suspended, so you cannot connect an AI app right now. Contact Keepr support.',
     approved: true,
   },
   // BACKLOG-4305: CONN-X1 to X10 approved by the lane under the owner's delegation of wording, 2026-12-26 (pm_comments 705225e1)
