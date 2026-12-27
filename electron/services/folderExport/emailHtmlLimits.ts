@@ -1,0 +1,178 @@
+/**
+ * Decides whether an email's HTML is small enough to clean (BACKLOG-4317).
+ *
+ * The HTML is read first with parse5, the parser the DOM library itself uses, into
+ * plain objects. So what is measured is the tree that will be built: open
+ * formatting tags repeated in later paragraphs, SVG content and ignored closing
+ * tags included. Reading stops as soon as a limit is passed.
+ */
+
+import { defaultTreeAdapter, Parser, type DefaultTreeAdapterMap, type Token } from "parse5";
+
+/** Deepest nesting of elements inside the body. */
+export const MAX_NESTING = 3_000;
+/** Attributes on one tag. */
+const MAX_ATTRIBUTES = 200;
+/** Characters in one style attribute. */
+const MAX_STYLE_LENGTH = 10_000;
+/**
+ * Total work, in steps. The costs below were fitted to measured cleaning times: on
+ * an M1 Max the limit is about two seconds.
+ */
+export const MAX_WORK = 5_000_000;
+
+const ELEMENT_COST = 35; // plus the cost of each level above it
+const LEVEL_COST = 1;
+const TABLE_LEVEL_COST = 2;
+const TABLE_TAGS = new Set(["table", "thead", "tbody", "tfoot", "tr", "td", "th"]);
+const ATTRIBUTE_COST = 15;
+const STYLE_CHARACTER_COST = 2;
+const VALUE_CHARACTER_COST = 0.1;
+const TEXT_CHARACTER_COST = 0.5;
+/** Taking a node out of its parent, for each node in that parent. */
+const REMOVAL_COST = 0.15;
+const OPTION_REMOVAL_COST = 0.45;
+/** Putting a node before others, for each node in that parent. */
+const INSERTION_COST = 0.3;
+const TAG_COST = 1;
+/** Looking for the element a closing tag belongs to, for each open element. */
+const OPEN_ELEMENT_COST = 0.25;
+
+const CHUNK = 16_384;
+
+export class EmailHtmlTooLargeError extends Error {}
+const refuse = (what: string): never => {
+  throw new EmailHtmlTooLargeError(`The HTML of the email is too large to clean: ${what}`);
+};
+
+type Attribute = { name: string; value: string };
+
+const elementCost = (name: string, depth: number): number =>
+  ELEMENT_COST + depth * (TABLE_TAGS.has(name) ? TABLE_LEVEL_COST : LEVEL_COST);
+
+function attributesCost(attributes: ArrayLike<Attribute>): number {
+  if (attributes.length > MAX_ATTRIBUTES) refuse("attributes");
+  let cost = 0;
+  for (let i = 0; i < attributes.length; i++) {
+    const { name, value } = attributes[i];
+    const isStyle = name.toLowerCase() === "style";
+    if (isStyle && value.length > MAX_STYLE_LENGTH) refuse("style");
+    cost += ATTRIBUTE_COST + value.length * (isStyle ? STYLE_CHARACTER_COST : VALUE_CHARACTER_COST);
+  }
+  return cost;
+}
+
+/** The part of a node that parse5's plain objects and DOM nodes have in common. */
+export interface TreeNode {
+  nodeName: string;
+  childNodes?: ArrayLike<TreeNode>;
+  /** The content of a template element. */
+  content?: TreeNode;
+  attrs?: Attribute[];
+  attributes?: ArrayLike<Attribute>;
+  value?: string;
+  data?: string;
+}
+
+/**
+ * Measure a parsed tree; throws EmailHtmlTooLargeError above a limit. `kept` has
+ * the lower-case names of the elements the cleaner keeps: everything else is taken
+ * out of the nearest kept element around it. `rootDepth` is the depth of the root,
+ * where the body is 0.
+ */
+export function checkParsedTree(root: TreeNode, kept: ReadonlySet<string>, rootDepth = 0): void {
+  let work = 0;
+  const parents: { children: number; removal: number }[] = [{ children: 0, removal: 0 }];
+  const stack: { node: TreeNode; depth: number; parent: number }[] = [{ node: root, depth: rootDepth, parent: 0 }];
+  for (let item = stack.pop(); item; item = stack.pop()) {
+    const { node, depth } = item;
+    const name = node.nodeName.toLowerCase();
+    const parent = parents[item.parent];
+    parent.children++;
+    work += elementCost(name, depth);
+    if (name === "#text") {
+      work += (node.value ?? node.data ?? "").length * TEXT_CHARACTER_COST;
+    } else if (!name.startsWith("#")) {
+      if (depth > MAX_NESTING) refuse("nesting");
+      work += attributesCost(node.attrs ?? node.attributes ?? []);
+    }
+
+    let place = item.parent;
+    if (kept.has(name)) place = parents.push({ children: 0, removal: 0 }) - 1;
+    else if (name !== "#text") parent.removal += name === "option" ? OPTION_REMOVAL_COST : REMOVAL_COST;
+    if (work > MAX_WORK) refuse("elements");
+
+    if (node.content?.childNodes) stack.push({ node: node.content, depth: depth + 1, parent: place });
+    const children = node.childNodes ?? [];
+    for (let i = children.length - 1; i >= 0; i--) stack.push({ node: children[i], depth: depth + 1, parent: place });
+  }
+  for (const { children, removal } of parents) work += children * removal;
+  if (work > MAX_WORK) refuse("removed elements");
+}
+
+/** parse5's parser, counting the work as it goes. */
+class MeasuringParser extends Parser<DefaultTreeAdapterMap> {
+  private work = 0;
+
+  spend(cost: number): void {
+    this.work += cost;
+    if (this.work > MAX_WORK) refuse("elements");
+  }
+  override onStartTag(token: Token.TagToken): void {
+    this.spend(TAG_COST + attributesCost(token.attrs));
+    super.onStartTag(token);
+  }
+  override onEndTag(token: Token.TagToken): void {
+    const open = this.openElements.stackTop;
+    this.spend(TAG_COST + attributesCost(token.attrs));
+    super.onEndTag(token);
+    // Not the innermost element: the parser looked further up.
+    if (this.openElements.stackTop !== open - 1) this.spend(open * OPEN_ELEMENT_COST);
+  }
+  /** Attributes read so far on the tag being read. */
+  attributesInProgress(): number {
+    const { currentToken } = this.tokenizer as unknown as { currentToken: { attrs?: unknown[] } | null };
+    return currentToken?.attrs?.length ?? 0;
+  }
+}
+
+/** The document the DOM library will build, as plain objects. Throws EmailHtmlTooLargeError above a limit. */
+export function readDocument(html: string): TreeNode {
+  const parser: MeasuringParser = new MeasuringParser({
+    // As in the DOM library's DOMParser: the content of noscript is elements.
+    scriptingEnabled: false,
+    treeAdapter: {
+      ...defaultTreeAdapter,
+      createElement(tagName, namespace, attributes) {
+        // The elements open around the new one, without html.
+        const depth = Math.max(parser.openElements.stackTop, 0);
+        if (depth > MAX_NESTING) refuse("nesting");
+        parser.spend(elementCost(tagName, depth));
+        return defaultTreeAdapter.createElement(tagName, namespace, attributes);
+      },
+      appendChild(parent, node) {
+        if (parent.nodeName === "#document") parser.spend(parent.childNodes.length * INSERTION_COST);
+        defaultTreeAdapter.appendChild(parent, node);
+      },
+      insertBefore(parent, node, next) {
+        parser.spend(parent.childNodes.length * INSERTION_COST);
+        defaultTreeAdapter.insertBefore(parent, node, next);
+      },
+      insertTextBefore(parent, text, next) {
+        parser.spend(parent.childNodes.length * INSERTION_COST);
+        defaultTreeAdapter.insertTextBefore(parent, text, next);
+      },
+    },
+  });
+  for (let at = 0; at < html.length; at += CHUNK) {
+    parser.tokenizer.write(html.slice(at, at + CHUNK), at + CHUNK >= html.length);
+    if (parser.attributesInProgress() > MAX_ATTRIBUTES) refuse("attributes");
+  }
+  return parser.document as TreeNode;
+}
+
+/** Throws EmailHtmlTooLargeError when the HTML is above a limit. */
+export function checkEmailHtml(html: string, kept: ReadonlySet<string>): void {
+  const page = Array.from(readDocument(html).childNodes ?? []).find((node) => node.nodeName === "html");
+  if (page) checkParsedTree(page, kept, -1);
+}
