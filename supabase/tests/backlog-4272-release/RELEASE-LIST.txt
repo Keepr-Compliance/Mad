@@ -562,3 +562,11 @@
 535|read|supabase/tests/backlog-4263-prod/postcheck-20270110100000.sql|6328b2974eef1280901929d039d35f05|36809
 536|read|supabase/tests/backlog-4272-release/postread-4297s5.sql|afebba600efa5592e7f152f8f63b8844|42145
 537|read|supabase/tests/backlog-4263-prod/postcheck-final-4305.sql|7bfcb4de2f9a3b24d1a07ce24c1039b5|312096
+# Entries 538-543 (BACKLOG-4306: 20270111100000): sitting 6, on a new arm. See README.md in this folder.
+# Made by supabase/tests/backlog-4272-release/gen_4306s6.py write-list; the entries before are pinned by md5; its check recomputes md5 and bytes.
+538|read|supabase/tests/backlog-4272-release/preread-4306s6.sql|40f91296ce9b462bdb62a95f009382cd|4696
+539|apply|supabase/tests/backlog-4306/apply-20270111100000.sql|eb6b4749474436bbc45826054086bfde|45793
+540|read|supabase/tests/backlog-4306/postcheck-20270111100000.sql|03889fe9450298a4679eaa9e5814a073|21502
+541|read|supabase/tests/backlog-4263-prod/postcheck-20270111100000.sql|9de9d5077c8811727798b1e1e859345a|35478
+542|read|supabase/tests/backlog-4272-release/postread-4306s6.sql|939702fa89400c6b4036e65ed8e9a75c|2310
+543|read|supabase/tests/backlog-4263-prod/postcheck-final-4306.sql|0d03068e64522397cd8aa3c85975085f|324108
