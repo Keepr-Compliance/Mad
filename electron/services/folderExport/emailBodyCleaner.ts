@@ -12,9 +12,10 @@ import createDOMPurify, { type WindowLike } from "dompurify";
 /**
  * Style properties an exported email keeps: text, spacing, borders, sizes and
  * table layout. Backgrounds are left out because they could bleed onto the PDF
- * page. Same formatting set as SAFE_PROP in
- * src/components/settings/learn/learnEmailHtml.ts (electron cannot import it),
- * plus the list-style shorthand and page breaks.
+ * page. A separate list from SAFE_PROP in
+ * src/components/settings/learn/learnEmailHtml.ts, which electron cannot import:
+ * this one has no background-color and no outline, names each font-, margin-,
+ * padding- and text-decoration- property, and adds list-style and page breaks.
  */
 const KEPT_STYLE_PROPERTIES =
   /^(color|opacity|visibility|display|vertical-align|text-align|float|clear|direction|unicode-bidi|white-space|word-break|word-wrap|overflow-wrap|hyphens|line-height|letter-spacing|word-spacing|text-indent|text-transform|text-overflow|text-decoration(-(color|line|style|thickness))?|font(-(family|size|style|weight|variant|stretch))?|(min-|max-)?(width|height)|margin(-(top|right|bottom|left))?|padding(-(top|right|bottom|left))?|box-sizing|table-layout|border-collapse|border-spacing|caption-side|empty-cells|list-style(-(type|position))?|overflow(-(x|y))?|border(-(top|right|bottom|left))?(-(color|style|width))?|border-(top-|bottom-)?(left-|right-)?radius|page-break-(before|after|inside))$/;

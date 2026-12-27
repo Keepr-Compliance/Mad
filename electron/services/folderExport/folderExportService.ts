@@ -1021,6 +1021,7 @@ class FolderExportService {
           nodeIntegration: false,
           contextIsolation: true,
           sandbox: true,
+          javascript: false, // BACKLOG-4314: the combined page is static HTML
         },
       });
 
