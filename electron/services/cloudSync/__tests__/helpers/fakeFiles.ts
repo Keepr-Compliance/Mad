@@ -1,9 +1,14 @@
 /**
- * BACKLOG-4275 PR-5: the three attachment functions and the storage bucket, faked for the desktop uploader's tests.
- * Transcribed from supabase/migrations/20261221110000_backlog_4275_file_writes.sql (cloud_register_blob :190-222,
- * _cloud_files_gate :101-127, _cloud_files_quota :138-157, cloud_upsert_files :227-344) and the 3-argument
- * cloud_confirm_blob of 20261123100000_backlog_4263_one_computer.sql. Marker comments name the migration's own
- * markers; the parity test (cloudSyncFiles-4275.test.ts) checks those markers and literals still exist.
+ * BACKLOG-4275: the attachment functions, the file list, the storage limit's trim and the storage bucket, faked for the
+ * desktop uploader's tests. Transcribed from the latest definition of each:
+ *   cloud_register_blob :190-222, cloud_upsert_files :227-344, the state answer's storage keys :495-496, :517-520
+ *                                                        supabase/migrations/20261221110000_backlog_4275_file_writes.sql
+ *   _cloud_files_gate :100-129, _cloud_files_quota :132-153, cloud_confirm_blob :156-186
+ *                                                        20261221115000_backlog_4275_files_off.sql
+ *   cloud_list_install_rows, kind file :336-401          20261209110000_backlog_4271_message_scope_storage.sql
+ *   _cloud_file_stored_bytes :145-152, _cloud_files_trim :174-292   20270103100000_backlog_4275_quota_trim.sql
+ * Marker comments name the migration's own markers; the parity test (cloudSyncFiles-4275.test.ts) checks those markers
+ * and literals still exist.
  * Hooked in through FakeServer.override; every other function falls through to the FakeServer.
  */
 import { createHash, randomUUID } from "crypto";
@@ -38,12 +43,16 @@ const ROW_FIELDS_OK = /^[0-9a-f]{64}$/;
 export class FakeFiles {
   /** cloud_release_switches.files_upload (marker FGATE:files_upload). */
   filesUpload = true;
+  /** _mcp_impersonating(person) (marker FGATE:support). */
+  impersonating = false;
   /** _cloud_erase_job_live() (marker FGATE:erase_live). */
   eraseLive = true;
   /** cloud_autosave_settings.files_enabled (marker FGATE:files_enabled). */
   filesEnabled = true;
   /** _cloud_file_quota_mb(person) * 1048576 (marker QUOTA:bytes). */
   quotaBytes = 5 * 1024 * 1048576;
+  /** cloud_autosave_settings.files_over_since, files_over_limit_mb (bytes here), files_over_seen_at. */
+  over: { since: number; limit: number; seen: number } | null = null;
   blobs: FakeBlob[] = [];
   rows: FakeFileRow[] = [];
   /** Storage objects by path, with their byte length. */
@@ -62,6 +71,16 @@ export class FakeFiles {
         if (i instanceof Error) return i;
         if (i !== undefined) return i as never;
         return { data: this.handle(fn, args), error: null, status: 200 };
+      }
+      if (fn === "cloud_list_install_rows" && args.p_kind === "file") {
+        const i = this.intercept?.(fn, args);
+        if (i !== undefined) return i as never;
+        return { data: this.listFiles(args), error: null, status: 200 };
+      }
+      if (fn === "get_my_cloud_autosave_state") {
+        const data = this.server.respond(fn, args);
+        if (!data || typeof data !== "object") return prev?.(fn, args);
+        return { data: { ...data, storage: this.storage((this.server as unknown as { tokenUser: string }).tokenUser) }, error: null, status: 200 };
       }
       if (fn === "cloud_tombstone" && args.p_kind === "message") {
         // The message tombstone, then _cloud_message_orphans for messages no live link holds (20261221110000:466-467
@@ -100,6 +119,7 @@ export class FakeFiles {
   private gate(uid: string, install: unknown): string | null {
     const s = this.server as unknown as { entitled(): boolean; removedInstalls: Set<string> };
     if (!s.entitled()) return "not_entitled"; // FGATE:entitled
+    if (this.impersonating) return "impersonating"; // FGATE:support
     if (s.removedInstalls.has(`${uid}|${install}`)) return "install_removed"; // FGATE:install
     if (this.server.installInactive(install)) return "computer_not_active"; // FGATE:active
     if (!this.server.messagesUpload) return "feature_off"; // FGATE:messages_upload
@@ -110,16 +130,126 @@ export class FakeFiles {
   }
 
   private quota(uid: string, sha: string | null, size: number): { reason: string | null; pending: number } {
-    const live = this.blobs.filter((b) => b.owner === uid && !b.fenced); // QUOTA:counted
-    const counted = live.reduce((n, b) => n + b.size, 0);
-    const pending = live.filter((b) => !b.uploaded).length;
-    const adds = sha !== null && live.some((b) => b.sha256 === sha) ? 0 : Math.max(size, 0); // QUOTA:same_content
+    const all = this.blobs.filter((b) => b.owner === uid); // QUOTA:counted: fenced ones too, until they are erased
+    const counted = this.countedBytes(uid);
+    const pending = all.filter((b) => !b.uploaded).length;
+    const adds = sha !== null && all.some((b) => b.sha256 === sha && !b.fenced) ? 0 : Math.max(size, 0); // QUOTA:same_content
     const reason = adds === 0 ? null : pending >= 40 ? "too_many_pending" : counted + adds <= this.quotaBytes ? null : "quota_exceeded"; // QUOTA:pending_cap, QUOTA:total
     return { reason, pending };
   }
 
   countedBytes(uid: string): number {
-    return this.blobs.filter((b) => b.owner === uid && !b.fenced).reduce((n, b) => n + b.size, 0);
+    return this.blobs.filter((b) => b.owner === uid).reduce((n, b) => n + b.size, 0);
+  }
+
+  /** The state answer's storage object (STATE:quota). */
+  storage(uid: string): Record<string, JsonValue> {
+    const counted = this.countedBytes(uid);
+    const used = this.blobs.filter((b) => b.owner === uid && b.uploaded && !b.fenced).reduce((n, b) => n + b.size, 0);
+    return { used_bytes: used, quota_bytes: this.quotaBytes, counted_bytes: counted, over_quota: counted > this.quotaBytes };
+  }
+
+  /** cloud_list_install_rows, kind file (LIST:file): a row's deal is its message's first live link. */
+  private listFiles(a: Record<string, JsonValue>): unknown {
+    const uid = (this.server as unknown as { tokenUser: string }).tokenUser;
+    if (a.p_expected_user_id !== uid) return { ok: false, error: "wrong_account" };
+    const limit = Math.min(Math.max(typeof a.p_limit === "number" ? a.p_limit : 1000, 1), 1000); // CAP:list_rows
+    const deal = (id: string) => {
+      const live = this.server.deals.find((d) => d.id === id);
+      const d = live ?? this.server.softRemovedDeals.find((x) => x.id === id);
+      return d && d.owner === uid && d.install === a.p_source_install_id ? { removed: !live } : null; // INSTALL:list_rows
+    };
+    const all: Array<{ cloud_id: string; cloud_deal_id: string; local_id: string; content_hash: string; removed: boolean }> = [];
+    for (const row of this.rows.filter((x) => x.owner === uid)) {
+      const link = this.server.messages
+        .filter((m) => `${m.channelKind}|${m.localId}` === row.messageKey && !m.removed)
+        .sort((x, y) => (x.id < y.id ? -1 : 1))[0];
+      const d = link ? deal(link.dealId) : null;
+      if (d) all.push({ cloud_id: row.id, cloud_deal_id: link.dealId, local_id: row.localId, content_hash: row.hash, removed: row.removed || d.removed });
+    }
+    all.sort((x, y) => (x.cloud_id < y.cloud_id ? -1 : 1));
+    const after = typeof a.p_after === "string" ? a.p_after : null;
+    const page = all.filter((x) => after === null || x.cloud_id > after).slice(0, limit);
+    return { ok: true, rows: page, next_after: page.length === limit ? page[page.length - 1].cloud_id : null };
+  }
+
+  // ---------------------------------------------------------------- the trim and the erase run
+
+  /** _cloud_file_stored_bytes: uploaded, unfenced blobs that a live file row holds (STORED:unfenced). */
+  storedBytes(uid: string): number {
+    return this.held(uid).reduce((n, b) => n + b.size, 0);
+  }
+
+  private held(uid: string): FakeBlob[] {
+    return this.blobs.filter((b) => b.owner === uid && b.uploaded && !b.fenced && this.rows.some((x) => x.blobId === b.id && !x.removed));
+  }
+
+  private detach(uid: string, blobId: string): void {
+    for (const row of this.rows) {
+      if (row.owner !== uid || row.blobId !== blobId || row.removed) continue;
+      row.hash = createHash("sha256").update(`trim:${row.version}:${row.hash}`, "utf8").digest("hex"); // TRIM:hash
+      row.version += 1;
+      row.blobId = null;
+      row.row = { ...row.row, not_saved_reason: "quota_exceeded", blob_sha256: null }; // TRIM:detach
+    }
+    this.fenceUnreferenced([blobId]); // TRIM:fence
+  }
+
+  /** Takes one attachment's online bytes away as the trim does, whatever the limit and the clock say. */
+  trimFile(localId: string): void {
+    const row = this.rows.find((x) => x.localId === localId && x.blobId !== null);
+    if (!row) throw new Error("no online bytes");
+    this.detach(row.owner, row.blobId!);
+  }
+
+  /** _cloud_files_trim for one person; returns the number of blobs taken. */
+  trimRun(uid: string, now: number): number {
+    const limit = this.quotaBytes;
+    let stored = this.storedBytes(uid);
+    if (stored <= limit) {
+      this.over = null; // TRIM:edge, TRIM:clear
+      return 0;
+    }
+    const was = this.over;
+    if (!was || was.limit !== limit || was.seen < now - 3 * 3_600_000) {
+      this.over = { since: now, limit, seen: now }; // TRIM:restart, TRIM:gap, TRIM:start
+      return 0;
+    }
+    was.seen = now; // TRIM:seen
+    if (was.since > now - 24 * 3_600_000) return 0; // TRIM:wait
+    const age = (b: FakeBlob) =>
+      this.rows
+        .filter((x) => x.blobId === b.id && !x.removed)
+        .map((x) => {
+          const m = this.server.messages.find((y) => `${y.channelKind}|${y.localId}` === x.messageKey);
+          return String(m?.row.sent_at ?? m?.row.received_at ?? "");
+        })
+        .sort()
+        .pop() ?? ""; // TRIM:age
+    const byAge = this.held(uid).map((b) => ({ b, age: age(b) }));
+    byAge.sort((x, y) => (x.age !== y.age ? (x.age < y.age ? -1 : 1) : x.b.id < y.b.id ? -1 : 1));
+    let taken = 0;
+    for (const { b } of byAge) {
+      if (stored <= limit) break; // TRIM:until_fits
+      stored -= b.size;
+      this.detach(uid, b.id);
+      taken++;
+    }
+    this.over = null; // TRIM:done
+    return taken;
+  }
+
+  /** Deletes the fenced blobs nothing refers to, with their objects: only now do they leave the counted total. */
+  eraseFenced(): number {
+    const gone = this.blobs.filter((b) => b.fenced && !this.rows.some((x) => x.blobId === b.id));
+    this.blobs = this.blobs.filter((b) => !gone.includes(b));
+    for (const b of gone) this.objects.delete(b.path);
+    return gone.length;
+  }
+
+  /** One live erase run (cloud_blob_erase_claim: the trim first, then the fenced blobs). */
+  eraseRun(uid: string, now: number): { trimmed: number; erased: number } {
+    return { trimmed: this.trimRun(uid, now), erased: this.eraseFenced() };
   }
 
   private handle(fn: string, a: Record<string, JsonValue>): unknown {
@@ -147,6 +277,8 @@ export class FakeFiles {
     }
     if (fn === "cloud_confirm_blob") {
       if (this.server.installInactive(a.p_source_install_id)) return { ok: false, error: "computer_not_active" }; // GATE:active:confirm
+      const g = this.gate(uid, a.p_source_install_id); // GATE:files:confirm
+      if (g) return { ok: false, error: g };
       const b = this.blobs.find((x) => x.id === a.p_blob_id && x.owner === uid && !x.fenced); // OWNER:confirm
       if (!b) return { ok: false, error: "not_found" };
       if (b.uploaded) return { ok: true, state: "uploaded" }; // CONFIRM:already
@@ -238,6 +370,8 @@ export class FakeDisk implements FileIo {
   files = new Map<string, Buffer>();
   reads: string[] = [];
   opens: string[] = [];
+  /** Files opened and not closed: 0 after every pass. */
+  openHandles = 0;
   failRead = new Set<string>();
   /** Runs inside a read, before the bytes are returned (an IPC handler landing between two awaits). */
   onRead: ((p: string) => void) | null = null;
@@ -252,6 +386,7 @@ export class FakeDisk implements FileIo {
     this.opens.push(p);
     const b = this.files.get(p);
     if (!b) return null;
+    this.openHandles++;
     return {
       size: b.length,
       read: async () => {
@@ -260,7 +395,9 @@ export class FakeDisk implements FileIo {
         if (this.failRead.has(p)) throw new Error(`ENOENT: no such file or directory, open '${p}'`);
         return b;
       },
-      close: async () => undefined,
+      close: async () => {
+        this.openHandles--;
+      },
     };
   }
   uploadSlotFree(): boolean {
