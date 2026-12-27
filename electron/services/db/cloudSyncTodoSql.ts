@@ -167,7 +167,7 @@ export const TODO_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** E2: a backward step bigger than this makes the earlier ops' times unknowable. */
 export const CLOCK_STEP_SECONDS = 120;
 
-const NOT_APPLYING = "NOT EXISTS (SELECT 1 FROM cloud_sync_applying)";
+export const NOT_APPLYING = "NOT EXISTS (SELECT 1 FROM cloud_sync_applying)";
 const GATE = "WHEN EXISTS (SELECT 1 FROM cloud_sync_settings WHERE enabled = 1)";
 
 type Ref = "NEW" | "OLD";
@@ -186,7 +186,7 @@ const STEPPED_BACK = `(julianday(max_wall_seen) IS NOT NULL AND julianday('now')
  * R3 + E2: one plain UPDATE of this computer's counter row (absent row: no-op).
  * Runs only when an op will be written (owner on, not applying, `cond`).
  */
-function counterStep(owner: string, cond: string): string {
+export function counterStep(owner: string, cond: string): string {
   return `UPDATE cloud_sync_todo_counter
      SET edit_seq = edit_seq + 1,
          clock_epoch = clock_epoch + (CASE WHEN ${STEPPED_BACK} THEN 1 ELSE 0 END),

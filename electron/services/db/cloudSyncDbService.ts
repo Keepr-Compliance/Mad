@@ -47,6 +47,7 @@ import type { SqlDb } from "./cloudSyncSqlDb";
 import { SEED_TODO_COUNTER_SQL } from "./cloudSyncTodoSql";
 import { deleteDealArchiveForUser, deleteDealArchiveOtherProjects, noteDealRemovedOnline } from "./cloudSyncDealArchive";
 import { clearScopeEverywhere, clearScopeForUser, clearScopeOtherProjects } from "./cloudSyncScopeSql";
+import { clearDealsEverywhere, clearDealsForUser, forgetDealsOtherProjects, resetDeal, restartDealsForUser } from "./cloudSyncDealDbService";
 import {
   pendingTodoRemovals,
   requeueTodoRemovals,
@@ -144,6 +145,7 @@ export function ensureInstall(db: SqlDb, projectRef: string, deviceId: string, n
       clearScopeEverywhere(db);
       // BACKLOG-4263 D6/E1: every user's todo rows, every counter row and every stop go with the old install ids.
       clearTodoStateEverywhere(db);
+      clearDealsEverywhere(db);
       db.exec("UPDATE cloud_sync_settings SET enabled = 0, local_confirmed_at = NULL");
       // R1: no user is enabled now; the triggers go unless a turn-off is still owed.
       applyCloudSyncTriggerRule(db);
@@ -195,6 +197,7 @@ export function forgetOtherProjects(db: SqlDb, projectRef: string): void {
     db.prepare("DELETE FROM cloud_sync_settings WHERE project_ref <> ?").run(projectRef);
     db.prepare("DELETE FROM cloud_sync_state WHERE project_ref <> ?").run(projectRef);
     forgetTodoOtherProjects(db, projectRef);
+    forgetDealsOtherProjects(db, projectRef);
     // BACKLOG-4263 PR-4c: deals deleted under another project can no longer be restored here.
     deleteDealArchiveOtherProjects(db, projectRef);
     const anyEnabled = db.prepare("SELECT 1 FROM cloud_sync_settings WHERE enabled = 1 LIMIT 1").get();
@@ -260,6 +263,7 @@ export function enableForUser(
       // BACKLOG-4263 N3 / D6: the user's todos start afresh (clear, counter, full pull owed) and the initial
       // scan queues every checklist and item, all in this transaction.
       startTodoTracking(db, projectRef, userId, now);
+      restartDealsForUser(db, projectRef, userId, now);
     }
   })();
 }
@@ -291,6 +295,7 @@ export function reclaimInstallForUser(db: SqlDb, projectRef: string, userId: str
     // BACKLOG-4271 S3-C: the "all"-level records, marker and marks are forgotten with the deal records.
     clearScopeForUser(db, projectRef, userId);
     startTodoTracking(db, projectRef, userId, now);
+    restartDealsForUser(db, projectRef, userId, now);
   })();
 }
 
@@ -314,6 +319,7 @@ export function clearUserSyncState(db: SqlDb, projectRef: string, userId: string
     );
     // BACKLOG-4263 D6/E1: outbox, shadow, cursor, parked rows, notices, trash and the stop.
     clearTodoStateForUser(db, projectRef, userId);
+    clearDealsForUser(db, projectRef, userId);
     // BACKLOG-4271 S3-C: this user's "all"-level records, marker and marks.
     clearScopeForUser(db, projectRef, userId);
     // BACKLOG-4263 PR-4c (plan §14 F6): turning Keepr Cloud off ends the 30-day restore of this user's deleted
@@ -340,6 +346,7 @@ export function preparePass(
     if (applyAcceptedAt(db, projectRef, userId, acceptedAt)) {
       // The account was turned off and on elsewhere: everything online is new, so the todos start afresh.
       startTodoTracking(db, projectRef, userId, now);
+      restartDealsForUser(db, projectRef, userId, now);
     }
     // A repaired trigger may have missed todo changes: the gated scan (refused while a full pull is owed, E4).
     if (repairCloudSyncTriggersIfMissing(db, log) > 0) scanTodosAllEnabled(db, now);
@@ -535,6 +542,7 @@ export function forgetDealDeletedOnline(
     // BACKLOG-4263: the deal's todo shadow names the old online copy; forget it and queue the deal's todos
     // again (unknowable times), so a deal that returns under a new online id gets its todos created.
     resetTodoDeal(db, projectRef, userId, transactionId, now);
+    resetDeal(db, projectRef, userId, transactionId);
     // BACKLOG-4263 PR-4c: the deal's archive (if any) records that its removal online was confirmed.
     noteDealRemovedOnline(db, transactionId);
   })();
@@ -698,7 +706,10 @@ export function applyReconcile(db: SqlDb, projectRef: string, userId: string, w:
     const mark = db.prepare(MARK_DEAL_SQL);
     for (const id of w.markDeals) mark.run(id);
     db.prepare(UNPARK_USER_MARKS_SQL).run(userId);
-    for (const id of w.todoResetDeals ?? []) resetTodoDeal(db, projectRef, userId, id, now);
+    for (const id of w.todoResetDeals ?? []) {
+      resetTodoDeal(db, projectRef, userId, id, now);
+      resetDeal(db, projectRef, userId, id);
+    }
     // The daily todo scan, refused while a full pull is owed (E4).
     scanTodosIfAllowed(db, projectRef, userId, now);
     db.prepare("UPDATE cloud_sync_settings SET last_state_json = ?, last_state_at = ? WHERE project_ref = ? AND user_id = ?").run(
