@@ -384,7 +384,7 @@ export const SELECT_DUE_DIRTY_SQL = `SELECT d.transaction_id, d.generation, d.at
  ORDER BY d.marked_at ASC, d.rowid ASC
  LIMIT ?`;
 
-export const SELECT_DEAL_FOR_PASS_SQL = `SELECT t.user_id AS user_id, t.updated_at AS updated_at, t.first_exported_at AS first_exported_at, ${DEAL_SOURCE_COLUMNS.map((c) => `t.${c}`).join(", ")}
+export const SELECT_DEAL_FOR_PASS_SQL = `SELECT t.user_id AS user_id, t.updated_at AS updated_at, ${DEAL_SOURCE_COLUMNS.map((c) => `t.${c}`).join(", ")}
   FROM transactions t WHERE t.id = ?`;
 
 /** Clears a mark only when no write landed since the pass read it (R4). */

@@ -261,7 +261,8 @@ type LocalDeal = DealRow & FreezeState;
 
 function localDeal(db: SqlDb, transactionId: string, userId: string): LocalDeal | null {
   const r = db.prepare(SELECT_DEAL_FOR_PASS_SQL).get(transactionId) as (LocalDeal & { user_id?: unknown }) | undefined;
-  return r && r.user_id === userId ? r : null;
+  if (!r || r.user_id !== userId) return null;
+  return { ...r, ...(db.prepare("SELECT first_exported_at FROM transactions WHERE id = ?").get(transactionId) as FreezeState) };
 }
 
 /** ELIGIBLE_DEAL_WHERE on a row that was read: a deal that is saved online. */
