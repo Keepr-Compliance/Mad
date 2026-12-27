@@ -71,6 +71,8 @@ describe("stripHtmlQuotedContent: time on long bodies", () => {
     ["many Gmail blockquotes", "", '<blockquote class="gmail_quote">', 5 * M],
     ["many cited blockquotes", "", '<blockquote type="cite">', 5 * M],
     ["one tag with many attributes", "<blockquote ", 'class="gmail_quote" ', 5 * M],
+    ["many attribution lines in p", "", "<p>On aaaaaaaaaaa wrote:</p>", 5 * M],
+    ["many attribution lines in div", "", "<div>On aaaaaaaaaaa wrote:</div>", 5 * M],
     ["attribution openers before a long space", "<p>On ".repeat(13), " ", 10 * M],
   ])("%s", (_name, head, unit, size) => {
     expect(timeOf("stripHtmlQuotedContent", [head, unit, size])).toBeLessThan(LIMIT_MS);
