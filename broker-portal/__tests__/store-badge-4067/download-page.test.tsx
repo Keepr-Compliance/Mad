@@ -9,6 +9,8 @@
 
 import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { existsSync } from 'fs';
+import { join } from 'path';
 import DownloadPage from '@/app/download/page';
 
 const WINDOWS_UA =
@@ -94,5 +96,28 @@ describe('/download on Windows with no Store ID', () => {
     expect(screen.queryByRole('link', { name: STORE_LINK })).not.toBeInTheDocument();
     expect(screen.queryByText('Or get it from the Microsoft Store')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Download for Windows' })).toBeInTheDocument();
+  });
+});
+
+describe('/download links (BACKLOG-4298)', () => {
+  it.each([
+    ['Windows', WINDOWS_UA],
+    ['Mac', MAC_UA],
+  ])('on %s: every installer link is a desktop download', (_name, ua) => {
+    setUA(ua);
+    delete process.env.NEXT_PUBLIC_MS_STORE_PRODUCT_ID;
+    render(<DownloadPage />);
+    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
+    expect([...hrefs].sort()).toEqual([
+      '/api/download?platform=mac-arm',
+      '/api/download?platform=mac-intel',
+      '/api/download?platform=windows',
+    ]);
+  });
+
+  it('/download/android is not a page', () => {
+    const page = (...route: string[]) => existsSync(join(__dirname, '../../app/download', ...route, 'page.tsx'));
+    expect(page()).toBe(true);
+    expect(page('android')).toBe(false);
   });
 });

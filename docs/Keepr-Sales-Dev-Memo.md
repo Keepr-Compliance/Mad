@@ -77,7 +77,7 @@ This is typically the first area enterprise prospects ask about. Here's the summ
 
 | Layer | What We Do |
 |-------|-----------|
-| **Data at rest** | Local database is AES-encrypted (SQLite with multiple ciphers). OAuth tokens are separately encrypted. |
+| **Data at rest** | Local database is AES-encrypted (SQLite with multiple ciphers). |
 | **Data in transit** | All network traffic uses TLS 1.2+. |
 | **Authentication** | OAuth 2.0 via Google and Microsoft -- we never see or store user passwords. |
 | **Authorization** | Role-based access control. Database-level Row-Level Security in the cloud tier. |
@@ -131,7 +131,7 @@ This is typically the first area enterprise prospects ask about. Here's the summ
 +-----------------------------------------------------+
 ```
 
-**Key selling point:** Sensitive data (emails, texts, attachments) lives on the agent's own machine in an encrypted database. The cloud layer handles authentication, sync, and broker workflows -- not raw message storage. This is a meaningful privacy advantage over competitors that require uploading everything to a third-party server.
+**Key selling point:** Sensitive data (emails, texts, attachments) lives on the agent's own machine in an encrypted database. The cloud layer handles authentication, sync, and broker workflows. This is a meaningful privacy advantage over competitors that require uploading everything to a third-party server.
 
 ---
 
