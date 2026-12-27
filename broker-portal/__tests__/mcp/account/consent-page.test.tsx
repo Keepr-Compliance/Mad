@@ -256,6 +256,7 @@ describe('view refusals and malformed answers', () => {
     ['impersonating', M_C.supportSession],
     ['disabled', M_C.disabled],
     ['org_off', 'Your brokerage has turned off AI app connections, so you cannot connect an AI app right now.'], // BACKLOG-4297
+    ['account_suspended', 'Your Keepr account is suspended, so you cannot connect an AI app right now. Contact Keepr support.'], // BACKLOG-4259
   ])('%s → fixed message, no buttons, no database text', async (code, message) => {
     mockRpc.mockResolvedValue({ data: refused(code), error: null });
     const { container } = await renderPage();

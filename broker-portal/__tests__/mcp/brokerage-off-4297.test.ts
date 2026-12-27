@@ -2,7 +2,8 @@
  * @jest-environment node
  *
  * BACKLOG-4297: what every AI tool answers when the database refuses with 'org_off' (the person's brokerage has turned AI
- * app connections off), and that no answer to any other code changed.
+ * app connections off) or 'account_suspended' (BACKLOG-4259: the person's Keepr account is suspended), and that no answer
+ * to any other code changed.
  *
  * The tools come from the server's own tools/list and are run through its own tools/call, so a new tool is covered or the
  * count below goes red. The MCP SDK is replaced by the two pieces lib/mcp/server.ts uses (it is not needed for the texts).
@@ -50,13 +51,15 @@ jest.mock('@supabase/supabase-js', () => ({ createClient: () => ({ rpc: (...a: u
 import { DATA_TOOL_ERRORS, TEAM_TOOL_ERRORS } from '@/lib/mcp/oauth/rpc';
 import { createMcpServer } from '@/lib/mcp/server';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
-import { MESSAGE_TOOL_MESSAGES } from '@/lib/mcp/tools/text';
+import { MESSAGE_TOOL_MESSAGES, TOOL_MESSAGES } from '@/lib/mcp/tools/text';
 import { OAUTH_ENV, refusal } from './oauth/fixtures';
 
 const FIXTURE = path.join(__dirname, 'fixtures/tool-refusals-b874b0d51.json');
 const WRITING = process.env.KEEPR_WRITE_TOOL_REFUSALS === '1';
 const ID = '00000000-0000-4000-8000-000000429701'; // pii-allow-uuid: invented fixture id
 const MESSAGE_TOOLS = ['list_deal_messages', 'get_message'];
+/** The codes the fixture does not hold. The answer to each is checked in the last part of this file. */
+const NOT_IN_FIXTURE = ['org_off', 'account_suspended'];
 
 interface ToolShape {
   name: string;
@@ -130,18 +133,16 @@ async function record(keys: readonly string[]): Promise<Snapshot> {
 if (WRITING) {
   it('writes the fixture', async () => {
     const keys = [...new Set<string>([...DATA_TOOL_ERRORS, ...TEAM_TOOL_ERRORS, ...OTHER])];
-    if (keys.includes('org_off')) throw new Error('write the fixture on the base commit, not here');
+    if (keys.some((k) => NOT_IN_FIXTURE.includes(k))) throw new Error('write the fixture on the base commit, not here');
     writeFileSync(FIXTURE, `${JSON.stringify({ keys, answers: await record(keys) }, null, 1)}\n`);
   });
 } else {
   const saved = JSON.parse(readFileSync(FIXTURE, 'utf8')) as { keys: string[]; answers: Snapshot };
 
-  describe('no answer changed for any code the database sends today', () => {
-    it('the fixture covers every code of both lists but org_off, and every tool', async () => {
+  describe('no answer changed for any code of the fixture', () => {
+    it('the fixture covers every code of both lists but the two below, and every tool', async () => {
       const lists = new Set<string>([...DATA_TOOL_ERRORS, ...TEAM_TOOL_ERRORS]);
-      lists.delete('org_off');
-      expect([...lists].filter((k) => !saved.keys.includes(k))).toEqual([]);
-      expect(saved.keys).not.toContain('org_off');
+      expect([...lists].filter((k) => !saved.keys.includes(k)).sort()).toEqual([...NOT_IN_FIXTURE].sort());
       expect(Object.keys(saved.answers.with_messages)).toEqual((await listTools()).map((t) => t.name));
     });
 
@@ -150,18 +151,28 @@ if (WRITING) {
     });
   });
 
-  describe('org_off: the brokerage has turned AI app connections off', () => {
-    const OFF = { content: [{ type: 'text', text: 'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.' }], isError: true };
+  // The refusal is {ok: false, error: <code>}: public._mcp_refuse, supabase/migrations/20261112170000_backlog_4238_mcp_oauth_server.sql:198
+  describe.each([
+    [
+      'org_off',
+      'the brokerage has turned AI app connections off',
+      'Your brokerage has turned off AI app connections. Ask your brokerage admin to turn them back on.',
+      PENDING_WORDING.ai_conn_refused_tool,
+    ],
+    // BACKLOG-4259
+    ['account_suspended', 'the Keepr account is suspended', 'This Keepr account is suspended, so AI apps cannot use it. Contact Keepr support.', PENDING_WORDING.suspended_refused_tool],
+  ])('%s: %s', (code, _what, text, entry) => {
+    const OFF = { content: [{ type: 'text', text }], isError: true };
 
     it('the text is the approved one', () => {
-      expect(OFF.content[0].text).toBe(PENDING_WORDING.ai_conn_refused_tool.text);
+      expect(text).toBe(entry.text);
     });
 
     it('all 20 tools answer it', async () => {
       const tools = await listTools();
       expect(tools).toHaveLength(20);
       const got: Array<[string, Answer]> = [];
-      for (const t of tools) got.push([t.name, await ask(t, dbFor('org_off'))]);
+      for (const t of tools) got.push([t.name, await ask(t, dbFor(code))]);
       expect(got).toEqual(tools.map((t) => [t.name, OFF]));
     });
 
@@ -169,17 +180,19 @@ if (WRITING) {
       const tools = (await listTools()).filter((t) => MESSAGE_TOOLS.includes(t.name));
       expect(tools).toHaveLength(2);
       for (const t of tools) {
-        expect((await ask(t, dbFor('org_off'), false)).content[0].text).toBe(MESSAGE_TOOL_MESSAGES.no_access);
+        expect((await ask(t, dbFor(code), false)).content[0].text).toBe(MESSAGE_TOOL_MESSAGES.no_access);
       }
     });
 
-    it.each([['an extra key', { ok: false, error: 'org_off', x: 1 }], ['ok true', { ok: true, error: 'org_off' }]])(
-      'an answer that is not exactly the refusal (%s) is never shown as "off"',
-      async (_l, data) => {
-        for (const t of await listTools()) {
-          expect([t.name, (await ask(t, { data, error: null })).content[0].text]).not.toEqual([t.name, OFF.content[0].text]);
-        }
-      },
-    );
+    it.each([
+      ['an extra key', { ok: false, error: code, x: 1 }],
+      ['ok true', { ok: true, error: code }],
+      ['a longer code', { ok: false, error: `${code}_x` }],
+      ['another letter case', { ok: false, error: code.toUpperCase() }],
+    ])('an answer that is not exactly the refusal (%s) gets the "could not answer" text', async (_l, data) => {
+      for (const t of await listTools()) {
+        expect([t.name, (await ask(t, { data, error: null })).content[0].text]).toEqual([t.name, TOOL_MESSAGES.unavailable]);
+      }
+    });
   });
 }

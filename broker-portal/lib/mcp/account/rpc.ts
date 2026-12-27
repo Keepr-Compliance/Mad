@@ -70,7 +70,7 @@ type Refused<C extends string> = { kind: 'refused'; error: C };
 // mcp_authorize_view(p_request_id text, p_browser_binding_sha256 bytea)
 // ---------------------------------------------------------------------------
 
-const VIEW_ERRORS = ['not_signed_in', 'impersonating', 'disabled', 'org_off', 'busy', 'not_entitled', 'request_invalid'] as const;
+const VIEW_ERRORS = ['not_signed_in', 'impersonating', 'disabled', 'org_off', 'account_suspended', 'busy', 'not_entitled', 'request_invalid'] as const;
 type ViewError = (typeof VIEW_ERRORS)[number];
 
 const VIEW_KEYS = [
@@ -218,6 +218,7 @@ const APPROVE_ERRORS = [
   'impersonating',
   'disabled',
   'org_off',
+  'account_suspended',
   'not_entitled',
   'busy',
   'invalid_request',

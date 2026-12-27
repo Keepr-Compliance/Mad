@@ -48,6 +48,7 @@ export async function getStatus(atDigest: unknown, protocolVersion: string, serv
     if (res.error === 'not_connected') return toolError(STATUS_MESSAGES.not_connected);
     if (res.error === 'disabled') return toolError(STATUS_MESSAGES.disabled);
     if (res.error === 'org_off') return toolError(STATUS_MESSAGES.org_off);
+    if (res.error === 'account_suspended') return toolError(STATUS_MESSAGES.account_suspended);
     if (res.error === 'rate_limited') return toolError(STATUS_MESSAGES.rate_limited);
   }
   return toolError(STATUS_MESSAGES.unavailable);

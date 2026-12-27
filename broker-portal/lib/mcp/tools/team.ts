@@ -121,6 +121,7 @@ export function fromTeamDatabase(res: TeamToolResult): CallToolResult {
         case 'not_connected':
         case 'disabled':
         case 'org_off':
+        case 'account_suspended':
         case 'rate_limited':
           return toolError(TOOL_MESSAGES[res.error]);
         default:
