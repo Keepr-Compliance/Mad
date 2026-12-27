@@ -580,7 +580,8 @@ export class CloudSyncRunner {
   /**
    * BACKLOG-4275 PR-5: the attachments step (files.ts). Runs only with the file io, while the messages switch is on
    * and no gate refusal is being waited out. First the daily comparison of files, when due (reconcileFiles.ts). A gate
-   * refusal (FILE_STEP_STOP_CODES) starts a FILES_RETRY_MS wait; it does not set budgetExhausted (the watcher does not ask for another pass for it).
+   * refusal (FILE_STEP_STOP_CODES) starts a FILES_RETRY_MS wait; it does not set budgetExhausted (the watcher does not
+   * ask for another pass for it).
    */
   async syncAttachments(db: SqlDb, pinned: SessionUser, installId: string, state: ServerState): Promise<FileStepSummary | undefined> {
     const io = this.deps.files;

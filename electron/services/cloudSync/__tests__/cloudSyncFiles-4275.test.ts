@@ -357,7 +357,7 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
 
   it("F-8a: buildRow drops NUL and lone surrogates from text and name (a NUL fails the whole call as jsonb)", () => {
     const c = {
-      attachment: { id: fz(5, 1), filename: "a\u0000b.pdf", mime_type: "application/pdf", file_size_bytes: 1, has_path: 1, text_bytes: 3, message_row_id: null, external_id: null, channel: null, email_row_id: fz(1, 1) },
+      attachment: { id: fz(5, 1), filename: "a\u0000b.pdf", mime_type: "application/pdf", file_size_bytes: 1, has_path: 1, text_bytes: 3, message_row_id: null, external_id: null, channel: null, email_row_id: fz(1, 1), message_at: null },
       transactionId: "t", cloudDealId: "d", messageCloudId: "m", channelKind: "email" as const, wireId: fz(1, 1), recorded: false,
     };
     const { payload } = buildRow(c, "no_local_file", null, "x\u0000y\ud800z");
