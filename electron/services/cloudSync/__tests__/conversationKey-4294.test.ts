@@ -49,6 +49,15 @@ describe("conversationKeyOf", () => {
     }
   });
 
+  it("a key of a later version is a name: it goes into the thread id and comes back unchanged", () => {
+    const made = conversationKeyOf(BASE) as string;
+    expect(made).toMatch(/^c1:/);
+    for (const form of ["c0", "c2", "c9", "c10", "c99", "c100", "c999"]) {
+      const key = made.replace("c1", form);
+      expect(conversationKeyOf({ ...BASE, threadId: neutralThreadIdOf(key, "macos-chat-57") })).toBe(key);
+    }
+  });
+
   it("refuses no install id and a broken generation", () => {
     expect(() => conversationKeyOf({ ...BASE, installId: "" })).toThrow(new SyncIdentityError("install_id_missing"));
     for (const generation of [-1, 0.5, Number.NaN, 2 ** 60]) {
