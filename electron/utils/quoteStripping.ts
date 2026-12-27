@@ -29,8 +29,8 @@ interface QuoteTag {
 
 /** True when `second` occurs after the first occurrence of `first`. */
 function inOrder(value: string, first: RegExp, second: RegExp): boolean {
-  const match = first.exec(value);
-  return match !== null && second.test(value.slice(match.index + match[0].length));
+  const match = value.match(first);
+  return match?.index !== undefined && second.test(value.slice(match.index + match[0].length));
 }
 
 const INLINE_BLOCK = /display:\s*inline-block/i;
