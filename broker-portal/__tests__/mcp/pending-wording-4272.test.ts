@@ -295,6 +295,15 @@ describe('the pending-wording registry', () => {
       ['disc_email_member_again', 'CONN-X20'], // BACKLOG-4305, the e-mails
       ['disc_email_member_again_off', 'CONN-X20-OFF'], // BACKLOG-4305, the e-mails
       ['disc_email_member_questions', 'CONN-X21'], // BACKLOG-4305, the e-mails
+      ['changes_email_subject_off', 'CHG-E1'], // BACKLOG-4297, the changes switch
+      ['changes_email_subject_on', 'CHG-E2'], // BACKLOG-4297, the changes switch
+      ['changes_email_off', 'CHG-E3'], // BACKLOG-4297, the changes switch
+      ['changes_email_on', 'CHG-E4'], // BACKLOG-4297, the changes switch
+      ['changes_email_off_no_name', 'CHG-E5'], // BACKLOG-4297, the changes switch
+      ['changes_email_on_no_name', 'CHG-E6'], // BACKLOG-4297, the changes switch
+      ['changes_email_off_means', 'CHG-E7'], // BACKLOG-4297, the changes switch
+      ['changes_email_on_means', 'CHG-E8'], // BACKLOG-4297, the changes switch
+      ['changes_apps_read_only', 'CHG-P1'], // BACKLOG-4297, the changes switch
     ]);
     // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
     // So is the card's one-word saving text.
@@ -562,6 +571,16 @@ describe('the pending-wording registry', () => {
     ['disc_email_member_again', 'To use an AI app again, connect it and approve it again. What it already received is not deleted.'],
     ['disc_email_member_again_off', 'After your brokerage turns AI app connections back on, you can connect an AI app again. What it already received is not deleted.'],
     ['disc_email_member_questions', 'If you have questions, ask your brokerage admin.'],
+    // BACKLOG-4297, the changes switch: approved by the lane under the owner's delegation of wording on 2026-12-27 (pm_comments ea441295; CHG-E1, E2, E5, E6: 15703446)
+    ['changes_email_subject_off', 'Changes by AI apps were turned off for your brokerage'],
+    ['changes_email_subject_on', 'Changes by AI apps were turned on for your brokerage'],
+    ['changes_email_off', 'On {when}, {name} turned off changes by AI apps for {brokerage}.'],
+    ['changes_email_on', 'On {when}, {name} turned on changes by AI apps for {brokerage}.'],
+    ['changes_email_off_no_name', 'On {when}, changes by AI apps were turned off for {brokerage}.'],
+    ['changes_email_on_no_name', 'On {when}, changes by AI apps were turned on for {brokerage}.'],
+    ['changes_email_off_means', 'This does not change what AI apps can read. Nobody was disconnected.'],
+    ['changes_email_on_means', 'While AI app connections are on, apps that people approved for changes can make them again.'],
+    ['changes_apps_read_only', 'Your brokerage allows AI apps to read only.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the approved sentence typed here, and it is approved', (key, text) => {
@@ -753,6 +772,14 @@ describe('the pending-wording registry', () => {
       const e = (PENDING_WORDING as Record<string, PendingText>)[k];
       const says = e.servedAt.startsWith(`${places[0]};`);
       expect([k, e.approved, says, filesWith(`PENDING_WORDING.${k}`)]).toEqual([k, true, true, places]);
+    }
+  });
+
+  it('the BACKLOG-4297 texts of the changes switch (CHG-*) are approved; each is served from the one file its entry names', () => {
+    const entries = ENTRIES.filter(([k]) => k.startsWith('changes_'));
+    const place = (k: string) => (k.startsWith('changes_email_') ? 'lib/email/templates/ai-connections-switched.ts' : 'lib/mcp/account/messages.ts');
+    for (const [k, e] of entries) {
+      expect([k, e.approved, e.servedAt.startsWith(`${place(k)};`), filesWith(`PENDING_WORDING.${k}.text`)]).toEqual([k, true, true, [place(k)]]);
     }
   });
 

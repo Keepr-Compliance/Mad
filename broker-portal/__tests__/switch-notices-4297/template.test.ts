@@ -4,7 +4,7 @@
  * BACKLOG-4297: the switch e-mail, both directions, sentence by sentence (the texts are typed here, not read from the registry).
  */
 
-import { NAME_MAX, buildAiConnectionsSwitchedEmail, changerLabel, cleanName, type AiConnectionsSwitchedParams } from '@/lib/email/templates/ai-connections-switched';
+import { NAME_MAX, buildAiChangesSwitchedEmail, buildAiConnectionsSwitchedEmail, changerLabel, cleanName, type AiConnectionsSwitchedParams } from '@/lib/email/templates/ai-connections-switched';
 
 const PAT = { email: 'avery@example.test', name: 'Avery Example' };
 const build = (over: Partial<AiConnectionsSwitchedParams> = {}) =>
@@ -103,4 +103,46 @@ describe('names typed by people', () => {
   });
 
   it('a brokerage without a usable name', () => expect(lines(build({ brokerage: ' \n' }).text)[1]).toContain('for your brokerage.'));
+});
+
+describe('the changes switch', () => {
+  const changes = (over: Partial<AiConnectionsSwitchedParams> = {}) =>
+    buildAiChangesSwitchedEmail({ enabled: false, changedAt: '2027-01-09T14:05:56.767534+00:00', changedBy: PAT, brokerage: 'Example realty', portalOrigin: 'https://portal.example.test/', ...over });
+
+  it('turned off', () => {
+    expect(lines(changes().text)).toEqual([
+      'Changes by AI apps were turned off for your brokerage',
+      'On 9 January 2027 at 14:05 UTC, Avery Example (avery@example.test) turned off changes by AI apps for Example realty.',
+      'This does not change what AI apps can read. Nobody was disconnected.',
+      NOT_EXPECTED,
+      BUTTON,
+    ]);
+    expect(changes().subject).toBe('Changes by AI apps were turned off for your brokerage');
+  });
+
+  it('turned on', () => {
+    expect(lines(changes({ enabled: true }).text)).toEqual([
+      'Changes by AI apps were turned on for your brokerage',
+      'On 9 January 2027 at 14:05 UTC, Avery Example (avery@example.test) turned on changes by AI apps for Example realty.',
+      'While AI app connections are on, apps that people approved for changes can make them again.',
+      NOT_EXPECTED,
+      BUTTON,
+    ]);
+  });
+
+  it.each([
+    [false, 'On 9 January 2027 at 14:05 UTC, changes by AI apps were turned off for Example realty.'],
+    [true, 'On 9 January 2027 at 14:05 UTC, changes by AI apps were turned on for Example realty.'],
+  ])('the person no longer exists (enabled %s)', (enabled, line) => expect(lines(changes({ enabled, changedBy: null }).text)[1]).toBe(line));
+
+  // an admin can change this switch while AI app connections are off: then AI apps read nothing and change nothing
+  it.each([false, true])('says nothing that is untrue while connections are off (enabled %s)', (enabled) => {
+    expect(changes({ enabled }).text).not.toMatch(/can still read|^apps that people approved/im);
+  });
+
+  it('late, and names typed by people, as in the other e-mail', () => {
+    const mail = changes({ late: true, changedBy: { ...PAT, name: '<b>x</b>\n' } });
+    expect(lines(mail.text)).toHaveLength(6);
+    expect(mail.html).toContain('&lt;b&gt;x&lt;/b&gt; (avery@example.test) turned off');
+  });
 });
