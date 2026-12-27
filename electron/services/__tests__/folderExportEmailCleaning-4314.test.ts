@@ -59,6 +59,8 @@ import { JSDOM } from "jsdom";
 import type { Communication } from "../../types/models";
 import type { TransactionWithDetails } from "../transactionService/types";
 import folderExportService from "../folderExportService";
+import { generateEmailHTML, generateEmailThreadHTML } from "../folderExport/emailExportHelpers";
+import { sanitizeEmailBodyHtml } from "../folderExport/emailBodyCleaner";
 import { testExportPlan } from "./helpers/exportPlanFixture";
 
 const transaction = {
@@ -207,7 +209,7 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
       expect(activeParts(body)).toEqual([]);
     });
 
-    it("drops background colors and leaves the markup around them intact", async () => {
+    it("keeps plain background colors and leaves the markup around them intact", async () => {
       const body = await exportedBody(
         exportPath,
         '<p style="color: red; background: #fff">one</p>' +
@@ -222,8 +224,8 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
         "Background: the roof is new.",
         "Price agreed; closing soon.",
       ]);
-      expect(paragraphs[0].getAttribute("style")).toBe("color: red");
-      expect(paragraphs[1].hasAttribute("style")).toBe(false);
+      expect(paragraphs[0].getAttribute("style")).toBe("color: red; background: #fff");
+      expect(paragraphs[1].getAttribute("style")).toBe("background-color: red");
       expect(paragraphs[1].getAttribute("title")).toBe("><img src=x onerror=run()>");
       expect(activeParts(body)).toEqual([]);
     });
@@ -242,6 +244,11 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
       ["an unclosed parenthesis", 'width: calc(1px;list-style:url(https://host.example/x)', null],
       ["an at-rule", '@import "https://host.example/x"', "color: red"],
       ["a property outside the list", 'position: fixed; cursor: url(https://host.example/x)', "color: red"],
+      ["url() in a background", "background: #003366 url(https://host.example/x) no-repeat", "color: red"],
+      ["url() in a background color", "background-color: url(https://host.example/x)", "color: red"],
+      ["a gradient in a background", "background: linear-gradient(red, blue)", "color: red"],
+      ["image-set() in a background", 'background: image-set("https://host.example/x" 1x)', "color: red"],
+      ["a background image", "background-image: url(https://host.example/x)", "color: red"],
       ["an escape in a plain value", "font-family: Ari\\61l", "color: red"],
       ["an at sign in a plain value", "font-family: @host", "color: red"],
     ])("drops a style declaration with %s", async (_name, style, kept) => {
@@ -324,6 +331,44 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
       expect(body.querySelector("p")?.getAttribute("style")).toBe(style);
     });
 
+    it("keeps light text on a colored cell together with the color of the cell", async () => {
+      const body = await exportedBody(
+        exportPath,
+        '<table><tbody><tr>' +
+          '<td style="background-color:#003366;color:#ffffff">a</td>' +
+          '<td style="background: #036 none repeat scroll 0 0; color: white">b</td>' +
+          '<td style="background: rgb(0, 51, 102); color: white">c</td>' +
+          '<td bgcolor="#003366"><font color="white" size="2" face="Arial, sans-serif">d</font></td>' +
+          "</tr></tbody></table>"
+      );
+
+      const [a, b, c, d] = Array.from(body.querySelectorAll("td"));
+      expect(a.getAttribute("style")).toBe("background-color: #003366; color: #ffffff");
+      expect(b.getAttribute("style")).toBe("background: #036 none repeat scroll 0 0; color: white");
+      expect(c.getAttribute("style")).toBe("background: rgb(0, 51, 102); color: white");
+      expect(d.getAttribute("bgcolor")).toBe("#003366");
+      expect(d.innerHTML).toBe('<font color="white" size="2" face="Arial, sans-serif">d</font>');
+    });
+
+    it("keeps a color attribute only when it is a plain color", async () => {
+      const body = await exportedBody(
+        exportPath,
+        '<table bgcolor="url(https://host.example/x)"><tbody><tr><td bgcolor="//host.example/x">' +
+          '<font color="//host.example/x">a</font></td></tr></tbody></table>'
+      );
+
+      expect(body.textContent).toContain("a");
+      expect(body.innerHTML).not.toContain("host.example");
+    });
+
+    it("keeps struck-out and inserted text marked as such", async () => {
+      const html =
+        "Price <s>$500,000</s> <strike>$495,000</strike> <del>$492,000</del> <ins>$490,000</ins>";
+      const body = await exportedBody(exportPath, `<p>${html}</p>`);
+
+      expect(body.querySelector("p")?.innerHTML).toBe(html);
+    });
+
     it("keeps ordinary formatting", async () => {
       const body = await exportedBody(exportPath, FORMATTED);
 
@@ -343,6 +388,75 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
       expect(body.classList.contains("email-body-text")).toBe(true);
       expect(body.textContent?.trim()).toBe(plain);
       expect(body.children).toHaveLength(0);
+    });
+  });
+
+  it("keeps every message of a thread in the combined PDF when a body mentions </body>", async () => {
+    htmlPages.length = 0;
+    const first = emailRow('<p title="</body>">First message</p>', null);
+    const second = {
+      ...emailRow("<p>Second message</p>", null),
+      id: "email-2",
+      email_id: "email-2",
+      sent_at: "2024-01-16T10:00:00Z",
+    } as unknown as Communication;
+    await folderExportService.exportTransactionToCombinedPDF(transaction, [first, second], "/mock/output/Combined.pdf", {
+      hiddenTextCount: 0,
+      hiddenTexts: [],
+      filesNotIncluded: [],
+    });
+
+    const page = new JSDOM(htmlPages[0]).window.document;
+    expect(Array.from(page.querySelectorAll(".thread-msg-body")).map((b) => b.textContent?.trim())).toEqual([
+      "First message",
+      "Second message",
+    ]);
+  });
+
+  describe("prints markup in header fields and attachment names as text", () => {
+    const markup = (field: string) => `<i>${field}</i>`;
+    const email = {
+      ...emailRow("<p>Body</p>", null),
+      subject: markup("subject"),
+      sender: markup("sender"),
+      recipients: markup("recipients"),
+      cc: markup("cc"),
+    } as unknown as Communication;
+    const attachments = [{ filename: markup("filename"), file_size_bytes: 1 }];
+    const pages: Array<[string, () => string, Record<string, string>]> = [
+      [
+        "one PDF per email",
+        () => generateEmailHTML(email, attachments, true, sanitizeEmailBodyHtml),
+        {
+          subject: ".email-subject",
+          sender: ".email-meta div:nth-child(1)",
+          recipients: ".email-meta div:nth-child(2)",
+          cc: ".email-meta div:nth-child(3)",
+          filename: ".attachments li",
+        },
+      ],
+      [
+        "one PDF per thread",
+        () => generateEmailThreadHTML([email], () => attachments, sanitizeEmailBodyHtml),
+        {
+          title: ".thread-header h1",
+          subject: ".thread-msg-subject",
+          sender: ".thread-msg-subject ~ .thread-msg-meta:nth-child(2)",
+          recipients: ".thread-msg-subject ~ .thread-msg-meta:nth-child(3)",
+          cc: ".thread-msg-subject ~ .thread-msg-meta:nth-child(4)",
+          filename: ".thread-msg-attachments",
+        },
+      ],
+    ];
+    const cases = pages.flatMap(([page, render, fields]) =>
+      Object.entries(fields).map(([field, selector]) => ({ page, render, field, selector }))
+    );
+
+    it.each(cases)("$page: $field", ({ render, field, selector }) => {
+      const element = new JSDOM(render()).window.document.querySelector(selector);
+
+      expect(element?.textContent).toContain(markup(field === "title" ? "subject" : field));
+      expect(element?.querySelector("i")).toBeNull();
     });
   });
 
