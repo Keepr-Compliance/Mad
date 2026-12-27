@@ -101,6 +101,8 @@ describe(`Keepr Cloud pass order [${DRIVER}]`, () => {
       "cloud_install_status",
       "db.clearInstallRemoved",
       // the state answer, and a move that never finished
+      // asked once an hour; this server has no such function
+      "cloud_desktop_state",
       "get_my_cloud_autosave_state",
       "db.movePending",
       // the claim

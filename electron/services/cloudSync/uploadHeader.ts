@@ -10,6 +10,7 @@ import type { SessionUser } from "./session";
 import * as messagesDb from "../db/cloudSyncMessagesDb";
 import type { SqlDb } from "../db/cloudSyncSqlDb";
 import * as store from "../db/cloudSyncDbService";
+import { resetDealIfOtherCloudDeal } from "../db/cloudSyncDealDbService";
 import * as todoStore from "../db/cloudSyncTodoDbService";
 
 export async function processDeal(this: CloudSyncRunner, db: SqlDb, pinned: SessionUser, installId: string, row: store.DirtyRow): Promise<DealResult> {
@@ -152,6 +153,7 @@ export async function upsertHeader(
     // its archive after its online copy was purged, or after a machine rebind) is forgotten, and the deal's
     // todos are queued again against the new copy.
     todoStore.resetTodoDealIfOtherCloudDeal(db, this.deps.projectRef, pinned.userId, row.transaction_id, cloudId, this.now());
+    resetDealIfOtherCloudDeal(db, this.deps.projectRef, pinned.userId, row.transaction_id, cloudId);
     // BACKLOG-4263 P5 (plan DM-1): the server un-removed this deal online (migration 20261123100000 DEAL:unremove,
     // `restored`). Its email and text rows online come back with it: the email and text reconcile is due now.
     if (r.restored === true) messagesDb.deleteReconcileMarker(db, this.deps.projectRef, pinned.userId);

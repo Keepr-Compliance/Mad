@@ -21,13 +21,16 @@ import type { ServerState } from "./stateReader";
 import type { SessionIdentity, SessionUser } from "./session";
 import type { SqlDb } from "../db/cloudSyncSqlDb";
 import * as store from "../db/cloudSyncDbService";
+import { getDealAccount, resetDeal, type DealEditAudit } from "../db/cloudSyncDealDbService";
 import * as todoStore from "../db/cloudSyncTodoDbService";
 import * as archive from "../db/cloudSyncDealArchive";
+import type { DealPullSummary } from "./deals/puller";
+import type { DealSendSummary } from "./deals/sender";
 import type { TodoSendSummary } from "./todos/sender";
 import type { TodoPullSummary } from "./todos/puller";
 import { FILE_STEP_STOP_CODES, FILES_RETRY_MS, syncFiles, type FileIo, type FileStepSummary } from "./files";
 import { shortId, StopPass } from "./passCommon";
-import { OPENING_STEPS, PASS_STEPS, PassRun } from "./passSteps";
+import { DESKTOP_ASK_EVERY_MS, OPENING_STEPS, PASS_STEPS, PassRun } from "./passSteps";
 import { listOnline, reconcile, reconcileDue, restoredOnlineByOwner, type OnlineRow } from "./reconcileDeals";
 import { reconcileMessages } from "./reconcileMessages";
 import { processDeal, upsertHeader } from "./uploadHeader";
@@ -76,7 +79,9 @@ export type PassOutcome =
    * a claim with computer_not_active. Nothing is sent and nothing local is cleared; the next pass reads the state
    * again. Not stored in any column.
    */
-  | "other_computer";
+  | "other_computer"
+  /** BACKLOG-4294: this build is too old for an account with more than one computer; nothing is sent, nothing cleared. */
+  | "update_needed";
 
 export interface RunnerLog {
   info(message: string, meta?: Record<string, unknown>): void;
@@ -105,6 +110,13 @@ export interface RunnerDeps {
    * (throws to cancel it). Without it no restore runs: a restore is never left unaudited.
    */
   auditRestore?: (entry: { userId: string; transactionId: string; archivedAt: string; via: "computer" | "online" }) => void;
+  /**
+   * BACKLOG-4294: records a TRANSACTION_UPDATE audit entry for values from another computer, inside the transaction that
+   * writes them (throws to cancel it). Without it no edit of a deal is sent or read: such a write is never unaudited.
+   */
+  auditDealEdit?: DealEditAudit;
+  /** BACKLOG-4294: this build's version and platform, for the announcement. Without it nothing is announced. */
+  appInfo?: () => { version: string; platform: string };
   /**
    * BACKLOG-4273: once per runPass, after its last iteration (and after a thrown one): what the todo pull and the
    * todo answers changed on this computer, summed over every iteration of the pass. Not called when nothing changed,
@@ -159,6 +171,10 @@ export interface PassSummary {
   retryWaiting?: number;
   /** BACKLOG-4275 PR-5: what the attachments step did; absent when it did not run this pass. */
   files?: FileStepSummary;
+  /** BACKLOG-4294: edits of deals sent, read, and sent again after the pull; absent when the step did not run. */
+  dealEdits?: DealSendSummary;
+  dealPull?: DealPullSummary;
+  dealEditsAfterPull?: DealSendSummary;
 }
 
 /**
@@ -171,8 +187,14 @@ export function passSucceeded(s: PassSummary): boolean {
   for (const step of [s.todos, s.pull, s.todosAfterPull]) {
     if (step && (step.outcome === "failed" || step.outcome === "install_removed")) return false;
   }
+  for (const step of [s.dealEdits, s.dealPull, s.dealEditsAfterPull]) if (step?.outcome === "failed") return false;
   const stopped = s.files?.stopped ?? null;
   return stopped === null || (FILE_STEP_STOP_CODES as readonly string[]).includes(stopped);
+}
+
+/** What the steps for edits of deals did, without keys for those that did not run. */
+function dealSteps({ dealEdits, dealPull, dealEditsAfterPull }: PassRun): Pick<PassSummary, "dealEdits" | "dealPull" | "dealEditsAfterPull"> {
+  return { ...(dealEdits && { dealEdits }), ...(dealPull && { dealPull }), ...(dealEditsAfterPull && { dealEditsAfterPull }) };
 }
 
 const noLog: RunnerLog = { info: () => undefined, warn: () => undefined };
@@ -216,6 +238,8 @@ export class CloudSyncRunner {
   readonly turnOffDropped = new Set<string>();
   /** BACKLOG-4275 PR-5: no attachments step before this time (ms) after a gate refusal. In memory only. */
   private filesRetryAfter = 0;
+  /** BACKLOG-4294: per user, no cloud_desktop_state before this time (ms): the server had none. In memory only. */
+  readonly desktopAskAfter = new Map<string, number>();
 
   constructor(readonly deps: RunnerDeps) {
     deps.identity.onCleared(() => {
@@ -538,6 +562,41 @@ export class CloudSyncRunner {
   }
 
   private async passOnce(): Promise<PassSummary> {
+    try {
+      return await this.runSteps();
+    } finally {
+      this.deps.client.rowsCarryProtocol = false;
+    }
+  }
+
+  /** BACKLOG-4294: ask for cloud_desktop_state now? Always once this account has seen a server that has it. */
+  desktopStateDue(userId: string): boolean {
+    const wait = this.desktopAskAfter.get(userId);
+    const now = this.now().getTime();
+    // a clock set back since then ends the wait
+    if (wait === undefined || now >= wait || wait - now > DESKTOP_ASK_EVERY_MS) return true;
+    return getDealAccount(this.deps.db(), this.deps.projectRef, userId).desktop_seen_at !== null;
+  }
+
+  /**
+   * BACKLOG-4294: a call of an opening step. The shared stop codes end the pass with the outcome they stand for; the
+   * action may name an outcome itself.
+   */
+  async endOnStop(run: PassRun, action: () => Promise<PassOutcome | undefined>): Promise<PassSummary | undefined> {
+    const { state, pinned } = run;
+    this.passUser = pinned.userId;
+    try {
+      const outcome = await action();
+      return outcome && this.finish({ outcome, done: 0, failed: 0, state });
+    } catch (error) {
+      if (!(error instanceof StopPass)) throw error;
+      return error.outcome === "wrong_account" ? this.wrongAccount(state) : this.finish({ outcome: error.outcome, done: 0, failed: 0, state });
+    } finally {
+      this.passUser = null;
+    }
+  }
+
+  private async runSteps(): Promise<PassSummary> {
     const run = new PassRun(this.deps.db());
     for (const step of OPENING_STEPS) {
       // A step that waits for nothing goes straight on to the next one.
@@ -548,12 +607,17 @@ export class CloudSyncRunner {
     const { db, state, pinned } = run;
     this.passUser = pinned.userId;
     try {
-      for (const step of PASS_STEPS) await step.call(this, run);
+      for (const step of PASS_STEPS) {
+        // as above: a step with nothing to do waits for nothing
+        const work = step.call(this, run);
+        if (work) await work;
+      }
     } catch (error) {
       const { done, failed, todoSummary, pullSummary } = run;
+      const deals = dealSteps(run);
       if (error instanceof StopPass) {
         if (error.outcome === "wrong_account") return this.wrongAccount(state, done, failed);
-        return this.finish({ outcome: error.outcome, done, failed, state, todos: todoSummary, pull: pullSummary });
+        return this.finish({ outcome: error.outcome, done, failed, state, todos: todoSummary, pull: pullSummary, ...deals });
       }
       throw error;
     } finally {
@@ -571,6 +635,7 @@ export class CloudSyncRunner {
       budgetExhausted: this.msgPass.budgetExhausted,
       retryWaiting: this.dealsWaitingToRetry(db, pinned.userId),
       ...(filesSummary ? { files: filesSummary } : {}),
+      ...dealSteps(run),
     });
   }
 
@@ -720,6 +785,8 @@ export class CloudSyncRunner {
     // BACKLOG-4263 P2: another computer became active during this pass (the writers' gate). Before any per-deal
     // failure is recorded, so no deal is parked for it; nothing else is sent this pass.
     if (res.code === "computer_not_active") throw new StopPass("other_computer");
+    // BACKLOG-4294: this build's number is too low for an account with another computer; as desktop.update_needed.
+    if (res.code === "update_required") throw new StopPass("update_needed");
     if (res.code === "install_removed") {
       // BACKLOG-4263 PR-4b (R8, D2): persisted per user, beside wrong_account; nothing else is sent this pass,
       // and later passes make no call until the status check or the user's reclaim clears it.
@@ -757,6 +824,7 @@ export class CloudSyncRunner {
       store.deleteDealState(db, this.deps.projectRef, userId, transactionId);
       // BACKLOG-4263 PR-4a: the cloud lost this deal; its todos are scanned again against an empty shadow.
       todoStore.resetTodoDeal(db, this.deps.projectRef, userId, transactionId, this.now());
+      resetDeal(db, this.deps.projectRef, userId, transactionId);
     })();
   }
   recordSynced(...a: Parameters<typeof store.recordDealSynced>): void {

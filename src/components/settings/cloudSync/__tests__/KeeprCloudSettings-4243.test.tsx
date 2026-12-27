@@ -119,6 +119,13 @@ describe("KeeprCloudSettings", () => {
     await waitFor(() => expect(cloud.turnOff).toHaveBeenCalled());
   });
 
+  it("BACKLOG-4294: this version is too old for the account: the line says so and the switch can still turn Keepr Cloud off", () => {
+    render(<KeeprCloudSettings cloud={fakeCloud({ ...VIEW, status: "on", pendingDeals: 3, tooOld: true })} />);
+    expect(screen.getByTestId("cloud-status")).toHaveTextContent("Update Keepr to keep saving to Keepr Cloud. Until then, your changes stay on this computer.");
+    expect(screen.getByRole("switch")).toBeChecked();
+    expect(screen.getByRole("switch")).toBeEnabled();
+  });
+
   it("update needed: the switch cannot turn on", () => {
     render(<KeeprCloudSettings cloud={fakeCloud({ ...VIEW, status: "update_needed", noticeVersion: null })} />);
     expect(screen.getByRole("switch")).toBeDisabled();

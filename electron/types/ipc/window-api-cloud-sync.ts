@@ -60,6 +60,8 @@ export interface CloudSyncView {
   otherComputerActive?: boolean;
   /** BACKLOG-4263 P2: a turn-off made here offline was dropped because another computer became active first. */
   turnOffDropped?: boolean;
+  /** BACKLOG-4294: this version of Keepr is too old to save to an account with more than one computer. */
+  tooOld?: boolean;
 }
 
 export interface CloudSyncResult {

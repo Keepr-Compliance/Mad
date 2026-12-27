@@ -33,7 +33,7 @@ import sessionSecurityService from "../services/sessionSecurityService";
 import { onSessionChanged } from "../services/authEvents";
 import { getDeviceId } from "../services/deviceService";
 import logService from "../services/logService";
-import { recordDealRestoreAuditSync } from "../services/cloudSync/restoreAudit";
+import { recordDealEditAuditSync, recordDealRestoreAuditSync } from "../services/cloudSync/restoreAudit";
 import { portalOrigin, portalUrl } from "../utils/portalUrl";
 import { isStrictFeatureAllowed } from "./featureGateHandlers";
 import { BackgroundSyncScheduler } from "../services/backgroundSync/backgroundSyncScheduler";
@@ -426,6 +426,8 @@ function installCloudSyncUnguarded(): CloudSyncService {
     },
     // BACKLOG-4263 PR-4c (plan §14 F3): a restored deal is recorded as TRANSACTION_CREATE, inside the restore.
     auditRestore: recordDealRestoreAuditSync,
+    auditDealEdit: recordDealEditAuditSync,
+    appInfo: () => ({ version: app.getVersion().slice(0, 40), platform: process.platform }),
     // BACKLOG-4263 PR-6: open screens refresh when a pass changed todos here, or the server answered this computer's
     // todo changes.
     onTodosChanged: () => {
