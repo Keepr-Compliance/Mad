@@ -33,12 +33,19 @@
  * :326-327, :334-341), and the server's erase job then deletes the bytes. The owner's ruling is "over the limit: refuse,
  * never delete". So a file whose record names a saved blob is always sent with that blob, whatever the quota, the state
  * answer or this computer's copy of the file says; only a blob_unavailable answer (the server no longer has it) clears
- * it, after which the file registers again.
+ * it, after which the file registers again when there is room (HELD FILES).
  *
- * Refusals (no retry storm): feature_off, files_off, too_many_pending -> the step stops for this pass and the runner
- * waits FILES_RETRY_MS (files_off also forgets every local file record, so a later turn-on sends them again);
- * quota_exceeded -> that file goes as a quota_exceeded row and is registered again no sooner than QUOTA_RETRY_MS (or
- * when the state no longer says over the limit); not_entitled,
+ * HELD FILES (cloudSyncFilesDb, HELD): files refused for the storage limit, or taken away online after the limit was
+ * lowered. After the new and the changed files of a pass, newest message first, each that fits the room left (the state
+ * answer's quota less counted, less what this pass registered) goes up again. Its real size decides, taken by opening
+ * the file, before anything is read; a size once learned is kept in the record. Only the pass limits hold back a file
+ * that fits. Register stays the judge. Files that do not fit are left alone, except HELD_TRIES_PER_DAY tries a day in
+ * all, longest untried first: a file whose bytes are online after all (a lost answer, the same content in another
+ * message) is found that way.
+ *
+ * Refusals (no retry storm): feature_off, files_off, too_many_pending, impersonating -> the step stops for this pass and
+ * the runner waits FILES_RETRY_MS (files_off also forgets every local file record, so a later turn-on sends them again);
+ * quota_exceeded -> that file goes as a quota_exceeded row and is held; not_entitled,
  * install_removed, computer_not_active, wrong_account -> the pass's own stop (stopOn); a transport failure of a call ->
  * the step stops for this pass. A failure of ONE file (it cannot be read, its upload failed or timed out, its row was
  * answered parent_missing or blob_unavailable) is recorded against that file with a back-off
@@ -47,8 +54,8 @@
  *
  * ACID
  * - Atomic units: one server call (one transaction); one storage object write (all or nothing); one local transaction
- *   per cloud_upsert_files answer or per local decision (recordFileAnswer). No transaction spans them; every gap is
- *   closed by a later pass or by the server's hourly job.
+ *   per cloud_upsert_files answer or per local decision (recordFileAnswer; heldFiles.ts). No transaction
+ *   spans them; every gap is closed by a later pass or by the server's hourly job.
  * - A record that says SAVED is written only from a cloud_upsert_files answer applied|unchanged with the content_hash
  *   that was sent. Register, upload and confirm write nothing local. A crash or a lost answer anywhere leaves the record
  *   as it was, and the next pass does the same work again:
@@ -71,6 +78,8 @@ import { cutCodePoints } from "./messageProjection";
 import type { SqlDb } from "../db/cloudSyncSqlDb";
 import * as filesDb from "../db/cloudSyncFilesDb";
 import type { AttachmentMeta, FileAnswer, FileCandidate, FileKind } from "../db/cloudSyncFilesDb";
+import { takeFitting, tryHeld, type HeldStep, type Taken } from "./heldFiles";
+import type { StorageState } from "./stateReader";
 
 /**
  * The owner's rule (row 6eb1ea41): every file type up to 50 MB except audio and video. The server has only the 50 MB
@@ -271,10 +280,10 @@ export const MIME_MAX_CODE_POINTS = 255;
 export const FILE_ROWS_PER_CALL = 25;
 /** Under the server's 16 MB batch cap (CAP:bytes:files, :255). */
 export const FILE_CALL_MAX_BYTES = 12 * 1024 * 1024;
-/** After a gate refusal (feature_off, files_off, too_many_pending): no file step before this much time. */
+/** After a gate refusal (FILE_STEP_STOP_CODES): no file step before this much time. */
 export const FILES_RETRY_MS = 15 * 60 * 1000;
 /** Refusals that end the step for this pass (and start the FILES_RETRY_MS wait). */
-export const FILE_STEP_STOP_CODES = ["feature_off", "files_off", "too_many_pending"] as const;
+export const FILE_STEP_STOP_CODES = ["feature_off", "files_off", "too_many_pending", "impersonating"] as const;
 /** Upload failures in a row that end the step for this pass (the link is likely down). */
 export const UPLOAD_FAILURES_TO_STOP = 2;
 /** Content types sent to storage as they are; any other type is stored as application/octet-stream. */
@@ -331,6 +340,8 @@ export interface FileStepDeps {
   installId: string;
   /** The last state answer's storage.over_quota. */
   overQuota: boolean;
+  /** Bytes that still fit at the last state answer (storageRoom), or null when it named no numbers. */
+  room: number | null;
   now: () => Date;
   /** Throws to stop the pass (session or user changed). Called before every server call and upload. */
   guard: () => void;
@@ -352,6 +363,13 @@ export interface FileStepSummary {
   errorClass?: string;
   /** Files were left for a later pass because the per-pass budget was used up. */
   budgetExhausted: boolean;
+  /** Files whose bytes are only on this computer for want of online storage, after this pass. */
+  held?: number;
+}
+
+/** The room the state answer leaves: its quota less what it counts (negative when over), or null without numbers. */
+export function storageRoom(s: StorageState | undefined): number | null {
+  return s && s.quotaBytes !== null && s.countedBytes !== null ? s.quotaBytes - s.countedBytes : null;
 }
 
 const shortId = (id: string) => id.slice(0, 8);
@@ -367,8 +385,10 @@ interface PreparedRow {
   fingerprint: string;
   hash: string;
   blobSha: string | null;
-  /** Kept on the saved record: "quota_exceeded" starts the QUOTA_RETRY_MS wait. */
+  /** Kept on the saved record: "quota_exceeded" makes it a held file. */
   savedReason: string | null;
+  /** The size read from the file itself, or null when it was not opened. */
+  realSize: number | null;
   payload: { [key: string]: JsonValue };
 }
 
@@ -420,7 +440,9 @@ export function buildRow(
 }
 
 type BytesOutcome =
-  | { kind: FileKind; blob: { sha256: string; size: number } | null }
+  | { kind: FileKind; blob: { sha256: string; size: number } | null; size?: number }
+  /** Opened, not read: larger than the room left. */
+  | { noRoom: number }
   /** Recorded rejected (not tried again until the attachment changes). */
   | { reject: string }
   /** Recorded failed (tried again after the back-off). */
@@ -432,8 +454,10 @@ type BytesOutcome =
 export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
   const summary: FileStepSummary = { considered: 0, recorded: 0, uploadedBytes: 0, stopped: null, budgetExhausted: false };
   const { db, client, io, log } = deps;
-  const candidates = filesDb.selectFileCandidates(db, deps.projectRef, deps.userId, (a) => desiredKind(a, deps.overQuota), deps.now());
-  if (candidates.length === 0) return summary;
+  const { candidates, held } = filesDb.selectFileCandidates(db, deps.projectRef, deps.userId, (a) => desiredKind(a, deps.overQuota), deps.now());
+  if (candidates.length === 0 && held.length === 0) return summary;
+  const heldIds = new Set(held.map((h) => h.attachment.id));
+  let room = deps.room;
 
   const prepared: PreparedRow[] = [];
   let bytesUsed = 0;
@@ -442,6 +466,7 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
   const record = (rows: FileAnswer[]) => {
     filesDb.recordFileAnswer(db, deps.projectRef, deps.userId, rows, deps.now());
     summary.recorded += rows.length;
+    for (const x of rows) if (x.saved?.blobSha) heldIds.delete(x.localId);
   };
 
   /** A refusal of a register, confirm or upsert: the pass's stops, then the step's. */
@@ -451,8 +476,11 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     if (res.kind === "refused" && (FILE_STEP_STOP_CODES as readonly string[]).includes(res.code)) throw new StopStep(res.code);
   };
 
-  /** Bytes online for one file with no saved blob. The buffer is not kept past this call. */
-  const putBytes = async (c: FileCandidate, storagePath: string): Promise<BytesOutcome> => {
+  /**
+   * Bytes online for one file with no saved blob. The buffer is not kept past this call. With `fits`, a file larger than
+   * that is not read.
+   */
+  const putBytes = async (c: FileCandidate, storagePath: string, fits: number | null): Promise<BytesOutcome> => {
     // A stored path whose file cannot be opened: maybe gone for good, maybe for now; either way no row is sent (an
     // earlier upload of it may be online), and the file is tried again after the back-off.
     const file = storagePath ? await io.open(storagePath) : null;
@@ -461,6 +489,7 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     try {
       if (file.size > MAX_FILE_BYTES) return { kind: "too_large", blob: null };
       if (file.size === 0) return { kind: "empty", blob: null };
+      if (fits !== null && file.size > fits) return { noRoom: file.size };
       if (bytesUsed > 0 && bytesUsed + file.size > FILE_BYTES_PER_PASS) {
         summary.budgetExhausted = true;
         return { later: null };
@@ -487,7 +516,11 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     if (reg.kind !== "ok") {
       refusal(reg);
       const code = reg.kind === "refused" ? reg.code : "unknown";
-      if (code === "quota_exceeded") return { kind: "quota_exceeded", blob: null };
+      if (code === "quota_exceeded") {
+        if (room !== null) room = Math.min(room, size - 1); // the server counts more than its last state answer said
+        // Refused although it seemed to fit: kept as larger than that room, so the same numbers do not try it again.
+        return { kind: "quota_exceeded", blob: null, size: fits !== null && size <= fits ? fits + 1 : size };
+      }
       if (code === "too_large") return { kind: "too_large", blob: null };
       if (code === "invalid_input") return { reject: code };
       return { later: code };
@@ -495,6 +528,7 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     const blobId = typeof reg.body.blob_id === "string" ? reg.body.blob_id : null;
     const objectPath = typeof reg.body.storage_path === "string" ? reg.body.storage_path : null;
     if (!blobId || !objectPath) throw new StopStep("no_envelope");
+    if (reg.body.state === "new" && room !== null) room -= size;
     if (reg.body.state === "uploaded") return { kind: "blob", blob: { sha256, size } };
     const confirm = async (): Promise<CallResult> => {
       deps.guard();
@@ -524,74 +558,93 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     return code === "size_mismatch" ? { reject: code } : { later: code };
   };
 
-  try {
-    for (const c of candidates) {
-      if (summary.considered >= FILES_PER_PASS) {
-        summary.budgetExhausted = true;
-        break;
-      }
-      const key = `${c.channelKind}|${c.wireId}`;
-      // Fresh: the message is still on this deal, the deal eligible and unmarked, right before the file is read.
-      if (!filesDb.stillEligible(db, deps.userId, c.transactionId, key)) continue;
-      const body = filesDb.readAttachmentBody(db, c.attachment.id);
-      if (!body) continue;
-      const want = desiredKind(c.attachment, deps.overQuota) as FileKind;
-      const base = { localId: c.attachment.id, transactionId: c.transactionId, cloudDealId: c.cloudDealId };
-      let kind: FileKind;
-      let blob: { sha256: string; size: number | null } | null = null;
-      let recordedKind: FileKind;
-      if (c.savedBlobSha) {
-        // SAVED BLOB: sent again as it is. No read, no register, whatever the quota or this computer's copy says.
-        kind = "blob";
-        blob = { sha256: c.savedBlobSha, size: null };
-        recordedKind = "blob";
-      } else {
-        // NO SHORTCUT PAST REGISTER. A file with no saved blob may still have one online (an upsert whose answer was
-        // lost); a row without a blob would null and fence it (:326-341). So a file this computer can upload is
-        // registered whatever the quota says: the same content adds nothing and answers "uploaded" (QUOTA:same_content
-        // :146-149), and only a real quota_exceeded ANSWER makes a quota_exceeded row. The rows sent without
-        // registering cannot hold a blob online: too_large (metadata > 50 MB; register refuses > 50 MB, CAP:blob :209),
-        // no_local_file with no stored path (storage_path is never cleared once set: no writer of storage_path = NULL
-        // in electron/, so this computer never had bytes to upload for it), 0 bytes (register refuses size 0, :206-208).
-        kind = want === "quota_exceeded" ? "blob" : want;
-        if (kind === "blob") {
-          const got = await putBytes(c, body.storage_path ?? "");
-          if ("later" in got) {
-            if (got.later === null) break; // byte budget
-            summary.considered++;
-            log.warn("[CloudSync] Attachment not saved", { code: got.later.slice(0, 64), att: shortId(c.attachment.id) });
-            continue;
-          }
-          if ("reject" in got) {
-            summary.considered++;
-            log.warn("[CloudSync] Attachment not saved", { code: got.reject, att: shortId(c.attachment.id) });
-            record([{ ...base, fingerprint: filesDb.fingerprint(c, want), saved: null, reason: got.reject }]);
-            continue;
-          }
-          if ("fail" in got) {
-            summary.considered++;
-            record([{ ...base, fingerprint: filesDb.fingerprint(c, want), saved: null, failed: { attempts: c.attempts + 1, keepBlobSha: null }, reason: got.fail }]);
-            if (summary.stopped !== null) break;
-            continue;
-          }
-          kind = got.kind;
-          blob = got.blob;
+  /** One file, up to its built row. */
+  const takeFile = async (c: FileCandidate, fits: number | null): Promise<Taken> => {
+    // Fresh: the message is still on this deal, the deal eligible and unmarked, right before the file is read.
+    if (!filesDb.stillEligible(db, deps.userId, c.transactionId, `${c.channelKind}|${c.wireId}`)) return "done";
+    const body = filesDb.readAttachmentBody(db, c.attachment.id);
+    if (!body) return "done";
+    const want = desiredKind(c.attachment, deps.overQuota) as FileKind;
+    const base = { localId: c.attachment.id, transactionId: c.transactionId, cloudDealId: c.cloudDealId };
+    let kind: FileKind;
+    let blob: { sha256: string; size: number | null } | null = null;
+    let realSize: number | null = null;
+    let recordedKind: FileKind;
+    if (c.savedBlobSha) {
+      // SAVED BLOB: sent again as it is. No read, no register, whatever the quota or this computer's copy says.
+      kind = "blob";
+      blob = { sha256: c.savedBlobSha, size: null };
+      recordedKind = "blob";
+    } else {
+      // NO SHORTCUT PAST REGISTER. A file with no saved blob may still have one online (an upsert whose answer was
+      // lost); a row without a blob would null and fence it (:326-341). So a file this computer can upload is
+      // registered whatever the quota says: the same content adds nothing and answers "uploaded" (QUOTA:same_content
+      // :146-149), and only a real quota_exceeded ANSWER makes a quota_exceeded row. The rows sent without
+      // registering cannot hold a blob online: too_large (metadata > 50 MB; register refuses > 50 MB, CAP:blob :209),
+      // no_local_file with no stored path (storage_path is never cleared once set: no writer of storage_path = NULL
+      // in electron/, so this computer never had bytes to upload for it), 0 bytes (register refuses size 0, :206-208).
+      kind = want === "quota_exceeded" ? "blob" : want;
+      if (kind === "blob") {
+        const got = await putBytes(c, body.storage_path ?? "", fits);
+        if ("noRoom" in got) return got;
+        if ("later" in got) {
+          if (got.later === null) return "stop"; // byte budget
+          summary.considered++;
+          log.warn("[CloudSync] Attachment not saved", { code: got.later.slice(0, 64), att: shortId(c.attachment.id) });
+          return "done";
         }
-        // A quota refusal is retried once there is room (its own fingerprint kind); bytes saved are "blob" whatever the
-        // state said; any other outcome waits for a change.
-        recordedKind = kind === "quota_exceeded" || kind === "blob" ? kind : want;
+        if ("reject" in got) {
+          summary.considered++;
+          log.warn("[CloudSync] Attachment not saved", { code: got.reject, att: shortId(c.attachment.id) });
+          record([{ ...base, fingerprint: filesDb.fingerprint(c, want), saved: null, reason: got.reject }]);
+          return "done";
+        }
+        if ("fail" in got) {
+          summary.considered++;
+          record([{ ...base, fingerprint: filesDb.fingerprint(c, want), saved: null, failed: { attempts: c.attempts + 1, keepBlobSha: null }, reason: got.fail }]);
+          return summary.stopped !== null ? "stop" : "done";
+        }
+        kind = got.kind;
+        blob = got.blob;
+        realSize = got.size ?? null;
       }
-      summary.considered++;
-      const row = buildRow(c, kind, blob, body.text_content);
-      prepared.push({
-        candidate: c,
-        fingerprint: filesDb.fingerprint(c, recordedKind),
-        hash: row.hash,
-        blobSha: kind === "blob" && blob ? blob.sha256 : null,
-        savedReason: kind === "quota_exceeded" ? "quota_exceeded" : null,
-        payload: row.payload,
-      });
+      // A quota refusal makes a held file (its own fingerprint kind); bytes saved are "blob" whatever the
+      // state said; any other outcome waits for a change.
+      recordedKind = kind === "quota_exceeded" || kind === "blob" ? kind : want;
     }
+    summary.considered++;
+    const row = buildRow(c, kind, blob, body.text_content);
+    prepared.push({
+      candidate: c,
+      fingerprint: filesDb.fingerprint(c, recordedKind),
+      hash: row.hash,
+      blobSha: kind === "blob" && blob ? blob.sha256 : null,
+      savedReason: kind === "quota_exceeded" ? "quota_exceeded" : null,
+      realSize,
+      payload: row.payload,
+    });
+    return "done";
+  };
+
+  const placeLeft = (): boolean => {
+    if (summary.considered < FILES_PER_PASS) return true;
+    summary.budgetExhausted = true;
+    return false;
+  };
+
+  /** New and changed files first, then the held ones that fit, then the day's tries of those that do not. */
+  const takeAll = async (): Promise<void> => {
+    for (const c of candidates) {
+      if (!placeLeft()) return;
+      if ((await takeFile(c, null)) === "stop") return;
+    }
+    const step: HeldStep = { db, projectRef: deps.projectRef, userId: deps.userId, now: deps.now, held, room: () => room, placeLeft, take: takeFile };
+    const taken = await takeFitting(step);
+    if (taken) await tryHeld(step, taken);
+  };
+
+  try {
+    await takeAll();
   } catch (error) {
     if (!(error instanceof StopStep)) throw error;
     summary.stopped = error.code;
@@ -610,12 +663,16 @@ export async function syncFiles(deps: FileStepDeps): Promise<FileStepSummary> {
     }
   }
   if (summary.stopped === "files_off") filesDb.forgetFileRecords(db, deps.projectRef, deps.userId);
+  summary.held = heldIds.size;
+  // Held files that stay held are no news: one line a minute for as long as the storage is full would say nothing.
+  if (candidates.length === 0 && summary.considered === 0 && summary.stopped === null) return summary;
   log.info("[CloudSync] Attachments step", {
     considered: summary.considered,
     recorded: summary.recorded,
     uploaded_bytes: summary.uploadedBytes,
     code: summary.stopped,
     budget: summary.budgetExhausted,
+    held: summary.held,
   });
   return summary;
 }
@@ -644,6 +701,20 @@ async function sendRows(deps: FileStepDeps, prepared: PreparedRow[], summary: Fi
         if ((FILE_STEP_STOP_CODES as readonly string[]).includes(res.code)) throw new StopStep(res.code);
         // not_found (the deal is gone online), invalid_input, batch_too_large: nothing recorded, the next pass decides.
         deps.log.warn("[CloudSync] Attachments not saved", { code: res.code, rows: live.length });
+        // A file being checked again waits its back-off (its blob stays remembered): its deal may be gone online, and
+        // only the comparison of deals brings that one back.
+        const again = live.filter((p) => p.candidate.recheck && res.code === "not_found").map((p) => p.candidate);
+        record(
+          again.map((c) => ({
+            localId: c.attachment.id,
+            transactionId: c.transactionId,
+            cloudDealId: c.cloudDealId,
+            fingerprint: c.rowUnchanged ? filesDb.fingerprint(c, "blob") : filesDb.UNSENT_FINGERPRINT,
+            saved: null,
+            failed: { attempts: c.attempts + 1, keepBlobSha: c.savedBlobSha },
+            reason: res.code,
+          })),
+        );
         break;
       }
       const byLocal = new Map<string, Record<string, unknown>>();
@@ -657,21 +728,24 @@ async function sendRows(deps: FileStepDeps, prepared: PreparedRow[], summary: Fi
         const status = typeof r?.status === "string" ? r.status : "missing";
         const base = { localId: c.attachment.id, transactionId: c.transactionId, cloudDealId: c.cloudDealId, fingerprint: p.fingerprint };
         if ((status === "applied" || status === "unchanged") && r?.content_hash === p.hash && typeof r?.cloud_id === "string") {
-          answers.push({ ...base, saved: { cloudId: r.cloud_id, hash: p.hash, version: typeof r.version === "number" ? r.version : null, blobSha: p.blobSha }, reason: p.savedReason });
+          answers.push({ ...base, saved: { cloudId: r.cloud_id, hash: p.hash, version: typeof r.version === "number" ? r.version : null, blobSha: p.blobSha }, reason: p.savedReason, size: p.realSize });
           continue;
         }
         const reason = (typeof r?.reason === "string" ? r.reason : status).slice(0, 64);
         deps.log.warn("[CloudSync] Attachment not saved", { code: reason, att: shortId(c.attachment.id) });
         if (status !== "rejected") continue; // missing or unknown: tried again next pass
+        // What the server refused is not online: only a row that did not change since it was recorded still is.
+        const known = c.rowUnchanged ? p.fingerprint : filesDb.UNSENT_FINGERPRINT;
         if (reason === "invalid_value") {
           answers.push({ ...base, saved: null, reason });
         } else if (reason === "parent_missing") {
           // The link may be missing only briefly: tried again after the back-off; a saved blob stays remembered.
-          answers.push({ ...base, saved: null, failed: { attempts: c.attempts + 1, keepBlobSha: c.savedBlobSha }, reason });
+          answers.push({ ...base, fingerprint: known, saved: null, failed: { attempts: c.attempts + 1, keepBlobSha: c.savedBlobSha }, reason });
         } else if (reason === "blob_unavailable") {
           // The server no longer has that blob (the message was removed online and its blobs fenced, or a fence won a
-          // race): forget it, with no back-off, so the file registers and uploads again in the next pass.
-          answers.push({ ...base, saved: null, failed: { attempts: 0, keepBlobSha: null }, reason });
+          // race, or the storage limit's trim took it): forget it, with no back-off. A file whose row is online as it is
+          // now is held until it fits; any other registers in the next pass, so its name and text go up either way.
+          answers.push({ ...base, fingerprint: known, saved: null, failed: { attempts: 0, keepBlobSha: null }, reason });
         }
       }
       if (answers.length > 0) record(answers);

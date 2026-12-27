@@ -18,7 +18,7 @@ import { makeEngine, pass, startAndPass, type Engine } from "./helpers/engine";
 import { FakeServer } from "./helpers/fakeServer";
 import { FakeDisk, FakeFiles, sha256 } from "./helpers/fakeFiles";
 import { addEmail, addText, fz, hideText, linkEmail, linkText, unlink } from "./helpers/messageFixtures";
-import { AUDIO_VIDEO_REASON, FILE_RETRY_BASE_MS, QUOTA_RETRY_MS, selectFileCandidates } from "../../db/cloudSyncFilesDb";
+import { AUDIO_VIDEO_REASON, FILE_RETRY_BASE_MS, HELD_TRY_INTERVAL_MS, selectFileCandidates } from "../../db/cloudSyncFilesDb";
 import { boundedUpload } from "../boundedUpload";
 import { SET_ATTACHMENT_TEXT_IF_NULL_SQL } from "../../db/attachmentTextExtractionSql";
 import {
@@ -357,7 +357,7 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
 
   it("F-8a: buildRow drops NUL and lone surrogates from text and name (a NUL fails the whole call as jsonb)", () => {
     const c = {
-      attachment: { id: fz(5, 1), filename: "a\u0000b.pdf", mime_type: "application/pdf", file_size_bytes: 1, has_path: 1, text_bytes: 3, message_row_id: null, external_id: null, channel: null, email_row_id: fz(1, 1) },
+      attachment: { id: fz(5, 1), filename: "a\u0000b.pdf", mime_type: "application/pdf", file_size_bytes: 1, has_path: 1, text_bytes: 3, message_row_id: null, external_id: null, channel: null, email_row_id: fz(1, 1), message_at: null },
       transactionId: "t", cloudDealId: "d", messageCloudId: "m", channelKind: "email" as const, wireId: fz(1, 1), recorded: false,
     };
     const { payload } = buildRow(c, "no_local_file", null, "x\u0000y\ud800z");
@@ -416,7 +416,9 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
   });
 
   // ================================================================ refusals
-  it("F-12: quota_exceeded: every new file is registered (only a real refusal makes a quota_exceeded row); refused files wait QUOTA_RETRY_MS; over_quota in the state: nothing re-sent", async () => {
+  // Changed on purpose with the held files: this test used to assert that refused files are read and registered again
+  // every hour.
+  it("F-12: quota_exceeded: every new file is registered (only a real refusal makes a quota_exceeded row); refused files are not read again in the next 24 hours, then once", async () => {
     const r = setup();
     r.ff.quotaBytes = 4;
     for (let i = 1; i <= 3; i++) emailWithFile(r, i, Buffer.from(`too-big-${i}`), { text: `text ${i}` });
@@ -425,15 +427,18 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     expect(sentRows(r.e)).toHaveLength(3);
     expect(sentRows(r.e).every((x) => x.not_saved_reason === "quota_exceeded" && typeof x.text_content === "string")).toBe(true);
     expect(r.ff.uploads).toHaveLength(0);
-    // no retry storm: the next pass registers nothing (each refused file waits QUOTA_RETRY_MS)
-    await pass(r.e);
+    for (let hour = 1; hour <= 23; hour++) {
+      advance(r.e, 60 * 60 * 1000);
+      await pass(r.e);
+    }
     expect(calls(r.e, "cloud_register_blob")).toBe(3);
-    advance(r.e, QUOTA_RETRY_MS);
+    expect(r.disk.reads).toHaveLength(3);
+    advance(r.e, HELD_TRY_INTERVAL_MS - 23 * 60 * 60 * 1000);
     await pass(r.e);
     expect(calls(r.e, "cloud_register_blob")).toBe(6);
-    // the server says the account is over its limit: nothing re-sent, no register
+    // the server says the account is over its limit: nothing more before the next day
     stateStorage(r.e, { used_bytes: 10, quota_bytes: 4, counted_bytes: 10, over_quota: true });
-    advance(r.e, QUOTA_RETRY_MS);
+    advance(r.e, 60 * 60 * 1000);
     const before = fileCalls(r.e).length;
     await pass(r.e);
     expect(fileCalls(r.e).length).toBe(before);
@@ -946,7 +951,7 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
       r.db.exec("DELETE FROM cloud_sync_dirty");
       return r;
     }
-    const ids = (r: Rig) => selectFileCandidates(r.db, PROJECT, USER_A, (a) => desiredKind(a, false), new Date("2026-11-14T12:00:00.000Z")).map((c) => c.attachment.id).sort();
+    const ids = (r: Rig) => selectFileCandidates(r.db, PROJECT, USER_A, (a) => desiredKind(a, false), new Date("2026-11-14T12:00:00.000Z")).candidates.map((c) => c.attachment.id).sort();
 
     it("baseline: both attachments are candidates", async () => {
       expect(ids(await saved())).toEqual([fz(5, 1), fz(5, 2)]);
@@ -1015,21 +1020,14 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
   });
 
   // ================================================================ parity with the migration
-  describe("fake parity with migration 20261221110000", () => {
-    const M = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "supabase", "migrations", "20261221110000_backlog_4275_file_writes.sql"), "utf8");
+  describe("fake parity with the migrations", () => {
+    const sql = (name: string) => fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "supabase", "migrations", name), "utf8");
+    const M = sql("20261221110000_backlog_4275_file_writes.sql");
+    const OFF = sql("20261221115000_backlog_4275_files_off.sql");
+    const LIST = sql("20261209110000_backlog_4271_message_scope_storage.sql");
+    const TRIM = sql("20270103100000_backlog_4275_quota_trim.sql");
     const helper = fs.readFileSync(path.join(__dirname, "helpers", "fakeFiles.ts"), "utf8");
     it.each([
-      "FGATE:entitled",
-      "FGATE:install",
-      "FGATE:active",
-      "FGATE:messages_upload",
-      "FGATE:files_upload",
-      "FGATE:erase_live",
-      "FGATE:files_enabled",
-      "QUOTA:counted",
-      "QUOTA:same_content",
-      "QUOTA:pending_cap",
-      "QUOTA:total",
       "CAP:blob",
       "CAP:rows:files",
       "CAP:bytes:files",
@@ -1042,6 +1040,42 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     ])("marker %s is in the migration and in the fake", (marker) => {
       expect(M).toContain(`/*${marker}*/`);
       expect(helper).toContain(marker);
+    });
+    it.each([
+      ...["FGATE:entitled", "FGATE:support", "FGATE:install", "FGATE:active", "FGATE:messages_upload", "FGATE:files_upload"].map((m) => [m, "off"]),
+      ...["FGATE:erase_live", "FGATE:files_enabled", "QUOTA:counted", "QUOTA:same_content", "QUOTA:pending_cap", "QUOTA:total"].map((m) => [m, "off"]),
+      ...["GATE:files:confirm", "CONFIRM:exists"].map((m) => [m, "off"]),
+      ...["LIST:file", "INSTALL:list_rows", "CAP:list_rows"].map((m) => [m, "list"]),
+      ...["STORED:unfenced", "TRIM:edge", "TRIM:clear", "TRIM:restart", "TRIM:gap", "TRIM:start", "TRIM:seen", "TRIM:wait"].map((m) => [m, "trim"]),
+      ...["TRIM:age", "TRIM:until_fits", "TRIM:hash", "TRIM:detach", "TRIM:fence", "TRIM:done"].map((m) => [m, "trim"]),
+    ])("marker %s is in the migration that defines it last (%s) and in the fake", (marker, where) => {
+      expect({ off: OFF, list: LIST, trim: TRIM }[where]).toContain(`/*${marker}*/`);
+      expect(helper).toContain(marker);
+    });
+    it("the literals of the gate, the count, the list and the trim", () => {
+      expect(OFF).toContain("RETURN 'impersonating';");
+      // the count has no condition on purge_requested_at: a fenced blob counts until it is erased
+      expect(OFF).toMatch(/INTO v_counted, v_pending\s+FROM public\.cloud_blobs b\s+WHERE b\.owner_user_id = p_user_id;/);
+      expect(LIST).toContain("''content_hash'', x.content_hash, ''removed'', x.removed)");
+      expect(LIST).toContain("WHERE l.cloud_message_id = t.cloud_message_id AND l.removed_at IS NULL ORDER BY l.id LIMIT 1)', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/");
+      expect(TRIM).toContain("SET blob_id = NULL, not_saved_reason = 'quota_exceeded', trimmed_at = now(), updated_at = now(), version = f.version + 1,");
+      expect(TRIM).toContain("encode(sha256(convert_to('trim:' || f.version::text || ':' || f.content_hash, 'UTF8')), 'hex')");
+      expect(TRIM).toContain("interval '24 hours'");
+      expect(TRIM).toContain("interval '3 hours'");
+    });
+    it("the trim's new hash is the SHA-256 of trim:<version before>:<old hash> (vectors from shasum -a 256)", () => {
+      const ff = new FakeFiles(new FakeServer(USER_A));
+      const blob = { id: "b1", owner: USER_A, sha256: "b".repeat(64), size: 1, path: "p", uploaded: true, fenced: false };
+      const row = { id: "f1", owner: USER_A, messageKey: "email|m1", localId: "a1", hash: "a".repeat(64), blobId: "b1", removed: false, row: {} };
+      const trimmed = (version: number) => {
+        ff.blobs = [{ ...blob }];
+        ff.rows = [{ ...row, version }];
+        ff.trimFile("a1");
+        return ff.rows[0];
+      };
+      expect(trimmed(1)).toMatchObject({ version: 2, blobId: null, removed: false, hash: "ce431ef9e3279103725086cf04814d0d7db58814c9b9e6c164f3935bb3b765a6" });
+      expect(trimmed(2)).toMatchObject({ version: 3, hash: "c956574376aefdc753d9751f9c0c0a7143abe87a7f1371304b38e0d3c2514b92" });
+      expect(ff.blobs[0].fenced).toBe(true);
     });
     it("the literals the desktop relies on", () => {
       expect(M).toContain("WHEN v_pending >= 40 THEN 'too_many_pending'");

@@ -28,10 +28,11 @@ import type { DealPullSummary } from "./deals/puller";
 import type { DealSendSummary } from "./deals/sender";
 import type { TodoSendSummary } from "./todos/sender";
 import type { TodoPullSummary } from "./todos/puller";
-import { FILE_STEP_STOP_CODES, FILES_RETRY_MS, syncFiles, type FileIo, type FileStepSummary } from "./files";
+import { FILE_STEP_STOP_CODES, FILES_RETRY_MS, storageRoom, syncFiles, type FileIo, type FileStepSummary } from "./files";
 import { shortId, StopPass } from "./passCommon";
 import { DESKTOP_ASK_EVERY_MS, OPENING_STEPS, PASS_STEPS, PassRun } from "./passSteps";
 import { listOnline, reconcile, reconcileDue, restoredOnlineByOwner, type OnlineRow } from "./reconcileDeals";
+import { reconcileFiles } from "./reconcileFiles";
 import { reconcileMessages } from "./reconcileMessages";
 import { processDeal, upsertHeader } from "./uploadHeader";
 import { freshMessagePass, planDealMessages, syncMessages, type MessagePassState } from "./uploadMessages";
@@ -641,8 +642,9 @@ export class CloudSyncRunner {
 
   /**
    * BACKLOG-4275 PR-5: the attachments step (files.ts). Runs only with the file io, while the messages switch is on
-   * and no gate refusal is being waited out. A gate refusal (feature_off, files_off, too_many_pending) starts a
-   * FILES_RETRY_MS wait; it does not set budgetExhausted (the watcher does not ask for another pass for it).
+   * and no gate refusal is being waited out. First the daily comparison of files, when due (reconcileFiles.ts). A gate
+   * refusal (FILE_STEP_STOP_CODES) starts a FILES_RETRY_MS wait; it does not set budgetExhausted (the watcher does not
+   * ask for another pass for it).
    */
   async syncAttachments(db: SqlDb, pinned: SessionUser, installId: string, state: ServerState): Promise<FileStepSummary | undefined> {
     const io = this.deps.files;
@@ -650,6 +652,7 @@ export class CloudSyncRunner {
     if (this.now().getTime() < this.filesRetryAfter) return undefined;
     let summary: FileStepSummary;
     try {
+      await reconcileFiles(this, db, pinned, installId);
       summary = await syncFiles({
         db,
         client: this.deps.client,
@@ -658,6 +661,7 @@ export class CloudSyncRunner {
         userId: pinned.userId,
         installId,
         overQuota: state.storage?.overQuota === true,
+        room: storageRoom(state.storage),
         now: () => this.now(),
         guard: () => this.guard(pinned),
         stopOn: (res) => this.stopOn(res),
