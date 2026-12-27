@@ -17,6 +17,8 @@
  *      run makes it linear. "-- " and "-----Original Message-----" survive.
  *   3. boundMarkup: unterminated tag openings are escaped, tags are cut to
  *      MAX_TAG_CHARS and their quotes balanced (see boundMarkup).
+ * The times in this file predate BACKLOG-4260; the HTML quote scans are linear
+ * now. The bounds stay: they define which text this module reads.
  *
  * Pure: no I/O, no logging.
  */
