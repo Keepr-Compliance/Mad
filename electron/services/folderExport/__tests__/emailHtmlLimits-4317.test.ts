@@ -25,6 +25,14 @@ const refusalOf = (html: string): string => refusal(() => checkEmailHtml(html, K
 const numbered = (count: number, piece: (i: number) => string): string =>
   Array.from({ length: count }, (_, i) => piece(i)).join("");
 
+/** Names, attributes and text of a tree. */
+const sketch = (node: TreeNode): unknown[] => [
+  node.nodeName,
+  node.value ?? node.data ?? "",
+  (node.attrs ?? []).map(({ name, value }) => `${name}=${value}`),
+  Array.from(node.childNodes ?? []).map(sketch),
+];
+
 describe("nesting", () => {
   it.each([
     [MAX_NESTING - 1, "accepted"],
@@ -88,6 +96,8 @@ describe("total work", () => {
     ["many removed elements in one place", "<section>x</section>".repeat(20_000), "removed elements"],
     ["one tag with many attributes", `<p ${numbered(300, (i) => `a${i} `)}>`, "attributes"],
     ["one unfinished tag with many attributes", `<p ${numbered(200_000, (i) => `a${i} `)}`, "attributes"],
+    ["removed elements around each other", "<section><div>".repeat(1_000) + "x", "elements"],
+    ["many children of a removed element", `<section>${"<p>x</p>".repeat(6_000)}</section>`, "elements"],
     ["a long style", `<p style="font:${"a ".repeat(6_000)}">x`, "style"],
   ])("refuses %s", (_name, html, reason) => {
     expect(refusalOf(html)).toBe(reason);
@@ -102,6 +112,21 @@ describe("total work", () => {
   });
 });
 
+it("reads tags, comments, entities and characters the same wherever the text is cut", () => {
+  const html = "<div title='a>b'>\r\n&amp;&notit;\u{1f600}<!-- <p> --><svg/><br/></div><p>x";
+  const whole = JSON.stringify(sketch(readDocument(html, html.length)));
+  expect(whole).toContain("\u{1f600}");
+  for (let chunk = 1; chunk < html.length; chunk++) {
+    expect(JSON.stringify(sketch(readDocument(html, chunk)))).toBe(whole);
+  }
+  // At the length used for emails.
+  for (let shift = 0; shift < html.length; shift++) {
+    const filler = "y".repeat(16_384 - shift);
+    const cut = JSON.stringify(sketch(readDocument(filler + html))).replace(filler, "FILLER");
+    expect(cut === JSON.stringify(sketch(readDocument(`FILLER${html}`, Infinity)))).toBe(true);
+  }
+});
+
 describe("after parsing", () => {
   it("the tree the DOM library built is measured again", () => {
     // Without the check before parsing, the second one refuses.
@@ -112,6 +137,8 @@ describe("after parsing", () => {
     } finally {
       before.mockRestore();
     }
+    // The next email is cleaned as usual.
+    expect(sanitizeEmailBodyHtml('<p onclick="run()">Next <b>email</b></p>')).toBe("<p>Next <b>email</b></p>");
   }, 60_000);
 
   it("the tree measured before cleaning is the tree that is built", async () => {
@@ -155,6 +182,8 @@ describe("after parsing", () => {
       const html = Array.from({ length: 2 + random(60) }, () => few[random(few.length)]).join("");
       const built = shape(parser.parseFromString(html, "text/html") as unknown as TreeNode);
       const before = shape(readDocument(html));
+      // Read in pieces of any length, the tree is the same.
+      for (const chunk of [1, 7]) expect({ html, ...shape(readDocument(html, chunk)) }).toEqual({ html, ...before });
       if (built.depth !== before.depth || built.elements !== before.elements) {
         expect({ html, ...before }).toEqual({ html, ...built });
       }

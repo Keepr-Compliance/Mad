@@ -71,7 +71,9 @@ function renderEmailBody(
       // Clean last, after the quote stripper.
       const html = strip(email.body, true);
       const content = sanitizeHtml(html);
-      if (html.trim() && !content.trim()) throw new Error("Nothing was left of the email");
+      // Empty is right when the quotes were all there was, not when only the plain text has the message.
+      const nothingStripped = html.trim() === email.body.trim();
+      if (!content.trim() && nothingStripped && email.body_plain?.trim()) throw new Error("The HTML of the email is empty");
       return { isHtml: true, content };
     } catch (error) {
       logService.warn("[Folder Export] Email exported without its formatting", "FolderExport", {

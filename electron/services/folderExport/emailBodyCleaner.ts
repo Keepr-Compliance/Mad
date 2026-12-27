@@ -8,7 +8,7 @@
 
 import { JSDOM } from "jsdom";
 import createDOMPurify, { type WindowLike } from "dompurify";
-import { checkEmailHtml, checkParsedTree } from "./emailHtmlLimits";
+import { checkEmailHtml, checkParsedTree, hasVisibleText } from "./emailHtmlLimits";
 
 /**
  * Style properties an exported email keeps: text, spacing, borders, sizes, table
@@ -215,5 +215,7 @@ export function sanitizeEmailBodyHtml(html: string | null | undefined): string {
     WHOLE_DOCUMENT: false,
   }) as Node | null;
   if (!body) throw new Error("The HTML of the email could not be read");
-  return contentHtml(body);
+  const content = contentHtml(body);
+  if (!content.trim() && hasVisibleText(html)) throw new Error("Nothing was left of the email's text");
+  return content;
 }

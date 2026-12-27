@@ -180,11 +180,13 @@ describe.each(MODES)("%s", (mode) => {
   it("shows the plain text when nothing is left of the HTML", async () => {
     const { bodies } = await exportEmails(mode, [
       emailRow(1, "<html><frameset><frame src='https://example.com'></frameset></html>", "Text one"),
-      emailRow(2, "<div><style>p{}</style></div><meta name=a>".replace(/<\/?div>/g, ""), "Text two"),
+      emailRow(2, "<style>p{}</style><meta name=a>", "Text two"),
+      emailRow(3, "<!-- <p> --><svg><text>Text three</text></svg>", "Text three"),
     ]);
     expect(bodies.map((body) => body.textContent?.replace(/\s+/g, " ").trim())).toEqual([
       `${LINE}Text one`,
       `${LINE}Text two`,
+      `${LINE}Text three`,
     ]);
   });
 
@@ -193,9 +195,27 @@ describe.each(MODES)("%s", (mode) => {
       emailRow(1, "<p>First</p>", "First"),
       emailRow(2, null, "Second"),
       emailRow(3, '<img src="https://example.com/a.png">', ""),
+      emailRow(4, "<html><head></head><body></body></html>", null),
+      emailRow(5, "<html><head><title>Title</title><style>p{}</style></head><body></body></html>", ""),
     ]);
-    expect(bodies).toHaveLength(3);
+    expect(bodies).toHaveLength(5);
     for (const body of bodies) expect(body.textContent).not.toContain(LINE);
+  });
+});
+
+describe("an email that is only a quote", () => {
+  it("stays empty, without the line", () => {
+    const html =
+      "<html><head><title>Title</title><style>p{}</style></head><body>" +
+      '<div id="divRplyFwdMsg">From: Alex</div><div>Earlier message</div></body></html>';
+    const email = emailRow(1, html, "From: Alex\nEarlier message");
+    for (const page of [
+      generateEmailHTML(email, [], true, sanitizeEmailBodyHtml),
+      generateEmailThreadHTML([email], () => [], sanitizeEmailBodyHtml),
+    ]) {
+      expect(page).not.toContain(LINE);
+      expect(page).not.toContain("Earlier message");
+    }
   });
 });
 
