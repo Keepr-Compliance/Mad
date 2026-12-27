@@ -1712,6 +1712,11 @@ jobs:
               gate "$T/backlog-4272-release/gen_4297s5.py" check
               gate "$T/backlog-4272-release/gen_4297s5.py" selftest
               negative "$T/backlog-4272-release/gen_4297s5.py" selftest --control-green-ok
+              # Release list entries of sitting 6 (BACKLOG-4306): the block, the two reads and the README section match gen_4306s6.py;
+              # every read raises; negative control
+              gate "$T/backlog-4272-release/gen_4306s6.py" check
+              gate "$T/backlog-4272-release/gen_4306s6.py" selftest
+              negative "$T/backlog-4272-release/gen_4306s6.py" selftest --control-green-ok
               # BACKLOG-4271 release list sitting B at 500 (rulings cd235973, a5cd8ac1): the sitting B block, the size read, the
               # 500 chunk read, the README section and the draft 130000 rollback list match gen_4271b.py; selftest; negative control
               gate "$T/backlog-4272-release/gen_4271b.py" check

@@ -225,6 +225,9 @@ function deriveList(): Array<[string, string]> {
     if (i === 5) out.push(s5("postread"));
     out.push(cum(`final-${S5_FINALS[i]}`));
   });
+  // Sitting 6 on a new arm (BACKLOG-4306, made by gen_4306s6.py): opening read, the apply, the kit's own post-check, the cumulative one, the post-read, the final.
+  expect(order.filter((l) => l.startsWith(`${CARD_S6.version} |`))).toHaveLength(1);
+  out.push(["read", CARD_S6.preread], ["apply", CARD_S6.apply], ["read", CARD_S6.kitpost], cum(CARD_S6.version), ["read", CARD_S6.postread], cum("final-4306"));
   return out;
 }
 
@@ -308,6 +311,10 @@ const S5_APPLY: Record<string, string> = Object.fromEntries(VERSIONS_S5.map((v, 
 // the rollbacks of these two go in one call with the read that refuses (row 166afcd2 on BACKLOG-4297)
 const S5_GUARDED = ["20270103100000", "20270106100000"];
 const CARD_S5 = { first: 504, marker: "supabase/tests/backlog-4272-release/marker-read-4297s5.sql", applyAt: [8, 12, 16, 21, 25, 29], finalAt: [11, 15, 19, 24, 28, 33], entries: 34 };
+// Sitting 6 (538-543): files written by supabase/tests/backlog-4272-release/gen_4306s6.py and by the kit's generator.
+const CARD_S6 = { first: 538, last: 543, version: "20270111100000", marker: "supabase/tests/backlog-4272-release/marker-read-4306s6.sql",
+  preread: "supabase/tests/backlog-4272-release/preread-4306s6.sql", postread: "supabase/tests/backlog-4272-release/postread-4306s6.sql",
+  apply: "supabase/tests/backlog-4306/apply-20270111100000.sql", kitpost: "supabase/tests/backlog-4306/postcheck-20270111100000.sql" };
 const S5_READS = ["preread", "check-c03", "check-c05", "check-c06", "check-c08", "check-c09", "postread"];
 // Migrations held out of the list: none on this branch now (20261217120000 is listed from 085). The mechanism stays:
 // a version named here must have files in the tree, and no entry may name it by path or carry one of its files' bytes.
@@ -315,11 +322,11 @@ const HELD_VERSIONS: string[] = [];
 // Versions not yet listable (order of ruling 706c8fe7: after 20261229110000 come these, in version order). Their files can be on
 // other int branches, so the rule is by path everywhere, and by bytes wherever the files exist in the tree.
 const NOT_YET_VERSIONS: string[] = [];
-const LAST_LISTED_VERSION = "20270110100000";
+const LAST_LISTED_VERSION = "20270111100000";
 const NEVER_LISTED = [/\/backlog-4293\/(?!apply-202612301[01]0000\.sql$)/, /\/backlog-4293-(?!p2b\/apply-20270102100000\.sql$)/,
   /\/backlog-4295\/(?!apply-20261231100000\.sql$)/, /\/backlog-4297\/(?!apply-20270101100000\.sql$)/,
   /\/backlog-4297-(?!(p2\/apply-20270105100000|notices\/apply-20270109100000)\.sql$)/, /\/backlog-4294\/(?!apply-20270106100000\.sql$)/,
-  /\/backlog-4294-(?!p2\/apply-20270108100000\.sql$)/, /\/backlog-4305\/(?!(apply|postcheck)-20270110100000\.sql$)/, /\/readback-4297s5\.sql$/,
+  /\/backlog-4294-(?!p2\/apply-20270108100000\.sql$)/, /\/backlog-4305\/(?!(apply|postcheck)-20270110100000\.sql$)/, /\/backlog-4306\/(?!(apply|postcheck)-20270111100000\.sql$)/, /\/readback-4297s5\.sql$/,
   /harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /\/readback-after-rollback-[^/]*\.sql$/,
   /\/harness[-_][^/]*$/, /\/two-session\//, /\/quiet-read-[^/]*\.sql$/, /\/backlog-4275([-/])(?!apply-20261221(100000|110000|115000)\.sql$|trim\/apply-20270103100000\.sql$)/, /\/backlog-4292\/(?!apply-202612221[0-3]0000\.sql$)/, /\/backlog-4276\/(?!apply-(202612201[5-9]0000|20261229110000)\.sql$)/, /\/backlog-4276-q30\/(?!apply-20261229100000\.sql$)/,
   /\/rollback-preread-4276s3-[^/]*$/,
@@ -337,7 +344,8 @@ const MARKER_READS = ["supabase/tests/backlog-4272-release/marker-read-4271.sql"
   "supabase/tests/backlog-4272-release/marker-read-4276.sql", "supabase/tests/backlog-4272-release/chunk-read-4271-500.sql",
   "supabase/tests/backlog-4272-release/marker-read-4276tc.sql", "supabase/tests/backlog-4272-release/marker-read-4275.sql",
   "supabase/tests/backlog-4272-release/marker-read-4292.sql", "supabase/tests/backlog-4272-release/marker-read-4276s3.sql",
-  "supabase/tests/backlog-4272-release/marker-read-4293s4.sql", "supabase/tests/backlog-4272-release/marker-read-4297s5.sql"];
+  "supabase/tests/backlog-4272-release/marker-read-4293s4.sql", "supabase/tests/backlog-4272-release/marker-read-4297s5.sql",
+  "supabase/tests/backlog-4272-release/marker-read-4306s6.sql"];
 function markerPatterns(p: string): string[] {
   const t = blob(p).toString("utf8").split("\n").filter((l) => !l.startsWith("--")).join("\n");
   return [...t.matchAll(/'([a-z0-9]+)' \|\| '([a-z0-9]+)'/g)].map((m) => m[1] + m[2]);
@@ -374,7 +382,7 @@ describe("RELEASE-LIST.txt", () => {
   test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, sitting A (4284 120000, 4271 100000 and 110000), then sitting B (4271 120000 as chunks and a final request, 130000, the ANALYZE, the reader-plan read), sitting C, the five entries of 20261220200000, the twelve of BACKLOG-4275, the eleven of BACKLOG-4292, then the seven of 20261229100000 and 20261229110000, then the twenty of sitting 4", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
-    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + 1 + CHUNK_ENTRIES + 1 + VERSIONS_4276.length + 1 + VERSIONS_4275.length + VERSIONS_4292.length + VERSIONS_S3.length + VERSIONS_S4.length + VERSIONS_S5.length);
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + 1 + CHUNK_ENTRIES + 1 + VERSIONS_4276.length + 1 + VERSIONS_4275.length + VERSIONS_4292.length + VERSIONS_S3.length + VERSIONS_S4.length + VERSIONS_S5.length + 1);
     expect(LIST.filter((e) => e.seq >= SITTING_C_FIRST && e.seq < TC_FIRST && e.kind === "apply").map((e) => wrapperVersion(e.path))).toEqual(VERSIONS_4276);
     expect(LIST.filter((e) => e.path === CHUNK_FILE).map((e) => e.seq)).toEqual([...Array(CHUNK_ENTRIES).keys()].map((i) => 99 + i + Math.floor(i / SIZE_EVERY)));
     expect(LIST[FINAL_SEQ - 1].path).toBe(FINAL_FILE);
@@ -462,7 +470,7 @@ describe("RELEASE-LIST.txt", () => {
     const finals = LIST.filter((e) => e.seq >= 85 && /\/postcheck-final[^/]*\.sql$/.test(e.path));
     expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, FINAL_SEQ + 3, FINAL_SEQ + 9,
       ...[1, 5, 9, 13, 17, 21].map((i) => SITTING_C_FIRST + i), TC_FIRST + 3, ...[3, 6, 11].map((i) => CARD75.first + i), CARD92.last, CARD_S3.first + 6, ...[12, 15, 19].map((i) => CARD_S4.first + i),
-      ...CARD_S5.finalAt.map((i) => CARD_S5.first + i)]);
+      ...CARD_S5.finalAt.map((i) => CARD_S5.first + i), CARD_S6.last]);
     // entry 476 is entry 465's file again, closing a sitting whose objects it does not cover
     const again = finals.splice(finals.findIndex((e) => e.seq === CARD92.last), 1)[0];
     expect([again.path, again.md5, LIST.filter((e) => e.path === again.path).map((e) => e.seq)]).toEqual([LIST[464].path, LIST[464].md5, [465, CARD92.last]]);
@@ -786,6 +794,25 @@ describe("RELEASE-LIST.txt", () => {
       expect([v, g.endsWith(rb), head.includes("FROM rep r))::integer::text END AS answer"), head.includes(`FROM supabase_migrations.schema_migrations m) IS NOT DISTINCT FROM '${v}')`)]).toEqual([v, true, true, true]);
     }
   });
+  test("sitting 6: six entries; the apply holds the pinned migration text once and opens with its statement limit; the entries before are pinned", () => {
+    const at = LIST_TEXT.indexOf(`\n# Entries ${CARD_S6.first}-${CARD_S6.last} (BACKLOG-4306: `);
+    expect(at > 0 && md5(LIST_TEXT.slice(0, at + 1))).toBe("f90a5a516f234d84152e596c0fab1c7c");
+    const block = LIST.filter((e) => e.seq >= CARD_S6.first && e.seq <= CARD_S6.last);
+    expect(block.map((e) => e.kind)).toEqual(["read", "apply", "read", "read", "read", "read"]);
+    expect(block[1].md5).toBe("eb6b4749474436bbc45826054086bfde");
+    const mig = blob("supabase/migrations/20270111100000_backlog_4306_member_left_ends_ai_apps.sql").toString("utf8"), b = blob(CARD_S6.apply).toString("utf8");
+    expect([md5(mig), b.split(mig).length]).toEqual(["70d86f9328b8234fe4bc2bb254c70fe4", 2]);
+    expect(b.split("\n").filter((l) => l && !l.startsWith("--"))[0]).toBe("SET LOCAL statement_timeout = '10s';");
+  });
+  test("sitting 6: both own reads raise on a red term, name the database and report the same two counts", () => {
+    for (const p of [CARD_S6.preread, CARD_S6.postread]) {
+      const x = blob(p).toString("utf8");
+      expect([p, x.includes("FROM rep r))::integer::text END AS answer"), x.includes("\n  SELECT t.k FROM term t WHERE t.ok IS NOT TRUE),\n")]).toEqual([p, true, true]);
+      for (const want of ["END) = 'not the hosted test database')", "    'mcp_connections', (SELECT count(*) FROM public.mcp_connections),", "    'org_ai_disconnect_events', (SELECT count(*) FROM public.org_ai_disconnect_events),"]) expect([p, want, x.includes(want)]).toEqual([p, want, true]);
+    }
+    expect(blob(CARD_S6.preread).toString("utf8")).toContain("IS NOT DISTINCT FROM '20270110100000')");
+    expect(blob(CARD_S6.postread).toString("utf8")).toContain("IS NOT DISTINCT FROM '20270111100000')");
+  });
   test("every apply from entry 085 names a marker on line 1, within the first 900 bytes sent, found in no other listed apply", () => {
     const applies = LIST.filter((e) => e.kind === "apply");
     const unsent = applies.filter((e) => e.seq >= FIRST_UNSENT_SEQ);
@@ -947,7 +974,7 @@ describe("RELEASE-LIST.txt", () => {
       expect(text).toContain("pid <> pg_backend_pid()");
     }
     // the general reads: marker-read-4271.sql for sittings A and B, marker-read-4276.sql for sitting C, marker-read-4276tc.sql for 450, marker-read-4275.sql for 455-462, marker-read-4292.sql for 467-473, marker-read-4276s3.sql for 478 and 480
-    const general = [...markerPatterns(CARD_S5.marker), ...markerPatterns(CARD_S4.marker), ...markerPatterns(MARKER_READS[0]), ...markerPatterns(MARKER_READS[2]), ...markerPatterns(MARKER_READS[4]), ...markerPatterns(MARKER_READS[5]), ...markerPatterns(MARKER_READS[6]), ...markerPatterns(MARKER_READS[7])];
+    const general = [...markerPatterns(CARD_S6.marker), ...markerPatterns(CARD_S5.marker), ...markerPatterns(CARD_S4.marker), ...markerPatterns(MARKER_READS[0]), ...markerPatterns(MARKER_READS[2]), ...markerPatterns(MARKER_READS[4]), ...markerPatterns(MARKER_READS[5]), ...markerPatterns(MARKER_READS[6]), ...markerPatterns(MARKER_READS[7])];
     expect(reads).toContain(MARKER_READS[4]);
     expect(reads).toContain(MARKER_READS[2]);
     for (const m of markers) expect([m, general.some((pat) => m.includes(pat))]).toEqual([m, true]);
