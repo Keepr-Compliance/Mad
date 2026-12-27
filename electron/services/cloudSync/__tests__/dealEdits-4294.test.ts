@@ -13,6 +13,7 @@ import { PROTOCOL } from "../protocol";
 import { DEAL_PARTS } from "../deals/dealParts";
 import { passSucceeded } from "../runner";
 import { prepareRestoredFile } from "../../db/cloudSyncTriggers";
+import { resetDealsAfterRestore } from "../../db/cloudSyncDealDbService";
 
 const price = (n: number | null) => ({ sale_price: n });
 const TRIGGER = "trg_cloud_sync_deal_edit";
@@ -84,8 +85,11 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
       expect(r.cursor()).toMatchObject({ full_pull_owed: 0 });
       r.desktop.dealEdits = false;
       r.edit("sale_price", 510000);
+      r.desktop.install(USER_A, r.me())!.readyAt = null;
+      r.calls();
       await r.next();
       expect(r.outbox()).toHaveLength(1);
+      expect(r.calls().filter((n) => ["cloud_deal_push", "cloud_deal_pull", "cloud_install_ready"].includes(n))).toEqual([]);
       r.desktop.dealEdits = true;
       await r.next();
       expect([r.outbox(), r.desktop.online(r.id, "sale_price").value]).toEqual([[], price(510000)]);
@@ -525,13 +529,138 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
     });
   });
 
-  it("an exported deal: an address changed just before the export is refused, and the online address is shown (as the contract says)", async () => {
-    const r = await settled();
-    r.edit("property_street", "1 New St");
-    r.edit("export_status", "exported");
-    await r.next();
-    expect(r.local("property_street")).toBe("12 Main St");
-    expect(r.notices()).toEqual([{ part: "address", kind: "exported", seq: null, dismissed_at: null }]);
+  // Amendment 6: after the first export address, type and start date are fixed on this computer (transactionFreezePolicy.ts).
+  describe("a deal that was exported here", () => {
+    const FROZEN = [
+      ["address", "property_street", "12 Main St", "1 New St"],
+      ["transaction_type", "transaction_type", "purchase", "sale"],
+      ["started_at", "started_at", "2026-10-01", "2026-11-01"],
+    ] as const;
+    const EXPORTED = "2026-12-20T10:00:00.000Z";
+    const exportHere = (r: Rig) => void r.db.prepare("UPDATE transactions SET first_exported_at = ?, export_status = 'exported' WHERE id = ?").run(EXPORTED, r.id);
+    const online = (r: Rig, part: string, column: string) => {
+      const v = r.desktop.online(r.id, part).value[column];
+      return part === "started_at" ? String(v).slice(0, 10) : v;
+    };
+    const wire = (r: Rig, part: string, column: string, v: string): Row => ({ ...r.desktop.online(r.id, part).value, [column]: part === "started_at" ? `${v}T00:00:00.000Z` : v });
+    /** Two more passes and a full pull change nothing and tell nothing twice. */
+    async function rests(r: Rig, column: string) {
+      const was = [r.local(column), r.ops().length, r.notices(), r.desktop.head(USER_A)];
+      await r.next();
+      r.db.exec("UPDATE cloud_sync_deal_cursor SET full_pull_owed = 1, last_seq = 0, horizon = NULL");
+      await r.next();
+      expect([r.local(column), r.ops().length, r.notices(), r.desktop.head(USER_A)]).toEqual(was);
+      expect([r.outbox(), r.desktop.ready(USER_A, r.me())]).toEqual([[], true]);
+    }
+
+    describe.each([
+      ["a server that refuses its own computer (the first migration)", true],
+      ["a server that does not (from the second on)", false],
+    ])("%s", (_name, refuses) => {
+      /** What was exported stays here. Refused, it is not online, marked and told once; else it is online. */
+      async function stays(r: Rig, part: string, column: string, here: string, there: string) {
+        expect([r.local(column), online(r, part, column)]).toEqual([here, refuses ? there : here]);
+        expect(r.shadow(part)?.flag).toBe(refuses ? "not_saved" : null);
+        expect(r.notices()).toEqual(refuses ? [{ part, kind: "exported", seq: null, dismissed_at: null }] : []);
+        expect(r.e.dealAudits).toEqual([]);
+        await rests(r, column);
+      }
+
+      it.each(FROZEN)("P1 %s: typed, exported, then a pass", async (part, column, old, typed) => {
+        const r = await settled();
+        r.desktop.refusesOwnExported = refuses;
+        r.edit(column, typed);
+        exportHere(r);
+        await r.next();
+        expect(r.ops().at(-1)).toMatchObject({ part, base_rev: 1, held_locked: true });
+        await stays(r, part, column, typed, old);
+      });
+
+      it.each(FROZEN)("P2 %s: typed and exported while nothing was recorded, so only the scan finds it", async (part, column, old, typed) => {
+        const r = rig(0);
+        await startAndPass(r.e);
+        r.desktop.serverStep = 1;
+        r.desktop.refusesOwnExported = refuses;
+        r.server.desktop.saved(USER_A, r.server.deals[0], r.server.callsTo("cloud_upsert_deal")[0].args.p_deal as Row, "applied");
+        r.e.service.runner!.desktopAskAfter.clear();
+        r.edit(column, typed);
+        exportHere(r);
+        await r.next();
+        expect(r.ops()).toEqual([expect.objectContaining({ part, clock_stepped: true, held_locked: true })]);
+        await stays(r, part, column, typed, old);
+      });
+
+      it.each(FROZEN)("P3 %s: another computer changed it, exported here before the page: what was exported stays", async (part, column, old, typed) => {
+        const r = await settled();
+        r.desktop.refusesOwnExported = refuses;
+        elsewhere(r, part, wire(r, part, column, typed));
+        elsewhere(r, "sale_price", price(470000));
+        exportHere(r);
+        await r.next();
+        // the other parts of an exported deal are written as before
+        expect([r.local(), r.e.dealAudits]).toEqual([470000, [{ userId: USER_A, transactionId: r.id, parts: ["sale_price"] }]]);
+        r.e.dealAudits.length = 0;
+        expect(r.ops().at(-1)).toMatchObject({ part, base_rev: 2, held_locked: true });
+        await stays(r, part, column, old, typed);
+      });
+
+      it("P4: unfrozen by support, address corrected", async () => {
+        const r = await settled();
+        r.desktop.refusesOwnExported = refuses;
+        exportHere(r);
+        await r.next();
+        r.db.prepare("UPDATE transactions SET first_exported_at = NULL WHERE id = ?").run(r.id);
+        r.edit("property_street", "1 New St");
+        await r.next();
+        expect(r.ops().at(-1)).toMatchObject({ part: "address" });
+        expect(r.ops().at(-1)!.held_locked).toBeUndefined();
+        const end = refuses ? "12 Main St" : "1 New St"; // refused, a deal that is not frozen shows the online value
+        expect([r.local("property_street"), online(r, "address", "property_street")]).toEqual([end, end]);
+        expect(r.notices().map((n) => n.kind)).toEqual(refuses ? ["exported"] : []);
+        await rests(r, "property_street");
+      });
+    });
+
+    // Exported while the edit is on its way: what is on the deal is what was exported.
+    it.each([
+      ["applied", { status: "applied", parts: { address: { rev: 2 } } }, [], null, 0],
+      ["lost", { status: "lost", parts: { address: { rev: 1 } } }, [{ held_locked: 1, base_rev: 1, value_json: null }], null, 1],
+      ["locked", { status: "locked" }, [{ held_locked: 1, value_json: null, generation: 2, last_answer: null }], null, 0],
+      ["exported", { status: "exported", field: "address" }, [], "not_saved", 1],
+      ["not_editable", { status: "not_editable", field: "address" }, [], "not_saved", 1],
+      ["rejected", { status: "rejected", reason: "invalid_value", field: "address" }, [], "not_saved", 0],
+      ["not_found", { status: "not_found" }, [{ last_answer: "not_found" }], null, 0],
+    ] as const)("exported here while the edit is on its way, answer %s: the exported value stays", async (_n, answer, waits, flag, notices) => {
+      const r = await settled();
+      r.edit("property_street", "1 New St");
+      r.server.override = (fn, a) => {
+        if (fn === "cloud_deal_pull") return { data: null, error: { code: "" } };
+        if (fn !== "cloud_deal_push") return undefined;
+        exportHere(r);
+        return { data: { ok: true, results: (a.p_ops as Row[]).map((o) => ({ op_id: o.op_id, ...answer }) as Row) }, error: null, status: 200 };
+      };
+      await r.next();
+      expect([r.local("property_street"), r.e.dealAudits]).toEqual(["1 New St", []]);
+      expect(r.outbox()).toEqual(waits.map((w) => expect.objectContaining(w)));
+      expect([r.shadow("address")?.flag, r.notices().length]).toEqual([flag, notices]);
+    });
+
+    it("an older copy of the database came back: the online address is written over the exported one, as over a submitted deal", async () => {
+      const r = await settled();
+      exportHere(r);
+      await r.next();
+      elsewhereOnExported(r, "1 New St");
+      resetDealsAfterRestore(r.db as never, r.e.clock.now);
+      await r.next();
+      expect([r.local("property_street"), r.outbox()]).toEqual(["1 New St", []]);
+    });
+    /** Another computer changed it before the export reached the server. */
+    function elsewhereOnExported(r: Rig, street: string) {
+      const row = r.desktop.deal(r.id).s.row as { details: Row };
+      row.details = { ...row.details, export_status: "not_exported" };
+      elsewhere(r, "address", { ...r.desktop.online(r.id, "address").value, property_street: street });
+      row.details = { ...row.details, export_status: "exported" };
+    }
   });
 
   describe("reading", () => {
@@ -627,6 +756,31 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
       expect(r.desktop.install(USER_A, r.me())).toMatchObject({ protocol: null, readyAt: null });
       await r.next();
       expect(r.desktop.install(USER_A, r.me())!.protocol).toBe(PROTOCOL);
+      expect(r.desktop.ready(USER_A, r.me())).toBe(true);
+    });
+
+    it("an older version deleted a deal that had an edit waiting: its rows go with the removal in the feed, and ready is said", async () => {
+      const r = await settled();
+      const gone = dealId();
+      insertDeal(r.db, gone, USER_A, { sale_price: 1 });
+      await r.next();
+      r.db.prepare("UPDATE transactions SET sale_price = 2 WHERE id = ?").run(gone);
+      r.desktop.failBefore("cloud_deal_push");
+      r.desktop.failBefore("cloud_deal_pull");
+      await r.next();
+      const rows = (t: string) => (r.db.prepare(`SELECT count(*) AS n FROM ${t} WHERE local_id = ?`).get(gone) as { n: number }).n;
+      expect([rows("cloud_sync_deal_outbox"), rows("cloud_sync_deal_state") > 0]).toEqual([1, true]);
+      // that version knows none of these tables: it takes the trigger away, deletes the deal and removes it online
+      r.db.exec(`DROP TRIGGER ${TRIGGER}`);
+      const { id: cloudId } = r.server.deals.find((d) => d.localId === gone)!;
+      r.db.prepare("DELETE FROM transactions WHERE id = ?").run(gone);
+      r.server.respond("cloud_delete_deal", { p_expected_user_id: USER_A, p_cloud_deal_id: cloudId } as never);
+      r.db.prepare("DELETE FROM cloud_sync_state WHERE local_id = ?").run(gone);
+      r.db.prepare("DELETE FROM cloud_sync_dirty WHERE transaction_id = ?").run(gone);
+      r.desktop.install(USER_A, r.me())!.readyAt = null;
+      r.restart();
+      await r.next();
+      expect([rows("cloud_sync_deal_outbox"), rows("cloud_sync_deal_state")]).toEqual([0, 0]);
       expect(r.desktop.ready(USER_A, r.me())).toBe(true);
     });
 

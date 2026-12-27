@@ -53,6 +53,7 @@ function online(c: Case) {
 describe("the fake server answers like the functions of the migration", () => {
   it.each((CASES.cases as unknown as Case[]).map((c) => [c.name, c] as const))("%s", (_name, c) => {
     const { s, call, id, feed } = online(c);
+    s.desktop.refusesOwnExported = true;
     const old = c.op.part in PARTS.deal.parts ? feed(c.op.part).rev : null;
     if (c.edited_elsewhere) {
       const x = c.edited_elsewhere;
@@ -79,6 +80,20 @@ describe("the fake server answers like the functions of the migration", () => {
     expect(push()).toEqual(r);
     expect(s.desktop.head(USER_A)).toBe(head);
     expect(s.desktop.ledger.size).toBe(c.kept_in_ledger ? 1 : 0);
+  });
+
+  // Amendment 6: these four of the list end differently from the second migration on
+  const own = (CASES.cases as unknown as Case[]).filter((c) => c.caller === "A" && c.answer.status === "exported");
+  it("four cases of the list say exported to the computer the deal comes from", () => {
+    expect(own.map((c) => [c.op.part, c.deal.export_status])).toEqual([["address", "exported"], ["address", "re_export_needed"], ["transaction_type", "exported"], ["started_at", "exported"]]);
+  });
+  it.each(own.flatMap((c) => [[c.name, "A", "applied", c], [c.name, "B", "exported", c]] as const))("%s, sent by %s: %s", (_name, caller, status, c) => {
+    const { call, id, feed } = online(c);
+    const was = feed(c.op.part).value;
+    const op = { op_id: opId(1), kind: "set", entity: "deal", id, part: c.op.part, value: c.op.value, base_rev: feed(c.op.part).rev, edit_seq: 10, edited_at: new Date(NOW - 60_000).toISOString(), clock_stepped: false };
+    const [r] = call("cloud_deal_push", { p_source_install_id: caller === "A" ? A : OTHER, p_sent_at: new Date(NOW).toISOString(), p_ops: [op] }).results as Row[];
+    expect(r).toMatchObject(status === "applied" ? { status } : { status, field: c.op.part });
+    expect(feed(c.op.part).value).toEqual(status === "applied" ? c.op.value : was);
   });
 
   it("a todo does not move the head of the deal feed; a removal and a restore do", () => {

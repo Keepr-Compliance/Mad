@@ -158,6 +158,8 @@ export class FakeDesktop {
   unknownEntity = false;
   /** The next operation gets this status instead of being applied. */
   nextStatus: string | null = null;
+  /** Answers "exported" to the computer the deal comes from as well, like the first migration; not from the second on (Amendment 6). */
+  refusesOwnExported = false;
 
   readonly installs = new Map<string, Install>();
   readonly stored = new Map<string, StoredDeal>();
@@ -540,7 +542,7 @@ export class FakeDesktop {
     const held = mine && op.held_locked === true;
     if (!held && this.locked(s)) return { ...out, status: "locked" };
     const exported = ((s.row.details ?? {}) as Row).export_status;
-    if (["address", "transaction_type", "started_at"].includes(part) && (exported === "exported" || exported === "re_export_needed")) return { ...out, status: "exported", field: part };
+    if ((!mine || this.refusesOwnExported) && ["address", "transaction_type", "started_at"].includes(part) && (exported === "exported" || exported === "re_export_needed")) return { ...out, status: "exported", field: part };
     const curBy = m.by ?? `desktop:${d.install}`;
     const es = typeof op.edit_seq === "number" ? op.edit_seq : null;
     const causal = op.base_rev === m.rev || (curBy === by && es !== null && es > (m.es ?? -1));
