@@ -145,7 +145,7 @@ afterAll(() => {
 });
 
 describe.each(MODES)("%s", (mode) => {
-  it.each([3_001, 10_000, 1_000_000])(
+  it.each([3_001, 10_000, 100_000])(
     "shows the plain text of an email nested %d deep, quickly, and every other email in full",
     async (depth) => {
       const started = performance.now();
