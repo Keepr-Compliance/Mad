@@ -109,7 +109,7 @@ describe("a long body is read to its end", () => {
     expect(stripHtmlQuotedContent(`${own}${block}<p>After</p>`)).toBe(`${own}<p>After</p>`);
   });
 
-  it("the exported pages contain the last line of a long email and not its quote", () => {
+  it("the exported pages contain the last line of a long email and not its quote", async () => {
     const email = {
       id: "email-1",
       subject: "Inspection",
@@ -120,7 +120,7 @@ describe("a long body is read to its end", () => {
     } as unknown as Communication;
     for (const page of [
       generateEmailHTML(email, [], true, sanitizeEmailBodyHtml),
-      generateEmailThreadHTML([email], () => [], sanitizeEmailBodyHtml),
+      await generateEmailThreadHTML([email], () => [], sanitizeEmailBodyHtml),
     ]) {
       expect(page.split("The inspection is on Friday.").length - 1).toBe(Math.ceil(300_000 / 36));
       expect(page).toContain(LAST_LINE);

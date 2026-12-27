@@ -193,6 +193,37 @@ function contentHtml(root: Node): string {
   return out.join("");
 }
 
+/** True when cleaned HTML shows neither text nor a picture. Reads it up to the first of them. */
+export function isBlankHtml(cleaned: string): boolean {
+  let quote = -1;
+  let at = 0;
+  while (at < cleaned.length) {
+    const tag = cleaned.indexOf("<", at);
+    const text = cleaned.slice(at, tag < 0 ? undefined : tag);
+    if (text.replace(/&nbsp;/g, " ").trim()) return false;
+    if (tag < 0) return true;
+    if (/^<img[\s>]/.test(cleaned.slice(tag, tag + 5))) return false;
+    // To the end of the tag, over quoted values.
+    at = tag;
+    for (;;) {
+      if (quote < at) {
+        const next = cleaned.indexOf('"', at);
+        quote = next < 0 ? Infinity : next;
+      }
+      const end = cleaned.indexOf(">", at);
+      if (end < 0) return true;
+      if (end < quote) {
+        at = end + 1;
+        break;
+      }
+      const close = cleaned.indexOf('"', quote + 1);
+      if (close < 0) return true;
+      at = close + 1;
+    }
+  }
+  return true;
+}
+
 /**
  * The email's HTML, cleaned. Throws when the HTML cannot be cleaned; the caller
  * then shows the plain-text body (emailExportHelpers.ts).
@@ -216,6 +247,6 @@ export function sanitizeEmailBodyHtml(html: string | null | undefined): string {
   }) as Node | null;
   if (!body) throw new Error("The HTML of the email could not be read");
   const content = contentHtml(body);
-  if (!content.trim() && hasVisibleText(html)) throw new Error("Nothing was left of the email's text");
+  if (isBlankHtml(content) && hasVisibleText(html)) throw new Error("Nothing was left of the email's text");
   return content;
 }

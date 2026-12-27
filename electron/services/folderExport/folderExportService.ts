@@ -61,6 +61,7 @@ import {
   stripSubjectPrefixes as _stripSubjectPrefixes,
 } from "./emailExportHelpers";
 import { sanitizeEmailBodyHtml } from "./emailBodyCleaner";
+import { nextTurn } from "./nextTurn";
 import {
   getThreadKey,
   getThreadContact,
@@ -485,6 +486,7 @@ class FolderExportService {
   ): Promise<void> {
     const attachments = email.id ? getAttachmentsForEmail(email.id) : [];
     const html = generateEmailHTML(email, attachments, stripQuotes, sanitizeEmailBodyHtml);
+    if (_isHtmlContent(email.body)) await nextTurn();
     const pdfBuffer = await this.htmlToPdf(html);
 
     const date = new Date(email.sent_at as string);
@@ -527,7 +529,7 @@ class FolderExportService {
     // Export each thread as a single PDF
     let threadIndex = 0;
     for (const [, msgs] of threads) {
-      const html = generateEmailThreadHTML(msgs, getAttachmentsForEmail, sanitizeEmailBodyHtml);
+      const html = await generateEmailThreadHTML(msgs, getAttachmentsForEmail, sanitizeEmailBodyHtml);
       const pdfBuffer = await this.htmlToPdf(html);
 
       const firstDate = msgs[0].sent_at
@@ -1215,11 +1217,11 @@ class FolderExportService {
         // the same thread — injectIndexLinks maps row N -> emailRowTargets[N]
         // positionally, so all three MUST share one order.
         const indexThreads = groupEmailsForIndex(emails);
-        indexThreads.forEach((thread, threadIdx) => {
+        for (const [threadIdx, thread] of indexThreads.entries()) {
           const sectionId = emailThreadSectionId(threadIdx);
           sections.push({
             id: sectionId,
-            html: generateEmailThreadHTML(
+            html: await generateEmailThreadHTML(
               thread.emails,
               getAttachmentsForEmail,
               sanitizeEmailBodyHtml
@@ -1233,7 +1235,7 @@ class FolderExportService {
             if (email.email_id) checklistSections.emailSection.set(email.email_id, sectionId);
             if (email.id) checklistSections.emailSection.set(email.id, sectionId);
           }
-        });
+        }
       }
 
       // --- Text threads (grouped like exportTextConversations) ---

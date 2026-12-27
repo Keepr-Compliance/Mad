@@ -7,6 +7,8 @@
 import type { Communication } from "../../types/models";
 import { escapeHtml } from "../../utils/exportUtils";
 import logService from "../logService";
+import { isBlankHtml } from "./emailBodyCleaner";
+import { nextTurn } from "./nextTurn";
 import { stripHtmlQuotedContent, stripPlainTextQuotedContent } from "../../utils/quoteStripping";
 
 export { stripHtmlQuotedContent, stripPlainTextQuotedContent };
@@ -73,7 +75,7 @@ function renderEmailBody(
       const content = sanitizeHtml(html);
       // Empty is right when the quotes were all there was, not when only the plain text has the message.
       const nothingStripped = html.trim() === email.body.trim();
-      if (!content.trim() && nothingStripped && email.body_plain?.trim()) throw new Error("The HTML of the email is empty");
+      if (isBlankHtml(content) && nothingStripped && email.body_plain?.trim()) throw new Error("The HTML of the email is empty");
       return { isHtml: true, content };
     } catch (error) {
       logService.warn("[Folder Export] Email exported without its formatting", "FolderExport", {
@@ -103,17 +105,19 @@ function renderEmailBody(
  *   bodies are escaped instead and keep their line breaks. Every email export
  *   (one PDF per email, one PDF per thread, combined PDF) passes the same cleaner.
  */
-export function generateEmailThreadHTML(
+export async function generateEmailThreadHTML(
   emails: Communication[],
   getAttachmentsForEmail: (emailId: string) => { filename: string; file_size_bytes: number | null }[],
   sanitizeHtml: (html: string) => string
-): string {
-  const messagesHtml = emails.map((email, idx) => {
+): Promise<string> {
+  const messages: string[] = [];
+  for (const [idx, email] of emails.entries()) {
     const { isHtml, content } = renderEmailBody(email, true, sanitizeHtml);
+    if (isHtml) await nextTurn();
 
     const attachments = email.id ? getAttachmentsForEmail(email.id) : [];
 
-    return `
+    messages.push(`
       ${idx > 0 ? '<hr class="thread-separator">' : ""}
       <div class="thread-message">
         <div class="thread-msg-header">
@@ -136,8 +140,9 @@ export function generateEmailThreadHTML(
         <div class="thread-msg-attachments">
           <span class="att-label">Attachments:</span> ${attachments.map(a => escapeHtml(a.filename)).join(", ")}
         </div>` : ""}
-      </div>`;
-  }).join("");
+      </div>`);
+  }
+  const messagesHtml = messages.join("");
 
   return `
 <!DOCTYPE html>
