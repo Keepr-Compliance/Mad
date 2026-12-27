@@ -288,4 +288,26 @@ describe(`Keepr Cloud pass order [${DRIVER}]`, () => {
       "cloud_mark_deal_synced",
     ]);
   });
+
+  it("signed out while the state answer is awaited: an owed turn-off is not sent and stays owed", async () => {
+    const { db, e, server } = rig(1);
+    await startAndPass(e);
+    db.prepare("UPDATE cloud_sync_settings SET enabled = 0, turn_off_owed_at = '2026-11-14T12:00:00.000Z'").run();
+    const prev = server.override;
+    let asked = 0;
+    server.override = (fn, args) => {
+      if (fn === "get_my_cloud_autosave_state") {
+        asked++;
+        e.session.userId = null;
+        e.authUser.id = null;
+        e.emit("cleared", null);
+      }
+      return prev?.(fn, args);
+    };
+    await pass(e).catch(() => undefined);
+    expect(asked).toBe(1);
+    // the call that deletes the online copy
+    expect(server.callsTo("set_my_cloud_autosave")).toHaveLength(0);
+    expect(db.prepare("SELECT turn_off_owed_at AS t FROM cloud_sync_settings WHERE user_id = ?").get(USER_A)).toEqual({ t: "2026-11-14T12:00:00.000Z" });
+  });
 });

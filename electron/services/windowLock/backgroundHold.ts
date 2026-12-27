@@ -427,7 +427,7 @@ async function runEnd(cause: HoldEndCause, deps: BackgroundHoldDeps): Promise<Ho
  * whatever its reason class: a licence reason (the owner's decision: the hold
  * continues and uploads resume when the licence returns), a new notice, an
  * unknown reason, and a writer's refusal. Each other cause arrives as its own
- * outcome (the runner picks one outcome per pass: runner.ts:596-620), or from
+ * outcome (the runner picks one outcome per pass: passSteps.ts, OPENING_STEPS), or from
  * the row / credential checks (`checkHeldSession`), never through `paused`.
  */
 export function holdEndForPass(e: { outcome: string; reasonClass: string | null }): HoldEndCause | "row" | null {

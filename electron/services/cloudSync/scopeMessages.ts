@@ -46,7 +46,7 @@ export const SCOPE_TOMBSTONE_CALLS_PER_PASS = 4;
 export const SCOPE_MIN_BATCH_ROWS = 25;
 /** MF-5: a row refused future_date waits until desktop now >= its time − 1 day + this. */
 export const SCOPE_FUTURE_HOLD_MARGIN_MS = 60 * 60 * 1000;
-/** Rev 2 §2: the reconcile's delete cap (the deal reconcile's, runner.ts:79-80). */
+/** Rev 2 §2: the reconcile's delete cap (the deal reconcile's: RECONCILE_MIN_DELETE_CAP, reconcileDeals.ts). */
 export const SCOPE_RECONCILE_MIN_DELETE_CAP = 10;
 export const SCOPE_RECONCILE_DELETE_SHARE = 0.1;
 /** Review delta D-1: in a restore launch, orphan deletes wait this long after the restore. */
@@ -173,7 +173,7 @@ export interface ScopeLaunchFacts {
 
 /**
  * Whether the reconcile may tombstone online copies that no local row maps to ("orphans").
- * - Never in the launch that created this install (as the deal reconcile, runner.ts:1111-1113).
+ * - Never in the launch that created this install (as the deal reconcile: deleteAllowed in reconcile, reconcileDeals.ts).
  * - In a restore launch: once 24 h have passed since the restore AND the re-send after it has drained (no mark that
  *   could be sent now is left). Keepr runs for days from login, so "the next launch" alone could keep copies of
  *   messages the restored file lacks readable for that long (D-1).
