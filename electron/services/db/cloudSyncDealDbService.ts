@@ -29,10 +29,11 @@ import type { DealAnswerAction } from "../cloudSync/deals/answers";
 import type { DealRow } from "../cloudSync/projection";
 import { SCAN_EPOCH } from "../cloudSync/todos/wire";
 import { dealLockReason } from "../transactionEligibility";
-import { DEAL_USER_TABLES } from "./cloudSyncDealSql";
+import { DEAL_USER_TABLES, eraseDealRows } from "./cloudSyncDealSql";
 import { ELIGIBLE_DEAL_WHERE, SELECT_DEAL_FOR_PASS_SQL } from "./cloudSyncSql";
 import type { SqlDb } from "./cloudSyncSqlDb";
 import { currentInstallId, nextEditSeq } from "./cloudSyncTodoDbService";
+import { NOTICE_KEEP_DAYS, NOTICE_KEEP_DISMISSED_DAYS } from "./cloudSyncTodoPullDb";
 
 /** The audit entry of values this module writes to a deal; runs inside the transaction and throws to cancel it. */
 export type DealEditAudit = (entry: { userId: string; transactionId: string; parts: DealPart[] }) => void;
@@ -301,8 +302,19 @@ class Tracked {
       .run(this.projectRef, this.userId, localId, part, localId, cloudId, s.rev, s.value_json, s.by ?? null, s.flag, s.await_rev, this.at);
   }
 
-  /** Values from online onto the deal, with their audit entry, together. A value the local table refuses is flagged. */
-  writeLocal(localId: string, cloudId: string, values: Array<{ part: DealPart; value: PartValue }>): number {
+  /**
+   * Values from online onto the deal, with their audit entry, together. A value the local table refuses is flagged.
+   * A deal that is submitted here is not written: this computer keeps the value it submitted and queues it as held, on
+   * the revision just seen. `overSubmission` only for an older database that came back, where the online values win.
+   */
+  writeLocal(localId: string, cloudId: string, values: Array<{ part: DealPart; value: PartValue }>, overSubmission = false): { written: number; queued: number } {
+    if (!overSubmission) {
+      const deal = localDeal(this.db, localId, this.userId);
+      if (!deal || lockedHere(deal)) {
+        const shadows = this.shadows(localId);
+        return { written: 0, queued: deal ? values.reduce((n, v) => n + this.queue(localId, v.part, shadows.get(v.part)?.rev ?? null, true), 0) : 0 };
+      }
+    }
     let written = 0;
     const done: DealPart[] = [];
     for (const { part, value } of values) {
@@ -321,7 +333,7 @@ class Tracked {
     }
     // outside the inner savepoints on purpose: an audit entry that fails takes the whole write with it
     if (done.length > 0) this.audit({ userId: this.userId, transactionId: localId, parts: done });
-    return written;
+    return { written, queued: 0 };
   }
 
   notice(localId: string, part: string | null, kind: string, detail: unknown, seq: number | null = null, seen = false): void {
@@ -380,14 +392,17 @@ export function readDealOutbox(db: SqlDb, projectRef: string, userId: string, fr
       if (!isDealPart(r.part) || !eligibleHere(db, r.local_id)) continue;
       let json = r.value_json;
       let held = r.held_locked;
+      let v = values.get(r.local_id);
+      if (!v) {
+        const deal = localDeal(db, r.local_id, userId);
+        if (!deal) continue;
+        v = { parts: dealPartValues(deal), locked: lockedHere(deal) };
+        values.set(r.local_id, v);
+      }
+      // an edit that waits for the end of a submission, on a deal that is submitted here with another value: it goes on
+      // waiting. Taken now, it would change online what this computer submitted.
+      if (v.locked && r.last_answer === "locked" && held !== 1 && !samePartValue(r.part, v.parts[r.part], parseValue(r.part, json))) continue;
       if (json === null) {
-        let v = values.get(r.local_id);
-        if (!v) {
-          const deal = localDeal(db, r.local_id, userId);
-          if (!deal) continue;
-          v = { parts: dealPartValues(deal), locked: lockedHere(deal) };
-          values.set(r.local_id, v);
-        }
         json = JSON.stringify(v.parts[r.part]);
         // submitted here before the edit was sent: this computer keeps the value it submitted
         held = held === 1 || v.locked ? 1 : 0;
@@ -444,15 +459,10 @@ export function applyDealAnswer(
       const deal = localDeal(db, localId, sent.owner_user_id);
       const keep: DealAnswerResult = { settled: false, written: 0 };
       const settle = () => row("DELETE FROM cloud_sync_deal_outbox").run(...key);
-      /** Rule W: the online value onto this computer; a deal locked here keeps its own and says so. */
-      const showOnline = (json: string | null, atRev: number | null): number => {
-        const value = parseValue(part, json);
+      /** The value this computer has to show now (rule W, or a value that was taken); a deal submitted here keeps its own. */
+      const show = (value: PartValue | null): number => {
         if (!value || !deal || samePartValue(part, dealPartValues(deal)[part], value)) return 0;
-        if (lockedHere(deal)) {
-          t.queue(localId, part, atRev, true);
-          return 0;
-        }
-        return t.writeLocal(localId, cloudId, [{ part, value }]);
+        return t.writeLocal(localId, cloudId, [{ part, value }]).written;
       };
 
       if (action === "keep" || ((action === "taken" || action === "same" || action === "lost") && rev === null)) {
@@ -462,15 +472,16 @@ export function applyDealAnswer(
 
       if (action === "locked") {
         if (!same) return keep;
-        if (deal && lockedHere(deal) && sent.held_locked !== 1) {
-          // locked here as well, after the row was stored: sent again as this computer's kept value, a new operation
-          row("UPDATE cloud_sync_deal_outbox SET held_locked = 1, op_id = lower(hex(randomblob(16))), generation = generation + 1").run(...key);
+        if (deal && lockedHere(deal)) {
+          if (sent.held_locked !== 1 && samePartValue(part, dealPartValues(deal)[part], sentValue)) {
+            // submitted here with this value, after the row was stored: sent again as the value this computer keeps, read
+            // anew from the submitted deal, a new operation
+            row("UPDATE cloud_sync_deal_outbox SET held_locked = 1, value_json = NULL, op_id = lower(hex(randomblob(16))), generation = generation + 1").run(...key);
+          } else row("UPDATE cloud_sync_deal_outbox SET last_answer = ?").run(status, ...key);
           return keep;
         }
         row("UPDATE cloud_sync_deal_outbox SET last_answer = ?").run(status, ...key);
-        const online = parseValue(part, shadow.value_json);
-        if (!online || !deal || lockedHere(deal) || samePartValue(part, dealPartValues(deal)[part], online)) return keep;
-        return { settled: false, written: t.writeLocal(localId, cloudId, [{ part, value: online }]) };
+        return { settled: false, written: show(parseValue(part, shadow.value_json)) };
       }
 
       if (action === "taken" || action === "same") {
@@ -486,10 +497,9 @@ export function applyDealAnswer(
         }
         settle();
         // the answer can be older than what the feed brought meanwhile: then that is the online value
-        if (newer) return { settled: true, written: showOnline(shadow.value_json, shadow.rev) };
+        if (newer) return { settled: true, written: show(parseValue(part, shadow.value_json)) };
         // a value that waited while the deal was locked comes back onto the screen
-        const back = deal && !samePartValue(part, dealPartValues(deal)[part], sentValue);
-        return { settled: true, written: back ? t.writeLocal(localId, cloudId, [{ part, value: sentValue }]) : 0 };
+        return { settled: true, written: show(sentValue) };
       }
 
       if (action === "unsaved") {
@@ -507,8 +517,13 @@ export function applyDealAnswer(
         t.writeShadow(localId, cloudId, part, { ...shadow, flag: null, await_rev: rev });
         return { settled: true, written: 0 };
       }
+      if (action === "online" && deal && lockedHere(deal)) {
+        // refused for good, and submitted here with this value: it stays, marked, and is not queued again
+        t.writeShadow(localId, cloudId, part, { ...shadow, flag: "not_saved" });
+        return { settled: true, written: 0 };
+      }
       if (shadow.flag !== null) t.writeShadow(localId, cloudId, part, { ...shadow, flag: null });
-      return { settled: true, written: showOnline(shadow.value_json, shadow.rev) };
+      return { settled: true, written: show(parseValue(part, shadow.value_json)) };
     }),
   )();
 }
@@ -574,6 +589,14 @@ export interface DealPageResult {
   written: number;
 }
 
+/** As the todos: a dismissed notice is kept 30 days, any notice 90. */
+function pruneNotices(db: SqlDb, projectRef: string, userId: string, now: Date): void {
+  const before = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+  db.prepare(
+    "DELETE FROM cloud_sync_deal_notices WHERE project_ref = ? AND owner_user_id = ? AND ((dismissed_at IS NOT NULL AND created_at < ?) OR created_at < ?)",
+  ).run(projectRef, userId, before(NOTICE_KEEP_DISMISSED_DAYS), before(NOTICE_KEEP_DAYS));
+}
+
 /** The edit numbers of this computer online are above its own counter: this file is older than its own history. */
 export function dealsBehind(db: SqlDb, projectRef: string, installMax: number | null): boolean {
   const install = currentInstallId(db, projectRef);
@@ -610,13 +633,17 @@ export function applyDealPage(db: SqlDb, ctx: { projectRef: string; userId: stri
       const cloudId = typeof r.cloud_id === "string" ? r.cloud_id : "";
       if (!localId || !cloudId) return;
       const removed = r.removed_at !== null && r.removed_at !== undefined;
-      if (r.purged === true || removed) {
+      if (r.purged === true) {
+        eraseDealRows(db, localId, { projectRef, userId });
+        return;
+      }
+      if (removed) {
         // gone online, as these answers had said
         db.prepare("DELETE FROM cloud_sync_deal_outbox WHERE project_ref = ? AND owner_user_id = ? AND entity = 'deal' AND local_id = ? AND last_answer IN ('not_found', 'refused_removed')").run(projectRef, userId, localId);
       }
       const deal = localDeal(db, localId, userId);
       const pulled = r.parts as Record<string, { rev?: unknown; value?: unknown; by?: unknown }> | undefined;
-      if (r.purged === true || !deal || !pulled || typeof pulled !== "object") return;
+      if (!deal || !pulled || typeof pulled !== "object") return;
       if (removed && !eligibleHere(db, localId)) {
         // Rejected here, so removed online by this computer. Saved again later, the deal gets a new number and is seen
         // for the first time: what differs then is queued. An edit that waited for ever would keep "ready" from being said.
@@ -647,10 +674,12 @@ export function applyDealPage(db: SqlDb, ctx: { projectRef: string; userId: stri
         if (waiting.has(part) || samePartValue(part, local[part], value)) continue;
         const unrecorded = full ? !awaited && (s?.flag ?? null) === null && !(newer && samePartValue(part, local[part], known)) : !s;
         if (!onlineWins && unrecorded) firstSeen.add(localId);
-        else if (!onlineWins && lockedHere(deal)) queued += t.queue(localId, part, p.rev, true);
         else writes.push({ part, value });
       }
-      if (writes.length > 0) written += t.writeLocal(localId, cloudId, writes);
+      if (writes.length === 0) return;
+      const done = t.writeLocal(localId, cloudId, writes, onlineWins);
+      written += done.written;
+      queued += done.queued;
     };
 
     const applyEvent = (r: Record<string, unknown>): void => {
@@ -686,6 +715,7 @@ export function applyDealPage(db: SqlDb, ctx: { projectRef: string; userId: stri
       }
       db.prepare("UPDATE cloud_sync_deal_cursor SET last_seq = ?, horizon = ?, updated_at = ? WHERE project_ref = ? AND owner_user_id = ?").run(page.next_after, page.horizon, t.at, projectRef, userId);
       if (!complete) return;
+      pruneNotices(db, projectRef, userId, ctx.now);
       if (full) {
         db.prepare("UPDATE cloud_sync_deal_cursor SET full_pull_owed = 0, full_pull_kind = NULL WHERE project_ref = ? AND owner_user_id = ?").run(projectRef, userId);
         // everything the server has was read: nothing is awaited any more

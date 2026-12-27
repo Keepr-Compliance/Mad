@@ -429,6 +429,91 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
       expect([r.outbox(), r.local(), r.desktop.online(r.id, "sale_price").value]).toEqual([[], 500000, price(500000)]);
     });
 
+    // Submitted on this computer while the edit is on its way: what is on the deal is what was submitted.
+    it.each([
+      ["applied", { status: "applied", parts: { sale_price: { rev: 4 } } }, [], null, 0],
+      ["unchanged", { status: "unchanged", parts: { sale_price: { rev: 4 } } }, [], null, 0],
+      ["applied_to_removed", { status: "applied_to_removed", parts: { sale_price: { rev: 4 } } }, [], null, 0],
+      ["lost", { status: "lost", parts: { sale_price: { rev: 3 } } }, [{ held_locked: 1, base_rev: 3, value_json: null }], null, 1],
+      ["locked", { status: "locked" }, [{ held_locked: 1, value_json: null, generation: 2, last_answer: null }], null, 0],
+      ["exported", { status: "exported", field: "sale_price" }, [], "not_saved", 1],
+      ["not_editable", { status: "not_editable", field: "sale_price" }, [], "not_saved", 1],
+      ["rejected", { status: "rejected", reason: "invalid_value", field: "sale_price" }, [], "not_saved", 0],
+      ["computer_needs_update", { status: "computer_needs_update" }, [{ last_answer: "computer_needs_update" }], null, 0],
+    ] as const)("submitted here while the edit is on its way, answer %s: the submitted value stays on the deal", async (_n, answer, waits, flag, notices) => {
+      const r = await settled();
+      r.edit("sale_price", 500000);
+      r.server.override = (fn, a) => {
+        if (fn === "cloud_deal_pull") return { data: null, error: { code: "" } };
+        if (fn !== "cloud_deal_push") return undefined;
+        r.edit("submission_status", "submitted");
+        return { data: { ok: true, results: (a.p_ops as Row[]).map((o) => ({ op_id: o.op_id, ...answer }) as Row) }, error: null, status: 200 };
+      };
+      await r.next();
+      expect([r.local(), r.e.dealAudits]).toEqual([500000, []]);
+      expect(r.outbox()).toEqual(waits.map((w) => expect.objectContaining(w)));
+      expect(r.shadow()?.flag).toBe(flag);
+      expect(r.notices()).toHaveLength(notices);
+      // and the next passes come to rest: the value is online, or it is marked; nothing is told twice
+      r.server.override = null;
+      await r.next();
+      await r.next();
+      expect([r.local(), r.outbox(), r.notices().length]).toEqual([500000, [], notices]);
+    });
+
+    it("an edit that waits for the end of a submission is not sent while the deal is submitted here with another value; afterwards it goes", async () => {
+      const r = await settled();
+      lockOnline(r, true);
+      r.edit("sale_price", 500000);
+      await r.next(); // waits; 450000 is shown
+      r.edit("submission_status", "submitted"); // with 450000
+      lockOnline(r, false);
+      const sent = r.ops().length;
+      r.desktop.install(USER_A, r.me())!.readyAt = null;
+      await r.next();
+      expect([r.ops().length, r.local(), r.desktop.online(r.id, "sale_price").value]).toEqual([sent, 450000, price(450000)]);
+      expect(r.outbox()).toEqual([expect.objectContaining({ last_answer: "locked", value_json: JSON.stringify(price(500000)) })]);
+      expect(r.desktop.ready(USER_A, r.me())).toBe(true);
+      r.edit("submission_status", "needs_changes");
+      await r.next();
+      expect([r.local(), r.outbox(), r.desktop.online(r.id, "sale_price").value]).toEqual([500000, [], price(500000)]);
+    });
+
+    it.each(["applied", "unchanged"])("a waiting edit is taken (%s) just as the deal is submitted here with the online value: that value stays and goes back as held", async (status) => {
+      const r = await settled();
+      lockOnline(r, true);
+      r.edit("sale_price", 500000);
+      await r.next();
+      lockOnline(r, false);
+      r.server.override = (fn, a) => {
+        if (fn !== "cloud_deal_push" || r.local("submission_status") === "submitted") return undefined;
+        r.edit("submission_status", "submitted");
+        const res = r.server.respond("cloud_deal_push", a) as Row;
+        return { data: { ok: true, results: (res.results as Row[]).map((x) => ({ ...x, status })) }, error: null, status: 200 };
+      };
+      await r.next();
+      expect([r.local(), r.e.dealAudits.length]).toEqual([450000, 1]); // the one entry is from when it began to wait
+      await r.next();
+      expect([r.local(), r.outbox(), r.desktop.online(r.id, "sale_price").value]).toEqual([450000, [], price(450000)]);
+      expect(r.ops().at(-1)).toMatchObject({ held_locked: true, value: price(450000) });
+    });
+
+    it("a waiting edit is refused as locked again just as the deal is submitted here with the online value: it goes on waiting, not as held", async () => {
+      const r = await settled();
+      lockOnline(r, true);
+      r.edit("sale_price", 500000);
+      await r.next();
+      const was = r.outbox();
+      r.server.override = (fn) => {
+        if (fn === "cloud_deal_push" && r.local("submission_status") !== "submitted") r.edit("submission_status", "submitted");
+        return undefined;
+      };
+      await r.next();
+      await r.next();
+      expect([r.local(), r.outbox()]).toEqual([450000, was]);
+      expect(r.desktop.online(r.id, "sale_price").value).toEqual(price(450000));
+    });
+
     it("another computer's value for a deal submitted here is not written; this computer's goes back as held", async () => {
       const r = await settled();
       elsewhere(r, "sale_price", price(470000));
@@ -606,6 +691,15 @@ describe(`Keepr Cloud, edits of deals [${DRIVER}]`, () => {
       expect([r.local(), r.local("closing_deadline"), r.outbox()]).toEqual([450000, "2027-03-01", []]);
       expect(r.desktop.ready(USER_A, r.me())).toBe(true);
       expect(r.desktop.online(r.id, "sale_price").value).toEqual(price(450000));
+    });
+
+    it("a restored backup in which the deal is submitted: the online value wins there too", async () => {
+      const r = await settled();
+      elsewhere(r, "sale_price", price(470000));
+      r.edit("submission_status", "submitted");
+      prepareRestoredFile(r.db, undefined, r.e.clock.now);
+      await r.next();
+      expect([r.local(), r.outbox(), r.desktop.online(r.id, "sale_price").value]).toEqual([470000, [], price(470000)]);
     });
 
     it("an edit made after the restore and before the next pass is kept and sent", async () => {

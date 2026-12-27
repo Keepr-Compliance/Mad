@@ -18,6 +18,7 @@
  * the rules of the todo triggers: built-in functions only, nothing that can raise, nothing under the apply guard.
  */
 import { DEAL_PART_COLUMNS, DEAL_PARTS } from "../cloudSync/deals/dealParts";
+import { tableColumns, type SqlDb } from "./cloudSyncSqlDb";
 import { counterStep, NOT_APPLYING, TODO_NOW } from "./cloudSyncTodoSql";
 
 /** Mirrors schema.sql byte for byte (the v87 test compares the catalog text of a fresh and an upgraded database). */
@@ -91,6 +92,18 @@ CREATE TABLE IF NOT EXISTS cloud_sync_deal_notices (
 /** Rows of one account's tracked deals; they go when Keepr Cloud is turned off here. */
 export const DEAL_USER_TABLES = ["cloud_sync_deal_outbox", "cloud_sync_deal_state", "cloud_sync_deal_cursor", "cloud_sync_deal_notices"] as const;
 export const CLOUD_SYNC_DEAL_TABLES = ["cloud_sync_deal_account", ...DEAL_USER_TABLES] as const;
+
+/**
+ * A copy of the deal is erased (not only removed: a removed deal can come back for 30 days): its waiting edits, shadow
+ * and notices go too. They hold values of the deal: an address, amounts, dates. Without `of`: for every account.
+ */
+export function eraseDealRows(db: SqlDb, transactionId: string, of?: { projectRef: string; userId: string }): void {
+  if (tableColumns(db, "cloud_sync_deal_notices").size === 0) return;
+  for (const t of ["cloud_sync_deal_outbox", "cloud_sync_deal_state", "cloud_sync_deal_notices"]) {
+    if (of) db.prepare(`DELETE FROM ${t} WHERE transaction_id = ? AND project_ref = ? AND owner_user_id = ?`).run(transactionId, of.projectRef, of.userId);
+    else db.prepare(`DELETE FROM ${t} WHERE transaction_id = ?`).run(transactionId);
+  }
+}
 
 const changed = (cols: readonly string[]) => `(${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(" OR ")})`;
 const COLUMNS = DEAL_PARTS.flatMap((p) => [...DEAL_PART_COLUMNS[p]]);
