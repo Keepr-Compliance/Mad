@@ -241,7 +241,7 @@ export function generateSummaryHTML(
 
   <div class="property-info">
     <h2>Property Information</h2>
-    <div class="address">${transaction.property_address || "N/A"}</div>
+    <div class="address">${escapeHtml(transaction.property_address || "N/A")}</div>
   </div>
 
   <div class="details-grid">
