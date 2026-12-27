@@ -1,6 +1,6 @@
 {
   "name": "keepr",
-  "version": "2.53.1",
+  "version": "2.53.2",
   "description": "Keepr - every text and email from a real estate transaction in one audit-ready package",
   "main": "electron/main.js",
   "engines": {
@@ -176,6 +176,7 @@
     "mime-types": "^3.0.2",
     "node-machine-id": "^1.1.12",
     "openai": "^6.34.0",
+    "parse5": "^7.3.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "5.4.296",
     "qrcode": "^1.5.4",
