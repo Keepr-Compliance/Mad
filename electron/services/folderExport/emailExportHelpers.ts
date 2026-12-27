@@ -6,6 +6,9 @@
 
 import type { Communication } from "../../types/models";
 import { escapeHtml } from "../../utils/exportUtils";
+import logService from "../logService";
+import { isBlankHtml } from "./emailBodyCleaner";
+import { nextTurn } from "./nextTurn";
 import { stripHtmlQuotedContent, stripPlainTextQuotedContent } from "../../utils/quoteStripping";
 
 export { stripHtmlQuotedContent, stripPlainTextQuotedContent };
@@ -50,34 +53,71 @@ export function stripQuotedContent(body: string, isHtml: boolean): string {
     : stripPlainTextQuotedContent(body);
 }
 
+/** Shown above the plain text of an email whose HTML could not be cleaned (BACKLOG-4317). */
+export const FORMATTING_NOT_SHOWN = "This email's formatting could not be shown.";
+
+/**
+ * The body of one email, ready to print: cleaned HTML, or escaped plain text.
+ * When the HTML cannot be cleaned, a short line and the plain-text body take its
+ * place, and the other emails of the export are not affected.
+ */
+function renderEmailBody(
+  email: Communication,
+  stripQuotes: boolean,
+  sanitizeHtml: (html: string) => string
+): { isHtml: boolean; content: string } {
+  const strip = (body: string, isHtml: boolean): string => (stripQuotes ? stripQuotedContent(body, isHtml) : body);
+
+  if (email.body && isHtmlContent(email.body)) {
+    try {
+      // Clean last, after the quote stripper.
+      const html = strip(email.body, true);
+      const content = sanitizeHtml(html);
+      // Empty is right when the quotes were all there was, not when only the plain text has the message.
+      const nothingStripped = html.trim() === email.body.trim();
+      if (isBlankHtml(content) && nothingStripped && email.body_plain?.trim()) throw new Error("The HTML of the email is empty");
+      return { isHtml: true, content };
+    } catch (error) {
+      logService.warn("[Folder Export] Email exported without its formatting", "FolderExport", {
+        emailId: email.email_id ?? email.id,
+        reason: error instanceof Error ? error.message : "unknown",
+      });
+      const text = email.body_plain ? strip(email.body_plain, false) : "";
+      return {
+        isHtml: true,
+        content:
+          `<p class="email-format-note">${FORMATTING_NOT_SHOWN}</p>` +
+          (text ? `<div class="email-body-text">${escapeHtml(text)}</div>` : ""),
+      };
+    }
+  }
+  const text = email.body || email.body_plain;
+  return { isHtml: false, content: escapeHtml(text ? strip(text, false) : "(No content)") };
+}
+
 /**
  * Generate HTML for an email thread -- all messages in one document with separators.
  * Quotes are stripped from each message since the full thread provides context.
  *
  * @param sanitizeHtml HTML cleaner (BACKLOG-1584, BACKLOG-4314). Required. Applied
- *   to every HTML body as the last step, after quotes are stripped. Plain-text
+ *   to every HTML body as the last step, after quotes are stripped; when it throws,
+ *   the plain-text body is shown instead (renderEmailBody). Plain-text
  *   bodies are escaped instead and keep their line breaks. Every email export
  *   (one PDF per email, one PDF per thread, combined PDF) passes the same cleaner.
  */
-export function generateEmailThreadHTML(
+export async function generateEmailThreadHTML(
   emails: Communication[],
   getAttachmentsForEmail: (emailId: string) => { filename: string; file_size_bytes: number | null }[],
   sanitizeHtml: (html: string) => string
-): string {
-  const messagesHtml = emails.map((email, idx) => {
-    const rawBody = email.body || email.body_plain || "(No content)";
-    const isHtmlBody = isHtmlContent(email.body);
-    let bodyContent = rawBody !== "(No content)"
-      ? stripQuotedContent(rawBody, isHtmlBody)
-      : rawBody;
-    // Clean HTML bodies last, after the quote stripper.
-    if (isHtmlBody && bodyContent !== "(No content)") {
-      bodyContent = sanitizeHtml(bodyContent);
-    }
+): Promise<string> {
+  const messages: string[] = [];
+  for (const [idx, email] of emails.entries()) {
+    const { isHtml, content } = renderEmailBody(email, true, sanitizeHtml);
+    if (isHtml) await nextTurn();
 
     const attachments = email.id ? getAttachmentsForEmail(email.id) : [];
 
-    return `
+    messages.push(`
       ${idx > 0 ? '<hr class="thread-separator">' : ""}
       <div class="thread-message">
         <div class="thread-msg-header">
@@ -93,15 +133,16 @@ export function generateEmailThreadHTML(
             <span class="label">Date:</span> ${formatEmailDateTime(email.sent_at as string)}
           </div>
         </div>
-        <div class="thread-msg-body ${!isHtmlBody ? "email-body-text" : ""}">
-          ${isHtmlBody ? bodyContent : escapeHtml(bodyContent)}
+        <div class="thread-msg-body ${!isHtml ? "email-body-text" : ""}">
+          ${content}
         </div>
         ${attachments.length > 0 ? `
         <div class="thread-msg-attachments">
           <span class="att-label">Attachments:</span> ${attachments.map(a => escapeHtml(a.filename)).join(", ")}
         </div>` : ""}
-      </div>`;
-  }).join("");
+      </div>`);
+  }
+  const messagesHtml = messages.join("");
 
   return `
 <!DOCTYPE html>
@@ -135,6 +176,7 @@ export function generateEmailThreadHTML(
     .thread-msg-meta .label { font-weight: 600; color: #718096; display: inline-block; width: 50px; }
     .thread-msg-body { padding: 12px 0; line-height: 1.6; font-size: 14px; }
     .email-body-text { white-space: pre-wrap; }
+    .email-format-note { font-style: italic; color: #718096; margin-bottom: 12px; }
     .thread-msg-attachments {
       font-size: 12px;
       color: #718096;
@@ -177,16 +219,7 @@ export function generateEmailHTML(
     return ` (${(bytes / (1024 * 1024)).toFixed(1)} MB)`;
   };
 
-  // Use HTML body if available, otherwise use plain text
-  const rawBody = email.body || email.body_plain || "(No content)";
-  const isHtmlBody = isHtmlContent(email.body);
-  let bodyContent = stripQuotes && rawBody !== "(No content)"
-    ? stripQuotedContent(rawBody, isHtmlBody)
-    : rawBody;
-  // Clean HTML bodies last, after the quote stripper.
-  if (isHtmlBody) {
-    bodyContent = sanitizeHtml(bodyContent);
-  }
+  const { isHtml, content } = renderEmailBody(email, stripQuotes, sanitizeHtml);
 
   return `
 <!DOCTYPE html>
@@ -229,6 +262,7 @@ export function generateEmailHTML(
       font-size: 14px;
     }
     .email-body-text { white-space: pre-wrap; }
+    .email-format-note { font-style: italic; color: #718096; margin-bottom: 12px; }
     .attachments {
       margin-top: 20px;
       padding-top: 20px;
@@ -276,8 +310,8 @@ export function generateEmailHTML(
     </div>
   </div>
 
-  <div class="email-body ${!isHtmlBody ? "email-body-text" : ""}">
-    ${isHtmlBody ? bodyContent : escapeHtml(bodyContent)}
+  <div class="email-body ${!isHtml ? "email-body-text" : ""}">
+    ${content}
   </div>
 
   ${

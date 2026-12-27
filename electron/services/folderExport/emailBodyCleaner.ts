@@ -8,6 +8,7 @@
 
 import { JSDOM } from "jsdom";
 import createDOMPurify, { type WindowLike } from "dompurify";
+import { checkEmailHtml, checkParsedTree, hasVisibleText } from "./emailHtmlLimits";
 
 /**
  * Style properties an exported email keeps: text, spacing, borders, sizes, table
@@ -71,11 +72,16 @@ function splitDeclarations(style: string): string[] | null {
 }
 
 /** True when a value has no escape, no at-rule and only the kept functions. */
-function isPlainValue(value: string): boolean {
+export function isPlainValue(value: string): boolean {
   if (/[\\@]/.test(value)) return false;
-  for (const call of value.matchAll(/([\w-]*)\s*\(/g)) {
+  for (let paren = value.indexOf("("); paren >= 0; paren = value.indexOf("(", paren + 1)) {
+    // The function name is the word before the parenthesis, spaces between allowed.
+    let end = paren;
+    while (end > 0 && /\s/.test(value[end - 1])) end--;
+    let start = end;
+    while (start > 0 && /[\w-]/.test(value[start - 1])) start--;
     // An empty name is a grouping parenthesis, as in calc((1px + 2px) * 2).
-    if (call[1] && !KEPT_STYLE_FUNCTIONS.has(call[1].toLowerCase())) return false;
+    if (start < end && !KEPT_STYLE_FUNCTIONS.has(value.slice(start, end).toLowerCase())) return false;
   }
   return true;
 }
@@ -94,10 +100,41 @@ function keptStyle(style: string): string {
   return kept.join("; ");
 }
 
+const ALLOWED_TAGS = [
+  // The element DOMPurify works in; not part of the result.
+  "body",
+  "a", "b", "blockquote", "br", "caption", "cite", "code",
+  "col", "colgroup", "dd", "div", "dl", "dt", "em", "h1",
+  "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li",
+  "ol", "p", "pre", "small", "span", "strong", "sub", "sup",
+  "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul",
+  // Struck-out and inserted text, and older formatting tags.
+  "s", "strike", "del", "ins", "font", "center", "big",
+];
+const KEPT_TAGS: ReadonlySet<string> = new Set(ALLOWED_TAGS);
+
 const domPurifyWindow = new JSDOM("").window;
 const emailDOMPurify = createDOMPurify(domPurifyWindow as unknown as WindowLike);
 
+// The first element DOMPurify visits is the body: measure what was really built.
+emailDOMPurify.addHook("beforeSanitizeElements", (node) => {
+  if (node.nodeName === "BODY") checkParsedTree(node as Element, KEPT_TAGS);
+});
+
+// DOMPurify empties an "is" attribute in text output but removes the whole element
+// in document output (RETURN_DOM). Keep the element, with the attribute emptied.
+emailDOMPurify.addHook("uponSanitizeAttribute", (_node, attribute) => {
+  if (attribute.attrName === "is") {
+    attribute.attrValue = "";
+    attribute.forceKeepAttr = true;
+  }
+});
+
 emailDOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.hasAttribute("is")) {
+    node.removeAttribute("is");
+    node.setAttribute("is", "");
+  }
   const style = node.getAttribute("style");
   if (style !== null) {
     const kept = keptStyle(style);
@@ -116,18 +153,88 @@ emailDOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
+const ELEMENT = 1;
+const TEXT = 3;
+/** Kept elements that have no closing tag. */
+const NO_CLOSING_TAG = new Set(["br", "col", "hr", "img"]);
+const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\u00a0": "&nbsp;" };
+const escapeText = (text: string): string => text.replace(/[&<>\u00a0]/g, (c) => ESCAPES[c]);
+const escapeAttribute = (value: string): string => value.replace(/["&\u00a0]/g, (c) => ESCAPES[c]);
+
+/**
+ * The content of a cleaned element as innerHTML gives it, written with a loop so
+ * that depth does not use the call stack. Only for DOMPurify's output: every
+ * element left is one of ALLOWED_TAGS, whose text is always escaped.
+ */
+function contentHtml(root: Node): string {
+  const out: string[] = [];
+  let node: Node | null = root.firstChild;
+  while (node) {
+    if (node.nodeType === TEXT) {
+      out.push(escapeText(node.nodeValue ?? ""));
+    } else if (node.nodeType === ELEMENT) {
+      const element = node as Element;
+      out.push("<", element.localName);
+      for (const { name, value } of Array.from(element.attributes)) out.push(" ", name, '="', escapeAttribute(value), '"');
+      out.push(">");
+      if (element.firstChild) {
+        node = element.firstChild;
+        continue;
+      }
+      if (!NO_CLOSING_TAG.has(element.localName)) out.push("</", element.localName, ">");
+    }
+    while (!node.nextSibling) {
+      node = node.parentNode as Node;
+      if (node === root) return out.join("");
+      out.push("</", (node as Element).localName, ">");
+    }
+    node = node.nextSibling;
+  }
+  return out.join("");
+}
+
+/** True when cleaned HTML shows neither text nor a picture. Reads it up to the first of them. */
+export function isBlankHtml(cleaned: string): boolean {
+  let quote = -1;
+  let at = 0;
+  while (at < cleaned.length) {
+    const tag = cleaned.indexOf("<", at);
+    const text = cleaned.slice(at, tag < 0 ? undefined : tag);
+    if (text.replace(/&nbsp;/g, " ").trim()) return false;
+    if (tag < 0) return true;
+    if (/^<img[\s>]/.test(cleaned.slice(tag, tag + 5))) return false;
+    // To the end of the tag, over quoted values.
+    at = tag;
+    for (;;) {
+      if (quote < at) {
+        const next = cleaned.indexOf('"', at);
+        quote = next < 0 ? Infinity : next;
+      }
+      const end = cleaned.indexOf(">", at);
+      if (end < 0) return true;
+      if (end < quote) {
+        at = end + 1;
+        break;
+      }
+      const close = cleaned.indexOf('"', quote + 1);
+      if (close < 0) return true;
+      at = close + 1;
+    }
+  }
+  return true;
+}
+
+/**
+ * The email's HTML, cleaned. Throws when the HTML cannot be cleaned; the caller
+ * then shows the plain-text body (emailExportHelpers.ts).
+ */
 export function sanitizeEmailBodyHtml(html: string | null | undefined): string {
   if (!html) return "";
-  return emailDOMPurify.sanitize(html, {
-    ALLOWED_TAGS: [
-      "a", "b", "blockquote", "br", "caption", "cite", "code",
-      "col", "colgroup", "dd", "div", "dl", "dt", "em", "h1",
-      "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li",
-      "ol", "p", "pre", "small", "span", "strong", "sub", "sup",
-      "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul",
-      // Struck-out and inserted text, and older formatting tags.
-      "s", "strike", "del", "ins", "font", "center", "big",
-    ],
+  if (!html.includes("<")) return html;
+  checkEmailHtml(html, KEPT_TAGS);
+  const body = emailDOMPurify.sanitize(html, {
+    RETURN_DOM: true,
+    ALLOWED_TAGS,
     ALLOWED_ATTR: [
       "href", "src", "alt", "title", "width", "height", "style",
       "class", "colspan", "rowspan", "align", "valign", "border",
@@ -137,5 +244,9 @@ export function sanitizeEmailBodyHtml(html: string | null | undefined): string {
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
     FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "meta", "link", "base"],
     WHOLE_DOCUMENT: false,
-  });
+  }) as Node | null;
+  if (!body) throw new Error("The HTML of the email could not be read");
+  const content = contentHtml(body);
+  if (isBlankHtml(content) && hasVisibleText(html)) throw new Error("Nothing was left of the email's text");
+  return content;
 }
