@@ -74,8 +74,8 @@ export class FakeFiles {
       }
       if (fn === "cloud_list_install_rows" && args.p_kind === "file") {
         const i = this.intercept?.(fn, args);
-        if (i instanceof Error) return i;
-        return { data: i !== undefined ? i : this.listFiles(args), error: null, status: 200 };
+        if (i !== undefined) return i as never;
+        return { data: this.listFiles(args), error: null, status: 200 };
       }
       if (fn === "get_my_cloud_autosave_state") {
         const data = this.server.respond(fn, args);
@@ -370,8 +370,8 @@ export class FakeDisk implements FileIo {
   files = new Map<string, Buffer>();
   reads: string[] = [];
   opens: string[] = [];
-  /** close() calls: every opened file is closed, read or not. */
-  closes = 0;
+  /** Files opened and not closed: 0 after every pass. */
+  openHandles = 0;
   failRead = new Set<string>();
   /** Runs inside a read, before the bytes are returned (an IPC handler landing between two awaits). */
   onRead: ((p: string) => void) | null = null;
@@ -386,6 +386,7 @@ export class FakeDisk implements FileIo {
     this.opens.push(p);
     const b = this.files.get(p);
     if (!b) return null;
+    this.openHandles++;
     return {
       size: b.length,
       read: async () => {
@@ -395,7 +396,7 @@ export class FakeDisk implements FileIo {
         return b;
       },
       close: async () => {
-        this.closes++;
+        this.openHandles--;
       },
     };
   }

@@ -18,7 +18,7 @@ import { makeEngine, pass, startAndPass, type Engine } from "./helpers/engine";
 import { FakeServer } from "./helpers/fakeServer";
 import { FakeDisk, FakeFiles, sha256 } from "./helpers/fakeFiles";
 import { addEmail, addText, fz, hideText, linkEmail, linkText, unlink } from "./helpers/messageFixtures";
-import { AUDIO_VIDEO_REASON, FILE_RETRY_BASE_MS, QUOTA_RETRY_MS, selectFileCandidates } from "../../db/cloudSyncFilesDb";
+import { AUDIO_VIDEO_REASON, FILE_RETRY_BASE_MS, HELD_TRY_INTERVAL_MS, selectFileCandidates } from "../../db/cloudSyncFilesDb";
 import { boundedUpload } from "../boundedUpload";
 import { SET_ATTACHMENT_TEXT_IF_NULL_SQL } from "../../db/attachmentTextExtractionSql";
 import {
@@ -416,7 +416,9 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
   });
 
   // ================================================================ refusals
-  it("F-12: quota_exceeded: every new file is registered (only a real refusal makes a quota_exceeded row); refused files wait QUOTA_RETRY_MS; over_quota in the state: nothing re-sent", async () => {
+  // Changed on purpose with the held files: this test used to assert that refused files are read and registered again
+  // every hour.
+  it("F-12: quota_exceeded: every new file is registered (only a real refusal makes a quota_exceeded row); refused files are not read again in the next 24 hours, then once", async () => {
     const r = setup();
     r.ff.quotaBytes = 4;
     for (let i = 1; i <= 3; i++) emailWithFile(r, i, Buffer.from(`too-big-${i}`), { text: `text ${i}` });
@@ -425,15 +427,18 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     expect(sentRows(r.e)).toHaveLength(3);
     expect(sentRows(r.e).every((x) => x.not_saved_reason === "quota_exceeded" && typeof x.text_content === "string")).toBe(true);
     expect(r.ff.uploads).toHaveLength(0);
-    // no retry storm: the next pass registers nothing (each refused file waits QUOTA_RETRY_MS)
-    await pass(r.e);
+    for (let hour = 1; hour <= 23; hour++) {
+      advance(r.e, 60 * 60 * 1000);
+      await pass(r.e);
+    }
     expect(calls(r.e, "cloud_register_blob")).toBe(3);
-    advance(r.e, QUOTA_RETRY_MS);
+    expect(r.disk.reads).toHaveLength(3);
+    advance(r.e, HELD_TRY_INTERVAL_MS - 23 * 60 * 60 * 1000);
     await pass(r.e);
     expect(calls(r.e, "cloud_register_blob")).toBe(6);
-    // the server says the account is over its limit: nothing re-sent, no register
+    // the server says the account is over its limit: nothing more before the next day
     stateStorage(r.e, { used_bytes: 10, quota_bytes: 4, counted_bytes: 10, over_quota: true });
-    advance(r.e, QUOTA_RETRY_MS);
+    advance(r.e, 60 * 60 * 1000);
     const before = fileCalls(r.e).length;
     await pass(r.e);
     expect(fileCalls(r.e).length).toBe(before);
@@ -946,7 +951,7 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
       r.db.exec("DELETE FROM cloud_sync_dirty");
       return r;
     }
-    const ids = (r: Rig) => selectFileCandidates(r.db, PROJECT, USER_A, (a) => desiredKind(a, false), new Date("2026-11-14T12:00:00.000Z")).map((c) => c.attachment.id).sort();
+    const ids = (r: Rig) => selectFileCandidates(r.db, PROJECT, USER_A, (a) => desiredKind(a, false), new Date("2026-11-14T12:00:00.000Z")).candidates.map((c) => c.attachment.id).sort();
 
     it("baseline: both attachments are candidates", async () => {
       expect(ids(await saved())).toEqual([fz(5, 1), fz(5, 2)]);
