@@ -183,11 +183,14 @@ describe("email export HTML cleaning (BACKLOG-4314)", () => {
       expect(body.innerHTML).not.toContain("run()");
     });
 
-    it("cleans after quotes are stripped", async () => {
-      const body = await exportedBody(
-        exportPath,
-        '<p>Safe text</p><scr<blockquote type="cite">quoted</blockquote>ipt>run()</script>'
-      );
+    it.each([
+      ["a quote inside a tag name", '<p>Safe text</p><scr<blockquote type="cite">quoted</blockquote>ipt>run()</script>'],
+      [
+        "a quote that ends inside an attribute value",
+        '<p>Safe text</p><blockquote class="gmail_quote">quoted<b title="</blockquote><img src=x onerror=run()>">b</b></blockquote>',
+      ],
+    ])("cleans after quotes are stripped: %s", async (_name, html) => {
+      const body = await exportedBody(exportPath, html);
 
       expect(body.textContent).toContain("Safe text");
       expect(activeParts(body)).toEqual([]);
