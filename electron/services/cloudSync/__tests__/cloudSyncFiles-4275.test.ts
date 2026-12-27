@@ -1015,21 +1015,14 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
   });
 
   // ================================================================ parity with the migration
-  describe("fake parity with migration 20261221110000", () => {
-    const M = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "supabase", "migrations", "20261221110000_backlog_4275_file_writes.sql"), "utf8");
+  describe("fake parity with the migrations", () => {
+    const sql = (name: string) => fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "supabase", "migrations", name), "utf8");
+    const M = sql("20261221110000_backlog_4275_file_writes.sql");
+    const OFF = sql("20261221115000_backlog_4275_files_off.sql");
+    const LIST = sql("20261209110000_backlog_4271_message_scope_storage.sql");
+    const TRIM = sql("20270103100000_backlog_4275_quota_trim.sql");
     const helper = fs.readFileSync(path.join(__dirname, "helpers", "fakeFiles.ts"), "utf8");
     it.each([
-      "FGATE:entitled",
-      "FGATE:install",
-      "FGATE:active",
-      "FGATE:messages_upload",
-      "FGATE:files_upload",
-      "FGATE:erase_live",
-      "FGATE:files_enabled",
-      "QUOTA:counted",
-      "QUOTA:same_content",
-      "QUOTA:pending_cap",
-      "QUOTA:total",
       "CAP:blob",
       "CAP:rows:files",
       "CAP:bytes:files",
@@ -1042,6 +1035,42 @@ describe(`Keepr Cloud attachments up [${DRIVER}]`, () => {
     ])("marker %s is in the migration and in the fake", (marker) => {
       expect(M).toContain(`/*${marker}*/`);
       expect(helper).toContain(marker);
+    });
+    it.each([
+      ...["FGATE:entitled", "FGATE:support", "FGATE:install", "FGATE:active", "FGATE:messages_upload", "FGATE:files_upload"].map((m) => [m, "off"]),
+      ...["FGATE:erase_live", "FGATE:files_enabled", "QUOTA:counted", "QUOTA:same_content", "QUOTA:pending_cap", "QUOTA:total"].map((m) => [m, "off"]),
+      ...["GATE:files:confirm", "CONFIRM:exists"].map((m) => [m, "off"]),
+      ...["LIST:file", "INSTALL:list_rows", "CAP:list_rows"].map((m) => [m, "list"]),
+      ...["STORED:unfenced", "TRIM:edge", "TRIM:clear", "TRIM:restart", "TRIM:gap", "TRIM:start", "TRIM:seen", "TRIM:wait"].map((m) => [m, "trim"]),
+      ...["TRIM:age", "TRIM:until_fits", "TRIM:hash", "TRIM:detach", "TRIM:fence", "TRIM:done"].map((m) => [m, "trim"]),
+    ])("marker %s is in the migration that defines it last (%s) and in the fake", (marker, where) => {
+      expect({ off: OFF, list: LIST, trim: TRIM }[where]).toContain(`/*${marker}*/`);
+      expect(helper).toContain(marker);
+    });
+    it("the literals of the gate, the count, the list and the trim", () => {
+      expect(OFF).toContain("RETURN 'impersonating';");
+      // the count has no condition on purge_requested_at: a fenced blob counts until it is erased
+      expect(OFF).toMatch(/INTO v_counted, v_pending\s+FROM public\.cloud_blobs b\s+WHERE b\.owner_user_id = p_user_id;/);
+      expect(LIST).toContain("''content_hash'', x.content_hash, ''removed'', x.removed)");
+      expect(LIST).toContain("WHERE l.cloud_message_id = t.cloud_message_id AND l.removed_at IS NULL ORDER BY l.id LIMIT 1)', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/");
+      expect(TRIM).toContain("SET blob_id = NULL, not_saved_reason = 'quota_exceeded', trimmed_at = now(), updated_at = now(), version = f.version + 1,");
+      expect(TRIM).toContain("encode(sha256(convert_to('trim:' || f.version::text || ':' || f.content_hash, 'UTF8')), 'hex')");
+      expect(TRIM).toContain("interval '24 hours'");
+      expect(TRIM).toContain("interval '3 hours'");
+    });
+    it("the trim's new hash is the SHA-256 of trim:<version before>:<old hash> (vectors from shasum -a 256)", () => {
+      const ff = new FakeFiles(new FakeServer(USER_A));
+      const blob = { id: "b1", owner: USER_A, sha256: "b".repeat(64), size: 1, path: "p", uploaded: true, fenced: false };
+      const row = { id: "f1", owner: USER_A, messageKey: "email|m1", localId: "a1", hash: "a".repeat(64), blobId: "b1", removed: false, row: {} };
+      const trimmed = (version: number) => {
+        ff.blobs = [{ ...blob }];
+        ff.rows = [{ ...row, version }];
+        ff.trimFile("a1");
+        return ff.rows[0];
+      };
+      expect(trimmed(1)).toMatchObject({ version: 2, blobId: null, removed: false, hash: "ce431ef9e3279103725086cf04814d0d7db58814c9b9e6c164f3935bb3b765a6" });
+      expect(trimmed(2)).toMatchObject({ version: 3, hash: "c956574376aefdc753d9751f9c0c0a7143abe87a7f1371304b38e0d3c2514b92" });
+      expect(ff.blobs[0].fenced).toBe(true);
     });
     it("the literals the desktop relies on", () => {
       expect(M).toContain("WHEN v_pending >= 40 THEN 'too_many_pending'");
