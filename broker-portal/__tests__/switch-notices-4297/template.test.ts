@@ -145,4 +145,11 @@ describe('the changes switch', () => {
     expect(lines(mail.text)).toHaveLength(6);
     expect(mail.html).toContain('&lt;b&gt;x&lt;/b&gt; (avery@example.test) turned off');
   });
+
+  it.each([true, false])('a brokerage name with markup is escaped, and is not in the subject (with a name %s)', (named) => {
+    const mail = changes({ changedBy: named ? PAT : null, brokerage: '<img src=x onerror=1> & Co' });
+    expect(mail.html).toContain('for &lt;img src=x onerror=1&gt; &amp; Co.');
+    expect(mail.html).not.toContain('<img src=x');
+    expect(mail.subject).toBe('Changes by AI apps were turned off for your brokerage');
+  });
 });
