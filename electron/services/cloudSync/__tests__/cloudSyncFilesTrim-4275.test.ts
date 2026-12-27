@@ -527,6 +527,8 @@ describe(`Keepr Cloud files and the storage limit [${DRIVER}]`, () => {
     const r = await savedOnline(1);
     r.db.prepare(SET_ATTACHMENT_TEXT_IF_NULL_SQL).run("late text", fz(5, 1));
     r.local = localState(r);
+    await pass(r.e); // the text is online before the message goes: only the message's return can send the file again
+    expect(onlineRow(r, 1)!.row).toMatchObject({ text_content: "late text" });
     unlink(r.db, fz(2, 1));
     await pass(r.e);
     expect(onlineRow(r, 1)).toBeUndefined();
