@@ -212,3 +212,17 @@ describe("generateSummaryHTML — Generated on uses local time (BACKLOG-2190 BUG
     expect(html).toContain(`Generated on ${expectedLocalToday}`);
   });
 });
+
+describe("generateSummaryHTML — property address", () => {
+  it("prints markup in the address as text", () => {
+    const address = '12 <b>Oak</b> & "Elm" St';
+    const html = generateSummaryHTML(
+      { ...transaction(), property_address: address },
+      [],
+      NO_OMISSIONS_3367
+    );
+
+    expect(html).toContain('<div class="address">12 &lt;b&gt;Oak&lt;/b&gt; &amp; &quot;Elm&quot; St</div>');
+    expect(html).not.toContain("<b>Oak</b>");
+  });
+});

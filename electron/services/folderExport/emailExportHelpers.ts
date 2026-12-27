@@ -54,16 +54,15 @@ export function stripQuotedContent(body: string, isHtml: boolean): string {
  * Generate HTML for an email thread -- all messages in one document with separators.
  * Quotes are stripped from each message since the full thread provides context.
  *
- * @param sanitizeHtml Optional HTML sanitizer (BACKLOG-1584). When provided, HTML
- *   email bodies are routed through it before injection. Used by the combined-PDF
- *   path, where all content renders in a single BrowserWindow, to close the raw-HTML
- *   XSS gap noted in stripHtmlQuotedContent. When omitted, behavior is unchanged
- *   (per-file /emails export renders each thread in its own isolated window).
+ * @param sanitizeHtml HTML cleaner (BACKLOG-1584, BACKLOG-4314). Required. Applied
+ *   to every HTML body as the last step, after quotes are stripped. Plain-text
+ *   bodies are escaped instead and keep their line breaks. Every email export
+ *   (one PDF per email, one PDF per thread, combined PDF) passes the same cleaner.
  */
 export function generateEmailThreadHTML(
   emails: Communication[],
   getAttachmentsForEmail: (emailId: string) => { filename: string; file_size_bytes: number | null }[],
-  sanitizeHtml?: (html: string) => string
+  sanitizeHtml: (html: string) => string
 ): string {
   const messagesHtml = emails.map((email, idx) => {
     const rawBody = email.body || email.body_plain || "(No content)";
@@ -71,8 +70,8 @@ export function generateEmailThreadHTML(
     let bodyContent = rawBody !== "(No content)"
       ? stripQuotedContent(rawBody, isHtmlBody)
       : rawBody;
-    // BACKLOG-1584: sanitize rich HTML bodies when a sanitizer is supplied.
-    if (isHtmlBody && sanitizeHtml && bodyContent !== "(No content)") {
+    // Clean HTML bodies last, after the quote stripper.
+    if (isHtmlBody && bodyContent !== "(No content)") {
       bodyContent = sanitizeHtml(bodyContent);
     }
 
@@ -160,11 +159,15 @@ export function generateEmailThreadHTML(
 /**
  * Generate HTML for a single email
  * TASK-1780: Updated to list attachment filenames instead of generic message
+ *
+ * @param sanitizeHtml HTML cleaner, required; same contract as in
+ *   generateEmailThreadHTML (BACKLOG-4314).
  */
 export function generateEmailHTML(
   email: Communication,
-  attachments: { filename: string; file_size_bytes: number | null }[] = [],
-  stripQuotes: boolean = false
+  attachments: { filename: string; file_size_bytes: number | null }[],
+  stripQuotes: boolean,
+  sanitizeHtml: (html: string) => string
 ): string {
   // TASK-1780: Format file size for display
   const formatFileSize = (bytes: number | null): string => {
@@ -177,9 +180,13 @@ export function generateEmailHTML(
   // Use HTML body if available, otherwise use plain text
   const rawBody = email.body || email.body_plain || "(No content)";
   const isHtmlBody = isHtmlContent(email.body);
-  const bodyContent = stripQuotes && rawBody !== "(No content)"
+  let bodyContent = stripQuotes && rawBody !== "(No content)"
     ? stripQuotedContent(rawBody, isHtmlBody)
     : rawBody;
+  // Clean HTML bodies last, after the quote stripper.
+  if (isHtmlBody) {
+    bodyContent = sanitizeHtml(bodyContent);
+  }
 
   return `
 <!DOCTYPE html>

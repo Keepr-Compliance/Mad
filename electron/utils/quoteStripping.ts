@@ -11,13 +11,6 @@
 /**
  * Strip quoted content from HTML email bodies.
  * Handles Outlook (Graph API), Gmail, Proton Mail, and generic email reply patterns.
- *
- * TECH DEBT: The caller injects raw HTML body content into PDF templates without
- * sanitization. This is a known XSS risk -- malicious email HTML could contain
- * <script>, <iframe>, or event handlers. Since PDFs are rendered in a temporary
- * BrowserWindow, this could execute code in Electron's context. A proper HTML
- * sanitizer (e.g. sanitize-html) should be applied before injection.
- * See backlog for tracking.
  */
 export function stripHtmlQuotedContent(html: string): string {
   let result = html;
