@@ -66,7 +66,8 @@ describe("AppleDriverStep on Windows on ARM (BACKLOG-3363)", () => {
     const { Content } = AppleDriverStep;
     render(<Content context={context} onAction={jest.fn()} />);
     expect(await screen.findByText(CHECKLIST_APPLE_DEVICES_INSTALL)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Install|iTunes/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Install/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /iTunes/i })).toBeNull();
     expect(window.api.drivers!.installApple).not.toHaveBeenCalled();
   });
 
