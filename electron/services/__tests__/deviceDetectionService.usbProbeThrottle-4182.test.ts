@@ -237,6 +237,9 @@ describe("BACKLOG-4182: Windows USB probe", () => {
       await advance(5_000);
     }
     expect(powershellStarts()).toHaveLength(1);
+    // Past the 5 minutes only the running probe holds the next one back.
+    await advance(300_000);
+    expect(powershellStarts()).toHaveLength(1);
   });
 
   it("C9: both commands start without a shell, with a 5 s timeout", async () => {
