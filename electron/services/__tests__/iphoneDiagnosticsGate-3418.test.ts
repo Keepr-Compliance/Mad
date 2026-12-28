@@ -29,6 +29,9 @@ const mockExec = jest.fn();
 jest.mock("child_process", () => ({
   spawn: (...args: unknown[]) => mockSpawn(...args),
   exec: (...args: unknown[]) => mockExec(...args),
+  // BACKLOG-4182: the USB probe is execFile now; its answer still comes from mockExec.
+  execFile: (file: string, args: string[], ...rest: unknown[]) =>
+    mockExec([file, ...args].join(" "), ...rest),
 }));
 
 jest.mock("@sentry/electron/main", () => ({
