@@ -1632,12 +1632,12 @@ describe("useIPhoneSync", () => {
       // once usePlatform() correctly reports Windows.
     });
 
-    // BACKLOG-3363: on Windows on ARM the driver can never work — never check
-    // for it and never offer the recovery install.
-    it("Windows on ARM: no driver check, driverMissing stays false", async () => {
+    // BACKLOG-3363: Windows on ARM checks through the Apple Devices route
+    // (full coverage: useIPhoneSync.windowsArm64-3363.test.ts).
+    it("Windows on ARM: the check runs and records the Apple Devices state", async () => {
       setMockPlatform("windows");
-      Object.assign(mockPlatform, { isWindowsArm64: true });
       const { checkApple } = setupDriverMocks({ isInstalledSeq: [false] });
+      (window as any).api.system = { isWindowsArm64: true };
 
       const { result } = renderHook(() => useIPhoneSync(true));
 
@@ -1645,8 +1645,9 @@ describe("useIPhoneSync", () => {
         await Promise.resolve();
       });
 
-      expect(checkApple).not.toHaveBeenCalled();
-      expect(result.current.driverMissing).toBe(false);
+      expect(checkApple).toHaveBeenCalled();
+      expect(result.current.driverMissing).toBe(true);
+      expect(result.current.appleDevicesState).toBe("not-installed");
     });
 
     // BACKLOG-1919 (scope b): startSync's first-sync recovery nudge. Before

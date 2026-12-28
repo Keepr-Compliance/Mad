@@ -34,4 +34,18 @@ describe("GeneralSettings updates card (BACKLOG-3927)", () => {
     expect(screen.getByRole("switch", { name: "Auto-download updates" })).toBeInTheDocument();
     expect(screen.queryByText("Keepr updates through the Microsoft Store.")).not.toBeInTheDocument();
   });
+
+  // BACKLOG-3363: ARM shares the Store build's iPhone route, not its updater.
+  it("website build on Windows on ARM: the updater controls stay", () => {
+    const system = (window.api as unknown as { system: Record<string, unknown> }).system;
+    system.isWindowsArm64 = true;
+    try {
+      render(<GeneralSettings userId="u1" initialPreferences={{}} />);
+      expect(screen.getByText("Check for Updates")).toBeInTheDocument();
+      expect(screen.getByRole("switch", { name: "Auto-download updates" })).toBeInTheDocument();
+      expect(screen.queryByText("Keepr updates through the Microsoft Store.")).not.toBeInTheDocument();
+    } finally {
+      delete system.isWindowsArm64;
+    }
+  });
 });

@@ -145,21 +145,19 @@ export interface ConnectionStatusProps {
   /** BACKLOG-1919: Error message from a failed/cancelled inline driver install. */
   driverInstallError?: string | null;
   /**
-   * BACKLOG-3363: Windows on ARM PC — iPhone USB sync can never work. Takes
-   * precedence over every other view (including driverMissing).
-   */
-  isWindowsArm64?: boolean;
-  /**
-   * BACKLOG-3927: Microsoft Store build. When the driver is missing, the
-   * disconnected view shows the Apple Devices guide instead of an Install
-   * button (this build never installs a driver).
+   * BACKLOG-3927: the Apple Devices route (`usesAppleDevicesRoute()`): the
+   * Microsoft Store build, and any build on Windows on ARM (BACKLOG-3363). When
+   * setup is unfinished, the disconnected view shows the Apple Devices checklist
+   * instead of an Install button (Keepr installs no driver there).
    */
   isStoreBuild?: boolean;
   /** BACKLOG-3927: re-detect Apple Devices; resolves with the new state. */
   onRecheckDriver?: () => Promise<AppleDevicesState>;
-  /** BACKLOG-3927: Store build — the Apple Devices state last detected. */
+  /** BACKLOG-3927: Apple Devices route — the Apple Devices state last detected. */
   appleDevicesState?: AppleDevicesState | null;
-  /** BACKLOG-3927: Store build — the iPhone's USB driver as last probed (null = not probed). */
+  /** BACKLOG-3363: Windows on ARM — the first Apple Devices check has not answered yet. */
+  appleDevicesCheckPending?: boolean;
+  /** BACKLOG-3927: Apple Devices route — the iPhone's USB driver as last probed (null = not probed). */
   appleUsbDriver?: AppleUsbDriverState | null;
   /** BACKLOG-3816: the sync request is being prepared — the button shows "Getting ready…". */
   isStarting?: boolean;
@@ -256,18 +254,23 @@ export interface UseIPhoneSyncReturn {
    */
   recoverInstallDriver: () => Promise<void>;
   /**
-   * BACKLOG-3927: re-check Apple Devices (Store build "Check again") and
+   * BACKLOG-3927: re-check Apple Devices (checklist "Check again") and
    * update `driverMissing`. Resolves with the new state.
    */
   recheckDriver: () => Promise<AppleDevicesState>;
   /**
-   * BACKLOG-3927: the Connect-iPhone screen reports whether it is shown. The Store
-   * build's periodic / focus Apple Devices re-check runs only while it is.
+   * BACKLOG-3927: the Connect-iPhone screen reports whether it is shown. The Apple
+   * Devices route's periodic / focus Apple Devices re-check runs only while it is.
    */
   setConnectScreenActive: (active: boolean) => void;
-  /** BACKLOG-3927: Store build — the Apple Devices state last detected (null on the website build). */
+  /** BACKLOG-3927: Apple Devices route — the Apple Devices state last detected (null when not on that route). */
   appleDevicesState: AppleDevicesState | null;
-  /** BACKLOG-3927: Store build — the iPhone's USB driver as last probed (null = not probed). */
+  /**
+   * BACKLOG-3363: Windows on ARM with iPhone checking on and no iPhone: the first
+   * Apple Devices check has not answered yet. Absent reads as false.
+   */
+  appleDevicesCheckPending?: boolean;
+  /** BACKLOG-3927: Apple Devices route — the iPhone's USB driver as last probed (null = not probed). */
   appleUsbDriver: AppleUsbDriverState | null;
   /**
    * BACKLOG-3816: a Sync / Try Again request is being prepared and has not yet been

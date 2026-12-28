@@ -1,6 +1,6 @@
 /**
  * BACKLOG-3363 C3: installAppleDrivers() on Windows on ARM refuses before any
- * installer runs, and is not reported as a driver failure. On a normal Windows
+ * installer runs, points at Apple Devices, and is not reported as a driver failure. On a normal Windows
  * PC the install still proceeds to the PowerShell/msiexec spawn.
  */
 
@@ -59,7 +59,7 @@ jest.mock("../appleInstallerSignature", () => ({
 }));
 
 import { EventEmitter } from "events";
-import { installAppleDrivers } from "../appleDriverService";
+import { installAppleDrivers, STORE_INSTALL_REFUSAL_MESSAGE } from "../appleDriverService";
 
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!;
@@ -104,7 +104,8 @@ describe("installAppleDrivers on Windows on ARM (BACKLOG-3363)", () => {
     setHost("win32", "x64", true);
     const result = await installAppleDrivers();
     expect(result.success).toBe(false);
-    expect(result.error).toBe("iPhone USB sync isn't supported on this PC");
+    expect(result.error).toBe(STORE_INSTALL_REFUSAL_MESSAGE);
+    expect(result.error).toMatch(/Apple Devices/);
     expect(mockSpawn).not.toHaveBeenCalled();
     // An ARM refusal is not a driver failure: nothing goes to Sentry.
     expect(mockCaptureMessage).not.toHaveBeenCalled();

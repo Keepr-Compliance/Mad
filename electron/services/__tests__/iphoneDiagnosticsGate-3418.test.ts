@@ -231,16 +231,20 @@ describe("BACKLOG-3418 Q2: the iPhone helper runs in diagnostics only while iPho
       expect(ideviceCalls()).toEqual([]);
     });
 
-    it("Windows on ARM: start() refuses (BACKLOG-3363), so diagnostics spawn nothing either", async () => {
+    it("Windows on ARM (x64 build under emulation): checking on runs the helper, as on any PC (BACKLOG-3363)", async () => {
+      const { app } = jest.requireMock("electron") as { app: { runningUnderARM64Translation: boolean } };
       Object.defineProperty(process, "platform", { value: "win32" });
-      Object.defineProperty(process, "arch", { value: "arm64" });
+      Object.defineProperty(process, "arch", { value: "x64" });
+      app.runningUnderARM64Translation = true;
+      try {
+        deviceDetectionService.start();
+        const result = await deviceDetectionService.collectIphoneSyncDiagnostics();
 
-      deviceDetectionService.start();
-      const result = await deviceDetectionService.collectIphoneSyncDiagnostics();
-
-      expect(result.iphoneCheckingOn).toBe(false);
-      expect(ideviceCalls()).toEqual([]);
-      expect(mockSpawn).not.toHaveBeenCalled();
+        expect(result.iphoneCheckingOn).toBe(true);
+        expect(ideviceCalls().some((c) => c.includes("idevice_id") && c.includes("-l"))).toBe(true);
+      } finally {
+        app.runningUnderARM64Translation = false;
+      }
     });
   });
 

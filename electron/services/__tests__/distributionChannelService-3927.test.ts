@@ -16,6 +16,8 @@ import {
   isStoreBuild,
   resetDistributionChannelCacheForTests,
 } from "../distributionChannelService";
+import { appleInstallerAllowed } from "../appleDriverPolicy";
+import { isSelfUpdateDisabled } from "../selfUpdatePolicy";
 
 let dir: string;
 beforeEach(() => {
@@ -41,6 +43,34 @@ it("packaged app marked store -> store", () => {
 it("packaged app without the field -> website", () => {
   writePkg({ name: "keepr" });
   expect(getDistributionChannel()).toBe("website");
+});
+
+// BACKLOG-3363: iPhone setup on Windows on ARM follows the Store build's route,
+// but the channel itself must not change: "store" also switches off self-update.
+// Real module and real selfUpdatePolicy, on the host as it really reports itself.
+describe("website build on Windows on ARM (BACKLOG-3363)", () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!;
+  const arm = mockApp as { runningUnderARM64Translation?: boolean };
+
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    Object.defineProperty(process, "arch", { value: "x64", configurable: true });
+    arm.runningUnderARM64Translation = true;
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", originalPlatform);
+    Object.defineProperty(process, "arch", originalArch);
+    delete arm.runningUnderARM64Translation;
+  });
+
+  it("is still a website build, and self-update stays on", () => {
+    writePkg({ name: "keepr" });
+    // The host really reads as ARM here, so the two results below mean something.
+    expect(appleInstallerAllowed()).toBe(false);
+    expect(isStoreBuild()).toBe(false);
+    expect(isSelfUpdateDisabled()).toBe(false);
+  });
 });
 
 it("unreadable package.json -> website", () => {

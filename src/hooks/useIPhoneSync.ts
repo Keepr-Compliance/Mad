@@ -10,7 +10,7 @@ import type {
   UserFacingError,
 } from "../types/iphone";
 import type { SyncCancelTrigger } from "../../electron/types/ipc/window-api-platform";
-import { isStoreBuild } from "../utils/platform";
+import { isWindowsArm64, usesAppleDevicesRoute } from "../utils/platform";
 import { appleDevicesStateOf, appleUsbDriverOf } from "../utils/appleDevicesState";
 import type { AppleDevicesState, AppleUsbDriverState } from "../types/iphone";
 import logger from '../utils/logger';
@@ -79,7 +79,18 @@ async function isAppleDriverAbsent(): Promise<boolean> {
 }
 
 /**
- * BACKLOG-3927 (Microsoft Store build): Apple Devices readiness from
+ * What to install when Apple's tools are missing on Windows. BACKLOG-3363: on
+ * Windows on ARM that is Apple Devices.
+ */
+function installAppleToolsSuggestion(): string {
+  return isWindowsArm64()
+    ? "Install Apple Devices from the Microsoft Store, then reconnect your iPhone and try again."
+    : "Install iTunes from the Microsoft Store, then reconnect your iPhone and try again.";
+}
+
+/**
+ * BACKLOG-3927 / BACKLOG-3363 (Microsoft Store build, and Windows on ARM; see
+ * usesAppleDevicesRoute): Apple Devices readiness from
  * `drivers.checkApple()`. null when the API is unavailable or fails (fail safe:
  * don't nag on ambiguity).
  */
@@ -99,7 +110,7 @@ async function readStoreAppleDevicesState(): Promise<{
 }
 
 /**
- * BACKLOG-3927 (Store build): Connect-screen re-check while no iPhone is
+ * BACKLOG-3927 (Apple Devices route): Connect-screen re-check while no iPhone is
  * connected. An iPhone plugged in on Microsoft's photo driver does not change
  * `isConnected`, so without this a user who opened the screen first would keep
  * the plain "Connect your iPhone" view. Re-probe every 15 s, at most 20 times
@@ -112,9 +123,9 @@ export const STORE_RECHECK_MAX = 20;
 export const STORE_FOCUS_THROTTLE_MS = 15_000;
 
 /**
- * BACKLOG-3927: Store-build text for a sync attempted before Apple Devices is
- * ready. The website text says "Click Install below", and the Store build has
- * no Install button. DRAFT TEXT — OPEN QUESTION on BACKLOG-3927.
+ * BACKLOG-3927: text for a sync attempted before Apple Devices is ready (Store
+ * build, Windows on ARM). The website text says "Click Install below", and those
+ * have no Install button. DRAFT TEXT — OPEN QUESTION on BACKLOG-3927.
  */
 const STORE_DRIVER_ABSENT_GUIDANCE: UserFacingError = {
   code: "DRIVER_ABSENT_RECOVERY",
@@ -196,7 +207,7 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
   // value from the main process via window.api (IPC), which works under
   // contextIsolation — unlike `process.platform`, which is undefined here
   // because the renderer runs with nodeIntegration:false/contextIsolation:true.
-  const { isWindows, isMacOS, isWindowsArm64 } = usePlatform();
+  const { isWindows, isMacOS } = usePlatform();
   const [isConnected, setIsConnected] = useState(false);
   const [device, setDevice] = useState<iOSDevice | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
@@ -229,11 +240,18 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
   const [toolsMissing, setToolsMissing] = useState(false);
   // BACKLOG-1919: Apple driver absent while 0 devices detected (Windows recovery path)
   const [driverMissing, setDriverMissing] = useState(false);
-  // BACKLOG-3927: true only while the Connect-iPhone screen is on screen. The Store
-  // build's interval + focus re-check runs only then (this hook is mounted app-wide).
+  // BACKLOG-3927: true only while the Connect-iPhone screen is on screen. The Apple
+  // Devices route's interval + focus re-check runs only then (this hook is mounted app-wide).
   const [connectScreenActive, setConnectScreenActive] = useState(false);
-  const storeProbeRef = useRef({ inFlight: false, lastAt: 0 });
-  // BACKLOG-3927: Store build — which Apple Devices step the user is on.
+  // `waiting`: the cancel checks of every effect that asked for the running probe.
+  const storeProbeRef = useRef<{ inFlight: boolean; lastAt: number; waiting: Array<() => boolean> }>({
+    inFlight: false,
+    lastAt: 0,
+    waiting: [],
+  });
+  // BACKLOG-3363: a check has answered (whatever it said) since this hook mounted.
+  const [appleDevicesChecked, setAppleDevicesChecked] = useState(false);
+  // BACKLOG-3927: Apple Devices route — which Apple Devices step the user is on.
   const [appleDevicesState, setAppleDevicesState] = useState<AppleDevicesState | null>(null);
   // BACKLOG-3927: the iPhone's USB driver from the same probe (null = not probed).
   const [appleUsbDriver, setAppleUsbDriver] = useState<AppleUsbDriverState | null>(null);
@@ -880,7 +898,7 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
               : "Your computer needs Apple\u2019s tools to communicate with your iPhone.",
             actionSuggestion: isMacOS
               ? "Open Terminal and run: brew install libimobiledevice \u2014 then quit and reopen Keepr."
-              : "Install iTunes from the Microsoft Store, then reconnect your iPhone and try again.",
+              : installAppleToolsSuggestion(),
           });
         });
         cleanups.push(unsub);
@@ -999,14 +1017,24 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
 
   const probeStore = useCallback((isCancelled: () => boolean, throttleMs: number) => {
     const p = storeProbeRef.current;
-    if (p.inFlight) return;
+    if (p.inFlight) {
+      // Share the running probe: its answer still applies if the effect that
+      // started it is gone but this one is not. Dropping it would leave the
+      // "Checking" view up until the next re-check (BACKLOG-3363).
+      p.waiting.push(isCancelled);
+      return;
+    }
     if (throttleMs > 0 && p.lastAt > 0 && Date.now() - p.lastAt < throttleMs) return;
     p.inFlight = true;
     p.lastAt = Date.now();
+    p.waiting = [isCancelled];
     void readStoreAppleDevicesState().then((read) => {
       p.inFlight = false;
-      if (isCancelled()) return;
+      const wanted = p.waiting.some((cancelled) => !cancelled());
+      p.waiting = [];
+      if (!wanted) return;
       const state = read?.state ?? null;
+      setAppleDevicesChecked(true);
       setAppleDevicesState(state);
       setAppleUsbDriver(read?.usbDriver ?? null);
       setDriverMissing(state !== null && state !== "ready");
@@ -1027,9 +1055,7 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
   // StrictMode-safe: uses a `cancelled` flag (value comparison, not a didMount
   // guard) so the dev double-invoke can't leave stale state.
   useEffect(() => {
-    // BACKLOG-3363: on Windows on ARM the driver can never work, so never offer
-    // the recovery install — ConnectionStatus shows the unsupported view instead.
-    if (!enabled || !isWindows || isWindowsArm64) return;
+    if (!enabled || !isWindows) return;
     // A connected device proves the driver is present; nothing to check.
     if (isConnected) {
       setDriverMissing(false);
@@ -1037,7 +1063,7 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
     }
 
     let cancelled = false;
-    if (isStoreBuild()) {
+    if (usesAppleDevicesRoute()) {
       probeStore(() => cancelled, 0);
       return () => {
         cancelled = true;
@@ -1061,13 +1087,13 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
     return () => {
       cancelled = true;
     };
-  }, [enabled, isConnected, isWindows, isWindowsArm64, probeStore]);
+  }, [enabled, isConnected, isWindows, probeStore]);
 
-  // BACKLOG-3927 (Store build): bounded interval + throttled window-focus re-check,
-  // only while the Connect-iPhone screen is shown and no iPhone is connected.
+  // BACKLOG-3927 (Store build), BACKLOG-3363 (Windows on ARM): bounded interval +
+  // throttled window-focus re-check, only while the Connect-iPhone screen is shown and no iPhone is connected.
   useEffect(() => {
-    if (!enabled || !isWindows || isWindowsArm64 || isConnected) return;
-    if (!connectScreenActive || !isStoreBuild()) return;
+    if (!enabled || !isWindows || isConnected) return;
+    if (!connectScreenActive || !usesAppleDevicesRoute()) return;
     let cancelled = false;
     const isCancelled = () => cancelled;
     let rechecks = 0;
@@ -1087,7 +1113,7 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
       clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [enabled, isConnected, isWindows, isWindowsArm64, connectScreenActive, probeStore]);
+  }, [enabled, isConnected, isWindows, connectScreenActive, probeStore]);
 
   // TASK-910 / BACKLOG-1773: Poll sync status while mounted AND enabled.
   // Uses a recursive setTimeout with exponential backoff instead of a fixed 5s
@@ -1189,10 +1215,10 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
       // diagnostics, on Windows check whether the Apple driver is simply absent
       // (the common "onboarding skipped / UAC declined" case). If so, surface
       // the inline recovery prompt instead of a generic "No device connected".
-      // BACKLOG-3927: the Store build reads the full state and records it, so
+      // BACKLOG-3927: the Apple Devices route reads the full state and records it, so
       // the guide shown next names the right step (not a stale or null one).
       let driverAbsent = false;
-      if (isWindows && isStoreBuild()) {
+      if (isWindows && usesAppleDevicesRoute()) {
         const read = await readStoreAppleDevicesState();
         const state = read?.state ?? null;
         if (read !== null) {
@@ -1208,7 +1234,7 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
           "[useIPhoneSync] Sync attempted but Apple driver is absent — showing recovery prompt",
         );
         setDriverMissing(true);
-        const guidance = isStoreBuild() ? STORE_DRIVER_ABSENT_GUIDANCE : DRIVER_ABSENT_GUIDANCE;
+        const guidance = usesAppleDevicesRoute() ? STORE_DRIVER_ABSENT_GUIDANCE : DRIVER_ABSENT_GUIDANCE;
         setUserError(guidance);
         setError(guidance.title);
         return;
@@ -1485,10 +1511,11 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
    * this recovery path is. No PII.
    */
   const recoverInstallDriver = useCallback(async () => {
-    // BACKLOG-3927: the Microsoft Store build never installs Apple's driver.
-    // Its screen shows the Apple Devices guide instead; nothing to run here.
-    if (isStoreBuild()) {
-      logger.info("[useIPhoneSync] Store build: driver install not offered");
+    // BACKLOG-3927 / BACKLOG-3363: the Microsoft Store build and Windows on ARM
+    // never install Apple's driver. Their screen shows the Apple Devices steps
+    // instead; nothing to run here.
+    if (usesAppleDevicesRoute()) {
+      logger.info("[useIPhoneSync] Apple Devices route: driver install not offered");
       return;
     }
     // Telemetry: recovery install invoked → onboarding's driver step did not
@@ -1559,10 +1586,11 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
     }
   }, []);
 
-  /** BACKLOG-3927: Store build "Check again" — re-detect, update driverMissing. */
+  /** BACKLOG-3927: checklist "Check again" — re-detect, update driverMissing. */
   const recheckDriver = useCallback(async (): Promise<AppleDevicesState> => {
     const read = await readStoreAppleDevicesState();
     const state = read?.state ?? "not-installed";
+    setAppleDevicesChecked(true);
     setAppleDevicesState(state);
     setAppleUsbDriver(read?.usbDriver ?? null);
     setDriverMissing(state !== "ready");
@@ -1597,6 +1625,16 @@ export function useIPhoneSync(enabled: boolean = true): UseIPhoneSyncReturn {
     recheckDriver,
     setConnectScreenActive,
     appleDevicesState,
+    // BACKLOG-3363: Windows on ARM, iPhone checking on, nothing plugged in, and no
+    // answer yet. Never true with checking off: no check runs then, so it would
+    // never end.
+    appleDevicesCheckPending:
+      enabled &&
+      isWindows &&
+      isWindowsArm64() &&
+      !isConnected &&
+      appleDevicesState === null &&
+      !appleDevicesChecked,
     appleUsbDriver,
     isStarting,
     isStopping,
@@ -1653,7 +1691,7 @@ function mapDiagnosticToGuidance(
         code: "MISSING_DRIVERS",
         title: "Apple drivers not installed",
         description: "Your computer needs Apple's tools to communicate with your iPhone.",
-        actionSuggestion: "Install iTunes from the Microsoft Store, then reconnect your iPhone and try again.",
+        actionSuggestion: installAppleToolsSuggestion(),
       };
     case "device_enumeration":
       return {

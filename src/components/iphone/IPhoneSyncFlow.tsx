@@ -4,7 +4,7 @@ import { ConnectionStatus, STOPPING_PREVIOUS_SYNC_LABEL } from "./ConnectionStat
 import { SyncProgress } from "./SyncProgress";
 import { SyncLockBanner } from "../sync/SyncLockBanner";
 import logger from "../../utils/logger";
-import { isStoreBuild, isWindowsArm64 } from "../../utils/platform";
+import { usesAppleDevicesRoute } from "../../utils/platform";
 import { SyncStepChangeLog } from "../../utils/syncStepLog";
 import { useRetryCountdown } from "../../utils/syncRetryCooldown";
 import { RetryCooldownNotice, SyncStartButtonContent } from "./SyncStartButtonContent";
@@ -73,6 +73,7 @@ export const IPhoneSyncFlow: React.FC<IPhoneSyncFlowProps> = ({ onClose }) => {
     recheckDriver,
     setConnectScreenActive,
     appleDevicesState,
+    appleDevicesCheckPending,
     appleUsbDriver,
     startSync,
     cancelSync,
@@ -97,7 +98,7 @@ export const IPhoneSyncFlow: React.FC<IPhoneSyncFlowProps> = ({ onClose }) => {
   const view: IPhoneSyncView = resolveIPhoneSyncView({ syncStatus, progress, syncLocked, appleEncryptedBackup });
 
   // BACKLOG-3927: tell the app-wide hook when the Connect screen is shown, so the
-  // Store build's Apple Devices re-check runs only then. `?.` because several
+  // Apple Devices re-check runs only then. `?.` because several
   // test doubles of the context predate this member.
   const connectionShown = view === "connection";
   useEffect(() => {
@@ -177,10 +178,10 @@ export const IPhoneSyncFlow: React.FC<IPhoneSyncFlowProps> = ({ onClose }) => {
           onInstallDriver={recoverInstallDriver}
           isInstallingDriver={installDriverStatus === "installing"}
           driverInstallError={installDriverError}
-          isWindowsArm64={isWindowsArm64()}
-          isStoreBuild={isStoreBuild()}
+          isStoreBuild={usesAppleDevicesRoute()}
           onRecheckDriver={recheckDriver}
           appleDevicesState={appleDevicesState}
+          appleDevicesCheckPending={appleDevicesCheckPending}
           appleUsbDriver={appleUsbDriver}
           isStarting={isStarting}
           isStopping={isStopping}

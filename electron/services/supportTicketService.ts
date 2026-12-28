@@ -92,6 +92,10 @@ export interface IphoneSyncDiagnostics {
     installed_via_override?: true;
     /** BACKLOG-3927: Store build Apple Devices state; null on the website build. */
     apple_devices_state?: "not-installed" | "not-running" | "msi-service-stopped" | "usb-driver-missing" | "ready" | null;
+    /** BACKLOG-3363: Windows on ARM only — Apple's x64 installer is registered on this PC (it does not count as installed). */
+    arm_installer_registered?: boolean;
+    /** BACKLOG-3363: Windows on ARM only — that installer's Windows service is running. */
+    arm_installer_service_running?: boolean;
   };
   /** Supabase-synced user settings relevant to sync (from user_preferences). */
   user_settings: {
@@ -296,6 +300,13 @@ function composeIphoneSyncLine(s: IphoneSyncDiagnostics): string {
     ...(s.apple_driver.installed_via ? [`apple_driver.installed_via=${s.apple_driver.installed_via}`] : []),
     ...(s.apple_driver.installed_via_override ? ["apple_driver.installed_via_override=true"] : []),
     ...(s.apple_driver.apple_devices_state ? [`apple_devices.state=${s.apple_driver.apple_devices_state}`] : []),
+    // BACKLOG-3363: Windows on ARM only.
+    ...(s.apple_driver.arm_installer_registered === undefined
+      ? []
+      : [
+          `apple_driver.arm_installer_registered=${yn(s.apple_driver.arm_installer_registered)}`,
+          `apple_driver.arm_installer_service_running=${yn(s.apple_driver.arm_installer_service_running === true)}`,
+        ]),
     `iphone_sync_enabled=${s.user_settings.iphone_sync_enabled === null ? "unknown" : yn(s.user_settings.iphone_sync_enabled)}`,
     // BACKLOG-2408: which importer this user actually runs. "unset" means no
     // stored preference, so the app is using its platform default.
@@ -662,6 +673,14 @@ async function collectIphoneSyncDiagnostics(): Promise<IphoneSyncDiagnostics> {
       ...(driver.installedVia ? { installed_via: driver.installedVia } : {}),
       ...(driver.sourceOverridden ? { installed_via_override: true as const } : {}),
       ...(driver.appleDevices ? { apple_devices_state: driver.appleDevices.state } : {}),
+      // BACKLOG-3363: Windows on ARM only. Apple's x64 installer does not count
+      // as installed there, so say separately whether it is on the PC.
+      ...(driver.armAppleInstaller
+        ? {
+            arm_installer_registered: driver.armAppleInstaller.registered,
+            arm_installer_service_running: driver.armAppleInstaller.serviceRunning,
+          }
+        : {}),
     };
   } catch {
     /* keep defaults */

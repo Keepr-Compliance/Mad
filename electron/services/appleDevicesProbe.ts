@@ -1,6 +1,7 @@
 /**
- * BACKLOG-3927 (Microsoft Store build only): is Apple's "Apple Devices" app
- * ready to carry an iPhone sync?
+ * BACKLOG-3927: is Apple's "Apple Devices" app ready to carry an iPhone sync?
+ * Asked by every Windows build when Apple's installer route is not running, and
+ * always on Windows on ARM (BACKLOG-3363).
  *
  * Measured on a real Windows 11 x64 PC on 2026-10-12 (pm_comments on
  * BACKLOG-3927, "PC TEST" rows):
@@ -155,8 +156,9 @@ export async function probeAppleDevices(): Promise<AppleDevicesProbeResult> {
  * (`probeConnectedUdids`, BACKLOG-3598). Measured on the PC (BACKLOG-3927 "REAL
  * PROBE OUTPUT" row): the bundled Windows binary exits 0 both with a phone
  * (one UDID line) and without one (empty stdout), so neither the exit code nor
- * "a list came back" says anything. Only a NON-EMPTY list counts, and callers
- * ask only when an iPhone is plugged in (the probe saw an iOS USB node).
+ * "a list came back" says anything. Only a NON-EMPTY list counts. The caller
+ * asks when an iPhone is plugged in (the probe saw an iOS USB node), and on
+ * Windows on ARM whenever the process check did not answer (BACKLOG-3363).
  * BACKLOG-3418: the iPhone helper runs only while iPhone checking is on; when
  * it is off this answers false without spawning anything, so a Settings or
  * Connect-screen check with checking off relies on the process check alone.

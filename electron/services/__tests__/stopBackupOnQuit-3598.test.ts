@@ -157,6 +157,10 @@ const flush = async () => {
 
 const realPlatform = process.platform;
 const setPlatform = (p: string) => Object.defineProperty(process, "platform", { value: p });
+// win32 + arm64 reads as Windows on ARM; pin x64 so the test host does not matter.
+const realArch = process.arch;
+beforeAll(() => Object.defineProperty(process, "arch", { value: "x64" }));
+afterAll(() => Object.defineProperty(process, "arch", { value: realArch }));
 
 afterEach(() => {
   jest.useRealTimers();

@@ -38,6 +38,9 @@ export interface IphoneSyncDiagnostics {
     is_installed: boolean;
     service_running: boolean;
     version: string | null;
+    /** BACKLOG-3363: Windows on ARM only. */
+    arm_installer_registered?: boolean;
+    arm_installer_service_running?: boolean;
   };
   user_settings: {
     phone_type: string | null;

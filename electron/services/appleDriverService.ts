@@ -16,7 +16,7 @@ import fs from "fs";
 import { app } from "electron";
 import log from "electron-log";
 import * as Sentry from "@sentry/electron/main";
-import { isWindowsArm64 } from "../utils/windowsArm64";
+import { appleInstallerAllowed, isHostWindowsArm64 } from "./appleDriverPolicy";
 import { mainNetFetch } from "./mainNetFetch";
 import { getAppleDriverSource, isStoreBuild } from "./distributionChannelService";
 import {
@@ -54,6 +54,10 @@ export type AppleDevicesState =
 export interface AppleDevicesStatus {
   state: AppleDevicesState;
   packageInstalled: boolean;
+  /**
+   * The process as probed. On Windows on ARM it can be true while `state` is
+   * "not-installed" (BACKLOG-3363: see `processCounts` in checkAppleDrivers).
+   */
   amdsRunning: boolean;
   /** null when not asked (the process check already answered). */
   usbmuxReachable: boolean | null;
@@ -81,6 +85,12 @@ export interface AppleDriverStatus {
   sourceOverridden?: true;
   /** BACKLOG-3927: present when the Apple Devices probe ran (MSI route not running). */
   appleDevices?: AppleDevicesStatus;
+  /**
+   * BACKLOG-3363: Windows on ARM only. What Apple's x64 installer left on this
+   * PC. It never counts as installed there; kept for the log and the support
+   * ticket, because its service can still hold the port Apple Devices uses.
+   */
+  armAppleInstaller?: { registered: boolean; serviceRunning: boolean };
 }
 
 /** BACKLOG-3927: derive the state. Exported for tests. */
@@ -218,9 +228,15 @@ export function driverStateLine(result: AppleDriverStatus, store: boolean): stri
     result.appleDevices?.state ??
     appleDevicesState(result.isInstalled, result.serviceRunning, "no-device", result.installedVia ?? "msi");
   const usbDriver = result.appleDevices?.usbDriver ?? "not-probed";
-  return (
+  const line =
     `channel=${store ? "store" : "website"} source=${result.installedVia ?? "none"} state=${state} ` +
-    `usbDriver=${usbDriver} service=${result.serviceRunning ? "running" : "not-running"}`
+    `usbDriver=${usbDriver} service=${result.serviceRunning ? "running" : "not-running"}`;
+  const arm = result.armAppleInstaller;
+  if (!arm) return line;
+  // BACKLOG-3363: Windows on ARM.
+  return (
+    `${line} host=arm64 installer=${arm.registered ? "registered" : "not-registered"} ` +
+    `installerService=${arm.serviceRunning ? "running" : "not-running"}`
   );
 }
 
@@ -263,9 +279,15 @@ export async function checkAppleDrivers(): Promise<AppleDriverStatus> {
     // iPhone's USB driver; usbmux (`idevice_id -l`) is asked only when an
     // iPhone is plugged in and no process/service answered.
     // KEEPR_APPLE_DRIVER_SOURCE (tests only, gated) narrows which source counts.
+    //
+    // BACKLOG-3363: on Windows on ARM the "msi" source never counts. Apple's
+    // installer registers and its service runs there, but its x64 USB driver
+    // cannot load, so counting it would report "ready" on a PC that can never
+    // see an iPhone. The probe therefore always runs on ARM.
     const store = isStoreBuild();
+    const arm = isHostWindowsArm64();
     const source = getAppleDriverSource();
-    const msiCounts = source !== "appledevices";
+    const msiCounts = source !== "appledevices" && !arm;
     const appleDevicesCounts = source !== "msi";
     const msiInstalled = msiCounts && registryCheck.installed;
     const msiRunning = msiInstalled && serviceStatus;
@@ -286,21 +308,39 @@ export async function checkAppleDrivers(): Promise<AppleDriverStatus> {
       // package-only test read that as "not installed" and blocked sync with the
       // install-drivers text. Apple's USB driver alone does NOT count: Windows
       // Update can supply it without Apple Mobile Device Support.
-      const appleDevicesPresent = probe.packageInstalled || probe.amdsRunning;
-      const anyInstalled = msiInstalled || appleDevicesPresent;
+      //
+      // BACKLOG-3363: on ARM the process is that proof only when Apple's
+      // installer cannot be what started it: the package is there, or the
+      // package query failed (unknown, the case above), or no installer is
+      // registered. Whether the x64 installer starts a process with this name
+      // is UNTRACED, so a registered installer without the package does not count.
+      const processCounts =
+        probe.amdsRunning &&
+        (!arm ||
+          probe.packageInstalled ||
+          probe.packagesError !== undefined ||
+          !registryCheck.installed);
+      const appleDevicesPresent = probe.packageInstalled || processCounts;
       let usbmuxReachable: boolean | null = null;
-      if (anyInstalled && !probe.amdsRunning && probe.usbDriver !== "no-device") {
+      // BACKLOG-3363: on ARM, ask whenever the process does not count, so a
+      // phone Keepr can already list is never refused.
+      if (
+        !processCounts &&
+        (arm || ((msiInstalled || appleDevicesPresent) && probe.usbDriver !== "no-device"))
+      ) {
         usbmuxReachable = await probeUsbmux();
       }
-      const appleDevicesRunning = probe.amdsRunning;
+      const listed = usbmuxReachable === true;
+      const listedOnArm = arm && listed;
+      const anyInstalled = msiInstalled || appleDevicesPresent || listedOnArm;
       // usbmux listing the iPhone proves Apple Mobile Device Support answers,
       // whichever source started it.
-      const running = appleDevicesRunning || usbmuxReachable === true;
-      const installedVia: AppleDriverInstalledVia | null = appleDevicesRunning
+      const running = processCounts || listed;
+      const installedVia: AppleDriverInstalledVia | null = processCounts
         ? "apple-devices"
         : msiInstalled && !probe.packageInstalled
           ? "msi"
-          : appleDevicesPresent
+          : appleDevicesPresent || listedOnArm
             ? "apple-devices"
             : null;
       result = {
@@ -320,6 +360,12 @@ export async function checkAppleDrivers(): Promise<AppleDriverStatus> {
     }
 
     if (source !== "auto") result.sourceOverridden = true;
+    if (arm) {
+      result.armAppleInstaller = {
+        registered: registryCheck.installed,
+        serviceRunning: serviceStatus,
+      };
+    }
 
     logDriverStateChange(result, store);
 
@@ -469,9 +515,11 @@ async function checkAppleMobileDeviceService(): Promise<boolean> {
  * signature-checked before it is installed.
  */
 export function getBundledDriverPath(): string | null {
-  // BACKLOG-3927: the Store build has no Apple installer to offer — neither a
-  // bundled one nor one downloaded earlier into userData.
-  if (isStoreBuild()) {
+  // BACKLOG-3927 / BACKLOG-3363: the Store build and Windows on ARM have no
+  // Apple installer to offer — neither a bundled one nor one downloaded earlier
+  // into userData. (The install handler refuses before it reads this: "nothing
+  // bundled" is what triggers its on-demand download.)
+  if (!appleInstallerAllowed()) {
     return null;
   }
 
@@ -532,32 +580,14 @@ export async function installAppleDrivers(): Promise<DriverInstallResult> {
     };
   }
 
-  // BACKLOG-3363: Apple's driver is x64-only and cannot load on Windows on ARM.
-  // Refuse before any installer runs. Not a driver failure, so nothing is
-  // reported to Sentry and no install breadcrumb is emitted. The renderer
-  // never offers Install on these PCs; this is the main-process backstop.
-  if (
-    isWindowsArm64(
-      process.platform,
-      process.arch,
-      app?.runningUnderARM64Translation,
-    )
-  ) {
-    log.info(
-      "[AppleDriverService] Windows on ARM: Apple driver install not supported, skipping",
-    );
-    return {
-      success: false,
-      error: "iPhone USB sync isn't supported on this PC",
-      rebootRequired: false,
-    };
-  }
-
   // BACKLOG-3927: the Microsoft Store build never installs a non-Microsoft
-  // driver (Store policy 10.2.4.2). The renderer shows the Apple Devices guide
-  // instead of an Install button; this is the main-process backstop.
-  if (isStoreBuild()) {
-    log.info("[AppleDriverService] Store build: Apple driver install not offered");
+  // driver (Store policy 10.2.4.2). BACKLOG-3363: Apple's installer carries x64
+  // drivers, which cannot load on Windows on ARM. In both cases the renderer
+  // shows the Apple Devices steps instead of an Install button; this is the
+  // main-process backstop. Not a driver failure, so nothing is reported to
+  // Sentry and no install breadcrumb is emitted.
+  if (!appleInstallerAllowed()) {
+    log.info("[AppleDriverService] Store build or Windows on ARM: Apple driver install not offered");
     return {
       success: false,
       error: STORE_INSTALL_REFUSAL_MESSAGE,
@@ -723,7 +753,7 @@ export async function installAppleDrivers(): Promise<DriverInstallResult> {
   }
 }
 
-/** BACKLOG-3927: returned when the Store build is asked to install or download the Apple driver. */
+/** BACKLOG-3927 / BACKLOG-3363: returned when the Store build or a Windows on ARM PC is asked to install or download the Apple driver. */
 export const STORE_INSTALL_REFUSAL_MESSAGE =
   "Install Apple Devices from the Microsoft Store to set up your iPhone.";
 
@@ -1205,9 +1235,10 @@ export async function downloadAppleDrivers(
     percent: number;
   }) => void,
 ): Promise<{ success: boolean; msiPath?: string; error?: string }> {
-  // BACKLOG-3927: the Store build never fetches Apple's installer.
-  if (isStoreBuild()) {
-    log.info("[AppleDriverService] Store build: Apple driver download not offered");
+  // BACKLOG-3927 / BACKLOG-3363: neither the Store build nor Windows on ARM
+  // ever fetches Apple's installer.
+  if (!appleInstallerAllowed()) {
+    log.info("[AppleDriverService] Store build or Windows on ARM: Apple driver download not offered");
     return { success: false, error: STORE_INSTALL_REFUSAL_MESSAGE };
   }
 

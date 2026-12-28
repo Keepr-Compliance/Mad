@@ -76,9 +76,10 @@ export function isLinux(): boolean {
 }
 
 /**
- * BACKLOG-3363: true on a Windows on ARM PC (e.g. Snapdragon), where iPhone
- * USB sync can never work. Read synchronously from the preload bridge (main
- * passes it via argv), so the first render already knows. Absent → false.
+ * BACKLOG-3363: true on a Windows on ARM PC (e.g. Snapdragon), where Apple's
+ * x64 installer is no use and iPhone setup goes through Apple Devices. Read
+ * synchronously from the preload bridge (main passes it via argv), so the first
+ * render already knows. Absent → false.
  */
 export function isWindowsArm64(): boolean {
   return window.api?.system?.isWindowsArm64 === true;
@@ -91,6 +92,16 @@ export function isWindowsArm64(): boolean {
  */
 export function isStoreBuild(): boolean {
   return window.api?.system?.isStoreBuild === true;
+}
+
+/**
+ * BACKLOG-3363: true when iPhone setup sends the user to Apple's "Apple Devices"
+ * app and Keepr offers no installer of its own: the Microsoft Store build, and
+ * every build on Windows on ARM. For iPhone setup ONLY — self-update and the
+ * update screens read `isStoreBuild()`, which stays false on ARM.
+ */
+export function usesAppleDevicesRoute(): boolean {
+  return isStoreBuild() || isWindowsArm64();
 }
 
 /**

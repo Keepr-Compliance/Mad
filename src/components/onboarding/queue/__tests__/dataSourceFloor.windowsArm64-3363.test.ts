@@ -1,7 +1,7 @@
 /**
- * BACKLOG-3363 C8: on Windows on ARM an installed Apple driver is NOT a working
- * texts source (the x64 driver cannot load), so it must not satisfy the
- * onboarding data-source floor.
+ * BACKLOG-3363 C8: on Windows on ARM a finished iPhone setup (Apple Devices) is a
+ * working texts source, so it satisfies the onboarding data-source floor there as
+ * on any other PC. A skipped one does not.
  */
 import type { OnboardingContext } from "../../types";
 import { getSatisfyingSource, hasMinimumDataSource } from "../dataSourceFloor";
@@ -37,14 +37,17 @@ function setArmFlag(value: boolean | undefined) {
 afterEach(() => setArmFlag(undefined));
 
 describe("data-source floor on Windows on ARM (BACKLOG-3363 C8)", () => {
-  it("ARM (read from the bridge): iPhone + driverSetupComplete does NOT satisfy the floor", () => {
+  it("ARM: iPhone + driverSetupComplete satisfies the floor", () => {
     setArmFlag(true);
-    expect(getSatisfyingSource(makeContext())).toBeNull();
-    expect(hasMinimumDataSource(makeContext())).toBe(false);
+    expect(getSatisfyingSource(makeContext())).toBe("texts-iphone-driver");
+    expect(hasMinimumDataSource(makeContext())).toBe(true);
   });
 
-  it("ARM (explicit): iPhone + driverSetupComplete does NOT satisfy the floor", () => {
-    expect(getSatisfyingSource(makeContext(), true)).toBeNull();
+  it("ARM: a skipped driver step does not", () => {
+    setArmFlag(true);
+    const skipped = makeContext({ driverSetupComplete: false, driverSkipped: true });
+    expect(getSatisfyingSource(skipped)).toBeNull();
+    expect(hasMinimumDataSource(skipped)).toBe(false);
   });
 
   it("ARM: email still satisfies the floor", () => {
