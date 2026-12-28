@@ -361,4 +361,35 @@ describe("BACKLOG-4182: Windows USB probe", () => {
       expect(jest.getTimerCount()).toBe(0);
     });
   });
+
+  it("C17: a listing with only an invalid id is not a state change", async () => {
+    service.start();
+    await advance(10_000);
+    mockWorld.listedUdid = "not-a-udid";
+    await advance(6_000);
+    unplug();
+    await advance(10_000);
+    expect(powershellStarts()).toHaveLength(1);
+  });
+
+  it("C18: off Windows, an empty listing starts no probe", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    service.start();
+    await advance(10_000);
+    const listed = service.probeConnectedUdids();
+    await advance(500);
+    // Anti-vacuity: the listing ran and was a successful empty one.
+    expect(await listed).toEqual([]);
+    expect(mockStarts).toEqual([]);
+  });
+
+  it("C19: an empty SystemRoot still gives absolute program paths", async () => {
+    process.env.SystemRoot = "";
+    service.start();
+    await advance(1_000);
+    expect(mockStarts.map((c) => c.file)).toEqual([
+      "C:\\Windows\\System32\\sc.exe",
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    ]);
+  });
 });

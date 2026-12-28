@@ -1268,7 +1268,8 @@ export class DeviceDetectionService extends EventEmitter {
 
   /**
    * BACKLOG-4182: run the Windows USB probe, or join the one already running. The slot
-   * is released only when the probe settles, so two never run at the same time.
+   * is released only when the probe settles, so two do not run at the same time unless
+   * ending a timed-out program fails: the probe then settles while it may still run.
    */
   private runUsbProbe(): Promise<UsbRestrictionResult> {
     if (this.usbProbeInFlight) return this.usbProbeInFlight;
@@ -1332,8 +1333,8 @@ export class DeviceDetectionService extends EventEmitter {
    * resolves to a safe default.
    *
    * BACKLOG-4182: call it through `runUsbProbe()`, never directly. Both commands start
-   * without a shell, so the timeout stops the program itself and this settles only once
-   * that program is gone.
+   * without a shell, so the timeout is aimed at the program itself and this settles once
+   * that program is gone, unless ending it fails: it may then still be running.
    */
   private async checkCorporateUsbRestrictions(): Promise<UsbRestrictionResult> {
     const execFileAsync = promisify(execFile);
