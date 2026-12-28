@@ -191,6 +191,30 @@ describe("Windows on ARM: the first check", () => {
     expect(result.current.appleDevicesState).toBe("ready");
   });
 
+  it("answer arrives while the iPhone is connected: ignored, and unplugging starts a new check", async () => {
+    setupApi(null);
+    const first = deferred();
+    checkApple.mockReturnValue(first.promise);
+    const { result } = renderHook(() => useIPhoneSync(true));
+    await flush();
+    act(() => onConnected(iPhone));
+
+    first.resolve(oldInstallerOnly);
+    await flush();
+    expect(result.current.appleDevicesState).toBeNull();
+    expect(result.current.driverMissing).toBe(false);
+
+    const second = deferred();
+    checkApple.mockReturnValue(second.promise);
+    act(() => onDisconnected(iPhone));
+    expect(checkApple).toHaveBeenCalledTimes(2);
+    expect(result.current.appleDevicesCheckPending).toBe(true);
+    second.resolve(ready("no-device"));
+    await flush();
+    expect(result.current.appleDevicesCheckPending).toBe(false);
+    expect(result.current.appleDevicesState).toBe("ready");
+  });
+
   it.each([
     ["Intel/AMD PC", {}],
     ["Store build on an Intel/AMD PC", { isStoreBuild: true }],

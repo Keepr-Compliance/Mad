@@ -150,8 +150,9 @@ export function formatDriverServiceStoppedError(): UserFacingError {
 }
 
 /**
- * BACKLOG-3927 (Microsoft Store build): Apple Devices is not installed. The
- * Store build has no "Install Sync Tools" button and installs no driver.
+ * BACKLOG-3927 / BACKLOG-3363 (Microsoft Store build, and any build on Windows
+ * on ARM): Apple Devices is not installed. Neither has an "Install Sync Tools"
+ * button or installs a driver.
  * DRAFT TEXT — OPEN QUESTION on BACKLOG-3927.
  */
 export function formatStoreAppleDevicesMissingError(): UserFacingError {
@@ -166,7 +167,7 @@ export function formatStoreAppleDevicesMissingError(): UserFacingError {
 }
 
 /**
- * BACKLOG-3927 (Microsoft Store build): Apple Devices is installed but its
+ * BACKLOG-3927: Apple Devices is installed (any build) but its
  * iPhone support is not running. DRAFT TEXT — OPEN QUESTION on BACKLOG-3927.
  */
 export function formatStoreAppleDevicesNotRunningError(): UserFacingError {
