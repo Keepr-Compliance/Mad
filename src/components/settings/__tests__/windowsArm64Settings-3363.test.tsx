@@ -11,7 +11,7 @@ import "@testing-library/jest-dom";
 import { SyncToolsSettings } from "../SyncToolsSettings";
 import { ImportSourceSettings } from "../ImportSourceSettings";
 import { PlatformProvider } from "../../../contexts/PlatformContext";
-import { CHECKLIST_APPLE_DEVICES_INSTALL } from "../../../constants/appleDevicesStoreCopy";
+import { CHECKLIST_APPLE_DEVICES_INSTALL, CHECKLIST_APPLE_DEVICES_STARTING } from "../../../constants/appleDevicesStoreCopy";
 
 // Shapes pinned in electron/services/__tests__/appleDriverService.armAppleDevices-3363.test.ts.
 const READY_PLUGGED = {
@@ -71,10 +71,24 @@ describe("SyncToolsSettings on Windows on ARM (BACKLOG-3363)", () => {
     expect(screen.queryByRole("button", { name: /Install Sync Tools|Repair Installation/i })).toBeNull();
   });
 
+  // Defensive: main always sends an `appleDevices` block on ARM, so it never emits
+  // this shape. It isolates the Repair button's own ARM guard.
   it("ARM, installed but stopped with no source named: still no Repair button", async () => {
     setHost("win32", true);
     render(<SyncToolsSettings />);
     expect(await screen.findByText("Stopped")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Install Sync Tools|Repair Installation/i })).toBeNull();
+  });
+
+  it("ARM, Apple Devices installed but not running: its checklist row, no Repair button", async () => {
+    setHost("win32", true);
+    (window.api.drivers!.checkApple as jest.Mock).mockResolvedValue({
+      ...READY_PLUGGED,
+      serviceRunning: false,
+      appleDevices: { state: "not-running", packageInstalled: true, amdsRunning: false, usbmuxReachable: false, usbDriver: "no-device" },
+    });
+    render(<SyncToolsSettings />);
+    expect(await screen.findByText(CHECKLIST_APPLE_DEVICES_STARTING)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Install Sync Tools|Repair Installation/i })).toBeNull();
   });
 

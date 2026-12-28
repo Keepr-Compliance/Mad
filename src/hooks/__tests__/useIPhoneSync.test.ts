@@ -1633,7 +1633,7 @@ describe("useIPhoneSync", () => {
     });
 
     // BACKLOG-3363: Windows on ARM checks through the Apple Devices route
-    // (full coverage: useIPhoneSync.windowsArm64-3363.test.ts).
+    // (main's real status shapes: useIPhoneSync.windowsArm64-3363.test.ts).
     it("Windows on ARM: the check runs and records the Apple Devices state", async () => {
       setMockPlatform("windows");
       const { checkApple } = setupDriverMocks({ isInstalledSeq: [false] });

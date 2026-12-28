@@ -99,6 +99,8 @@ const PROBE_ARM_READY_PLUGGED_MEASURED = [
 const PROBE_ARM_READY_UNPLUGGED_MEASURED = ["packages=AppleInc.AppleDevices", "amds=True"].join("\r\n");
 // UNVERIFIED (constructed from the script's own line shapes, not captured)
 const PROBE_NOTHING = ["packages=", "amds=False"].join("\r\n");
+// UNVERIFIED: Apple Devices installed, its process not started
+const PROBE_NOT_STARTED = ["packages=AppleInc.AppleDevices", "amds=False"].join("\r\n");
 // UNVERIFIED: iPhone on Microsoft's driver, no Apple Devices
 const PROBE_NOTHING_PHONE_ON_MICROSOFT = ["packages=", "amds=False", "usbProvider=Microsoft", "usbProvider=Microsoft"].join("\r\n");
 // UNVERIFIED: a process with Apple Devices' process name, but no package
@@ -240,6 +242,26 @@ describe("Apple's x64 installer never counts on ARM", () => {
     });
     expect(mockExecFile).toHaveBeenCalledTimes(1); // the probe ran
     expect(mockProbeConnectedUdids).toHaveBeenCalledTimes(1); // and the iPhone list was asked: empty
+  });
+
+  it("Apple Devices installed but not started: not-running, via apple-devices", async () => {
+    probeStdout(PROBE_NOT_STARTED);
+    // The whole result is pinned: the Settings suite uses this shape.
+    expect(await checkAppleDrivers()).toEqual({
+      isInstalled: true,
+      version: null,
+      serviceRunning: false,
+      error: null,
+      installedVia: "apple-devices",
+      appleDevices: {
+        state: "not-running",
+        packageInstalled: true,
+        amdsRunning: false,
+        usbmuxReachable: false,
+        usbDriver: "no-device",
+      },
+      armAppleInstaller: { registered: false, serviceRunning: false },
+    });
   });
 
   it("installer service RUNNING, Apple Devices present, iPhone on Microsoft's driver: usb-driver-missing", async () => {
