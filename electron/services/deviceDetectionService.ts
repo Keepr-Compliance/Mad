@@ -5,10 +5,11 @@
  * Emits events when devices are connected or disconnected.
  */
 
-import { spawn, exec } from "child_process";
+import { spawn, execFile } from "child_process";
 import { createHash } from "crypto";
 import { promisify } from "util";
 import { EventEmitter } from "events";
+import path from "path";
 import log from "electron-log";
 import * as Sentry from "@sentry/electron/main";
 import { iOSDevice, DeviceStorageInfo } from "../types/device";
@@ -16,10 +17,9 @@ import { getCommand, canUseLibimobiledevice } from "./libimobiledeviceService";
 import { checkToolFilesForBlock, detectToolBlock, keeprInstallFolder } from "./iphoneToolBlock";
 import { formatToolBlockedError } from "./diagnostics/userFacingErrors";
 import { superviseIphoneTool, IPHONE_QUERY_TIMEOUT_MS } from "./iphoneToolProcess";
+import { powershellPath } from "./appleInstallerSignature";
 import type { ToolBlock } from "../types/backup";
 import { validateDeviceUdid, isValidDeviceUdid, ValidationError } from "../utils/validation";
-
-const execAsync = promisify(exec);
 
 /**
  * BACKLOG-3422: a stable, non-reversible handle for one device, for logs.
@@ -43,6 +43,23 @@ const TOOLS_MISSING_POLL_INTERVAL_MS = 60000;
 
 /** BACKLOG-1627: Back-off interval for trust-pending devices (ms) */
 const TRUST_PENDING_BACKOFF_MS = 8000;
+
+/** BACKLOG-4182: minimum time between two Windows USB probes started by empty listings (ms) */
+const USB_PROBE_MIN_INTERVAL_MS = 300_000;
+
+/**
+ * BACKLOG-4182: longest a diagnostics run waits for the Windows USB probe (ms).
+ * Above the 10 s worst case of the probe's two 5 s command timeouts.
+ */
+const USB_PROBE_DIAGNOSTICS_WAIT_MS = 15_000;
+
+/**
+ * BACKLOG-4182: the absolute path of sc.exe. A bare name is looked up in the current
+ * directory before PATH (same reason as `taskkillPath()` in iphoneToolProcess.ts).
+ */
+function scPath(): string {
+  return path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "sc.exe");
+}
 
 /**
  * BACKLOG-1627: Trust error reason parsed from libimobiledevice stderr.
@@ -196,6 +213,13 @@ export class DeviceDetectionService extends EventEmitter {
    * with iPhone checking off (founder, 2026-10-07).
    */
   private detectionRequested: boolean = false;
+  /**
+   * BACKLOG-4182: the running Windows USB probe, and when the last one started
+   * (`performance.now()`; null = the next empty listing may probe at once). `start()` and
+   * `stop()` leave both alone: a restart does not end a probe that is still running.
+   */
+  private usbProbeInFlight: Promise<UsbRestrictionResult> | null = null;
+  private usbProbeLastStartedAt: number | null = null;
 
   constructor() {
     super();
@@ -655,7 +679,7 @@ export class DeviceDetectionService extends EventEmitter {
     let windows: UsbRestrictionResult | null = null;
     if (isWindows) {
       try {
-        windows = await this.checkCorporateUsbRestrictions();
+        windows = await this.runUsbProbeForDiagnostics();
       } catch {
         windows = null;
       }
@@ -968,6 +992,12 @@ export class DeviceDetectionService extends EventEmitter {
           return valid;
         });
 
+        // BACKLOG-4182: a phone is listed, so the next empty listing is a state change
+        // and gets a fresh USB probe. A failed listing never reaches this line.
+        if (validUdids.length > 0) {
+          this.usbProbeLastStartedAt = null;
+        }
+
         // BACKLOG-1354: When idevice_id succeeds but finds 0 devices,
         // add Sentry breadcrumb with diagnostic context for remote troubleshooting
         if (validUdids.length === 0) {
@@ -987,10 +1017,9 @@ export class DeviceDetectionService extends EventEmitter {
           // by probing whether the Apple USB driver is loaded and if the device
           // appears in Windows PnP at all. This runs asynchronously and logs to
           // Sentry breadcrumbs — it does NOT block the resolve.
+          // BACKLOG-4182: one at a time, and at most one per USB_PROBE_MIN_INTERVAL_MS.
           if (process.platform === "win32") {
-            this.checkCorporateUsbRestrictions().catch(() => {
-              // Fire-and-forget diagnostic — errors are non-fatal
-            });
+            this.probeUsbAfterEmptyList();
           }
         }
 
@@ -1238,6 +1267,58 @@ export class DeviceDetectionService extends EventEmitter {
   }
 
   /**
+   * BACKLOG-4182: run the Windows USB probe, or join the one already running. The slot
+   * is released only when the probe settles, so two do not run at the same time unless
+   * ending a timed-out program fails: the probe then settles while it may still run.
+   */
+  private runUsbProbe(): Promise<UsbRestrictionResult> {
+    if (this.usbProbeInFlight) return this.usbProbeInFlight;
+    // Monotonic: a change of the PC's clock must not shorten or stretch the interval.
+    this.usbProbeLastStartedAt = performance.now();
+    const probe = this.checkCorporateUsbRestrictions().finally(() => {
+      this.usbProbeInFlight = null;
+    });
+    this.usbProbeInFlight = probe;
+    return probe;
+  }
+
+  /**
+   * BACKLOG-4182: the probe for an empty listing, fire-and-forget. Skipped while one is
+   * running or when one started less than USB_PROBE_MIN_INTERVAL_MS ago.
+   */
+  private probeUsbAfterEmptyList(): void {
+    if (this.usbProbeInFlight) return;
+    const lastStartedAt = this.usbProbeLastStartedAt;
+    if (
+      lastStartedAt !== null &&
+      performance.now() - lastStartedAt < USB_PROBE_MIN_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.runUsbProbe().catch(() => {
+      // Fire-and-forget diagnostic — errors are non-fatal
+    });
+  }
+
+  /**
+   * BACKLOG-4182: the probe for a diagnostics run. Ignores the interval (a ticket
+   * describes the PC now) and never waits longer than USB_PROBE_DIAGNOSTICS_WAIT_MS:
+   * null after that. The limit ends only this wait. The probe keeps its slot, because
+   * its process may still be running.
+   */
+  private async runUsbProbeForDiagnostics(): Promise<UsbRestrictionResult | null> {
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    const waitLimit = new Promise<null>((resolve) => {
+      waitTimer = setTimeout(() => resolve(null), USB_PROBE_DIAGNOSTICS_WAIT_MS);
+    });
+    try {
+      return await Promise.race([this.runUsbProbe(), waitLimit]);
+    } finally {
+      clearTimeout(waitTimer);
+    }
+  }
+
+  /**
    * BACKLOG-1354 / BACKLOG-1918: Check for corporate USB restrictions on Windows.
    * Probes whether the Apple Mobile Device USB Driver service is queryable
    * and whether Windows PnP sees any Apple/iPhone entries.
@@ -1250,8 +1331,13 @@ export class DeviceDetectionService extends EventEmitter {
    * `Get-PnpDevice`) do not exist, so callers should not invoke this off
    * win32. It is defensively wrapped so an accidental non-Windows call still
    * resolves to a safe default.
+   *
+   * BACKLOG-4182: call it through `runUsbProbe()`, never directly. Both commands start
+   * without a shell, so the timeout is aimed at the program itself and this settles once
+   * that program is gone, unless ending it fails: it may then still be running.
    */
   private async checkCorporateUsbRestrictions(): Promise<UsbRestrictionResult> {
+    const execFileAsync = promisify(execFile);
     let usbDriverStatus: UsbRestrictionResult["appleUsbDriverService"];
     let pnpDeviceFound = false;
     let pnpStatus = "unknown";
@@ -1259,9 +1345,10 @@ export class DeviceDetectionService extends EventEmitter {
     // Check Apple Mobile Device USB Driver service status. Its catch takes
     // every failure, so it needs no outer guard and always assigns a status.
     try {
-      const { stdout: scOutput } = await execAsync(
-        'sc query "Apple Mobile Device USB Driver"',
-        { timeout: 5000 },
+      const { stdout: scOutput } = await execFileAsync(
+        scPath(),
+        ["query", "Apple Mobile Device USB Driver"],
+        { timeout: 5000, windowsHide: true },
       );
       if (scOutput.includes("RUNNING")) {
         usbDriverStatus = "running";
@@ -1284,9 +1371,14 @@ export class DeviceDetectionService extends EventEmitter {
       // since some OEM/driver states report a generic "USB Composite Device"
       // name but still carry Apple's VID.
       try {
-        const { stdout: pnpOutput } = await execAsync(
-          'powershell -NoProfile -Command "Get-PnpDevice | Where-Object { $_.FriendlyName -like \'*Apple*\' -or $_.FriendlyName -like \'*iPhone*\' -or $_.InstanceId -like \'*VID_05AC*\' } | Select-Object FriendlyName, Status | Format-List"',
-          { timeout: 5000 },
+        const { stdout: pnpOutput } = await execFileAsync(
+          powershellPath(),
+          [
+            "-NoProfile",
+            "-Command",
+            'Get-PnpDevice | Where-Object { $_.FriendlyName -like \'*Apple*\' -or $_.FriendlyName -like \'*iPhone*\' -or $_.InstanceId -like \'*VID_05AC*\' } | Select-Object FriendlyName, Status | Format-List',
+          ],
+          { timeout: 5000, windowsHide: true },
         );
         if (pnpOutput.trim()) {
           pnpDeviceFound = true;

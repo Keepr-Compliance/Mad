@@ -27,6 +27,9 @@ jest.mock("child_process", () => ({
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("./helpers/versionProbeViaExec-3996").routeSpawn(args, mockSpawn, mockExec),
   exec: (...args: unknown[]) => mockExec(...args),
+  // BACKLOG-4182: the USB probe is execFile now; its answer still comes from mockExec.
+  execFile: (file: string, args: string[], ...rest: unknown[]) =>
+    mockExec([file, ...args].join(" "), ...rest),
 }));
 
 // Mock electron-log
@@ -136,7 +139,7 @@ describe("DeviceDetectionService - collectIphoneSyncDiagnostics (BACKLOG-1918)",
         ) => void;
         if (cmd.includes("--version")) {
           cb(null, { stdout: "1.3.0", stderr: "" });
-        } else if (cmd.startsWith("sc query")) {
+        } else if (cmd.includes("sc.exe query")) {
           // Apple Mobile Device USB Driver service missing.
           cb(new Error("service not found"));
         } else if (cmd.includes("Get-PnpDevice")) {
@@ -198,7 +201,7 @@ describe("DeviceDetectionService - collectIphoneSyncDiagnostics (BACKLOG-1918)",
         ) => void;
         if (cmd.includes("--version")) {
           cb(null, { stdout: "1.3.0", stderr: "" });
-        } else if (cmd.startsWith("sc query")) {
+        } else if (cmd.includes("sc.exe query")) {
           cb(null, { stdout: "STATE : 4 RUNNING", stderr: "" });
         } else if (cmd.includes("Get-PnpDevice")) {
           // Real-world Get-PnpDevice output for an Apple iPhone WPD device
@@ -254,7 +257,7 @@ describe("DeviceDetectionService - collectIphoneSyncDiagnostics (BACKLOG-1918)",
         ) => void;
         if (cmd.includes("--version")) {
           cb(null, { stdout: "1.3.0", stderr: "" });
-        } else if (cmd.startsWith("sc query")) {
+        } else if (cmd.includes("sc.exe query")) {
           cb(null, { stdout: "STATE : 4 RUNNING", stderr: "" });
         } else if (cmd.includes("Get-PnpDevice")) {
           cb(null, { stdout: "Name=Apple iPhone\nStatus=OK\n", stderr: "" });
