@@ -1,7 +1,8 @@
 /**
  * BACKLOG-3927 (SR R2): the pre-sync Apple driver check in the Microsoft Store
  * build must not tell the user to "Install Sync Tools" or "repair" — the Store
- * build has neither button. The website build's texts are unchanged.
+ * build has neither button. Windows on ARM has neither as well (BACKLOG-3363).
+ * The website build's texts on Intel/AMD PCs are unchanged.
  */
 
 import { EventEmitter } from "events";
@@ -151,14 +152,22 @@ import {
 const TEST_UDID = "a1b2c3d4e5f6789012345678901234567890abcd";
 const GB = 1024 * 1024 * 1024;
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!;
+const mockApp = (jest.requireMock("electron") as { app: { runningUnderARM64Translation?: boolean } }).app;
 
 beforeEach(() => {
   jest.clearAllMocks();
   Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  // An Intel/AMD PC: the test host may be an arm64 Mac, which would read as
+  // Windows on ARM once the platform is faked.
+  Object.defineProperty(process, "arch", { value: "x64", configurable: true });
+  delete mockApp.runningUnderARM64Translation;
   mockCheckDiskSpace.mockResolvedValue({ diskPath: "C:", free: 400 * GB, size: 512 * GB });
 });
 afterEach(() => {
   Object.defineProperty(process, "platform", originalPlatform);
+  Object.defineProperty(process, "arch", originalArch);
+  delete mockApp.runningUnderARM64Translation;
 });
 
 type Driver = { isInstalled: boolean; serviceRunning: boolean; installedVia?: "msi" | "apple-devices" | null };
@@ -205,6 +214,28 @@ describe("Store build, Apple's MSI found but its service stopped (BACKLOG-3927)"
     const { userError } = await runPreflight({ isInstalled: true, serviceRunning: false, installedVia: "msi" });
     expect(userError).toEqual(formatMsiServiceStoppedNeutralError());
     expect(allText(userError)).not.toMatch(/Install Sync Tools|Settings > Sync Tools|Apple Devices/i);
+  });
+});
+
+// BACKLOG-3363: Keepr is an x64 build under emulation there, so only the
+// translation flag tells the PC apart.
+describe("website build on Windows on ARM (BACKLOG-3363)", () => {
+  beforeEach(() => {
+    mockStore = false;
+    mockApp.runningUnderARM64Translation = true;
+  });
+
+  it("drivers missing: Apple Devices text, never Install Sync Tools", async () => {
+    const { result, userError } = await runPreflight({ isInstalled: false, serviceRunning: false, installedVia: null });
+    expect(userError).toEqual(formatStoreAppleDevicesMissingError());
+    expect(result.success).toBe(false);
+    expect(allText(userError)).not.toMatch(/Install Sync Tools|repair/i);
+  });
+
+  it("Apple Devices not running: open-Apple-Devices text, no repair", async () => {
+    const { userError } = await runPreflight({ isInstalled: true, serviceRunning: false, installedVia: "apple-devices" });
+    expect(userError).toEqual(formatStoreAppleDevicesNotRunningError());
+    expect(allText(userError)).not.toMatch(/Install Sync Tools|repair/i);
   });
 });
 

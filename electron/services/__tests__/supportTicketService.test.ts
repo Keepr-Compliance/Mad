@@ -415,6 +415,28 @@ describe("supportTicketService", () => {
       });
     });
 
+    it("BACKLOG-3363: Windows on ARM: says whether Apple's x64 installer is on the PC, beside a not-installed result", async () => {
+      const { checkAppleDrivers } = require("../appleDriverService");
+      checkAppleDrivers.mockResolvedValueOnce({
+        isInstalled: false,
+        version: null,
+        serviceRunning: false,
+        error: null,
+        installedVia: null,
+        appleDevices: { state: "not-installed" },
+        armAppleInstaller: { registered: true, serviceRunning: true },
+      });
+      const diagnostics = await collectDiagnostics();
+      expect(diagnostics.iphone_sync.apple_driver).toEqual({
+        is_installed: false,
+        service_running: false,
+        version: null,
+        apple_devices_state: "not-installed",
+        arm_installer_registered: true,
+        arm_installer_service_running: true,
+      });
+    });
+
     it("BACKLOG-3927: carries installed_via_override only for an override session", async () => {
       const { checkAppleDrivers } = require("../appleDriverService");
       checkAppleDrivers.mockResolvedValueOnce({
@@ -691,6 +713,19 @@ describe("supportTicketService", () => {
       expect(block).toContain("apple_driver.installed=no");
       expect(block).toContain("apple_driver.service_running=no");
       expect(block).toContain("iphone_sync_enabled=yes");
+    });
+
+    it("BACKLOG-3363: the ticket line names Apple's x64 installer only on Windows on ARM", () => {
+      const diag = makeDiagnostics();
+      expect(composeDiagnosticsSummary(diag)).not.toContain("arm_installer");
+      diag.iphone_sync.apple_driver = {
+        ...diag.iphone_sync.apple_driver,
+        arm_installer_registered: true,
+        arm_installer_service_running: false,
+      };
+      const block = composeDiagnosticsSummary(diag);
+      expect(block).toContain("apple_driver.arm_installer_registered=yes");
+      expect(block).toContain("apple_driver.arm_installer_service_running=no");
     });
 
     it("BACKLOG-3927: the ticket line carries apple_driver.installed_via_override=true only when set", () => {

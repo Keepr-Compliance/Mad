@@ -76,7 +76,7 @@ import {
 } from "./diagnostics/userFacingErrors";
 import { checkToolFilesForBlock, keeprInstallFolder } from "./iphoneToolBlock";
 import { checkAppleDrivers } from "./appleDriverService";
-import { isStoreBuild } from "./distributionChannelService";
+import { appleInstallerAllowed } from "./appleDriverPolicy";
 import { canUseLibimobiledevice, isMockMode } from "./libimobiledeviceService";
 import type { iOSDevice, DeviceStorageInfo } from "../types/device";
 import type { iOSMessage, iOSConversation } from "../types/iosMessages";
@@ -1153,11 +1153,12 @@ export class DeviceSyncOrchestrator extends EventEmitter {
         if (preflightSignal.aborted) return this.endCancelledPreflight(preflightSignal, "driver-check");
         driversInstalled = driverStatus.isInstalled;
         serviceRunning = driverStatus.serviceRunning;
-        // BACKLOG-3927: the Store build has no "Install Sync Tools" or repair
-        // button; its texts point at Apple Devices instead.
-        const storeBuild = isStoreBuild();
+        // BACKLOG-3927 / BACKLOG-3363: the Store build and Windows on ARM have no
+        // "Install Sync Tools" or repair button; their texts point at Apple
+        // Devices instead.
+        const appleDevicesOnly = !appleInstallerAllowed();
         if (!driverStatus.isInstalled) {
-          const userError = storeBuild
+          const userError = appleDevicesOnly
             ? formatStoreAppleDevicesMissingError()
             : formatMissingDriversError();
           log.warn("[DeviceSyncOrchestrator] Apple drivers not installed");
@@ -1179,12 +1180,12 @@ export class DeviceSyncOrchestrator extends EventEmitter {
         if (!driverStatus.serviceRunning) {
           // BACKLOG-3927: the text follows the source that is installed.
           // Apple Devices -> open the app (either build). Apple's MSI ->
-          // website keeps its Repair text; the Store build has no Repair
-          // button, so a neutral line.
+          // website keeps its Repair text; without a Repair button (Store
+          // build, Windows on ARM), a neutral line.
           const userError =
             driverStatus.installedVia === "apple-devices"
               ? formatStoreAppleDevicesNotRunningError()
-              : storeBuild
+              : appleDevicesOnly
                 ? formatMsiServiceStoppedNeutralError()
                 : formatDriverServiceStoppedError();
           log.warn("[DeviceSyncOrchestrator] Apple Mobile Device Service not running");

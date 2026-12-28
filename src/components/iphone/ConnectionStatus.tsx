@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import type { ConnectionStatusProps } from "../../types/iphone";
 import { TrustComputerHint } from "./TrustComputerHint";
-import { WindowsArm64Unsupported } from "./WindowsArm64Unsupported";
+import { AppleToolsCheckingView } from "./AppleToolsCheckingView";
 import { IPhoneSetupChecklist } from "./IPhoneSetupChecklist";
 import logger from "../../utils/logger";
 import { useRetryCountdown } from "../../utils/syncRetryCooldown";
@@ -49,10 +49,10 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
   onInstallDriver,
   isInstallingDriver = false,
   driverInstallError = null,
-  isWindowsArm64 = false,
   isStoreBuild = false,
   onRecheckDriver,
   appleDevicesState = null,
+  appleDevicesCheckPending = false,
   appleUsbDriver = null,
   isStarting = false,
   isStopping = false,
@@ -64,18 +64,23 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
     logger.info("[ConnectionStatus] Mounted", { isConnected, device: device?.name, lastSyncTime });
     return () => logger.info("[ConnectionStatus] Unmounted");
   }, []);
-  // BACKLOG-3363: on Windows on ARM no iPhone can be detected or synced. This
-  // view wins over driverMissing, the connect prompt and the Trust hint.
-  if (isWindowsArm64) {
-    return <WindowsArm64Unsupported />;
-  }
   if (!isConnected) {
+    // BACKLOG-3363: Windows on ARM, first check still running. No connect / Trust
+    // prompt before Keepr knows Apple Devices is set up.
+    if (appleDevicesCheckPending) {
+      return (
+        <div className="p-8">
+          <AppleToolsCheckingView />
+        </div>
+      );
+    }
     // BACKLOG-1919: Driver-absent recovery view. When no device is detected AND
     // the Apple Mobile Device Support driver is missing (Windows), replace the
     // silent "Connect your iPhone" text with an inline one-click install button
     // that triggers the UAC admin prompt directly from this screen. Previously
     // the user was stuck here with zero guidance (root cause of ticket #64).
-    // BACKLOG-3927: Microsoft Store build — no driver install from Keepr. Once
+    // BACKLOG-3927: Microsoft Store build (and BACKLOG-3363: any build on Windows
+    // on ARM) — no driver install from Keepr. Once
     // the Apple Devices state is known and setup is unfinished, the self-ticking
     // two-row setup checklist replaces this screen. "ready" (both rows met) and
     // unknown (null) keep the plain connect view below (unlock / Trust steps).

@@ -96,12 +96,6 @@ it("website build shows no checklist in any Apple Devices state", () => {
   }
 });
 
-it("Windows on ARM still wins over the Store guide (BACKLOG-3363 unchanged)", () => {
-  render(<ConnectionStatus {...base} isWindowsArm64 isStoreBuild onRecheckDriver={jest.fn()} />);
-  expect(screen.getByTestId("windows-arm64-unsupported")).toBeInTheDocument();
-  expect(screen.queryByTestId("iphone-setup-checklist")).not.toBeInTheDocument();
-});
-
 // BACKLOG-3927 fix round (PC test 2026-10-12): three different Store-build
 // problems, three different instructions.
 describe("Store build guidance follows the Apple Devices state", () => {

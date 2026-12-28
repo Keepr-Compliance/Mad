@@ -15,8 +15,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import logger from "../../utils/logger";
 import { safeErrorMessage } from "../../utils/formatUtils";
-import { isStoreBuild, isWindowsArm64 } from "../../utils/platform";
-import { WindowsArm64Unsupported } from "../iphone/WindowsArm64Unsupported";
+import { usesAppleDevicesRoute } from "../../utils/platform";
 import { AppleDevicesStoreGuide } from "../iphone/AppleDevicesStoreGuide";
 import { IPhoneSetupChecklist } from "../iphone/IPhoneSetupChecklist";
 import {
@@ -169,21 +168,16 @@ export function SyncToolsSettings({ disabled = false }: SyncToolsSettingsProps) 
   // Render helpers
   // ------------------------------------------------------------------
   const isInstalling = installProgress.phase === "downloading" || installProgress.phase === "installing";
-  // BACKLOG-3927: the Microsoft Store build never installs or repairs Apple's
-  // driver; it points the user at Apple Devices in the Microsoft Store.
-  const storeBuild = isStoreBuild();
+  // BACKLOG-3927 / BACKLOG-3363: the Microsoft Store build and Windows on ARM
+  // never install or repair Apple's driver; they point the user at Apple Devices
+  // in the Microsoft Store.
+  const appleDevicesOnly = usesAppleDevicesRoute();
   const storeState: AppleDevicesState = driverStatus?.appleDevicesState ?? appleDevicesStateOf(driverStatus);
   // BACKLOG-3927: either build accepts Apple Devices. When it is the detected
   // source, Keepr's Repair (which re-runs Apple's MSI) does not apply, so the
   // website build shows the same Apple Devices guide for the unfinished step.
   const viaAppleDevices = driverStatus?.installedVia === "apple-devices";
-  const showGuide = !loading && storeState !== "ready" && (storeBuild || viaAppleDevices);
-
-  // BACKLOG-3363: Windows on ARM — the driver can never work here; no Install
-  // or Repair is offered.
-  if (isWindowsArm64()) {
-    return <WindowsArm64Unsupported variant="compact" />;
-  }
+  const showGuide = !loading && storeState !== "ready" && (appleDevicesOnly || viaAppleDevices);
 
   return (
     <div className={`space-y-4 ${disabled ? "opacity-50" : ""}`}>
@@ -230,12 +224,12 @@ export function SyncToolsSettings({ disabled = false }: SyncToolsSettingsProps) 
             </div>
           )}
 
-          {/* BACKLOG-3927: Store build — Apple Devices guide for whichever step
+          {/* BACKLOG-3927: Store build / Windows on ARM — Apple Devices steps for whichever step
               is not done (install / open it / USB driver), no Install/Repair */}
-          {/* BACKLOG-3927 round 5: the Store build shows the self-ticking
-              checklist; the website build (Apple Devices source) keeps the
-              single-state guide unchanged. */}
-          {showGuide && storeBuild && (
+          {/* BACKLOG-3927 round 5: the Store build (and Windows on ARM) shows the
+              self-ticking checklist; the website build on Intel/AMD (Apple
+              Devices source) keeps the single-state guide unchanged. */}
+          {showGuide && appleDevicesOnly && (
             <IPhoneSetupChecklist
               variant="compact"
               disabled={disabled}
@@ -243,7 +237,7 @@ export function SyncToolsSettings({ disabled = false }: SyncToolsSettingsProps) 
               onCheckAgain={() => refreshStatus(true)}
             />
           )}
-          {showGuide && !storeBuild && (
+          {showGuide && !appleDevicesOnly && (
             <AppleDevicesStoreGuide
               variant="compact"
               disabled={disabled}
@@ -253,7 +247,7 @@ export function SyncToolsSettings({ disabled = false }: SyncToolsSettingsProps) 
           )}
 
           {/* Action buttons */}
-          {!storeBuild && !loading && !driverStatus?.isInstalled && installProgress.phase === "idle" && !confirmingInstall && (
+          {!appleDevicesOnly && !loading && !driverStatus?.isInstalled && installProgress.phase === "idle" && !confirmingInstall && (
             <button
               onClick={handleRequestInstall}
               disabled={disabled}
@@ -263,7 +257,7 @@ export function SyncToolsSettings({ disabled = false }: SyncToolsSettingsProps) 
             </button>
           )}
 
-          {!storeBuild &&
+          {!appleDevicesOnly &&
             !viaAppleDevices &&
             !loading &&
             driverStatus?.isInstalled &&
@@ -281,7 +275,7 @@ export function SyncToolsSettings({ disabled = false }: SyncToolsSettingsProps) 
 
           {/* Inline install confirmation (BACKLOG-1943) — replaces the native
               admin-elevation prompt's surprise factor with an in-app warning. */}
-          {!storeBuild && !disabled && !loading && installProgress.phase === "idle" && confirmingInstall && (
+          {!appleDevicesOnly && !disabled && !loading && installProgress.phase === "idle" && confirmingInstall && (
             <div className="space-y-2">
               <p className="text-sm text-gray-700">
                 Windows will ask you to approve the installation (an admin prompt will appear). Click Continue to proceed.

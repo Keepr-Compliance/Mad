@@ -8,7 +8,9 @@
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const mockOpenExternal = jest.fn();
+const mockApp: { runningUnderARM64Translation?: boolean } = {};
 jest.mock("electron", () => ({
+  app: mockApp,
   ipcMain: { handle: (ch: string, fn: (...a: unknown[]) => unknown) => handlers.set(ch, fn) },
   shell: { openExternal: (...a: unknown[]) => mockOpenExternal(...a) },
   BrowserWindow: { fromWebContents: () => null },
@@ -47,8 +49,25 @@ const call = (ch: string, ...args: unknown[]) => {
   return fn(event, ...args);
 };
 
+const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!;
+/** Both kinds of PC run the x64 build; only the translation flag differs. */
+function setWindowsHost(arm: boolean) {
+  Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  Object.defineProperty(process, "arch", { value: "x64", configurable: true });
+  mockApp.runningUnderARM64Translation = arm;
+}
+
 beforeAll(() => registerDriverHandlers());
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  setWindowsHost(false);
+});
+afterEach(() => {
+  Object.defineProperty(process, "platform", originalPlatform);
+  Object.defineProperty(process, "arch", originalArch);
+  delete mockApp.runningUnderARM64Translation;
+});
 
 describe("Store build (BACKLOG-3927)", () => {
   beforeEach(() => {
@@ -86,6 +105,38 @@ describe("Store build (BACKLOG-3927)", () => {
   it("drivers:download refuses without downloading", async () => {
     const result = (await call("drivers:download")) as { success: boolean };
     expect(result.success).toBe(false);
+    expect(mockDownload).not.toHaveBeenCalled();
+  });
+});
+
+describe("website build on Windows on ARM (BACKLOG-3363)", () => {
+  beforeEach(() => {
+    mockStore = false;
+    mockSource = "auto";
+    setWindowsHost(true);
+  });
+
+  it.each([false, true])(
+    "drivers:install-apple refuses before downloading or installing (bundled installer on disk: %s)",
+    async (bundled) => {
+      mockHasBundled.mockReturnValue(bundled);
+      const result = await call("drivers:install-apple");
+      mockHasBundled.mockReturnValue(false);
+      expect(result).toEqual({
+        success: false,
+        error: "Install Apple Devices from the Microsoft Store to set up your iPhone.",
+        rebootRequired: false,
+      });
+      expect(mockDownload).not.toHaveBeenCalled();
+      expect(mockInstall).not.toHaveBeenCalled();
+    },
+  );
+
+  it("drivers:download refuses without downloading", async () => {
+    expect(await call("drivers:download")).toEqual({
+      success: false,
+      error: "Install Apple Devices from the Microsoft Store to set up your iPhone.",
+    });
     expect(mockDownload).not.toHaveBeenCalled();
   });
 });

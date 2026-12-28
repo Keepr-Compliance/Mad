@@ -76,7 +76,8 @@ export const systemBridge = {
   platform: process.platform,
 
   /**
-   * BACKLOG-3363: true on a Windows on ARM PC (iPhone USB sync unsupported).
+   * BACKLOG-3363: true on a Windows on ARM PC (iPhone setup goes through Apple's
+   * "Apple Devices" app there, never Apple's x64 installer).
    * Synchronous — main passes it via webPreferences.additionalArguments — so
    * the first render already knows and never flashes the connect/Trust UI.
    */

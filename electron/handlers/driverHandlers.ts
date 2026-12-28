@@ -18,7 +18,7 @@ import {
   getAppleDevicesWebUrl,
   STORE_INSTALL_REFUSAL_MESSAGE,
 } from "../services/appleDriverService";
-import { isStoreBuild } from "../services/distributionChannelService";
+import { appleInstallerAllowed } from "../services/appleDriverPolicy";
 
 /**
  * Register driver-related IPC handlers
@@ -50,10 +50,11 @@ export function registerDriverHandlers(): void {
   ipcMain.handle("drivers:install-apple", async (event) => {
     log.info("[DriverHandlers] User consented to install Apple drivers");
 
-    // BACKLOG-3927: the Microsoft Store build installs no Apple driver and
-    // never downloads Apple's installer. Refuse before anything is fetched.
-    if (isStoreBuild()) {
-      log.info("[DriverHandlers] Store build: install refused, Apple Devices guide applies");
+    // BACKLOG-3927 / BACKLOG-3363: the Microsoft Store build and Windows on ARM
+    // install no Apple driver and never download Apple's installer. Refuse
+    // before anything is fetched.
+    if (!appleInstallerAllowed()) {
+      log.info("[DriverHandlers] Store build or Windows on ARM: install refused, Apple Devices guide applies");
       return {
         success: false,
         error: STORE_INSTALL_REFUSAL_MESSAGE,
@@ -96,9 +97,10 @@ export function registerDriverHandlers(): void {
   ipcMain.handle("drivers:download", async (event) => {
     log.info("[DriverHandlers] Downloading Apple drivers...");
 
-    // BACKLOG-3927: no Apple installer download in the Store build.
-    if (isStoreBuild()) {
-      log.info("[DriverHandlers] Store build: download refused");
+    // BACKLOG-3927 / BACKLOG-3363: no Apple installer download in the Store
+    // build or on Windows on ARM.
+    if (!appleInstallerAllowed()) {
+      log.info("[DriverHandlers] Store build or Windows on ARM: download refused");
       return { success: false, error: STORE_INSTALL_REFUSAL_MESSAGE };
     }
 
@@ -135,7 +137,7 @@ export function registerDriverHandlers(): void {
   });
 
   // BACKLOG-3927: open Apple's "Apple Devices" app page in the Microsoft Store
-  // (the Store build's way to get Apple Mobile Device Support).
+  // (how the Store build and Windows on ARM get Apple Mobile Device Support).
   ipcMain.handle("drivers:open-apple-devices-store", async () => {
     try {
       await shell.openExternal(getAppleDevicesStoreUrl());

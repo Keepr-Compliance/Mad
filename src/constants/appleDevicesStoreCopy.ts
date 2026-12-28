@@ -1,12 +1,14 @@
 /**
- * BACKLOG-3927: the one place the Microsoft Store build's iPhone setup copy
- * lives. Every screen that shows it imports from here — edit the words here only.
+ * BACKLOG-3927 / BACKLOG-3363: the one place the Apple Devices iPhone setup copy
+ * lives (Microsoft Store build, and any build on Windows on ARM). Every screen
+ * that shows it imports from here — edit the words here only.
  *
  * Checklist wording approved by the founder 2026-10-13 (BACKLOG-3927).
  * Each screen picks its text from the Apple Devices state (not-installed,
  * not-running, usb-driver-missing).
  *
- * The Store build ships no Apple driver (Store policy 10.2.4.2). The user gets
+ * The Store build ships no Apple driver (Store policy 10.2.4.2), and Windows on
+ * ARM is offered none by Keepr. The user gets
  * Apple Mobile Device Support from Apple's own "Apple Devices" app instead.
  */
 export const APPLE_DEVICES_HEADING = "Install Apple Devices";
@@ -87,7 +89,7 @@ export const APPLE_OPEN_WINDOWS_UPDATE_FAILED =
 export const APPLE_USB_DRIVER_STILL_MISSING =
   "Your iPhone still isn't using Apple's USB driver. Follow the steps above, reconnect your iPhone, then click Check again.";
 
-/** Onboarding skip (Store build). */
+/** Onboarding skip (Store build, and Windows on ARM). */
 export const APPLE_DEVICES_SKIP_DESCRIPTION =
   "You can install Apple Devices later to sync iPhone messages";
 
@@ -132,7 +134,7 @@ export const APPLE_DEVICES_READY_STILL =
   "Keepr still can't see your iPhone. Unplug it, plug it back in, unlock it, then click Check again.";
 
 // ---------------------------------------------------------------------------
-// BACKLOG-3927 round 5: Store-build self-ticking setup checklist.
+// BACKLOG-3927 round 5: self-ticking setup checklist (Store build, and Windows on ARM).
 // Founder-approved 2026-10-13. Expanded-row bodies reuse the strings above where they fit.
 // ---------------------------------------------------------------------------
 

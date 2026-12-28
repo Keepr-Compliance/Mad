@@ -1,9 +1,7 @@
 /**
- * BACKLOG-3363 (option A): on Windows on ARM the onboarding driver step shows
- * "iPhone USB sync isn't supported on this PC" with only a Continue button.
- * Continue takes the existing skip path (DRIVER_SKIPPED) — never
- * DRIVER_SETUP_COMPLETE, since nothing was installed. No install, no
- * "Skip anyway" confirmation, no shell Continue.
+ * BACKLOG-3363: on Windows on ARM the onboarding driver step takes the Apple
+ * Devices route (the Store build's checklist and skip text). Keepr's own driver
+ * install is never offered, and a finished setup records DRIVER_SETUP_COMPLETE.
  */
 import React from "react";
 import { render, screen } from "@testing-library/react";
@@ -11,7 +9,31 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import AppleDriverStep, { meta } from "../AppleDriverStep";
 import type { OnboardingContext } from "../../types";
-import { WINDOWS_ARM64_UNSUPPORTED_HEADING } from "../../../../constants/windowsArm64Copy";
+import {
+  APPLE_DEVICES_SKIP_DESCRIPTION,
+  APPLE_DEVICES_SKIP_WARNING,
+  CHECKLIST_APPLE_DEVICES_INSTALL,
+} from "../../../../constants/appleDevicesStoreCopy";
+
+// Shapes pinned in electron/services/__tests__/appleDriverService.armAppleDevices-3363.test.ts.
+const READY_UNPLUGGED = {
+  isInstalled: true,
+  version: null,
+  serviceRunning: true,
+  error: null,
+  installedVia: "apple-devices",
+  appleDevices: { state: "ready", packageInstalled: true, amdsRunning: true, usbmuxReachable: null, usbDriver: "no-device" },
+  armAppleInstaller: { registered: false, serviceRunning: false },
+};
+const OLD_INSTALLER_ONLY = {
+  isInstalled: false,
+  version: null,
+  serviceRunning: false,
+  error: null,
+  installedVia: null,
+  appleDevices: { state: "not-installed", packageInstalled: false, amdsRunning: false, usbmuxReachable: false, usbDriver: "no-device" },
+  armAppleInstaller: { registered: true, serviceRunning: true },
+};
 
 const context = {
   platform: "windows",
@@ -38,37 +60,42 @@ beforeEach(() => {
 afterEach(() => setArmFlag(undefined));
 
 describe("AppleDriverStep on Windows on ARM (BACKLOG-3363)", () => {
-  it("ARM: message + one Continue that dispatches DRIVER_SKIPPED (not DRIVER_SETUP_COMPLETE)", async () => {
+  it("ARM, only Apple's old installer on the PC: checklist, no Install button, installApple never called", async () => {
     setArmFlag(true);
+    (window.api.drivers!.checkApple as jest.Mock).mockResolvedValue(OLD_INSTALLER_ONLY);
+    const { Content } = AppleDriverStep;
+    render(<Content context={context} onAction={jest.fn()} />);
+    expect(await screen.findByText(CHECKLIST_APPLE_DEVICES_INSTALL)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Install/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /iTunes/i })).toBeNull();
+    expect(window.api.drivers!.installApple).not.toHaveBeenCalled();
+  });
+
+  it("ARM, Apple Devices set up: Continue records DRIVER_SETUP_COMPLETE", async () => {
+    setArmFlag(true);
+    (window.api.drivers!.checkApple as jest.Mock).mockResolvedValue(READY_UNPLUGGED);
     const onAction = jest.fn();
     const { Content } = AppleDriverStep;
     render(<Content context={context} onAction={onAction} />);
-
-    expect(screen.getByText(WINDOWS_ARM64_UNSUPPORTED_HEADING)).toBeInTheDocument();
-    const buttons = screen.getAllByRole("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toHaveTextContent("Continue");
-    expect(window.api.drivers!.checkApple).not.toHaveBeenCalled();
-
-    await userEvent.click(buttons[0]);
-    expect(onAction).toHaveBeenCalledTimes(1);
-    expect(onAction).toHaveBeenCalledWith({ type: "DRIVER_SKIPPED" });
-    expect(onAction).not.toHaveBeenCalledWith({ type: "DRIVER_SETUP_COMPLETE" });
+    await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(onAction).toHaveBeenCalledWith({ type: "DRIVER_SETUP_COMPLETE" });
   });
 
-  it("ARM: no skip config (no 'Skip anyway' warning) and the shell Continue is hidden", () => {
+  it("ARM: Skip stays available with the Apple Devices text, and the shell Continue is normal", () => {
     setArmFlag(true);
-    expect(meta.skip).toBeUndefined();
-    expect(meta.navigation?.hideContinue).toBe(true);
+    expect(meta.skip?.description).toBe(APPLE_DEVICES_SKIP_DESCRIPTION);
+    expect(meta.skip?.confirmWarning).toBe(APPLE_DEVICES_SKIP_WARNING);
+    expect(meta.navigation?.hideContinue).toBe(false);
   });
 
   it("normal Windows PC: install flow (driver check runs), skip-with-confirm and shell Continue kept", async () => {
     setArmFlag(false);
     const { Content } = AppleDriverStep;
     render(<Content context={context} onAction={jest.fn()} />);
-    expect(screen.queryByText(WINDOWS_ARM64_UNSUPPORTED_HEADING)).toBeNull();
+    expect(screen.queryByText(CHECKLIST_APPLE_DEVICES_INSTALL)).toBeNull();
     expect(window.api.drivers!.checkApple).toHaveBeenCalled();
     expect(meta.skip?.requireConfirm).toBe(true);
+    expect(meta.skip?.description).not.toBe(APPLE_DEVICES_SKIP_DESCRIPTION);
     expect(meta.navigation?.hideContinue).toBe(false);
   });
 });

@@ -1,8 +1,7 @@
 /**
- * BACKLOG-3363: DeviceDetectionService.start() on Windows on ARM spawns no
- * idevice_id, sets no polling timer and emits no tools-missing (which would
- * make the renderer show "Install iTunes" — the wrong message on these PCs).
- * On a normal Windows PC start() still polls immediately.
+ * BACKLOG-3363: DeviceDetectionService.start() polls on Windows on ARM exactly as
+ * it does on any other Windows PC: Apple Devices brings a working iPhone USB
+ * driver there.
  */
 import { EventEmitter } from "events";
 
@@ -16,9 +15,7 @@ jest.mock("child_process", () => ({
   exec: (...args: unknown[]) => mockExec(...args),
 }));
 
-// Tools present, so a supported host really reaches the idevice_id spawn — and
-// a gate wrongly placed in canUseLibimobiledevice() (instead of start()) is not
-// what makes the ARM row pass.
+// Tools present, so every host really reaches the idevice_id spawn.
 jest.mock("../libimobiledeviceService", () => ({
   getCommand: (name: string) => name,
   canUseLibimobiledevice: () => true,
@@ -84,19 +81,13 @@ describe("DeviceDetectionService.start on Windows on ARM (BACKLOG-3363)", () => 
     delete mockApp.runningUnderARM64Translation;
   });
 
-  it("Windows on ARM: no spawn, no timer, no tools-missing after 4 s", async () => {
+  it("Windows on ARM: start() polls immediately and iPhone checking reads as on", async () => {
     setHost("win32", "x64", true);
-    const toolsMissing = jest.fn();
-    service.on("tools-missing", toolsMissing);
-
     service.start(2000);
-    expect(jest.getTimerCount()).toBe(0);
-    await jest.advanceTimersByTimeAsync(4000);
-
-    expect(mockSpawn).not.toHaveBeenCalled();
-    expect(mockExec).not.toHaveBeenCalled();
-    expect(toolsMissing).not.toHaveBeenCalled();
-    expect(jest.getTimerCount()).toBe(0);
+    expect(service.isDetectionRequested()).toBe(true);
+    expect(jest.getTimerCount()).toBeGreaterThan(0);
+    await jest.advanceTimersByTimeAsync(10);
+    expect(mockSpawn).toHaveBeenCalledWith("idevice_id", ["-l"]);
   });
 
   it("Intel/AMD Windows PC: start() polls immediately (spawns)", async () => {
@@ -107,7 +98,7 @@ describe("DeviceDetectionService.start on Windows on ARM (BACKLOG-3363)", () => 
     expect(mockSpawn).toHaveBeenCalledWith("idevice_id", ["-l"]);
   });
 
-  it("Apple Silicon Mac, x64 build under Rosetta: start() still polls (win32 guard)", async () => {
+  it("Apple Silicon Mac, x64 build under Rosetta: start() still polls", async () => {
     setHost("darwin", "x64", true);
     service.start(2000);
     expect(jest.getTimerCount()).toBeGreaterThan(0);

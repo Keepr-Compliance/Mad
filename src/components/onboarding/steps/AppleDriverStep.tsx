@@ -16,8 +16,8 @@ import type {
 import logger from '../../../utils/logger';
 import { reportOnboardingFailure } from '../sentryOnboarding';
 import type { SkipConfig, StepNavigationConfig } from "../types/config";
-import { isStoreBuild, isWindowsArm64 } from "../../../utils/platform";
-import { WindowsArm64Unsupported } from "../../iphone/WindowsArm64Unsupported";
+import { usesAppleDevicesRoute } from "../../../utils/platform";
+import { AppleToolsCheckingView } from "../../iphone/AppleToolsCheckingView";
 import { IPhoneSetupChecklist } from "../../iphone/IPhoneSetupChecklist";
 import { appleDevicesStateOf } from "../../../utils/appleDevicesState";
 import type { AppleDevicesState } from "../../../types/iphone";
@@ -90,14 +90,6 @@ const NAVIGATION: StepNavigationConfig = {
   hideContinue: false,
 };
 
-// BACKLOG-3363: on Windows on ARM the step's own Continue button (which
-// dispatches DRIVER_SKIPPED) is the only way forward — the shell's Continue
-// would only navigate and never record the skip.
-const NAVIGATION_WINDOWS_ARM64: StepNavigationConfig = {
-  showBack: true,
-  hideContinue: true,
-};
-
 const SKIP: SkipConfig = {
   enabled: true,
   label: "Skip for now",
@@ -112,7 +104,8 @@ const SKIP: SkipConfig = {
   confirmLabel: "Skip anyway",
 };
 
-// BACKLOG-3927: Store build — the user installs Apple Devices, not our installer.
+// BACKLOG-3927 / BACKLOG-3363: Store build and Windows on ARM — the user installs
+// Apple Devices, not our installer.
 const SKIP_STORE: SkipConfig = {
   ...SKIP,
   description: APPLE_DEVICES_SKIP_DESCRIPTION,
@@ -123,14 +116,10 @@ export const meta: OnboardingStepMeta = {
   id: "apple-driver",
   progressLabel: "Install Tools",
   platforms: ["windows"], // NOT macOS
-  // BACKLOG-3363: getters, read at render time — on Windows on ARM there is no
-  // install to skip, so no "Skip anyway" warning and no shell Continue.
-  get navigation(): StepNavigationConfig {
-    return isWindowsArm64() ? NAVIGATION_WINDOWS_ARM64 : NAVIGATION;
-  },
-  get skip(): SkipConfig | undefined {
-    if (isWindowsArm64()) return undefined;
-    return isStoreBuild() ? SKIP_STORE : SKIP;
+  navigation: NAVIGATION,
+  // A getter, read at render time: the text depends on the preload bridge.
+  get skip(): SkipConfig {
+    return usesAppleDevicesRoute() ? SKIP_STORE : SKIP;
   },
   // Only show for iPhone users who need driver setup (skip if already installed)
   shouldShow: (context) => context.phoneType === "iphone" && !context.driverSetupComplete,
@@ -156,37 +145,10 @@ export const meta: OnboardingStepMeta = {
  * - Installation progress and results
  */
 /**
- * BACKLOG-3363: Windows on ARM — the Apple driver can never work, so show the
- * unsupported message with a single Continue that takes the existing skip path
- * (DRIVER_SKIPPED, never DRIVER_SETUP_COMPLETE — nothing was installed).
- */
-function WindowsArm64DriverStepContent({
-  onAction,
-}: OnboardingStepContentProps): React.ReactElement {
-  return (
-    <>
-      <WindowsArm64Unsupported />
-      <div className="flex justify-center">
-        <button
-          type="button"
-          onClick={() => {
-            logger.info("[AppleDriverStep] Windows on ARM: Continue (driver skipped)");
-            onAction({ type: "DRIVER_SKIPPED" });
-          }}
-          className="px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-600 text-white font-medium rounded-lg hover:from-blue-600 hover:to-purple-700 transition-all shadow-md hover:shadow-lg"
-        >
-          Continue
-        </button>
-      </div>
-    </>
-  );
-}
-
-/**
- * BACKLOG-3927: Microsoft Store build — no Apple driver ships with Keepr and
- * none is installed by it. Detect Apple Mobile Device Support; when missing,
- * send the user to Apple's "Apple Devices" app in the Microsoft Store and
- * re-detect. The step's Skip stays available.
+ * BACKLOG-3927 / BACKLOG-3363: Microsoft Store build, and any build on Windows on
+ * ARM — Keepr installs no Apple driver there. Detect Apple Mobile Device
+ * Support; when missing, send the user to Apple's "Apple Devices" app in the
+ * Microsoft Store and re-detect. The step's Skip stays available.
  */
 function StoreAppleDevicesStepContent({
   onAction,
@@ -199,7 +161,7 @@ function StoreAppleDevicesStepContent({
     try {
       return appleDevicesStateOf(await drivers.checkApple());
     } catch (error) {
-      logger.error("[AppleDriverStep] Store build: driver check failed:", error);
+      logger.error("[AppleDriverStep] Apple Devices check failed:", error);
       return "not-installed";
     }
   }, []);
@@ -221,15 +183,7 @@ function StoreAppleDevicesStepContent({
   }, [detect]);
 
   if (status === "checking") {
-    return (
-      <div className="text-center mb-5">
-        <div className="w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-3 bg-blue-100">
-          <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-        </div>
-        <h1 className="text-xl font-bold text-gray-900 mb-2">Checking System...</h1>
-        <p className="text-gray-600">Checking if Apple tools are already installed...</p>
-      </div>
-    );
+    return <AppleToolsCheckingView />;
   }
 
   if (status === "ready") {
@@ -260,10 +214,7 @@ function StoreAppleDevicesStepContent({
 function AppleDriverStepContent(
   props: OnboardingStepContentProps,
 ): React.ReactElement {
-  if (isWindowsArm64()) {
-    return <WindowsArm64DriverStepContent {...props} />;
-  }
-  if (isStoreBuild()) {
+  if (usesAppleDevicesRoute()) {
     return <StoreAppleDevicesStepContent {...props} />;
   }
   return <AppleDriverInstallContent {...props} />;

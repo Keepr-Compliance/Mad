@@ -14,7 +14,7 @@ import type { HealthIssue } from "./healthIssue";
 export interface WindowApiSystem {
   // Platform detection (migrated from window.electron.platform)
   platform: NodeJS.Platform;
-  /** BACKLOG-3363: true on a Windows on ARM PC (iPhone USB sync unsupported). */
+  /** BACKLOG-3363: true on a Windows on ARM PC (iPhone setup goes through Apple Devices). */
   isWindowsArm64?: boolean;
   /** BACKLOG-3927: true in the Microsoft Store build (no bundled Apple driver). */
   isStoreBuild?: boolean;

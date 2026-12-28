@@ -185,6 +185,7 @@ import { formatToolBlockedError } from "../diagnostics/userFacingErrors";
 import { makeToolsFolder, type ToolsFolder } from "./helpers/iphoneToolsFolder-3953";
 
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!;
 let folder: ToolsFolder;
 
 beforeEach(() => {
@@ -193,6 +194,8 @@ beforeEach(() => {
   mockOutcomeRows.length = 0;
   __resetToolBlockReportForTests();
   Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  // An Intel/AMD PC, whatever the test host (win32 + arm64 reads as Windows on ARM).
+  Object.defineProperty(process, "arch", { value: "x64", configurable: true });
   folder = makeToolsFolder(REQUIRED_IPHONE_TOOL_FILES);
   mockToolsDir = folder.dir;
   mockCheckAppleDrivers.mockResolvedValue({ isInstalled: true, serviceRunning: true, version: "12.0.0", error: null });
@@ -200,6 +203,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   Object.defineProperty(process, "platform", originalPlatform);
+  Object.defineProperty(process, "arch", originalArch);
   folder.cleanup();
 });
 

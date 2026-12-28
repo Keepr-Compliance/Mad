@@ -27,7 +27,6 @@ import { settingsService } from '../../services';
 import logger from '../../utils/logger';
 import { IMPORT_SOURCE_LABELS, shownImportSource } from "./importSourceLabels";
 import { loadChosenImportSource } from "../../services/importSourcePolicy";
-import { WindowsArm64Unsupported } from "../iphone/WindowsArm64Unsupported";
 import { ConnectionControl } from "./ConnectionControl";
 import { FORGET_ASK, useGoogleMessagesLink } from "./android/googleMessagesLink";
 import { CHECKING_BROWSER } from "./android/browserLinkState";
@@ -67,7 +66,7 @@ interface ImportSourceSettingsProps {
  * Allows switching between macOS native import, iPhone sync, and Google Messages.
  */
 export function ImportSourceSettings({ userId, onSourceChange, onLinkGoogleMessages }: ImportSourceSettingsProps) {
-  const { isMacOS, isWindowsArm64 } = usePlatform();
+  const { isMacOS } = usePlatform();
   // BACKLOG-3418: `null` = the user has chosen no source, so no radio is
   // checked (Windows/Linux). Clicking "iPhone Sync" is then a real change that
   // saves the choice and turns iPhone checking on — before, it was pre-checked
@@ -217,8 +216,7 @@ export function ImportSourceSettings({ userId, onSourceChange, onLinkGoogleMessa
             )}
 
             {/* Radio: iPhone Sync. BACKLOG-3156 stage G: its "To use iPhone
-                Sync" steps (or, on Windows on ARM, why it cannot work —
-                BACKLOG-3363) sit INSIDE this card, only while it is selected. */}
+                Sync" steps sit INSIDE this card, only while it is selected. */}
             <label
               className={`flex items-start gap-3 p-3 bg-white rounded border cursor-pointer transition-all ${
                 source === "iphone-sync"
@@ -242,12 +240,7 @@ export function ImportSourceSettings({ userId, onSourceChange, onLinkGoogleMessa
                 <div className="text-xs text-gray-500">
                   Sync from a connected iPhone{isMacOS ? " (same as Windows experience)" : " via backup"}
                 </div>
-                {source === "iphone-sync" && isWindowsArm64 && (
-                  <div className="mt-2">
-                    <WindowsArm64Unsupported variant="compact" />
-                  </div>
-                )}
-                {source === "iphone-sync" && !isWindowsArm64 && (
+                {source === "iphone-sync" && (
                   <div className="mt-2 p-3 bg-blue-50 rounded text-xs text-blue-700" data-testid="iphone-sync-steps">
                     <p className="font-medium mb-1">To use iPhone Sync:</p>
                     <ol className="list-decimal list-inside space-y-1">

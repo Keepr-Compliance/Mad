@@ -29,8 +29,8 @@ import { deviceService } from "../../services/deviceService";
 import logger from "../../utils/logger";
 
 /**
- * BACKLOG-3927 (Microsoft Store build only): self-ticking iPhone setup
- * checklist. Two rows, in the order the user has to finish them:
+ * BACKLOG-3927 (Microsoft Store build) and BACKLOG-3363 (any build on Windows on
+ * ARM; see usesAppleDevicesRoute): self-ticking iPhone setup checklist. Two rows, in the order the user has to finish them:
  *
  *   1. Apple iPhone support installed (and running)
  *   2. Apple iPhone USB driver (Windows Update)
@@ -44,7 +44,7 @@ import logger from "../../utils/logger";
  * iPhone is plugged in" instead of a tick it cannot prove. When the probe did
  * not run at all (usbDriver null, e.g. the MSI route) the note is hidden.
  *
- * The website build never renders this (its Settings path for an Apple Devices
+ * The website build on Intel/AMD PCs never renders this (its Settings path for an Apple Devices
  * source keeps AppleDevicesStoreGuide).
  */
 export type ChecklistRowStatus = "done" | "open" | "waiting" | "unchecked";
